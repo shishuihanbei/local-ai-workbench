@@ -1,7 +1,8 @@
-"""控制台免二次登录（同源 cookie 复用）与用户端底部账号行布局的静态约束。
+"""控制台免二次登录（同源 cookie 复用）与管理员入口位置。
 
 这些断言只读源码，防止以后改回去：
-- 用户端不再有「本地模式」提示卡，管理控制台入口与账号行并排；
+- 用户端不再有「本地模式」提示卡；
+- 管理控制台入口在登录页和「更多」功能中心，不再塞回侧栏账号行；
 - 控制台启动引导先认 cookie 会话，不再以 localStorage 令牌为唯一条件；
 - 控制台请求在只有 cookie 时带上 CSRF 头。
 """
@@ -24,15 +25,19 @@ def test_user_sidebar_has_no_local_mode_card():
     assert "对话与文件不离开这台电脑" not in html
 
 
-def test_console_entry_sits_in_user_row():
+def test_console_entry_is_reachable_from_login_and_feature_center():
     html = _read(FRONTEND / "index.html")
     foot = html.split('class="sidebar-foot"', 1)[1].split("</aside>", 1)[0]
     assert 'class="user-row"' in foot
     assert 'id="userChip"' in foot
-    assert 'id="consoleEntry"' in foot
-    row = foot.split('class="user-row"', 1)[1]
-    assert 'id="consoleEntry"' in row and 'id="userChip"' in row
+    # 豆包式侧栏只留账号行，管理员入口改到登录页与「更多」功能中心
+    assert 'id="consoleEntry"' not in foot
     assert "console-chip" not in foot
+    assert 'id="toConsole"' in html
+
+    skills = _read(FRONTEND / "skills.js")
+    assert "data-console-link" in skills
+    assert "管理控制台" in skills
 
 
 def test_console_boot_accepts_cookie_session():

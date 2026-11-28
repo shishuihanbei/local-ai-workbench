@@ -98,7 +98,7 @@ def test_front_icon_upload_apply_delete(client, admin_token):
     assert lib2["icon_data"] == ""
 
 
-def test_front_frontend_mount_points_cover_all_features():
+def test_front_frontend_mount_points_or_feature_center_cover_all_features():
     root = Path(__file__).resolve().parents[1]
     html = (root / "frontend" / "index.html").read_text(encoding="utf-8")
     css = (root / "frontend" / "app.css").read_text(encoding="utf-8")
@@ -106,7 +106,11 @@ def test_front_frontend_mount_points_cover_all_features():
     expected = {"skills", "web", "agent_tools", "docgen", "attach", "agent", "library", "kb", "memory",
                 "workbench", "schedule", "files", "collab", "desk", "api_access", "data_export"}
     mounted = set(re.findall(r'data-front="([^"]+)"', html))
-    assert expected <= mounted
+    # 「服务台」没有固定侧栏入口，由「更多」功能中心的 FEATURE_CENTER_META 动态打开。
+    feature_center = set(re.findall(r"\n    (\w+): \{ desc:", app))
+    assert expected <= (mounted | feature_center)
+    assert "desk" in feature_center
+    assert "data-feature-run" in app
     assert "[data-front-off]" in css
     assert "front-icon-slot" in css
     assert "FRONT_TAB_FEATURE" in app
