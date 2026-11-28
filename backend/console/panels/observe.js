@@ -84,7 +84,7 @@ async function loadRequestDetail(rid) {
   const d = await api("/api/admin/requests/" + rid);
   const r = d.request;
   $("reqDetail").hidden = false;
-  $("detailHint").textContent = "trace " + (r.trace_id || "");
+  $("detailHint").textContent = "trace " + (r.trace_id || "") + " · 推理摘录 / 工具轨迹 / 请求上下文";
   const toolSpans = (d.spans || []).filter((s) => s.kind === "tool");
   const llmSpan = (d.spans || []).find((s) => s.kind === "llm");
   const llmAttrs = llmSpan ? parseSpanAttrs(llmSpan) : {};
@@ -106,25 +106,48 @@ async function loadRequestDetail(rid) {
         ? `兜底检索 · 固定顺序 · ${toolSpans.length} 步` : "未启用")],
   ["可用工具", (llmAttrs.agent_tools || []).map(toolLabel).join("、") || "—"]);
   const spans = d.spans.map((s) => `<span class="badge off">${esc(s.kind)} · ${esc(s.name || "")} ${fmtMs(s.dur_ms)}</span>`).join(" ");
-  const toolList = toolSpans.length
-    ? `<div class="kv" style="grid-column:1/-1"><b>工具调用</b><span>${toolSpans.map((s) => {
+  const reasoningText = String(llmAttrs.reasoning_summary || "");
+  const reasoningChars = Number(llmAttrs.reasoning_chars || 0);
+  const reasoningMore = reasoningChars > reasoningText.length;
+  const reasoningBlock = `<div class="reason-card">
+    <div class="reason-head"><b>推理摘录</b><span>${reasoningText
+      ? `${reasoningChars} 字${reasoningMore ? ` · 仅展示开头 ${reasoningText.length} 字` : ""}`
+      : "模型未返回"}</span></div>
+    ${reasoningText
+      ? `<div class="reason-text">${esc(reasoningText)}</div>`
+      : `<div class="reason-empty">${llmAttrs.agent_mode
+          ? "这次模型没有返回 reasoning_content，无法展示思考过程；工具执行轨迹仍可在下方查看。"
+          : "这条请求未启用通用助手，模型也没有返回 reasoning_content。旧记录升级前可能没有这项数据。"}</div>`}
+  </div>`;
+  const planText = llmAttrs.agent_plan === "semi" ? "兜底检索"
+    : (llmAttrs.agent_mode === true ? "通用助手工具闭环" : "普通对话");
+  const okCalls = toolSpans.filter((s) => parseSpanAttrs(s).status === "ok").length;
+  const skipCalls = toolSpans.filter((s) => parseSpanAttrs(s).status === "skip").length;
+  const failCalls = toolSpans.length - okCalls - skipCalls;
+  const traceBlock = `<div class="trace-card">
+    <div class="trace-head"><b>工具执行轨迹</b><span>${toolSpans.length
+      ? `计划 · ${esc(planText)} · 共 ${toolSpans.length} 步 · 成功 ${okCalls} / 跳过 ${skipCalls} / 失败 ${failCalls}`
+      : (llmAttrs.agent_mode ? "本次未调用工具，模型直接回答" : "本次未启用通用助手")}</span></div>
+    ${toolSpans.length ? `<div class="trace-list">${toolSpans.map((s, i) => {
       const a = parseSpanAttrs(s);
-      return `<div class="agent-call">
-        <b>${esc(toolLabel(s.name))}</b>
-        <span class="badge ${a.status === "error" ? "bad" : "good"}">${esc(a.status === "error" ? "失败" : "成功")}</span>
-        <span class="hint">${esc(fmtMs(s.dur_ms))} · ${esc(a.count ? a.count + " 条" : "")}</span>
-        <div class="hint mono">${esc(JSON.stringify(a.arguments || {}))}</div>
-        ${a.error ? `<div class="hint" style="color:var(--bad)">${esc(a.error)}</div>` : ""}
-        ${a.summary ? `<div class="hint">${esc(a.summary)}</div>` : ""}
-        ${(a.sources || []).length ? `<div class="hint">${a.sources.map((x) =>
-          esc(x.title || x.url || "来源")).join(" · ")}</div>` : ""}
+      const turnText = a.turn ? `第 ${a.turn} 轮` : "检索";
+      const callState = a.status === "error" ? ["bad", "失败"] : (a.status === "skip" ? ["off", "跳过"] : ["good", "成功"]);
+      return `<div class="trace-call">
+        <span class="trace-index">${i + 1}</span>
+        <div class="trace-main">
+          <div class="trace-title"><b>${esc(toolLabel(s.name))}</b><span class="badge ${callState[0]}">${callState[1]}</span><span class="hint">${esc(turnText)} · ${esc(fmtMs(s.dur_ms))}${a.count ? ` · ${esc(a.count + " 条")}` : ""}</span></div>
+          ${a.summary ? `<div class="trace-summary">${esc(a.summary)}</div>` : ""}
+          <div class="trace-args mono">${esc(JSON.stringify(a.arguments || {}))}</div>
+          ${a.error ? `<div class="trace-error">${esc(a.error)}</div>` : ""}
+          ${(a.sources || []).length ? `<div class="trace-sources">${a.sources.map((x) => esc(x.title || x.url || "来源")).join(" · ")}</div>` : ""}
+        </div>
       </div>`;
-    }).join("")}</span></div>`
-    : "";
+    }).join("")}</div>` : ""}
+  </div>`;
   $("detailBody").innerHTML = kv.map(([k, v]) => `<div class="kv"><b>${esc(k)}</b><span>${esc(String(v ?? "—"))}</span></div>`).join("")
-    + toolList
+    + reasoningBlock + traceBlock
     + `<div class="kv" style="grid-column:1/-1"><b>Span</b><span>${spans || "—"}</span></div>`
-    + `<pre>${esc(r.prompt_rendered || "（未记录 prompt）")}</pre>`;
+    + `<details class="raw-detail"><summary>原始 Prompt</summary><pre>${esc(r.prompt_rendered || "（未记录 prompt）")}</pre></details>`;
   $("reqDetail").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 

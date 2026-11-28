@@ -1061,6 +1061,7 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                     "attrs": {
                         "arguments": action.get("arguments") or {},
                         "status": action.get("status") or "ok",
+                        "turn": action.get("turn") or 0,
                         "count": action.get("count") or 0,
                         "error": action.get("error") or "",
                         "summary": str(action.get("summary") or "")[:220],
@@ -1102,7 +1103,9 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                                "agent_mode": bool(use_agent),
                                "agent_plan": extra.get("agent_plan") or None,
                                "agent_tools": extra.get("agent_tools") or [],
-                               "agent_turns": len({a.get("turn") for a in agent_trace})}},
+                               "agent_turns": len({a.get("turn") for a in agent_trace}),
+                               "reasoning_chars": 0 if mod_blocked else len(reason),
+                               "reasoning_summary": "" if mod_blocked else str(reason)[:600]}},
                 ],
             }
             await logbus.put(event)
