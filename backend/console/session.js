@@ -328,6 +328,24 @@ document.addEventListener("click", async (ev) => {
       }
       return;
     }
+    else if (t.id === "adviceRefresh") {
+      const old = t.textContent;
+      t.disabled = true;
+      t.textContent = "检测中…";
+      try {
+        await loadDeployment();
+        t.textContent = "已刷新";
+      } catch (e) {
+        uiToast(e.message);
+        t.textContent = "检测失败";
+      }
+      setTimeout(() => { t.textContent = old; t.disabled = false; }, 1600);
+      return;
+    }
+    else if (t.dataset.adviceModels) {
+      await switchTab("models");
+      return;
+    }
     else if (t.dataset.opull) {
       const tag = t.dataset.opull;
       const old = t.textContent;

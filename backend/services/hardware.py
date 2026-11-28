@@ -71,7 +71,120 @@ def cpu_name() -> str:
     return _CPU_NAME_CACHE
 
 
-def gpus() -> list[dict]:
+def _gpu_vendor(name: str) -> str:
+    low = name.lower()
+    if "nvidia" in low or "geforce" in low or "rtx" in low or "quadro" in low:
+        return "NVIDIA"
+    if "amd" in low or "radeon" in low:
+        return "AMD"
+    if "intel" in low or "arc" in low or "iris" in low or "uhd" in low:
+        return "Intel"
+    if "apple" in low:
+        return "Apple"
+    return ""
+
+
+def _integrated_gpu(name: str) -> bool:
+    low = name.lower()
+    if "intel" in low and "arc" not in low:
+        return True
+    if "iris" in low or "uhd" in low or "hd graphics" in low:
+        return True
+    # AMD 的 APU 通常只写 Radeon Graphics / Radeon(TM) Graphics；RX 是独显
+    if "radeon" in low and "rx" not in low and any(x in low for x in ("graphics", "vega")):
+        return True
+    return False
+
+
+def _reg_int(value) -> int:
+    """注册表里的显存可能是 REG_QWORD(int)，也可能是 REG_BINARY(bytes)，统一转成字节数。"""
+    if isinstance(value, int):
+        return max(value, 0)
+    if isinstance(value, (bytes, bytearray)):
+        try:
+            return int.from_bytes(bytes(value), "little", signed=False)
+        except Exception:
+            return 0
+    try:
+        return max(int(str(value or 0).strip() or 0), 0)
+    except Exception:
+        return 0
+
+
+def _windows_gpu_registry() -> list[dict]:
+    """没有 nvidia-smi 时从注册表读显卡名称和显存，覆盖 AMD / Intel。"""
+    try:
+        import winreg
+        base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base)
+        out, seen = [], set()
+        for i in range(32):
+            try:
+                sub = winreg.OpenKey(key, f"{i:04d}")
+            except OSError:
+                continue
+            name, mem = "", 0
+            for value in ("DriverDesc", "HardwareInformation.AdapterString"):
+                try:
+                    v = winreg.QueryValueEx(sub, value)[0]
+                    name = str(v or "").strip()
+                    if name:
+                        break
+                except OSError:
+                    pass
+            for value in ("HardwareInformation.qwMemorySize", "HardwareInformation.MemorySize"):
+                try:
+                    v = winreg.QueryValueEx(sub, value)[0]
+                    n = _reg_int(v)
+                    if n > 0:
+                        mem = n
+                        break
+                except OSError:
+                    pass
+            if not name or name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            integrated = _integrated_gpu(name) or mem < 512 * 1024 * 1024
+            out.append({"name": name, "vram_mb": 0 if integrated else int(mem / 2**20),
+                        "used_mb": 0, "vendor": _gpu_vendor(name), "integrated": integrated,
+                        "source": "windows-registry"})
+        return out
+    except Exception:
+        return []
+
+
+def _mac_gpus(ram_total_gb: float = 0) -> list[dict]:
+    import json
+    text = _run(["system_profiler", "SPDisplaysDataType", "-json"], timeout=12)
+    try:
+        data = json.loads(text or "{}")
+    except Exception:
+        data = {}
+    out = []
+    for item in (data.get("SPDisplaysDataType") or []):
+        for gpu in (item.get("spdisplays_ndrvs") or []):
+            name = str(gpu.get("_name") or gpu.get("spdisplays_name") or "").strip()
+            if not name:
+                continue
+            mem = 0
+            for value in ("spdisplays_vram", "spdisplays_vram_shared"):
+                raw = str(gpu.get(value) or "")
+                try:
+                    mem = int(float(raw.split()[0]) * 1024) if raw else 0
+                except ValueError:
+                    mem = 0
+                if mem:
+                    break
+            if not mem and platform.machine().lower() in ("arm64", "aarch64"):
+                mem = int(ram_total_gb * 0.6 * 1024)
+            out.append({"name": name, "vram_mb": mem, "used_mb": 0,
+                        "vendor": _gpu_vendor(name), "integrated": bool(not mem),
+                        "unified": platform.machine().lower() in ("arm64", "aarch64"),
+                        "source": "mac-system-profiler"})
+    return out
+
+
+def gpus(ram_total_gb: float = 0) -> list[dict]:
     out = _run(["nvidia-smi", "--query-gpu=name,memory.total,memory.used",
                 "--format=csv,noheader,nounits"])
     items = []
@@ -79,10 +192,19 @@ def gpus() -> list[dict]:
         parts = [x.strip() for x in line.split(",")]
         if len(parts) >= 2:
             try:
-                items.append({"name": parts[0], "vram_mb": int(float(parts[1])),
-                              "used_mb": int(float(parts[2])) if len(parts) > 2 else 0})
+                name = parts[0]
+                items.append({"name": name, "vram_mb": int(float(parts[1])),
+                              "used_mb": int(float(parts[2])) if len(parts) > 2 else 0,
+                              "vendor": _gpu_vendor(name), "integrated": False,
+                              "source": "nvidia-smi"})
             except ValueError:
                 continue
+    if items:
+        return items
+    if IS_WINDOWS:
+        return _windows_gpu_registry()
+    if platform.system().lower() == "darwin":
+        return _mac_gpus(ram_total_gb)
     return items
 
 
@@ -128,6 +250,7 @@ def profile(ttl: float = 8.0) -> dict:
     cfg = load_config()
     data = {
         "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
+        "arch": platform.machine(),
         "python": sys.version.split()[0],
         "cpu": cpu_name(),
         "cores": psutil.cpu_count(logical=True),
@@ -135,7 +258,7 @@ def profile(ttl: float = 8.0) -> dict:
         "cpu_percent": psutil.cpu_percent(interval=0.5),
         "ram_total_gb": round(vm.total / 2**30, 1),
         "ram_free_gb": round(vm.available / 2**30, 1),
-        "gpus": gpus(),
+        "gpus": gpus(vm.total / 2**30),
         "disks": disks(),
         "models_dir": cfg["models_dir"],
         "llama": llama_info(),

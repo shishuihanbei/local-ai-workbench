@@ -1,5 +1,83 @@
 /* 控制台 · 硬件、平台安装、模型清单与引擎、开机自启、桌面快捷方式 | 原 console.js 第 266–1033 行 */
 /* ---------------------------------------------------------------- 硬件 */
+function adviceFit(fit) {
+  return ({ good: ["good", "很合适"], ok: ["ok", "可用"], warn: ["warn", "勉强"], bad: ["bad", "不建议"] })[fit]
+    || ["unknown", "需确认"];
+}
+
+function renderDeployAdvice(hw, platforms) {
+  const box = $("deployAdviceBody");
+  if (!box) return;
+  const adv = hw && hw.deploy_advice;
+  if (!adv) { box.innerHTML = `<div class="hint">没有拿到推荐数据，点“重新检测”再试。</div>`; return; }
+  const grade = adv.grade || {};
+  const plat = adv.platform || {};
+  const primary = plat.primary || {};
+  const models = (adv.models || {}).functions || [];
+  const scene = (adv.models || {}).scene || {};
+  const gcls = String(grade.level || "unknown").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const ollama = (platforms || []).find((p) => p.key === "ollama") || {};
+  const ollamaReady = !!ollama.healthy;
+  const specs = [
+    scene.gpu ? `显卡 ${scene.gpu} · ${scene.vram_gb}GB` : "无独显 · CPU 推理",
+    `内存 ${gb(scene.ram_gb || 0)}`,
+    `模型盘剩 ${gb(scene.disk_free_gb || 0)}`,
+    `CPU ${scene.cores || "—"} 线程${scene.avx2 === false ? " · 无 AVX2" : ""}`,
+  ];
+  const warning = (plat.warnings || []).length
+    ? `<ul class="advice-warnings">${plat.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : "";
+  const alt = (plat.alternatives || []).map((x) => `
+    <div class="advice-alt-row"><b>${esc(x.name)}</b><span>${esc(x.when)}</span><p>${esc(x.reason)}</p></div>`).join("");
+  const modelCards = models.map((f) => {
+    const [fitCls, fitLabel] = adviceFit(f.fit);
+    const cpuFallback = f.fit !== "bad" && f.min_vram && Number(scene.vram_gb || 0) < f.min_vram;
+    const vramText = f.min_vram
+      ? (cpuFallback ? ` · 建议显存 ${f.min_vram}GB（本机走 CPU）` : ` · 显存 ${f.min_vram}GB 起`) : "";
+    const pull = f.action === "ollama_pull" && f.target
+      ? (ollamaReady
+          ? `<button class="btn small" data-opull="${esc(f.target)}">拉取 ${esc(f.target)}</button>`
+          : `<button class="btn small" disabled title="先在下方 Ollama 平台卡点“一键部署”">先部署 Ollama</button>`)
+      : `<button class="btn small ghost" data-advice-models>去模型页</button>`;
+    const alternates = (f.alternates || []).filter((x) => x.target && x.fit !== "bad");
+    return `<div class="advice-model fit-${esc(fitCls)}">
+      <div class="advice-model-head"><b>${esc(f.label)}</b><span class="badge ${esc(fitCls)}">${esc(fitLabel)}</span></div>
+      <div class="advice-model-target mono">${esc(f.target || "—")}</div>
+      <div class="advice-model-meta">${esc(f.engine)}${f.size_gb ? ` · 约 ${f.size_gb}GB` : ""}${vramText}${!f.min_vram && f.min_ram ? ` · 内存 ${f.min_ram}GB 起` : ""}</div>
+      <p>${esc(f.reason || f.why || "")}</p>
+      ${alternates.length ? `<div class="advice-model-alt">备选：${alternates.map((x) => esc(x.label || x.target)).join("、")}</div>` : ""}
+      <div class="advice-model-actions">${pull}</div>
+    </div>`;
+  }).join("");
+  box.innerHTML = `
+    <div class="advice-overview">
+      <div class="advice-grade grade-${esc(gcls)}">
+        <span class="grade-letter">${esc(grade.level || "?")}</span>
+        <div><b>${esc(grade.label || "需确认")}</b><p>${esc(grade.text || "")}</p></div>
+      </div>
+      <div class="advice-specs">${specs.map((s) => `<span>${esc(s)}</span>`).join("")}</div>
+    </div>
+    <div class="advice-platform">
+      <div class="advice-platform-main">
+        <span class="eyebrow">默认部署平台</span>
+        <h3>${esc(primary.name || "Ollama")} <span class="badge good">推荐</span></h3>
+        <p>${esc(primary.reason || "")}</p>
+        <div class="advice-run">
+          <span>首选模型 <b>${esc(primary.model || "—")}</b></span>
+          <span>量化 <b>${esc(primary.quant || "—")}</b></span>
+          <span>上下文 <b>${Number(primary.context || 0).toLocaleString()} tokens</b></span>
+          <span>并发 <b>${esc(primary.concurrency || "—")}</b></span>
+        </div>
+      </div>
+      <details class="advice-alt">
+        <summary>什么时候换平台<span>llama.cpp / vLLM / LM Studio</span></summary>
+        ${alt}
+      </details>
+    </div>
+    ${warning}
+    <div class="advice-model-headline"><b>按全部功能推荐</b><span>已按本机显存和内存挑到能比较舒服跑的一档；备选不自动下载</span></div>
+    <div class="advice-model-grid">${modelCards}</div>`;
+}
+
 function renderHardware(hw) {
   const gpuText = hw.gpus && hw.gpus.length
     ? hw.gpus.map((g) => `${g.name} · ${(g.vram_mb / 1024).toFixed(0)}GB`).join("；")
@@ -446,9 +524,9 @@ function renderPlatforms(data) {
           </div>
         </div>
       </details>` : "";
-    return `<div class="platform-card ${on ? "on" : ""}">
+    return `<div class="platform-card ${on ? "on" : ""} ${p.recommended ? "recommended" : ""}">
       <div class="platform-head">
-        <label><input type="checkbox" data-platform="${esc(p.key)}" ${on ? "checked" : ""}><b>${esc(p.name)}</b>${mm}</label>
+        <label><input type="checkbox" data-platform="${esc(p.key)}" ${on ? "checked" : ""}><b>${esc(p.name)}</b>${p.recommended ? `<span class="badge good">默认推荐</span>` : ""}${mm}</label>
         ${state}${frontBadge}
       </div>
       <div class="platform-note">${esc(p.note || "")}</div>
@@ -473,7 +551,7 @@ function renderPlatforms(data) {
   });
 
   if (!S.platformSelected.length) {
-    $("platformNote").textContent = "没有勾选平台；保存或开启时会自动使用默认 llama.cpp。";
+    $("platformNote").textContent = "没有勾选平台；保存或开启时会自动使用默认 Ollama。";
   } else {
     const names = items.filter((p) => selected.has(p.key)).map((p) => p.name);
     $("platformNote").textContent = `已选择：${names.join("、")}。“保存选择”只保存勾选和地址；每张卡里的“一键部署”才会安装并启动。`;
@@ -483,7 +561,7 @@ function renderPlatforms(data) {
 
 function platformSelection() {
   const checked = [...document.querySelectorAll("#platformCards [data-platform]:checked")].map((x) => x.dataset.platform);
-  return checked.length ? checked : ["llama.cpp"];
+  return checked.length ? checked : ["ollama"];
 }
 
 function platformEndpointValues() {
@@ -842,7 +920,8 @@ function renderDeployment(hw, models, deploy) {
     models_dir: models.models_dir || hw.models_dir };
   renderLocalDeploy(localData);
   renderService(hw, models, (deploy || {}).platforms);
-  renderPlatforms(deploy || { platforms: [], selected: ["llama.cpp"], endpoints: {} });
+  renderPlatforms(deploy || { platforms: [], selected: ["ollama"], endpoints: {} });
+  renderDeployAdvice(hw, (deploy || {}).platforms || []);
   if (hw.install.install && hw.install.install.running) pollInstall();
 }
 

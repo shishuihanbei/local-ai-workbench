@@ -20,8 +20,9 @@ from ..config import BASE_DIR, DATA_DIR, LOG_DIR, load_config, model_file_path, 
 from ..db import audit, fetch_all, fetch_one
 from .. import ollama_tags
 from ..security import admin_user, any_user_or_none, current_user, user_from_any_token
-from ..services import (autostart, backup, hardware, installer, llama, netinfo, platform_deploy,
-                        platform_models, platform_store, platforms, retention, shortcuts, storage, websearch)
+from ..services import (autostart, backup, deploy_advice, hardware, installer, llama, netinfo,
+                        platform_deploy, platform_models, platform_store, platforms, retention,
+                        shortcuts, storage, websearch)
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
@@ -530,6 +531,7 @@ async def delete_shortcuts(user: dict = Depends(admin_user)):
 async def hardware_profile(user: dict = Depends(admin_user)):
     """本机配置：CPU、内存、磁盘、GPU、llama.cpp 状态、模型目录。"""
     prof = hardware.profile()
+    prof["deploy_advice"] = deploy_advice.advice(prof)
     prof["install"] = installer.status()
     return prof
 

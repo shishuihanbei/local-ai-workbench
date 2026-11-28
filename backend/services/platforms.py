@@ -69,11 +69,13 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     },
 }
 
-DEFAULT_SELECTED = ["llama.cpp"]
+DEFAULT_SELECTED = ["ollama"]
+# 默认推荐 Ollama；llama.cpp 仍有价值，但放在高级/离线入口，不再排第一。
+PLATFORM_ORDER = {"ollama": 0, "llama.cpp": 1, "vllm": 2, "lmstudio": 3, "custom": 4}
 
 
 def normalize_selected(value: Any) -> list[str]:
-    """只接受已知平台；空选择回到默认 llama.cpp。"""
+    """只接受已知平台；空选择回到默认 Ollama。"""
     if not isinstance(value, list):
         return list(DEFAULT_SELECTED)
     keys = [str(v) for v in value if str(v) in PLATFORMS]
@@ -169,9 +171,10 @@ def suitability(key: str, prof: dict) -> dict:
     ram = float(prof.get("ram_total_gb") or 0)
     disks = prof.get("disks") or []
     disk = float(disks[0].get("free_gb") or 0) if disks else 0
-    gpus = prof.get("gpus") or []
+    gpus = [g for g in (prof.get("gpus") or []) if not g.get("integrated")]
     vram = max((float(g.get("vram_mb") or 0) / 1024 for g in gpus), default=0)
     gpu_name = str(gpus[0].get("name") or "") if gpus else ""
+    gpu_vendor = str(gpus[0].get("vendor") or "") if gpus else ""
 
     if key == "llama.cpp":
         if ram < 4:
@@ -196,8 +199,8 @@ def suitability(key: str, prof: dict) -> dict:
         return {"level": "good", "label": "适合", "text": f"内存 {ram:.0f}GB，常驻服务空间充足"}
 
     if key == "vllm":
-        if not gpus:
-            return {"level": "bad", "label": "不适合", "text": "vLLM 需要 NVIDIA GPU，本机未检测到 NVIDIA 显卡"}
+        if not gpus or (gpu_vendor and gpu_vendor != "NVIDIA"):
+            return {"level": "bad", "label": "不适合", "text": "vLLM 的 Windows 预编译包只面向 NVIDIA；本机没检测到可用的 NVIDIA 独显"}
         if vram < 6:
             return {"level": "bad", "label": "不适合",
                     "text": f"检测到 {gpu_name} 约 {vram:.0f}GB 显存，低于 6GB 最低要求"}
@@ -251,7 +254,8 @@ async def status(cfg: dict, selected: list[str] | None = None,
         probed = dict(zip(tasks.keys(), extras))
 
     items: list[dict] = []
-    for key, meta in PLATFORMS.items():
+    ordered = sorted(PLATFORMS.items(), key=lambda kv: PLATFORM_ORDER.get(kv[0], 99))
+    for key, meta in ordered:
         item = {
             "key": key,
             "name": meta["name"],
@@ -261,6 +265,7 @@ async def status(cfg: dict, selected: list[str] | None = None,
             "installable": bool(meta["installable"]),
             "multimodal": str(meta.get("multimodal") or ""),
             "selected": key in selected,
+            "recommended": key == "ollama",
             "editable": key != "llama.cpp",
             "base_url": eps.get(key, ""),
             "model_types": list(meta.get("model_types") or []),

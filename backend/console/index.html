@@ -1403,6 +1403,19 @@
 
     <section class="cards" id="hwCards"></section>
 
+    <section class="panel deploy-advice-panel" id="deployAdvicePanel">
+      <div class="panel-head">
+        <h2>这台机器怎么配</h2>
+        <div class="panel-tools">
+          <span class="hint">按 CPU / 内存 / 显存 / 磁盘自动评估，默认推荐 Ollama</span>
+          <button class="btn small" id="adviceRefresh" type="button" title="重新检测硬件并刷新推荐">重新检测</button>
+        </div>
+      </div>
+      <div id="deployAdviceBody">
+        <div class="hint">正在检测硬件并生成推荐…</div>
+      </div>
+    </section>
+
     <section class="panel" id="storagePanel">
       <div class="panel-head">
         <h2>存储位置</h2>

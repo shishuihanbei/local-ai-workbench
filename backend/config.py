@@ -56,8 +56,8 @@ DEFAULTS: dict[str, Any] = {
     "threads": 6,
     "gpu_layers": 0,
     "model": "",                     # 当前加载的模型 key
-    "local_enabled": True,           # 管理员是否启用本地 llama.cpp 部署
-    "deploy_platforms": ["llama.cpp"],  # 本地部署平台，可多选；空则默认 llama.cpp
+    "local_enabled": True,           # 管理员是否启用本地模型部署
+    "deploy_platforms": ["ollama"],  # 默认推荐 Ollama；llama.cpp 保留高级/离线入口
     "platform_endpoints": {          # 外部平台地址（不带 /v1）
         "ollama": "http://127.0.0.1:11434",
         "vllm": "http://127.0.0.1:8000",
