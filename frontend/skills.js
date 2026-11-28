@@ -60,6 +60,8 @@
       S.skill = S.skills.find((s) => s.id === id) || null;
     }
     $("#skillBtnLabel").textContent = S.skill ? S.skill.name : "技能";
+    const more = $("#moreSkillState");
+    if (more) more.textContent = S.skill ? `已选 ${S.skill.name}` : "默认不使用";
     $("#skillBtn").classList.toggle("active", !!S.skill);
     renderSkillMenu();
     setSkillMenu(false);
@@ -70,12 +72,15 @@
     S.outputFormat = fmt;
     const pick = $("#fmtPick");
     const sel = $("#formatSelect");
+    const sel2 = $("#formatSelectMore");
     if (sel && sel.value !== fmt) sel.value = fmt;
+    if (sel2 && sel2.value !== fmt) sel2.value = fmt;
     if (pick) {
+      pick.hidden = !fmt;
       pick.classList.toggle("active", !!fmt);
       pick.title = fmt
         ? `已选择 ${OUT_FORMATS[fmt]}：回答会直接生成可下载文件`
-        : "选择输出文件格式；选好后本条及后续回答会直接生成可下载文件";
+        : "输出格式：自动；需要文件时在「更多」里选择";
     }
     try { localStorage.setItem("wb.outputFormat", fmt); } catch {}
     if (!silent) toast(fmt ? `输出格式：${OUT_FORMATS[fmt]}，回答将生成文件` : "输出格式：自动（不生成文件）");
@@ -112,7 +117,7 @@
     if (!btn) return;
     btn.classList.toggle("active", S.deep);
     btn.setAttribute("aria-pressed", String(S.deep));
-    btn.title = S.deep ? "深度模式已开启：复杂任务优先云端补强，未接入或超预算时留在本地" : "深度模式：本条允许调用云端补强（豆包 API），仍受预算、敏感词和附件策略约束";
+    btn.title = S.deep ? "深度增强已开启：复杂任务优先云端补强，不是自主思考；未接入或超预算时留在本地" : "深度增强：复杂任务优先调用云端模型补强，不是自主思考；受预算、敏感词和附件策略约束";
   }
 
   function modelSupportsAgentTools() {
@@ -150,7 +155,7 @@
   const FEATURE_CENTER_META = {
     skills: { desc: "输入框技能、插件入口与工作台技能页", go: "打开", run: () => openWorkbench("caps") },
     web: { desc: "发送前检索实时网页，并在回答里保留来源", go: "开启", run: () => { setWeb(true); toast("联网已开启"); } },
-    docgen: { desc: "把回答整理成 Word、Excel、PPT、PDF", go: "选格式", run: () => { $("#formatSelect")?.focus(); } },
+    docgen: { desc: "把回答整理成 Word、Excel、PPT、PDF", go: "选格式", run: () => { setToolMenu(true); $("#formatSelectMore")?.focus(); } },
     attach: { desc: "上传文档、图片并解析或 OCR", go: "上传", run: () => { $("#attachBtn")?.click(); } },
     agent: { desc: "在输入框左侧切换智能体", go: "切换", run: () => { const s = $("#agentSelect"); if (s) { s.focus(); try { s.showPicker?.(); } catch {} } } },
     agent_tools: { desc: "通用助手自动检索资料、网页和附件；不支持工具调用时按固定顺序兜底", go: "开启", run: () => {

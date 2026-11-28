@@ -92,11 +92,13 @@
     });
     $("#skillBtn").addEventListener("click", (ev) => {
       ev.stopPropagation();
+      $("#skillMenu").classList.remove("from-more");
       setSkillMenu($("#skillMenu").hidden);
       if (!$("#skillMenu").hidden) { setLibMenu(false); setToolMenu(false); }
     });
     $("#libBtn").addEventListener("click", (ev) => {
       ev.stopPropagation();
+      $("#libMenu").classList.remove("from-more");
       if ($("#libMenu").hidden) setToolMenu(false);
       openLibMenu();
     });
@@ -120,6 +122,20 @@
       if (opening) { setSkillMenu(false); setLibMenu(false); }
       setToolMenu(opening);
     });
+    $("#moreSkillBtn").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      setToolMenu(false);
+      setLibMenu(false);
+      $("#skillMenu").classList.add("from-more");
+      setSkillMenu(true);
+    });
+    $("#moreLibBtn").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      setToolMenu(false);
+      setSkillMenu(false);
+      $("#libMenu").classList.add("from-more");
+      openLibMenu();
+    });
     $("#webBtn").addEventListener("click", (ev) => {
       ev.stopPropagation();
       setWeb(!S.web);
@@ -131,10 +147,15 @@
     });
     $("#deepBtn").addEventListener("click", () => {
       setDeep(!S.deep);
-      toast(S.deep ? "深度模式已开启：复杂任务优先交给云端，未接入或超预算时留在本地" : "深度模式已关闭：恢复本地优先");
+      toast(S.deep ? "深度增强已开启：复杂任务优先云端补强，不是自主思考" : "深度增强已关闭：恢复本地优先");
     });
     $("#formatSelect").addEventListener("change", (ev) => {
       setOutputFormat(ev.target.value);
+      ev.target.blur();
+    });
+    $("#formatSelectMore").addEventListener("change", (ev) => {
+      setOutputFormat(ev.target.value);
+      setToolMenu(false);
       ev.target.blur();
     });
     $("#skillList").addEventListener("click", (ev) => {

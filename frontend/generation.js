@@ -91,7 +91,7 @@
       agent_mode: !!agentMode,
       agent_id: S.agentId || null,
       output_format: outFormat || null,
-      assist_reason: deep ? "用户开启深度模式" : "",
+      assist_reason: deep ? "用户开启深度增强" : "",
     };
     S.lastSkill = skill || null;
     S.lastWeb = !!web;

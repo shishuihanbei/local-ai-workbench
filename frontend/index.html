@@ -7,7 +7,7 @@
 <meta name="description" content="本地 AI 工作台：多模型对话、账号与 API 管理">
 <title>本地 AI 工作台</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/app.css?v=__ASSET_VERSION__&r=sidebar">
+<link rel="stylesheet" href="/app.css?v=__ASSET_VERSION__&r=composer">
 <link rel="stylesheet" href="/app.ui.css?v=__ASSET_VERSION__&r=home2">
 </head>
 <body>
@@ -255,7 +255,7 @@
               <select id="agentSelect"><option value="">通用助手</option></select>
               <svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
             </label>
-            <div class="skill-wrap">
+            <div class="skill-wrap composer-aux">
               <button class="toolbtn skill-btn" id="skillBtn" data-front="skills" type="button" title="选择技能" aria-expanded="false" aria-controls="skillMenu">
                 <svg><use href="#i-spark"/></svg><span id="skillBtnLabel">技能</span>
               </button>
@@ -264,7 +264,7 @@
                 <div class="skill-list" id="skillList"></div>
               </div>
             </div>
-            <div class="skill-wrap">
+            <div class="skill-wrap composer-aux">
               <button class="toolbtn lib-btn" id="libBtn" data-front="library" type="button" title="从资料库挑选本次要带入的资料" aria-expanded="false" aria-controls="libMenu">
                 <svg><use href="#i-book"/></svg><span>资料库</span><b class="lib-badge" id="libBtnCount" hidden>0</b>
               </button>
@@ -286,10 +286,10 @@
             <button class="toolbtn agent-tool-btn" id="agentBtn" data-front="agent_tools" type="button" title="通用助手：自动检索知识库、资料库、附件；支持工具调用的模型可按需联网" aria-pressed="false">
               <svg><use href="#i-brain"/></svg><span>通用助手</span>
             </button>
-            <button class="toolbtn deep-btn" id="deepBtn" type="button" title="深度模式：本条允许调用云端补强（豆包 API），仍受预算、敏感词和附件策略约束" aria-pressed="false">
+            <button class="toolbtn deep-btn" id="deepBtn" type="button" title="深度增强：复杂任务优先调用云端模型补强，不是自主思考；受预算、敏感词和附件策略约束" aria-pressed="false">
               <svg><use href="#i-plan"/></svg><span>深度</span>
             </button>
-            <label class="fmt-pick" id="fmtPick" data-front="docgen" title="选择输出文件格式；选好后本条及后续回答会直接生成可下载文件">
+            <label class="fmt-pick" id="fmtPick" data-front="docgen" hidden title="输出格式：自动；需要文件时在「更多」里选择">
               <svg><use href="#i-file"/></svg>
               <span class="fmt-label">输出格式</span>
               <select id="formatSelect" aria-label="输出文件格式">
@@ -305,11 +305,34 @@
           </div>
           <div class="composer-buttons">
             <div class="more-wrap">
-              <button class="toolbtn more-btn" id="moreBtn" type="button" title="更多工具：强制联网" aria-haspopup="true" aria-expanded="false" aria-controls="toolMenu">
-                <svg><use href="#i-settings"/></svg>
+              <button class="toolbtn more-btn" id="moreBtn" type="button" title="更多工具：技能、资料库、输出格式、强制联网" aria-haspopup="true" aria-expanded="false" aria-controls="toolMenu">
+                <svg><use href="#i-plus"/></svg>
               </button>
               <div class="tool-menu" id="toolMenu" hidden>
-                <div class="pop-head"><b>更多</b><span>只作用于本条消息</span></div>
+                <div class="pop-head"><b>更多</b><span>按需选用</span></div>
+                <button class="menu-item" id="moreSkillBtn" type="button" title="选择技能，只作用于本条消息">
+                  <svg><use href="#i-spark"/></svg>
+                  <span class="menu-copy"><b>技能</b><em id="moreSkillState">默认不使用</em></span>
+                  <span class="menu-go">›</span>
+                </button>
+                <button class="menu-item" id="moreLibBtn" type="button" title="从资料库挑选本次要带入的资料">
+                  <svg><use href="#i-book"/></svg>
+                  <span class="menu-copy"><b>资料库</b><em id="moreLibState">默认不选择</em></span>
+                  <span class="menu-go">›</span>
+                </button>
+                <label class="menu-field">
+                  <span class="menu-copy"><b>输出格式</b><em>默认自动，不生成文件</em></span>
+                  <select id="formatSelectMore" aria-label="输出文件格式">
+                    <option value="">自动</option>
+                    <option value="docx">Word</option>
+                    <option value="xlsx">Excel</option>
+                    <option value="pptx">PPT</option>
+                    <option value="pdf">PDF</option>
+                    <option value="md">Markdown</option>
+                    <option value="txt">文本</option>
+                  </select>
+                </label>
+                <div class="menu-divider"></div>
                 <button class="menu-item" id="webBtn" data-front="web" type="button" title="强制联网检索实时网页，默认关闭" aria-pressed="false">
                   <svg><use href="#i-search"/></svg>
                   <span class="menu-copy"><b>强制联网</b><em id="webState">关闭</em></span>
@@ -861,13 +884,13 @@
 <script src="/core.js?v=__ASSET_VERSION__"></script>
 <script src="/auth.js?v=__ASSET_VERSION__"></script>
 <script src="/models.js?v=__ASSET_VERSION__&r=home"></script>
-<script src="/skills.js?v=__ASSET_VERSION__&r=sidebar"></script>
+<script src="/skills.js?v=__ASSET_VERSION__&r=composer"></script>
 <script src="/attachments.js?v=__ASSET_VERSION__"></script>
 <script src="/conversations.js?v=__ASSET_VERSION__"></script>
 <script src="/messages.js?v=__ASSET_VERSION__"></script>
-<script src="/generation.js?v=__ASSET_VERSION__"></script>
-<script src="/settings.js?v=__ASSET_VERSION__"></script>
-<script src="/events.js?v=__ASSET_VERSION__&r=sidebar"></script>
+<script src="/generation.js?v=__ASSET_VERSION__&r=composer"></script>
+<script src="/settings.js?v=__ASSET_VERSION__&r=composer"></script>
+<script src="/events.js?v=__ASSET_VERSION__&r=composer"></script>
 <script src="/collab.js?v=__ASSET_VERSION__"></script>
 <script src="/workbench.js?v=__ASSET_VERSION__&r=home"></script>
 </body>

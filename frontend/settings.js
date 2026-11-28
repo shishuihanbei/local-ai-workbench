@@ -452,6 +452,8 @@
     badge.hidden = count === 0;
     badge.textContent = String(count);
     $("#libBtn").classList.toggle("active", count > 0);
+    const more = $("#moreLibState");
+    if (more) more.textContent = count ? `已选 ${count} 篇` : "默认不选择";
     $("#libBtn").title = count
       ? `已选 ${count} 篇资料，会随每条消息带入`
       : "从资料库挑选本次要带入的资料";
