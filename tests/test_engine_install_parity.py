@@ -91,6 +91,8 @@ def test_lmstudio_is_blocked_before_download_without_avx2(tmp_path, monkeypatch)
     cfg = {"platforms_dir": str(tmp_path / "platforms"),
            "models_dir": str(tmp_path / "models")}
     monkeypatch.setattr(pd, "load_config", lambda: cfg)
+    # 这个用例只验证 AVX2 闸门；强制走需要 AVX2 的分支，避免在 Linux CI 上先被平台判断挡住。
+    monkeypatch.setattr(pd, "lmstudio_needs_avx2", lambda: True)
     monkeypatch.setattr(pd.hardware, "has_avx2", lambda: False)
     ok, msg, skipped = asyncio.run(pd._install_lmstudio("lmstudio"))
     assert ok is False and skipped is False

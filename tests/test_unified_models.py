@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 
@@ -66,7 +67,8 @@ def test_cloudflared_moves_into_platforms(tmp_path, monkeypatch):
     monkeypatch.setattr(tunnel, "_legacy_cloudflared_paths", lambda: [legacy])
 
     dest = tunnel.ensure_cloudflared_layout(cfg)
-    assert dest == tmp_path / "platforms" / "cloudflared" / "cloudflared.exe"
+    exe = "cloudflared.exe" if os.name == "nt" else "cloudflared"
+    assert dest == tmp_path / "platforms" / "cloudflared" / exe
     assert dest.read_bytes() == b"exe"
     assert not legacy.exists()
     assert not legacy.parent.exists()

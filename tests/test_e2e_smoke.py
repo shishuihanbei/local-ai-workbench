@@ -61,7 +61,28 @@ class _StubUpstream(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802 - http.server 的约定命名
         length = int(self.headers.get("Content-Length") or 0)
-        self.rfile.read(length)
+        raw = self.rfile.read(length)
+        try:
+            req = json.loads(raw or b"{}")
+        except Exception:
+            req = {}
+        if not req.get("stream"):
+            # Agent / 云端补强这类非流式调用要返回标准 JSON，不能一律按 SSE 回。
+            body = json.dumps({
+                "id": "chatcmpl-e2e",
+                "object": "chat.completion",
+                "model": "e2e-model",
+                "choices": [{"index": 0, "finish_reason": "stop",
+                             "message": {"role": "assistant",
+                                         "content": "".join(REPLY_CHUNKS)}}],
+                "usage": {"prompt_tokens": 8, "completion_tokens": 6, "total_tokens": 14},
+            }, ensure_ascii=False).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
