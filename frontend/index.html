@@ -8,7 +8,7 @@
 <title>本地 AI 工作台</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css?v=__ASSET_VERSION__&r=sidebar">
-<link rel="stylesheet" href="/app.ui.css?v=__ASSET_VERSION__&r=sidebar">
+<link rel="stylesheet" href="/app.ui.css?v=__ASSET_VERSION__&r=home2">
 </head>
 <body>
 
@@ -225,20 +225,20 @@
         <div class="welcome-dayline"><i></i><b>今天</b> · <span id="welcomeDate">11 月 25 日 周三</span></div>
         <div class="welcome-mark" id="welcomeMark"><svg><use href="#i-spark"/></svg></div>
         <div class="welcome-workbench" id="welcomeWorkbench" hidden></div>
-        <h2 id="welcomeTitle">今天想做什么？</h2>
-        <p id="welcomeSub">直接说任务。需要资料、联网或工作台时，再打开对应工具。</p>
+        <h2 id="welcomeTitle">有什么我能帮你的吗？</h2>
+        <div class="chat-mode-switch" id="chatModeSwitch" role="tablist" aria-label="对话模式">
+          <button type="button" class="active" data-chat-mode="chat" role="tab" aria-selected="true">对话</button>
+          <button type="button" data-chat-mode="work" role="tab" aria-selected="false">工作</button>
+        </div>
+        <p id="welcomeSub" hidden></p>
         <div class="welcome-caps" id="welcomeCaps" hidden></div>
-        <div class="suggestions" id="suggestions">
+        <div class="suggestions" id="suggestions" hidden>
           <button data-suggest="帮我写一份本周工作总结，包含进度、问题和下周计划">写一份工作总结</button>
           <button data-suggest="用简单的例子解释一下什么是 RAG，适合新手">解释一个技术概念</button>
           <button data-suggest="把下面这段话润色得更正式、简洁：">帮我润色一段文字</button>
           <button data-suggest="给我一个 Python 脚本，用来批量重命名文件夹里的图片">写一个 Python 脚本</button>
         </div>
-        <section class="welcome-continue" id="welcomeContinue" hidden>
-          <div class="wc-head"><b>从工作台继续</b><button class="linkbtn" id="welcomeAllWorkbench" type="button">查看全部工作台</button></div>
-          <div class="wc-grid" id="welcomeWbGrid"></div>
-        </section>
-        <div class="welcome-note" id="welcomeNote"></div>
+        <div class="welcome-note" id="welcomeNote" hidden></div>
       </div>
       <div class="messages" id="messages"></div>
     </div>
@@ -860,7 +860,7 @@
 
 <script src="/core.js?v=__ASSET_VERSION__"></script>
 <script src="/auth.js?v=__ASSET_VERSION__"></script>
-<script src="/models.js?v=__ASSET_VERSION__"></script>
+<script src="/models.js?v=__ASSET_VERSION__&r=home"></script>
 <script src="/skills.js?v=__ASSET_VERSION__&r=sidebar"></script>
 <script src="/attachments.js?v=__ASSET_VERSION__"></script>
 <script src="/conversations.js?v=__ASSET_VERSION__"></script>
@@ -869,7 +869,7 @@
 <script src="/settings.js?v=__ASSET_VERSION__"></script>
 <script src="/events.js?v=__ASSET_VERSION__&r=sidebar"></script>
 <script src="/collab.js?v=__ASSET_VERSION__"></script>
-<script src="/workbench.js?v=__ASSET_VERSION__"></script>
+<script src="/workbench.js?v=__ASSET_VERSION__&r=home"></script>
 </body>
 </html>
 

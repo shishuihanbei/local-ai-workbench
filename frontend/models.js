@@ -231,34 +231,6 @@
     el.textContent = `${d.getMonth() + 1} 月 ${d.getDate()} 日 周${week}`;
   }
 
-  function renderWelcomeContinue(activeTpl) {
-    const wrap = $("#welcomeContinue");
-    const grid = $("#welcomeWbGrid");
-    if (!wrap || !grid) return;
-    const all = wbTemplatesAll();
-    const picks = [];
-    const add = (tpl) => {
-      if (tpl && !picks.some((x) => x.id === tpl.id)) picks.push(tpl);
-    };
-    add(activeTpl);
-    ["teacher", "finance", "writing", "design"].forEach((id) => add(all.find((t) => t.id === id)));
-    all.slice(0, 3).forEach(add);
-    if (!picks.length) {
-      wrap.hidden = true;
-      grid.innerHTML = "";
-      return;
-    }
-    wrap.hidden = false;
-    grid.innerHTML = picks.slice(0, 3).map((tpl) => {
-      const desc = tpl.welcomeSub || tpl.desc || "打开工作台继续";
-      return `<button class="wc-card" type="button" data-wb-home="${esc(tpl.id)}">`
-        + `<span class="wc-icon">${esc(tpl.icon || "🧩")}</span>`
-        + `<span class="wc-copy"><b>${esc(tpl.name)}</b><small>${esc(desc)}</small></span>`
-        + `<span class="wc-arrow"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></span>`
-        + `</button>`;
-    }).join("");
-  }
-
   function renderWelcomeHome() {
     const welcome = $("#welcome");
     const box = $("#suggestions");
@@ -280,6 +252,7 @@
       badge.textContent = `正在使用 · ${tpl.name}`;
       title.textContent = tpl.welcome || `今天想在「${tpl.name}」里做什么？`;
       sub.textContent = tpl.welcomeSub || tpl.desc || "选一个推荐任务开始，也可以直接描述你的需求。";
+      sub.hidden = false;
       const names = wbSkillNamesOf(tpl).slice(0, 3);
       const plugins = (tpl.plugins || []).map(wbPluginName);
       const chips = [
@@ -293,14 +266,25 @@
       mark.innerHTML = `<svg><use href="#i-spark"/></svg>`;
       badge.hidden = true;
       badge.textContent = "";
-      title.textContent = "今天想做什么？";
-      sub.textContent = "直接说任务。需要资料、联网或工作台时，再打开对应工具。";
+      title.textContent = "有什么我能帮你的吗？";
+      sub.textContent = "";
+      sub.hidden = true;
       caps.innerHTML = "";
       caps.hidden = true;
     }
 
+    const mode = $("#chatModeSwitch");
+    if (mode) {
+      mode.querySelectorAll("[data-chat-mode]").forEach((btn) => {
+        const on = (btn.dataset.chatMode === "work") === !!tpl;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-selected", String(on));
+      });
+    }
+
     box.classList.toggle("pills", !!tpl);
-    const items = tpl ? (tpl.quick || []).slice(0, 8) : WELCOME_QUICK_DEFAULT;
+    box.hidden = !tpl;
+    const items = tpl ? (tpl.quick || []).slice(0, 8) : [];
     const formatName = { docx: "Word", xlsx: "Excel", pptx: "PPT" };
     box.innerHTML = items.map((x) => {
       const fmt = formatName[x.format] || "";
@@ -315,16 +299,21 @@
         + `<span class="arrow"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></span>`
         + `</button>`;
     }).join("");
-
-    renderWelcomeContinue(tpl);
   }
 
 
   function updateWelcome() {
     renderWelcomeHome();
+    const note = $("#welcomeNote");
+    if (!note) return;
     const m = selectedModel();
-    if (m) $("#welcomeNote").textContent = "模型在本地运行，对话记录只保存在这台机器。";
-    if (!S.models.length) $("#welcomeNote").textContent = S.localEnabled
+    if (m) {
+      note.textContent = "";
+      note.hidden = true;
+      return;
+    }
+    note.hidden = false;
+    note.textContent = S.localEnabled
       ? "当前账号还没有可用模型，请联系管理员分配。"
       : "本地部署已在管理控制台关闭，暂时没有可用模型。";
   }

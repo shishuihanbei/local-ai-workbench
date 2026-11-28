@@ -13,13 +13,6 @@
     { label: "做 PPT", text: "帮我整理一份 10 页以内的 PPT 大纲和每页要点：", format: "pptx" },
   ];
 
-  const WELCOME_QUICK_DEFAULT = [
-    { label: "阅读并总结", text: "把下面的文档总结成 5 条要点，标出关键结论和待办：", format: "", desc: "上传 PDF / Word，提炼结论", icon: "file", tone: "blue" },
-    { label: "行业动态", text: "联网整理今天的 AI 行业重要动态，输出 5 条，每条附来源链接", format: "", desc: "联网检索，附来源链接", icon: "globe", tone: "purple" },
-    { label: "文档生成", text: "把下面的内容整理成一份 Word 文档，结构清晰、可直接使用：", format: "docx", desc: "直接生成 Word / Excel / PPT", icon: "file", tone: "amber" },
-    { label: "数据分析", text: "把下面的数据整理成 Excel 表格，字段清晰，适合直接汇报：", format: "xlsx", desc: "整理字段，生成 Excel", icon: "chart", tone: "green" },
-  ];
-
   const WB_PLUGINS = [
     { id: "web", name: "联网检索", desc: "发送前搜索网页，给出来源链接", icon: "search" },
     { id: "kb", name: "知识库检索", desc: "回答前先查本机和个人知识库", icon: "book" },
@@ -1263,6 +1256,18 @@
     if (tpl) openWbShareDialog(tpl);
   });
   if ($("#wbHeroExit")) $("#wbHeroExit").addEventListener("click", closeActiveWb);
+  if ($("#chatModeSwitch")) {
+    $("#chatModeSwitch").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-chat-mode]");
+      if (!btn) return;
+      if (btn.dataset.chatMode === "work") {
+        openWorkbench("overview");
+        return;
+      }
+      if (wbTemplateOf()) closeActiveWb();
+      else $("#messageInput")?.focus();
+    });
+  }
 
   document.addEventListener("change", (ev) => {
     if (ev.target && ev.target.dataset && ev.target.dataset.wbToggle) {

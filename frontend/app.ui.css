@@ -207,6 +207,9 @@ html[data-theme="dark"] {
   border-bottom: 1px solid var(--ui-line);
   background: color-mix(in srgb, var(--panel) 96%, var(--bg));
 }
+.main:has(#welcome:not([hidden])) .top-title { display: none; }
+.main:has(#welcome:not([hidden])) #noticeStrip { display: none !important; }
+.main:has(#welcome:not([hidden])) .topbar { min-height: 56px; }
 .topbar .top-title h3 { font-size: 15px; font-weight: 650; color: var(--ui-ink); letter-spacing: -.01em; }
 .topbar .top-title span { margin-top: 3px; color: var(--ui-muted); font-size: 9.5px; }
 .top-model { margin-left: auto; max-width: 190px; }
@@ -241,19 +244,39 @@ html[data-theme="dark"] {
   text-align: center;
 }
 .welcome:not(.is-workbench) .welcome-mark { display: none; }
-.welcome-dayline {
-  display: flex; align-items: center; justify-content: center; gap: 7px;
-  margin: 0 0 14px;
-  color: color-mix(in srgb, var(--ui-muted) 82%, var(--text));
-  font-size: 9.5px;
-  letter-spacing: .04em;
-}
-.welcome-dayline i {
-  width: 5px; height: 5px; border-radius: 50%;
-  background: #6f87ef; box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 8%, transparent);
-}
-.welcome-dayline b { color: #4d6ae7; font-weight: 650; }
+.welcome-mark { display: none !important; }
+.welcome-dayline { display: none; }
 .welcome-workbench { margin: 0 auto 13px; }
+.chat-mode-switch {
+  display: flex;
+  width: min(318px, 82%);
+  margin: 26px auto 0;
+  padding: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ui-soft) 76%, var(--bg));
+}
+.chat-mode-switch button {
+  flex: 1;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 36px;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+}
+.chat-mode-switch button:hover { color: var(--ui-ink); }
+.chat-mode-switch button.active {
+  background: var(--panel);
+  color: var(--ui-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(20, 24, 35, .12), 0 0 0 .5px rgba(20, 24, 35, .04);
+}
 .welcome h2 {
   margin: 0;
   color: var(--ui-ink);
@@ -547,6 +570,7 @@ html[data-theme="dark"] {
   .welcome, .messages, .composer, .composer-foot { width: calc(100% - 28px); }
   .welcome { padding-top: 52px; }
   .welcome h2 { font-size: 30px; }
+  .chat-mode-switch { margin-top: 20px; }
   .suggestions:not(.pills) { grid-template-columns: 1fr 1fr; }
   .wc-grid { grid-template-columns: 1fr; }
   .wc-card:last-child { display: none; }
@@ -570,6 +594,8 @@ html[data-theme="dark"] {
 
 /* 暗色下保持边框和悬浮层的层次，不额外染色。 */
 html[data-theme="dark"] .new-chat { background: #22314a; border-color: #334763; }
+html[data-theme="dark"] .chat-mode-switch { background: #1a202b; }
+html[data-theme="dark"] .chat-mode-switch button.active { background: #2b3446; color: #e6ebf4; box-shadow: 0 1px 5px rgba(0,0,0,.38); }
 html[data-theme="dark"] .side-search input { background-color: #1b2230 !important; border-color: #293143; color: #c2cad7; }
 html[data-theme="dark"] .top-model select { background-color: #1b2230 !important; border-color: #293143; color: #c2cad7; }
 html[data-theme="dark"] .new-chat:hover { background: #2a3b58; }
