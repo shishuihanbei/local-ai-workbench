@@ -109,6 +109,21 @@ function renderTunnelProviderDetail() {
     ${link}`;
 }
 
+function tunnelInstallLabel(p) {
+  if (p.installed) return "已安装";
+  if (p.downloaded) return "已下载";
+  if (p.downloadable) return "未安装";
+  return "需自备条件";
+}
+
+function tunnelInstallButton(p) {
+  if (!p.downloadable || p.installed) return "";
+  if (p.downloaded) {
+    return `<button type="button" class="tp-get" data-tp-install="${esc(p.id)}" data-tp-action="install" title="安装包：${esc(p.package || "")}">安装</button>`;
+  }
+  return `<button type="button" class="tp-get" data-tp-install="${esc(p.id)}" data-tp-action="download">下载</button>`;
+}
+
 function renderTunnelSpeedList() {
   const box = $("tunnelSpeedList");
   if (!box || !S.tunnelProviders) return;
@@ -116,11 +131,13 @@ function renderTunnelSpeedList() {
   const options = (S.tunnelProviders.options || []).filter((p) => p.id !== "auto");
   box.innerHTML = options.map((p) => {
     const t = tests[p.id];
+    const state = tunnelInstallLabel(p);
+    const cls = p.installed ? "ok" : (p.downloaded ? "mid" : (p.downloadable ? "bad" : "muted"));
     return `<div class="tp-speed-row">
       <b title="${esc(p.name)}">${esc(p.name.replace(/（.*?）/g, ""))}</b>
       <span>${esc(t ? tunnelTestText(t) : "未测试")}</span>
-      <span>${p.installed ? "已安装" : "未安装"}</span>
-      <button type="button" class="tp-use" data-tp-use="${esc(p.id)}">选用</button>
+      <span class="tp-state ${cls}" title="${esc(p.detail || "")}">${esc(state)}</span>
+      <div class="tp-row-act">${tunnelInstallButton(p)}<button type="button" class="tp-use" data-tp-use="${esc(p.id)}">选用</button></div>
     </div>`;
   }).join("");
   const when = S.tunnelProviders.tested_at
@@ -152,6 +169,32 @@ function pickTunnelProvider(id) {
   if (!sel || !tunnelProviderById(id)) return;
   sel.value = id;
   renderTunnelProviderDetail();
+}
+
+async function installTunnelClient(id, action, btn) {
+  const p = tunnelProviderById(id);
+  if (!p) return;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = (action === "install" || p.downloaded) ? "安装中…" : "下载中…";
+  try {
+    const d = await api("/api/tunnel/install", {
+      method: "POST", body: JSON.stringify({ provider: id, action: action || "auto" }),
+    });
+    S.tunnelProviders = await api("/api/tunnel/options");
+    const sel = $("tunnelProvider");
+    if (sel) sel.value = S.tunnelProviders.selected || "auto";
+    renderTunnelProviderDetail();
+    renderTunnelSpeedList();
+    uiToast(d.msg || "完成", d.ok ? "ok" : "bad");
+  } catch (e) {
+    uiToast(e.message || "下载失败", "bad");
+  } finally {
+    if (btn.isConnected) {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  }
 }
 
 async function saveTunnelProvider() {
@@ -332,7 +375,7 @@ async function installFrp() {
     const d = await api("/api/tunnel/frp/install", { method: "POST" });
     S.frpLoaded = false;
     await loadFrp();
-    toast(d.msg || "frpc 已安装");
+    uiToast(d.msg || "frpc 已安装");
     if (d.ok === false) $("frpHint").textContent = d.msg || "下载失败，可稍后重试";
   } finally {
     btn.disabled = false;
@@ -349,7 +392,7 @@ async function saveFrpConfig() {
   try {
     const d = await api("/api/tunnel/frp/config", { method: "POST", body: JSON.stringify(body) });
     S.frpLoaded = false;
-    toast("已保存并生成 frpc.toml");
+    uiToast("已保存并生成 frpc.toml");
     renderFrp(d.status || {});
     await loadFrpLog();
   } finally {
@@ -369,7 +412,7 @@ async function testFrpServer() {
       method: "POST",
       body: JSON.stringify({ server_addr: body.server_addr, server_port: body.server_port }),
     });
-    toast(`${d.msg}${d.latency_ms ? `（${d.latency_ms} ms）` : ""}`);
+    uiToast(`${d.msg}${d.latency_ms ? `（${d.latency_ms} ms）` : ""}`);
   } finally {
     btn.disabled = false;
     btn.textContent = "测试 VPS 连通";
@@ -386,7 +429,7 @@ async function startFrpClient() {
     const d = await api("/api/tunnel/frp/start", { method: "POST", body: JSON.stringify(body) });
     renderFrp(d.status || {});
     await loadFrpLog();
-    toast(d.msg || "frp 已启动");
+    uiToast(d.msg || "frp 已启动");
   } catch (e) {
     try { await loadFrp(); await loadFrpLog(); } catch { /* 保留原始错误 */ }
     throw e;

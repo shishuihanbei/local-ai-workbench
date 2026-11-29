@@ -8,6 +8,7 @@ from ..db import audit
 from ..security import admin_user
 from ..services.tunnel import download_cloudflared, tunnel
 from ..services import frp_client as frp
+from ..services import tunnel_install as tunnel_client_install
 from ..services import tunnel_options as tunnel_catalog
 
 router = APIRouter(prefix="/api", tags=["ops"])
@@ -26,6 +27,12 @@ class TunnelProviderBody(BaseModel):
 
 class TunnelSpeedBody(BaseModel):
     provider: str = "all"
+
+
+class TunnelInstallBody(BaseModel):
+    provider: str = ""
+    action: str = "auto"      # download 只下载 / install 装本地包 / auto 自动
+    force: bool = False
 
 
 # ------------------------------------------------------------------ 穿透
@@ -100,6 +107,23 @@ async def tunnel_download(user: dict = Depends(admin_user)):
     if not res.get("ok"):
         raise HTTPException(400, res.get("msg", "下载失败"))
     return res
+
+
+@router.post("/tunnel/install")
+async def tunnel_install_client(body: TunnelInstallBody, user: dict = Depends(admin_user)):
+    """按方案下载或安装客户端；网络条件类方案直接告知需自备条件。"""
+    pid = (body.provider or "").strip()
+    if pid not in tunnel_catalog.provider_ids():
+        raise HTTPException(400, "未知穿透方案")
+    before = tunnel_catalog.provider_state(pid)
+    if before.get("installed"):
+        return {"ok": True, "stage": "installed", "msg": "本机已安装，可直接选用", "state": before}
+    action = body.action if body.action in ("download", "install", "auto") else "auto"
+    result = await tunnel_client_install.run(pid, action, body.force)
+    await audit(user, "tunnel.install", f"{pid} {result.get('stage')} {result.get('msg', '')[:80]}",
+                status="ok" if result.get("ok") else "fail")
+    result["state"] = tunnel_catalog.provider_state(pid)
+    return result
 
 
 @router.get("/tunnel/log")

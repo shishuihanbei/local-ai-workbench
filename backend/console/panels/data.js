@@ -95,6 +95,7 @@ document.addEventListener("click", async (ev) => {
     else if (t.id === "frpTestBtn") await testFrpServer();
     else if (t.id === "frpStartBtn") await startFrpClient();
     else if (t.id === "frpStopBtn") await stopFrpClient();
+    else if (t.dataset.tpInstall) await installTunnelClient(t.dataset.tpInstall, t.dataset.tpAction, t);
     else if (t.dataset.tpUse) pickTunnelProvider(t.dataset.tpUse);
     else if (t.id === "backupBtn") await downloadBackup();
     else if (t.id === "migrationBtn") await downloadMigration();

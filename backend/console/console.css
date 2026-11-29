@@ -539,16 +539,26 @@ input, select, textarea { color: var(--text); }
 .tunnel-speed-wrap { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .tunnel-speed-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 7px; font-size: 12px; }
 .tunnel-speed-list { display: grid; gap: 5px; }
-.tp-speed-row { display: grid; grid-template-columns: minmax(130px, 1.2fr) minmax(110px, .8fr) minmax(70px, .6fr) auto; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--line-soft); border-radius: 8px; background: #fff; font-size: 12px; }
+.tp-speed-row { display: grid; grid-template-columns: minmax(130px, 1.2fr) minmax(110px, .8fr) minmax(86px, .5fr) auto; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--line-soft); border-radius: 8px; background: #fff; font-size: 12px; }
 .tp-speed-row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tp-speed-row span { color: var(--muted); }
+.tp-speed-row .tp-state { justify-self: start; }
+.tp-speed-row .tp-state.ok { color: #1f7a3d; }
+.tp-speed-row .tp-state.mid { color: #8a5a00; font-weight: 500; }
+.tp-speed-row .tp-state.bad { color: #a32323; }
+.tp-speed-row .tp-state.muted { color: var(--muted); }
+.tp-speed-row .tp-row-act { display: flex; align-items: center; gap: 6px; justify-self: end; }
 .tp-speed-row .tp-use { padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--brand-ink); font-size: 11px; cursor: pointer; }
 .tp-speed-row .tp-use:hover { background: var(--brand-soft); }
+.tp-speed-row .tp-get { padding: 2px 8px; border: 1px solid var(--brand); border-radius: 6px; background: var(--brand-soft); color: var(--brand-ink); font-size: 11px; cursor: pointer; }
+.tp-speed-row .tp-get:hover { background: var(--brand); border-color: var(--brand); color: #fff; }
+.tp-speed-row .tp-get:disabled { opacity: .6; cursor: default; }
 .tunnel-cloud-head { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 8px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
 .tunnel-cloud-head h3 { margin: 0; font-size: 13px; }
   @media (max-width: 760px) {
     .tp-speed-row { grid-template-columns: 1fr auto; }
     .tp-speed-row span { grid-column: 1; }
+    .tp-speed-row .tp-row-act { grid-column: 1 / -1; justify-self: start; }
   }
 
 .api-hero-head {

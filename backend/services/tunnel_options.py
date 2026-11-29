@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 
 from ..config import BASE_DIR, CREATE_NO_WINDOW, IS_WINDOWS, load_config, save_config
-from . import netinfo, tunnel
+from . import netinfo, tunnel, tunnel_install
 
 _PROVIDERS: list[dict[str, Any]] = [
     {
@@ -253,6 +253,11 @@ def provider_ids() -> set[str]:
     return set(_PROVIDER_IDS)
 
 
+def provider_state(pid: str) -> dict[str, Any]:
+    """单个方案的安装 / 运行状态，供安装接口装完后再查一次。"""
+    return _state_for(pid)
+
+
 def _cmd_path(*names: str) -> str:
     for name in names:
         found = shutil.which(name)
@@ -471,11 +476,18 @@ def catalog() -> dict[str, Any]:
         "public_url": False,
         "installed": True,
         "running": True,
+        "downloadable": False,
+        "downloaded": False,
+        "package": "",
         "detail": f"当前推荐：{next((p['name'] for p in _PROVIDERS if p['id'] == recommended), recommended)}",
     }]
     for p in _PROVIDERS:
         item = dict(p)
         item.update(states.get(p["id"], {}))
+        pkg = tunnel_install.package_path(p["id"])
+        item["downloadable"] = tunnel_install.downloadable(p["id"])
+        item["package"] = str(pkg) if pkg and pkg.is_file() else ""
+        item["downloaded"] = bool(item["package"])
         options.append(item)
     return {
         "selected": selected,
