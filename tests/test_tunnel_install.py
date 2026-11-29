@@ -5,13 +5,16 @@ import asyncio
 
 import pytest
 
+from backend.config import IS_WINDOWS
 from backend.services import tunnel_install as ti
 
 
 def test_component_providers_are_downloadable(tmp_path, monkeypatch):
     monkeypatch.setattr(ti, "installer_dir", lambda cfg=None: tmp_path)
-    for pid in ("cloudflare", "frp", "tailscale", "zerotier", "netbird"):
+    for pid in ("cloudflare", "frp"):
         assert ti.downloadable(pid) is True
+    for pid in ("tailscale", "zerotier", "netbird"):
+        assert ti.downloadable(pid) is IS_WINDOWS
     # 网络条件类方案没有可下载的组件
     for pid in ("ipv6", "ipv4", "frp_cn"):
         assert ti.downloadable(pid) is False
@@ -43,6 +46,7 @@ def test_portable_provider_delegates_to_existing_downloader(monkeypatch):
     assert "platforms/cloudflared" in out["msg"]
 
 
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows 系统安装包才走下载 / 安装流程")
 def test_installer_download_only_marks_downloaded(tmp_path, monkeypatch):
     async def fake_fetch(pid, force=False):
         ti.package_path(pid).write_bytes(b"msi")
@@ -56,6 +60,7 @@ def test_installer_download_only_marks_downloaded(tmp_path, monkeypatch):
     assert out["stage"] == "downloaded"
 
 
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows 系统安装包才走下载 / 安装流程")
 def test_install_failure_keeps_downloaded_stage(tmp_path, monkeypatch):
     monkeypatch.setattr(ti, "installer_dir", lambda cfg=None: tmp_path)
     ti.package_path("netbird").write_bytes(b"exe")
@@ -66,6 +71,7 @@ def test_install_failure_keeps_downloaded_stage(tmp_path, monkeypatch):
     assert "管理员权限" in out["msg"]
 
 
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows 系统安装包才走下载 / 安装流程")
 def test_install_success_marks_installed(tmp_path, monkeypatch):
     monkeypatch.setattr(ti, "installer_dir", lambda cfg=None: tmp_path)
     ti.package_path("tailscale").write_bytes(b"msi")
