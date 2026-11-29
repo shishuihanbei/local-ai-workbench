@@ -186,6 +186,8 @@ def overview(user: dict[str, Any]) -> dict[str, Any]:
             "installed": bool(info.get("installed")),
             "healthy": bool(info.get("healthy")),
             "note": str(meta.get("note") or ""),
+            "version": str(info.get("version") or ""),
+            "path": str(info.get("path") or ""),
             "model_types": list(meta.get("model_types") or []),
             "when": str(alt.get("when") or ""),
             "reason": str(alt.get("reason") or ""),

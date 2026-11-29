@@ -41,7 +41,20 @@ function wobModel() {
   return ((WOB.data?.models?.groups || [])[0]?.options || []).find((m) => m.tag === WOB.tag) || {};
 }
 
-function wobHardwareRows(hw) {
+function wobDeployedPlatforms(d) {
+  return ((d && d.platform && d.platform.options) || []).filter((p) => p && p.installed);
+}
+
+function wobDeployedText(d) {
+  const list = wobDeployedPlatforms(d);
+  if (!list.length) return "还没有部署任何平台";
+  return list.map((p) => {
+    const ver = String(p.version || "").replace(/^.*?version is\s*/i, "").trim();
+    return ver ? `${p.name} ${ver}` : p.name;
+  }).join("、");
+}
+
+function wobHardwareRows(hw, d, m) {
   const gpu = hw.gpu
     ? `${hw.gpu}${hw.gpu_more ? "（多卡）" : ""} · ${hw.vram_gb || 0}GB 显存`
     : (hw.integrated_only ? "只有核显，按 CPU 跑" : "没有独立显卡，按 CPU 跑");
@@ -51,6 +64,8 @@ function wobHardwareRows(hw) {
     ["显卡", gpu],
     ["模型盘", `剩余 ${hw.disk_free_gb}GB`],
     ["系统", `${hw.os}${hw.avx2 ? " · 支持 AVX2" : " · 不支持 AVX2"}`],
+    ["已部署平台", wobDeployedText(d)],
+    ["默认模型", m && m.tag ? `${m.tag} · ${m.installed ? "已下载" : "还没下载"}` : "未选择"],
   ].map(([k, v]) => `<div class="obw-hw-item"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("");
 }
 
@@ -84,9 +99,24 @@ function wobRender() {
   const d = WOB.data;
   if (!d) return;
   const grade = d.grade || {};
+  const installed = wobDeployedPlatforms(d);
+  if (installed.length && !installed.some((p) => p.key === WOB.platform)) WOB.platform = installed[0].key;
+  const deployed = installed.length > 0;
+  const title = $("obWizardTitle");
+  if (title) title.textContent = deployed ? "这台机器已经部署好了" : "先给这台机器配个合适的模型";
+  const lead = document.querySelector(".obw-lead");
+  if (lead) lead.textContent = deployed
+    ? "硬件体检和已部署的平台都在下面；模型还没下好可以直接补，不用再选平台。"
+    : "硬件体检、部署平台、默认模型都在这儿选好，点一次就开始装；装的时候可以关掉，顶部会显示进度。";
   $("obWizardGrade").textContent = grade.level ? `${grade.level} · ${grade.label}` : "";
   $("obWizardGradeText").textContent = grade.text || "";
-  $("obWizardHw").innerHTML = wobHardwareRows(d.hardware || {});
+  const m = wobModel();
+  $("obWizardHw").innerHTML = wobHardwareRows(d.hardware || {}, d, m);
+  // 平台已装好就不用再让用户挑一遍；模型下好了也一样收起
+  $("obWizardPlatformSec").hidden = deployed;
+  $("obWizardModelSec").hidden = !!m.installed;
+  const modelStep = document.querySelector("#obWizardModelSec .obw-sec-head b");
+  if (modelStep) modelStep.textContent = deployed ? "2 · 默认模型" : "3 · 默认模型";
   const warn = d.warnings || [];
   $("obWizardWarn").hidden = !warn.length;
   $("obWizardWarn").innerHTML = warn.map((x) => `<p>· ${esc(x)}</p>`).join("");
@@ -98,7 +128,6 @@ function wobRender() {
        <p class="obw-sub">${esc(group.label || "")}${group.why ? `：${esc(group.why)}` : ""}</p>`
     : `<p class="obw-sub">没有读到模型推荐，可到「部署」页手动处理。</p>`;
 
-  const m = wobModel();
   $("obWizardModelDetail").innerHTML = m.tag ? `
     <div class="obw-cols">
       <div><span class="obw-col-title">优点</span><ul>${(m.pros || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
@@ -128,6 +157,8 @@ function wobButtons() {
     dl.disabled = running;
     dl.textContent = `下载 ${WOB.tag}`;
   }
+  const later = $("obWizardLater");
+  if (later) later.textContent = (p.installed && m.installed) ? "关闭" : "稍后再说";
   $("obWizardHint").textContent = running
     ? "正在部署，关掉弹窗也会接着装，顶部会显示进度"
     : (p.installed
