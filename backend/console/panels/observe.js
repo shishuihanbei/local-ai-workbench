@@ -299,7 +299,9 @@ async function loadAssist() {
     const cur = String(d.provider_id || 0);
     const auto = (cur === "0" && d.active)
       ? `自动选择（当前：${d.active_provider} · ${d.active_model}；默认豆包，也可手动切换）`
-      : "自动选择（默认豆包，也可选下方其他供应商）";
+      : (d.providers || []).length
+        ? "自动选择（默认豆包，也可选下方其他供应商）"
+        : "自动选择（默认豆包；先在上方添加其他供应商）";
     sel.innerHTML = `<option value="0">${esc(auto)}</option>` +
       (d.providers || []).map((p) =>
         `<option value="${p.id}"${p.enabled ? "" : " disabled"}>${esc(p.name)}`
