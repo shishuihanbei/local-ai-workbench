@@ -23,3 +23,5 @@ def test_password_reset_wrappers_exist():
     assert "reset-password.py" in sh
     assert ".venv/bin/python" in sh
     assert "reset-password.bat" in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "reset-password.bat" in (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
+
