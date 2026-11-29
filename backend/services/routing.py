@@ -56,9 +56,13 @@ async def resolve(body, cfg: dict | None = None) -> dict:
         "price_out": 0.0,
     }
 
-    if local_enabled and body.model:
+    selected_model = body.model or str(cfg.get("model") or "")
+    if local_enabled and selected_model:
         for platform_model in await platform_models.reachable(cfg):
-            if platform_model["key"] == body.model:
+            if platform_model["key"] == selected_model:
+                reason = (f"请求模型 {selected_model} 命中本地平台 {platform_model['source_platform']}"
+                          if body.model else
+                          f"默认模型 {selected_model} 命中本地平台 {platform_model['source_platform']}")
                 return {
                     "provider": platform_model["source_platform"],
                     "provider_id": None,
@@ -66,7 +70,7 @@ async def resolve(body, cfg: dict | None = None) -> dict:
                     "key": "",
                     "model": platform_model["key"],
                     "strategy": "platform",
-                    "reason": f"请求模型 {body.model} 命中本地平台 {platform_model['source_platform']}",
+                    "reason": reason,
                     "route_id": None,
                     "fallback": [],
                     "price_in": 0.0,

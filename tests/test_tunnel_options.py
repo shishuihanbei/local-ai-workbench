@@ -12,8 +12,10 @@ def test_tunnel_options_lists_every_provider(client, admin_token):
     assert {"auto", "cloudflare", "tailscale", "zerotier", "netbird",
             "frp", "frp_cn", "ipv6", "ipv4"} <= ids
     assert data["selected"] in ids
-    assert data["recommended"] in ids
+    assert data["recommended"] == "cloudflare"
     assert data["recommend_reason"]
+    auto = next(p for p in data["options"] if p["id"] == "auto")
+    assert "Cloudflare" in auto["name"]
     tail = next(p for p in data["options"] if p["id"] == "tailscale")
     assert tail["pros"] and tail["cons"] and tail["steps"]
 

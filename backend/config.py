@@ -82,7 +82,7 @@ DEFAULTS: dict[str, Any] = {
     "generated_file_retention_days": 30,  # 聊天生成的文档保留天数；到期自动删除
     "tts_voice": "zh-CN-XiaoxiaoNeural",
     "tunnel_target": "panel",        # panel | api | frontend
-    "tunnel_provider": "auto",       # auto | cloudflare | tailscale | ...
+    "tunnel_provider": "cloudflare",  # auto | cloudflare | tailscale | ...
     "tunnel_token": "",
     "tunnel_domain": "",
     "frontend_url": "",                # 本地前端页面完整地址；空时按当前请求地址推导

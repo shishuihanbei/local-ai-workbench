@@ -28,21 +28,22 @@ _PROVIDERS: list[dict[str, Any]] = [
         "kind": "p2p",
         "tag": "最快推荐",
         "tone": "good",
-        "summary": "WireGuard 点对点组网，打洞成功时流量不经过中转，手机、笔记本访问本机最合适。",
+        "summary": "备选 P2P 组网方案；需要使用者自行注册账号，在每台设备登录并加入同一网络，工作台不会代替登录。",
         "pros": [
             "直连成功时速度接近本机上行，延迟低",
             "不用公网 IP，也不用在路由器上开端口",
-            "跨 Windows / macOS / 手机，装好登录同一账号即可",
+            "跨 Windows / macOS / 手机，登录同一账号即可组网",
         ],
         "cons": [
             "每台访问设备都要安装并登录，不能直接给陌生人一个公开网址",
             "对称 NAT 或运营商 CGNAT 打洞失败时会退回 DERP 中继，速度会下降",
-            "国内控制节点偶尔需要多等几秒才连上",
+            "账号、ACL 和固定节点需要使用者自己在 Tailscale 后台管理",
         ],
         "steps": [
-            "在手机 / 笔记本和本机都安装 Tailscale，并登录同一账号",
-            "本机执行 tailscale up，状态里出现 100.x.x.x 地址",
-            "远程设备访问 http://100.x.x.x:9100；状态显示 direct 才是真直连",
+            "打开官方下载页，在本机和需要访问的手机 / 电脑安装 Tailscale",
+            "打开 Tailscale 完成账号登录；多台设备必须登录同一账号",
+            "本机状态出现 100.x.x.x 地址后，远程设备访问 http://100.x.x.x:9100",
+            "在 Tailscale 状态里确认是 direct 直连还是 relay 中继；需要固定配置再到管理后台调整",
         ],
         "install_url": "https://tailscale.com/download",
         "test_url": "https://controlplane.tailscale.com/",
@@ -55,20 +56,21 @@ _PROVIDERS: list[dict[str, Any]] = [
         "kind": "direct",
         "tag": "延迟最低",
         "tone": "good",
-        "summary": "运营商给到全局 IPv6 时，外部设备可直接访问本机，不经过任何中转。",
+        "summary": "宽带和路由器具备全局 IPv6 时可真直连；这是网络条件方案，需要使用者自行开通并配置路由器。",
         "pros": [
             "不绕路，延迟和带宽最接近真实公网出口",
-            "不需要买 VPS，也不需要第三方账号",
+            "不需要买 VPS，也不需要第三方组网账号",
             "配合 DDNS 和 HTTPS 可以长期使用",
         ],
         "cons": [
             "当前这台只有 fded: 开头的内网 IPv6，没有全局地址，现在走不了",
-            "需要路由器放行 9100，并用 Caddy 等做 HTTPS",
+            "需要使用者登录路由器 / 联系运营商开通 IPv6，并自行放行端口",
             "很多公司网络和部分手机网络没有 IPv6",
         ],
         "steps": [
             "在路由器 / 运营商开通 IPv6，确认本机拿到 2000:: 开头的全局地址",
-            "用 DDNS 把域名 AAAA 指向这个地址，防火墙只放行 HTTPS",
+            "准备一个域名并配置 DDNS 的 AAAA 记录，指向本机全局 IPv6",
+            "在路由器防火墙只放行 HTTPS 端口，并用 Caddy / Nginx 等做 HTTPS",
             "远程用 https://你的域名 访问，不要直接裸奔 9100",
         ],
         "install_url": "",
@@ -82,7 +84,7 @@ _PROVIDERS: list[dict[str, Any]] = [
         "kind": "direct",
         "tag": "条件直连",
         "tone": "info",
-        "summary": "宽带拿到公网 IPv4 时，在路由器把 9100 映射到本机，外部直接访问。",
+        "summary": "宽带具备公网 IPv4 时可做端口映射直连；需要使用者自行登录路由器确认公网 IP 并配置转发。",
         "pros": [
             "不经过中转，速度取决于宽带上行",
             "配置一次就能长期用，兼容性最好",
@@ -94,8 +96,9 @@ _PROVIDERS: list[dict[str, Any]] = [
         ],
         "steps": [
             "登录路由器 192.168.5.1，确认 WAN IP 和公网出口 IP 一致",
-            "手动把 9100 映射到 192.168.5.38:9100，再配 DDNS",
-            "只开放 HTTPS，别把管理控制台裸奔在公网",
+            "准备域名并配置 DDNS；手动把 HTTPS 端口映射到 192.168.5.38:9100",
+            "在路由器只开放必要端口，并用 HTTPS 反向代理保护管理控制台",
+            "确认外部网络能访问后，再分享给需要的人",
         ],
         "install_url": "",
         "test_url": "https://api.ipify.org?format=json",
@@ -108,7 +111,7 @@ _PROVIDERS: list[dict[str, Any]] = [
         "kind": "relay",
         "tag": "自建中转",
         "tone": "info",
-        "summary": "买一台离你近的 VPS 做中转，带宽和线路自己控制，适合长期稳定使用。",
+        "summary": "备选自建中转方案；必须由使用者自备公网 VPS、服务端配置和域名，工作台只检测本机客户端。",
         "pros": [
             "VPS 选国内或香港节点时，通常比 Cloudflare 绕美国快",
             "可以绑自己的域名、证书和访问控制",
@@ -117,12 +120,13 @@ _PROVIDERS: list[dict[str, Any]] = [
         "cons": [
             "要买 VPS、配域名和 HTTPS，有月费和维护成本",
             "仍然是中转，速度受 VPS 带宽和两端上行限制",
-            "VPS 被攻击或欠费会直接断",
+            "服务端安装、密钥、防火墙和证书需要使用者自己维护",
         ],
         "steps": [
-            "准备一台离你近的 VPS，装 frps 或 rathole 服务端",
-            "本机装 frpc，把 9100 映射到 VPS 的域名端口",
-            "在 VPS 上配 HTTPS 和访问限制，再发给需要的人",
+            "准备一台公网 VPS，安装 frps 或 rathole 服务端，开放监听端口并配置 Token",
+            "在本机 frpc / rathole 客户端填入 VPS 地址、端口、Token 和本地 127.0.0.1:9100",
+            "在 VPS 上绑定域名、配置 HTTPS 和访问限制",
+            "启动本机客户端后，通过 VPS 域名 / 端口访问工作台",
         ],
         "install_url": "https://github.com/fatedier/frp",
         "test_url": "",
@@ -135,7 +139,7 @@ _PROVIDERS: list[dict[str, Any]] = [
         "kind": "p2p",
         "tag": "多设备备选",
         "tone": "info",
-        "summary": "二层虚拟局域网，多台设备互访方便；打洞失败也会走根节点中继。",
+        "summary": "备选二层虚拟网；需要使用者在 ZeroTier 后台创建网络、加入 Network ID，并在后台授权本机。",
         "pros": [
             "多设备组网直观，像在同一个交换机下",
             "跨平台，适合家里几台电脑 / NAS 互访",
@@ -143,12 +147,13 @@ _PROVIDERS: list[dict[str, Any]] = [
         "cons": [
             "免费版有设备数限制",
             "国内默认根节点可能绕路，需要自建 moon 改善",
-            "打洞失败时速度明显下降",
+            "网络成员授权、路由和 IPv4/IPv6 地址需要在 ZeroTier 后台管理",
         ],
         "steps": [
-            "在 zerotier.com 建网络，记下 Network ID",
-            "各设备安装 ZeroTier 并 join 这个网络",
-            "用分配的 10.x / 172.x 地址访问 9100",
+            "打开 my.zerotier.com 注册 / 登录，创建一个网络并复制 Network ID",
+            "本机和其他访问设备安装 ZeroTier，执行 join 该 Network ID",
+            "回到 ZeroTier 后台勾选授权这台设备，等待拿到 10.x / 172.x 地址",
+            "远程设备用该地址访问 9100；打洞失败时会走根节点中继",
         ],
         "install_url": "https://www.zerotier.com/download/",
         "test_url": "https://my.zerotier.com/",
@@ -157,23 +162,24 @@ _PROVIDERS: list[dict[str, Any]] = [
     },
     {
         "id": "netbird",
-        "name": "NetBird / Headscale（可自建）",
+        "name": "NetBird（可自建控制面）",
         "kind": "p2p",
         "tag": "可自建",
         "tone": "info",
-        "summary": "开源 WireGuard 组网，能自建控制面，适合不想依赖第三方账号的人。",
+        "summary": "备选 WireGuard 组网；需要使用者注册 NetBird 云账号，或自备 VPS 部署自建控制面，工作台不代登录。",
         "pros": [
-            "可以完全自建，数据和控制面都在自己手里",
+            "可以使用官方云服务，也可以把管理控制面建在自己服务器上",
             "P2P 直连成功时速度接近 Tailscale",
         ],
         "cons": [
-            "自建控制面要维护服务器、证书和升级",
-            "客户端和排障门槛比 Tailscale 高",
+            "自建控制面要维护服务器、证书、升级和备份",
+            "客户端配置、成员授权和排障门槛比 Tailscale 高",
         ],
         "steps": [
-            "准备一台 VPS，按官方文档部署 NetBird 或 Headscale",
-            "各设备安装客户端并登录自建控制面",
-            "用分配的 100.x 地址访问 9100",
+            "打开 NetBird 下载页安装客户端；使用官方云服务可直接登录 SSO，自建则准备 VPS 和管理服务端",
+            "执行 netbird up 完成登录；自建场景填入管理地址和 setup key",
+            "其他设备加入同一管理面，等待拿到 100.x 地址",
+            "用分配的 100.x 地址访问 9100，并在 NetBird 客户端查看直连 / 中继状态",
         ],
         "install_url": "https://netbird.io/download",
         "test_url": "https://api.netbird.io/",
@@ -186,7 +192,7 @@ _PROVIDERS: list[dict[str, Any]] = [
         "kind": "relay",
         "tag": "开箱即用",
         "tone": "info",
-        "summary": "直接买现成的 frp 映射服务，不用自己维护 VPS，适合不想折腾的人。",
+        "summary": "备选商业中转服务；需要使用者自行选择服务商、购买套餐，并按服务商模板填入节点和配置。",
         "pros": [
             "开箱即用，通常有国内节点，延迟比绕美国低",
             "按带宽 / 流量付费，省去服务器运维",
@@ -197,9 +203,10 @@ _PROVIDERS: list[dict[str, Any]] = [
             "服务商跑路或封端口会影响可用性",
         ],
         "steps": [
-            "选一家有国内节点的 frp 服务商，买最小套餐测试",
-            "按服务商给的 frpc 配置映射 9100",
-            "先测晚高峰延迟和上行，再决定是否长期用",
+            "选择支持国内节点的 frp 服务商，先买最小套餐测试",
+            "复制服务商提供的服务器地址、端口、Token 和访问域名",
+            "按服务商模板配置本机客户端，映射本地 127.0.0.1:9100",
+            "晚高峰复测延迟和上行，确认稳定后再长期使用",
         ],
         "install_url": "",
         "test_url": "",
@@ -212,7 +219,7 @@ _PROVIDERS: list[dict[str, Any]] = [
         "kind": "relay",
         "tag": "最省事",
         "tone": "info",
-        "summary": "一条命令生成公网 HTTPS 地址，不用公网 IP，也不用改路由器；流量经 Cloudflare 边缘中转。",
+        "summary": "默认方案；无需公网 IP、VPS 或第三方组网账号即可启动临时 HTTPS 隧道，流量经 Cloudflare 边缘中转。",
         "pros": [
             "内置一键下载 / 启动，最适合临时把页面发给别人",
             "不需要公网 IP，也不用设置端口映射",
@@ -220,13 +227,15 @@ _PROVIDERS: list[dict[str, Any]] = [
         ],
         "cons": [
             "中转绕路，国内常落到洛杉矶等远端边缘",
-            "本机实测上下行约 3–5 Mbps，延迟约 0.9–1.6 秒",
-            "临时域名会变，固定域名要 Cloudflare 账号和 Token",
+            "本机实测下行约 3–5 Mbps，接入延迟通常在秒级",
+            "临时域名会变；固定域名需要 Cloudflare 账号、Tunnel Token 和域名 DNS",
         ],
         "steps": [
-            "点下方“下载穿透组件”，装好 cloudflared",
-            "选访问目标，点“一键开启免费穿透”",
-            "把生成的 https 地址发给对方；不用时停止",
+            "首次使用点“下载穿透组件”；本机已装好 cloudflared 时可直接启动",
+            "选择要暴露的目标：管理控制台、模型 API 或本地前端",
+            "点“一键开启免费穿透”，等待生成 https 临时地址",
+            "把地址发给需要访问的人；用完点停止，不要长期把管理控制台裸奔在公网",
+            "需要固定域名时，再到 Cloudflare 后台创建 Tunnel 并把 Token 填回工作台",
         ],
         "install_url": "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/",
         "test_url": "https://www.cloudflare.com/cdn-cgi/trace",
@@ -417,28 +426,19 @@ def _state_for(pid: str) -> dict[str, Any]:
 
 
 def _recommended(states: dict[str, dict[str, Any]]) -> str:
-    if states.get("ipv6", {}).get("running"):
-        return "ipv6"
-    if states.get("tailscale", {}).get("running"):
-        return "tailscale"
-    if states.get("cloudflare", {}).get("installed"):
-        return "cloudflare"
-    return "tailscale"
+    # Cloudflare 是默认一键方案；其余 P2P / 自建中转 / 直连方案都需要使用者自行
+    # 完成账号授权、组网、VPS 或路由器配置，工作台不会代替这些步骤。
+    return "cloudflare"
 
 
 def _recommend_reason(pid: str, states: dict[str, dict[str, Any]]) -> str:
-    if pid == "ipv6":
-        return "本机已有全局 IPv6，直连不绕路，优先用它。"
-    if pid == "tailscale" and states.get("tailscale", {}).get("running"):
-        return "Tailscale 已连接，P2P 直连时速度最接近本机上行。"
     if pid == "cloudflare":
-        return "Cloudflare 已安装且能一键启动，最省事。"
+        return "Cloudflare 是默认一键方案：无需公网 IP、VPS 或组网账号；备选方案需自行完成账号、网络或 VPS 配置。"
+    if pid == "ipv6":
+        return "本机已有全局 IPv6，直连不绕路；需自行在路由器和域名侧完成配置。"
     if pid == "tailscale":
-        tail = states.get("tailscale", {})
-        if tail.get("installed"):
-            return "Tailscale 客户端已安装，但还未登录授权；登录并用 100.x 地址访问后优先用于直连。"
-        return "Tailscale 理论最快，但本机还没安装；装好后用 100.x 地址访问。"
-    return "按当前条件推荐；也可以手动选其他方案。"
+        return "Tailscale 为备选 P2P 方案；需自行注册账号并在每台设备登录授权后使用。"
+    return "这是备选方案；请按步骤自行准备账号、网络条件或服务端配置。"
 
 
 def catalog() -> dict[str, Any]:
@@ -450,14 +450,14 @@ def catalog() -> dict[str, Any]:
         selected = "auto"
     options = [{
         "id": "auto",
-        "name": "自动推荐（优先最快）",
+        "name": "自动推荐（默认 Cloudflare）",
         "kind": "auto",
         "tag": "默认",
         "tone": "good",
-        "summary": "优先选真正直连的方案：有公网 IPv6 用 IPv6，装了 Tailscale 用 Tailscale；都没有时推荐装 Tailscale，想马上用就切 Cloudflare。",
-        "pros": ["不用理解每个方案，跟着推荐走"],
-        "cons": ["没安装客户端时，自动推荐只会给出建议，不会替你安装"],
-        "steps": ["先看下面的推荐结果", "要一键公开分享就切到 Cloudflare", "自己远程用就按推荐装客户端"],
+        "summary": "默认使用 Cloudflare 一键临时隧道；Tailscale、ZeroTier、NetBird、frp、IPv6/IPv4 等备选需要使用者自行注册账号、加入网络或准备 VPS。",
+        "pros": ["无需理解各方案，默认即可启动临时公开地址"],
+        "cons": ["备选方案不会代替登录、组网或 VPS 配置"],
+        "steps": ["先按默认 Cloudflare 方案启动临时隧道", "需要自己 / 团队组网时再按备选步骤配置", "需要固定域名时再填写 Cloudflare Tunnel Token"],
         "install_url": "",
         "test_url": "",
         "test_label": "",
