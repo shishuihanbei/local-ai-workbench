@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from ..db import audit
 from ..security import admin_user
 from ..services.tunnel import download_cloudflared, tunnel
+from ..services import frp_client as frp
 from ..services import tunnel_options as tunnel_catalog
 
 router = APIRouter(prefix="/api", tags=["ops"])
@@ -109,3 +110,74 @@ async def tunnel_log(tail: int = 120, user: dict = Depends(admin_user)):
         return {"lines": []}
     text = p.read_bytes()[-200_000:].decode("utf-8", "replace")
     return {"lines": text.splitlines()[-min(max(tail, 20), 500):]}
+
+
+# ------------------------------------------------------------------ frp 客户端
+class FrpConfigBody(BaseModel):
+    server_addr: str = ""
+    server_port: int = 7000
+    token: str = ""
+    remote_port: int = 19100
+    local_port: int = 0
+    proxy_name: str = "workbench"
+
+
+class FrpTestBody(BaseModel):
+    server_addr: str = ""
+    server_port: int = 0
+
+
+class FrpStartBody(BaseModel):
+    server_addr: str = ""
+    server_port: int = 7000
+    token: str = ""
+    remote_port: int = 19100
+    local_port: int = 0
+
+
+def _frp_payload(body: FrpStartBody | FrpConfigBody) -> dict:
+    return {"server_addr": body.server_addr, "server_port": body.server_port,
+            "token": body.token, "remote_port": body.remote_port,
+            "local_port": body.local_port}
+
+
+@router.get("/tunnel/frp")
+async def frp_status(user: dict = Depends(admin_user)):
+    return frp.client.status()
+
+
+@router.post("/tunnel/frp/config")
+async def frp_save(body: FrpConfigBody, user: dict = Depends(admin_user)):
+    frp.save(_frp_payload(body))
+    path = frp.write_toml()
+    await audit(user, "tunnel.frp.config", body.server_addr)
+    return {"ok": True, "config_path": str(path), "status": frp.client.status()}
+
+
+@router.post("/tunnel/frp/test")
+async def frp_test(body: FrpTestBody, user: dict = Depends(admin_user)):
+    return frp.test_server(body.server_addr, body.server_port)
+
+
+@router.post("/tunnel/frp/start")
+async def frp_start(body: FrpStartBody, user: dict = Depends(admin_user)):
+    if body.server_addr.strip() or body.token.strip():
+        frp.save(_frp_payload(body))
+    ok, msg = frp.client.start()
+    await audit(user, "tunnel.frp.start", detail=msg, status="ok" if ok else "fail")
+    if not ok:
+        raise HTTPException(400, msg)
+    return {"ok": True, "msg": msg, "status": frp.client.status()}
+
+
+@router.post("/tunnel/frp/stop")
+async def frp_stop(user: dict = Depends(admin_user)):
+    frp.client.stop()
+    await audit(user, "tunnel.frp.stop")
+    return {"ok": True, "status": frp.client.status()}
+
+
+@router.get("/tunnel/frp/log")
+async def frp_log(tail: int = 80, user: dict = Depends(admin_user)):
+    return {"lines": frp.log_tail(min(max(tail, 20), 500))}
+

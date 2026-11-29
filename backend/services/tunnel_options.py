@@ -413,8 +413,15 @@ def _state_for(pid: str) -> dict[str, Any]:
     if pid == "netbird":
         return _netbird_state()
     if pid == "frp":
-        return {"installed": _frp_installed(), "running": False,
-                "detail": "frpc / rathole 客户端已安装，还需 VPS 地址和配置" if _frp_installed() else "未安装 frpc / rathole"}
+        from . import frp_client
+        st = frp_client.client.status()
+        if st["running"]:
+            detail = "frpc 已连上 VPS" if st["ready"] else "frpc 已启动，正在连接 VPS"
+        elif st["installed"]:
+            detail = "frpc 已安装，到下方 frp 面板填 VPS 信息并启动"
+        else:
+            detail = "未安装 frpc / rathole"
+        return {"installed": bool(st["installed"]), "running": bool(st["running"]), "detail": detail}
     if pid == "ipv6":
         addr = _public_ipv6()
         return {"installed": bool(addr), "running": bool(addr),

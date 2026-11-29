@@ -251,6 +251,148 @@ async function loadTunnelLog() {
   } catch { /* 日志失败不影响状态 */ }
 }
 
+/* ------------------------------------------------------------------ frp 客户端 */
+function frpForm() {
+  return {
+    server_addr: $("frpServer").value.trim(),
+    server_port: Number($("frpServerPort").value || 7000),
+    token: $("frpToken").value.trim(),
+    remote_port: Number($("frpRemotePort").value || 19100),
+    local_port: 0,
+  };
+}
+
+function renderFrp(st) {
+  const on = !!st.running;
+  $("frpDot").classList.toggle("on", on && !!st.ready);
+  $("frpDot").classList.toggle("warn", on && !st.ready);
+  $("frpState").textContent = !st.installed ? "未安装 frpc"
+    : (on ? (st.ready ? "已启动，可以使用" : "正在连接 VPS…") : "未启动");
+  if (!S.frpLoaded) {
+    $("frpServer").value = st.server_addr || "";
+    $("frpServerPort").value = st.server_port || 7000;
+    $("frpRemotePort").value = st.remote_port || 19100;
+    S.frpLoaded = true;
+  }
+  $("frpStartBtn").hidden = !st.installed || on;
+  $("frpStopBtn").hidden = !on;
+  $("frpServer").disabled = on;
+  $("frpServerPort").disabled = on;
+  $("frpRemotePort").disabled = on;
+  const rows = [
+    ["frpc 位置", st.binary ? esc(st.binary) : "未找到 frpc.exe，请放到 platforms/frp"],
+    ["配置文件", st.config_path ? esc(st.config_path) : "—"],
+    ["对外地址", st.public_url
+      ? `<a href="${esc(st.public_url)}" target="_blank" rel="noopener noreferrer">${esc(st.public_url)}</a>`
+      : "填好 VPS 地址保存后显示"],
+    ["本机端口", String(st.local_port || "—")],
+    ["Token", st.token_set ? "已保存" : "未设置（VPS 端没设 Token 才能留空）"],
+    ["已运行", on && st.uptime ? `${Math.round(st.uptime)} 秒` : "—"],
+  ];
+  if (st.error) rows.push(["错误信息", esc(st.error)]);
+  $("frpSummary").innerHTML = rows.map(([k, v]) =>
+    `<div class="kv"><b>${esc(k)}</b><span>${v}</span></div>`).join("");
+  if (!st.installed) {
+    $("frpHint").textContent = "本机没有 frpc.exe。把 frp 客户端放到 platforms 下的 frp 目录后刷新即可。";
+  } else if (st.error) {
+    $("frpHint").textContent = `上次启动失败：${st.error}`;
+  } else if (on && !st.ready) {
+    $("frpHint").textContent = "frpc 已启动，正在连 VPS；日志出现 start proxy success 即表示可用。";
+  } else if (on) {
+    $("frpHint").textContent = "已连上 VPS。关闭后隧道立即失效，再点启动即可重连。";
+  } else {
+    $("frpHint").textContent = "填好 VPS 地址、端口和 Token，点“保存并生成配置”，再点“启动 frp”。";
+  }
+}
+
+async function loadFrp() {
+  try {
+    const st = await api("/api/tunnel/frp");
+    renderFrp(st);
+    return st;
+  } catch (e) {
+    $("frpState").textContent = "读取失败";
+    throw e;
+  }
+}
+
+async function loadFrpLog() {
+  try {
+    const d = await api("/api/tunnel/frp/log?tail=120");
+    $("frpLog").textContent = (d.lines || []).join("\n") || "暂无日志";
+  } catch { /* 日志失败不影响状态 */ }
+}
+
+async function saveFrpConfig() {
+  const btn = $("frpSaveBtn");
+  const body = frpForm();
+  if (!body.server_addr) throw new Error("请先填写 VPS 地址");
+  btn.disabled = true;
+  btn.textContent = "保存中…";
+  try {
+    const d = await api("/api/tunnel/frp/config", { method: "POST", body: JSON.stringify(body) });
+    S.frpLoaded = false;
+    toast("已保存并生成 frpc.toml");
+    renderFrp(d.status || {});
+    await loadFrpLog();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "保存并生成配置";
+  }
+}
+
+async function testFrpServer() {
+  const btn = $("frpTestBtn");
+  const body = frpForm();
+  if (!body.server_addr) throw new Error("请先填写 VPS 地址");
+  btn.disabled = true;
+  btn.textContent = "测试中…";
+  try {
+    const d = await api("/api/tunnel/frp/test", {
+      method: "POST",
+      body: JSON.stringify({ server_addr: body.server_addr, server_port: body.server_port }),
+    });
+    toast(`${d.msg}${d.latency_ms ? `（${d.latency_ms} ms）` : ""}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "测试 VPS 连通";
+  }
+}
+
+async function startFrpClient() {
+  const btn = $("frpStartBtn");
+  const body = frpForm();
+  if (!body.server_addr) throw new Error("请先填写 VPS 地址");
+  btn.disabled = true;
+  btn.textContent = "正在启动…";
+  try {
+    const d = await api("/api/tunnel/frp/start", { method: "POST", body: JSON.stringify(body) });
+    renderFrp(d.status || {});
+    await loadFrpLog();
+    toast(d.msg || "frp 已启动");
+  } catch (e) {
+    try { await loadFrp(); await loadFrpLog(); } catch { /* 保留原始错误 */ }
+    throw e;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "启动 frp";
+  }
+}
+
+async function stopFrpClient() {
+  const btn = $("frpStopBtn");
+  btn.disabled = true;
+  btn.textContent = "正在停止…";
+  try {
+    await api("/api/tunnel/frp/stop", { method: "POST" });
+    await loadFrp();
+    await loadFrpLog();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "停止 frp";
+  }
+}
+
 async function loadNetwork() {
   const st = await api("/api/tunnel/status");
   if (!S.networkLoaded) {
@@ -264,6 +406,7 @@ async function loadNetwork() {
   if (!$("tunnelProvider").options.length) await loadTunnelProviders();
   renderTunnelStatus(st);
   await loadTunnelLog();
+  await loadFrp().catch(() => { /* frp 面板读取失败不影响穿透状态 */ });
 }
 
 async function startTunnel() {

@@ -1201,6 +1201,44 @@
       </details>
     </section>
 
+    <section class="panel">
+      <div class="panel-head">
+        <h2>自有 VPS + frp 客户端</h2>
+        <span class="status-line"><i class="dot" id="frpDot"></i><span id="frpState">读取中…</span></span>
+      </div>
+      <p class="tunnel-lead">在这里填 VPS 信息，工作台会自动生成 frpc.toml 并托管 frpc 进程，不用手写配置。VPS 上要先装好 frps 服务端。</p>
+      <div class="form-grid">
+        <label class="field">
+          <span>VPS 地址</span>
+          <input id="frpServer" placeholder="frp.example.com 或 1.2.3.4" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>服务端端口</span>
+          <input id="frpServerPort" type="number" placeholder="7000" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>Token</span>
+          <input id="frpToken" type="password" placeholder="留空沿用已保存" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>对外端口（VPS 上访问用）</span>
+          <input id="frpRemotePort" type="number" placeholder="19100" autocomplete="off">
+        </label>
+      </div>
+      <div class="tunnel-actions">
+        <button class="btn" id="frpSaveBtn">保存并生成配置</button>
+        <button class="btn" id="frpTestBtn">测试 VPS 连通</button>
+        <button class="btn primary" id="frpStartBtn">启动 frp</button>
+        <button class="btn danger" id="frpStopBtn" hidden>停止 frp</button>
+      </div>
+      <div class="hint" id="frpHint" style="margin-top:10px"></div>
+      <div class="tunnel-sum" id="frpSummary"></div>
+      <details class="tunnel-advanced">
+        <summary>frpc.toml 路径与运行日志</summary>
+        <div class="log-box"><pre id="frpLog">暂无日志</pre></div>
+      </details>
+    </section>
+
     <section class="panel usage-guide">
       <div class="panel-head"><h2>使用说明</h2><span class="hint">本地跳转和外网访问分开设置</span></div>
       <ol class="migrate-steps">
