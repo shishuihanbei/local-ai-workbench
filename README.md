@@ -767,7 +767,7 @@ CI 里三个 job：`test`（3.10/3.12 跑 pytest）、`frontend`（`node --check
 - **对话报上游错误**：确认本地模型服务 `http://127.0.0.1:8080/v1` 已启动，且 `upstream_key` 正确。
 - **注册入口不显示**：检查 `data/config.json` 的 `allow_register`，或控制台「用户」页开关。
 - **外网地址不可用**：先到控制台「网络」页启动穿透，等状态变为“已开启”，再复制地址。
-- **忘记管理员密码**：先备份 `data/workbench.db`，再按需重建账号；不要直接改库。
+- **忘记管理员密码**：在运行工作台的机器上双击 `reset-password.bat`（Linux/macOS 执行 `./reset-password.sh`），按提示输入两次新密码。脚本会先自动备份 `data/workbench.db`，只重置本机管理员密码并撤销该账号的旧会话；不是网页接口，局域网其他设备无法调用。
 
 
 
