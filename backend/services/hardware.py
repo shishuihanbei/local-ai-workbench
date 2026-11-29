@@ -240,8 +240,8 @@ def llama_info() -> dict:
 _PROFILE_CACHE: tuple[float, dict] = (0.0, {})
 
 
-def profile(ttl: float = 8.0) -> dict:
-    """本机硬件画像。控制台多个接口会同时要它，短缓存避免每次阻塞半秒。"""
+def profile(ttl: float = 30.0) -> dict:
+    """本机硬件画像。硬件几乎不变，短缓存避免控制台每次刷新都重新扫 WMI/nvidia-smi。"""
     global _PROFILE_CACHE
     now = time.time()
     if _PROFILE_CACHE[1] and now - _PROFILE_CACHE[0] <= ttl:

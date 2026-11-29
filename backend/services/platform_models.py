@@ -15,7 +15,7 @@ from .. import ollama_tags
 from . import platform_store, platforms
 
 _CACHE: dict[str, Any] = {"at": 0.0, "items": []}
-_TTL_SECONDS = 8.0
+_TTL_SECONDS = 30.0
 
 
 def is_embedding_model(model_id: str) -> bool:
