@@ -513,8 +513,10 @@ async def _probe(url: str, *, download: bool = False, timeout: float = 8.0) -> d
         mbps = None
         if download and total and end > (first or started):
             mbps = round(total * 8 / (end - (first or started)) / 1_000_000, 2)
-        return {"ok": 200 <= status < 400, "status": status, "latency_ms": latency,
-                "mbps": mbps, "bytes": total, "detail": ""}
+        reachable = 200 <= status < 300 if download else 200 <= status < 500
+        detail = "控制面已响应" if not download and status in (401, 403, 404) else ""
+        return {"ok": reachable, "status": status, "latency_ms": latency,
+                "mbps": mbps, "bytes": total, "detail": detail}
     except Exception as e:
         detail = ("连接超时" if isinstance(e, httpx.TimeoutException) else
                   ("连接失败" if isinstance(e, httpx.ConnectError) else
