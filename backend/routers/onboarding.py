@@ -1,4 +1,4 @@
-"""首次登录部署向导：给用户端弹窗用的读接口与一键部署入口。"""
+"""首次部署向导：控制台弹窗用的读接口、进度与一键部署入口。"""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException

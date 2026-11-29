@@ -1,6 +1,6 @@
 # 本地 AI 工作台
 
-> 当前版本 **0.9.7.2** · MIT · Docker 镜像与发布记录见 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
+> 当前版本 **0.10.1.0** · MIT · Docker 镜像与发布记录见 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
 
 单进程部署：FastAPI 后端 + 用户前端 + 管理控制台 + OpenAI 兼容 API。模型在本机运行，对话记录存本机 SQLite，不经过云端。
 
@@ -226,8 +226,9 @@ docker run -d --name local-ai-workbench -p 9100:9100 \
 
 ## 管理控制台
 
-`/console/` 29 个功能页。左侧按「运行观测 / 用户与组织 / 模型与能力 / 内容与访问 / 接入与运行 / 系统与数据」六组导航，顶部提供页面搜索；窄屏下收纳为可开合的导航抽屉。每个页面顶部统一使用紧凑白底标题，只保留标题和一句用途说明，不再用大块渐变头图、装饰标签和示意图占首屏。
+`/console/` 29 个功能页。首次部署向导也收在这里：管理员第一次进控制台自动弹出一次，之后从顶栏「部署向导」手动打开；用户端不再出现向导入口或弹窗。左侧按「运行观测 / 用户与组织 / 模型与能力 / 内容与访问 / 接入与运行 / 系统与数据」六组导航，顶部提供页面搜索；窄屏下收纳为可开合的导航抽屉。每个页面顶部统一使用紧凑白底标题，只保留标题和一句用途说明，不再用大块渐变头图、装饰标签和示意图占首屏。
 
+- **部署向导**：给新机器用的一屏式引导。先做硬件体检（CPU、内存、显卡、模型盘、AVX2），再按本机等级给出平台和模型推荐（默认选中，列出优缺点与适配度），底部一次装平台并拉模型。已经装过的平台会识别成「平台已部署」，已部署平台和默认模型状态直接写进硬件体检；平台已部署时收起平台选择区，模型也下载好时收起模型区，只剩「关闭」。部署中可以关掉弹窗，顶栏出现「部署中 xx%」进度胶囊并持续刷新，点它随时回到进度页；只有管理员第一次进入会自动弹，点过关闭后不再弹，可在接口层重置标记。
 - **概览**：请求量、Token、成本、延迟分位、逐小时趋势、模型用量。
 - **调用记录**：按供应商/模型/状态筛选；关键词可搜 prompt、trace_id、用户名、会话 ID 或会话名称（ID 支持 `#123`），列表直接显示用户和会话编号+名称（超长名称省略，悬停看全名）；单条明细含完整 Prompt、参数、路由决策、Span、TTFT、Token。
 - **供应商**：内置常见第三方 API 预设，选择后自动填名称、Base URL 和推荐模型，字段仍可修改；也支持“自定义 / 其他 OpenAI 兼容接口”。支持测试和删除，Key 以 AES-256-GCM 加密落库，列表只显示掩码。
@@ -481,6 +482,7 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 | `assist_sensitive_words` | 追加敏感词，逗号分隔；内置身份证、银行卡、薪酬、病历等词表始终生效 |
 | `cors_origins` | 允许跨域的前端来源，逗号分隔；空值表示只允许同源。默认不再使用 `*` |
 | `tunnel_target` | 穿透目标：`panel` / `api` / `frontend` |
+| `onboarding_done_users` | 已看过首次部署向导的管理员用户 ID 列表；清空后管理员下次进控制台会再次自动弹出 |
 | `tunnel_provider` | 默认穿透方案：`auto` / `cloudflare` / `tailscale` / `ipv6` / `ipv4` / `frp` / `zerotier` / `netbird` / `frp_cn` |
 | `tunnel_domain` | 固定域名（可选） |
 
@@ -591,6 +593,11 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 | PUT | `/api/system/local-platforms` | 只保存部署平台、外部平台地址和 GitHub 加速设置（管理员） |
 | POST | `/api/system/local-platforms/{key}/deploy` | 单平台一键部署；已安装自动跳过，`?force=1` 可强制重装（Ollama 用 `force=1` 表示“装到工作台目录”）。返回项里带 `install_path`、`models_path`、`managed`、`legacy_models_path`、`can_manage`（管理员） |
 | POST | `/api/system/local-platforms/ollama/adopt-models` | 把系统目录 `~/.ollama/models` 下的 blobs/manifests 搬到 `platforms/ollama/models`（先停工作台拉起的 ollama，搬完自动重启） |
+| GET | `/api/onboarding` | 首次部署向导：硬件体检、平台与模型推荐、已部署平台、当前部署进度 |
+| POST | `/api/onboarding/deploy` | 按平台和模型启动部署（管理员），返回启动结果 |
+| GET | `/api/onboarding/progress` | 部署进度快照，供弹窗和顶栏进度胶囊轮询 |
+| POST | `/api/onboarding/done` | 标记当前管理员已看过向导，之后不再自动弹出 |
+| POST | `/api/onboarding/reset` | 清空“已看过”标记，下次进控制台重新自动弹出（管理员） |
 | GET | `/api/system/local-platforms/{key}/progress` | 单平台部署进度（管理员） |
 | GET | `/api/system/network-check` | 并行检查 GitHub 直连/加速、PyPI 和官网（管理员） |
 | GET | `/api/admin/overview` | 统计概览 |
