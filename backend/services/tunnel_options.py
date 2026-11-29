@@ -56,22 +56,28 @@ _PROVIDERS: list[dict[str, Any]] = [
         "kind": "direct",
         "tag": "延迟最低",
         "tone": "good",
-        "summary": "宽带和路由器具备全局 IPv6 时可真直连；这是网络条件方案，需要使用者自行开通并配置路由器。",
+        "summary": ("宽带和路由器具备全局 IPv6 时可真直连，不需要 VPS 和第三方账号。"
+                    "这是网络条件方案：放行入站、固定地址、域名 DDNS 都要使用者自己做，"
+                    "本机拿到全局地址只说明“条件已具备”，不等于外网已经能进来。"),
         "pros": [
             "不绕路，延迟和带宽最接近真实公网出口",
             "不需要买 VPS，也不需要第三方组网账号",
-            "配合 DDNS 和 HTTPS 可以长期使用",
+            "配合 DDNS 和 HTTPS 可以长期使用，证书还能自动续",
         ],
         "cons": [
-            "当前这台只有 fded: 开头的内网 IPv6，没有全局地址，现在走不了",
-            "需要使用者登录路由器 / 联系运营商开通 IPv6，并自行放行端口",
-            "很多公司网络和部分手机网络没有 IPv6",
+            "只有纯 IPv4 的网络（很多公司网、部分手机流量）访问不了",
+            "华为路由器的 IPv6 不支持端口映射和 DMZ，只能整层关防火墙，等于把该前缀下的机器一起暴露，得靠本机防火墙兜住",
+            "运营商前缀会变，随机后缀的临时地址也会变，必须固定地址 + DDNS",
+            "Windows 防火墙默认拦入站，路由器放行了本机没放行照样不通",
         ],
         "steps": [
-            "在路由器 / 运营商开通 IPv6，确认本机拿到 2000:: 开头的全局地址",
-            "准备一个域名并配置 DDNS 的 AAAA 记录，指向本机全局 IPv6",
-            "在路由器防火墙只放行 HTTPS 端口，并用 Caddy / Nginx 等做 HTTPS",
-            "远程用 https://你的域名 访问，不要直接裸奔 9100",
+            "确认入口层级：只有光猫 / 主路由这一层需要放行入站；二级设备（如挂在 LAN 下的中继路由）不在这条链路里，改它没用",
+            "放行入站：华为 TC30 只有一个 IPv6 防火墙总开关，关掉即整层放行；做不到按端口放行时，务必用本机防火墙补上",
+            "固定本机地址：优先用网卡上的 DHCP 稳定地址（如 240e:…:75dd:55），别用带随机后缀的临时地址，必要时在系统里关闭临时 IPv6 地址",
+            "本机放行端口：Windows 防火墙新建入站规则，只放行你要用的端口（9100 或 443），仅限专用网络",
+            "配域名：域名加 AAAA 记录指向这个 IPv6；地址会变就上 DDNS（路由器自带或本机脚本），TTL 调小",
+            "加 HTTPS：用 Caddy 反代 127.0.0.1:9100 并自动签证书，访问 https://你的域名，不要裸奔 http://[地址]:9100",
+            "外部验证：手机关 Wi-Fi 走蜂窝访问域名；公司网和部分运营商没有 IPv6，不通属于正常现象",
         ],
         "install_url": "",
         "test_url": "",
@@ -429,9 +435,10 @@ def _state_for(pid: str) -> dict[str, Any]:
         return {"installed": bool(st["installed"]), "running": bool(st["running"]), "detail": detail}
     if pid == "ipv6":
         addr = _public_ipv6()
+        detail = (f"已有全局地址 {addr}；还差放行入站端口和域名 DDNS" if addr
+                  else "没有全局 IPv6，当前不可用")
         return {"installed": bool(addr), "running": bool(addr),
-                "detail": f"已有全局地址 {addr}" if addr else "没有全局 IPv6，当前不可用",
-                "address": addr}
+                "detail": detail, "address": addr}
     if pid == "ipv4":
         return {"installed": False, "running": False, "detail": "需要确认路由器 WAN IP 是否公网"}
     return {"installed": False, "running": False, "detail": "按服务商套餐开通"}
@@ -447,7 +454,7 @@ def _recommend_reason(pid: str, states: dict[str, dict[str, Any]]) -> str:
     if pid == "cloudflare":
         return "Cloudflare 是默认一键方案：无需公网 IP、VPS 或组网账号；备选方案需自行完成账号、网络或 VPS 配置。"
     if pid == "ipv6":
-        return "本机已有全局 IPv6，直连不绕路；需自行在路由器和域名侧完成配置。"
+        return "本机有全局 IPv6 只是第一道条件；还需光猫 / 路由放行入站、本机放行端口、域名 AAAA + DDNS。"
     if pid == "tailscale":
         return "Tailscale 为备选 P2P 方案；需自行注册账号并在每台设备登录授权后使用。"
     return "这是备选方案；请按步骤自行准备账号、网络条件或服务端配置。"
