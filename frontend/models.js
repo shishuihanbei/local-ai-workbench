@@ -39,11 +39,6 @@
     }
     renderModelOptions();
     updateWelcome();
-    if (!S.models.length) {
-      $("#welcomeNote").textContent = S.localEnabled
-        ? "当前账号还没有可用模型，请联系管理员在控制台「用户」页分配。"
-        : "本地部署已在管理控制台关闭，暂时没有可用模型。";
-    }
   }
 
   function renderModelOptions() {
@@ -302,6 +297,17 @@
   }
 
 
+  function emptyModelHint() {
+    if (!S.localEnabled) {
+      return "本地部署已在管理控制台关闭：打开「部署」页重新开启即可恢复使用。";
+    }
+    if (S.user && S.user.role === "admin") {
+      return '还没有可用模型：<a href="/console#deploy">打开部署页</a>一键启动 Ollama，'
+        + '再在「模型」页拉取一个模型。';
+    }
+    return "当前账号还没有可用模型，请联系管理员在控制台启动 Ollama 并拉取模型。";
+  }
+
   function updateWelcome() {
     renderWelcomeHome();
     const note = $("#welcomeNote");
@@ -313,8 +319,6 @@
       return;
     }
     note.hidden = false;
-    note.textContent = S.localEnabled
-      ? "当前账号还没有可用模型，请联系管理员分配。"
-      : "本地部署已在管理控制台关闭，暂时没有可用模型。";
+    note.innerHTML = emptyModelHint();
   }
 

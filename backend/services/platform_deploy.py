@@ -890,6 +890,33 @@ def _managed_pids(key: str) -> list[int]:
     return pids
 
 
+async def ensure_default_engine(cfg: dict | None = None) -> dict:
+    """服务启动后自动拉起默认 Ollama，让“本地部署已开启”不只是个开关状态。
+
+    只在 Ollama 被选中、已安装、当前不可达时启动；已在运行就跳过。
+    返回 ok=True 且 skipped=True 表示本来就在跑，没有做多余操作。
+    """
+    cfg = cfg or load_config()
+    if not bool(cfg.get("local_enabled", True)):
+        return {"ok": False, "msg": "本地部署已关闭", "skipped": True}
+    selected = platforms.normalize_selected(cfg.get("deploy_platforms"))
+    if "ollama" not in selected:
+        return {"ok": False, "msg": "Ollama 未在部署平台中启用", "skipped": True}
+    info = detect("ollama")
+    if not info.get("installed"):
+        return {"ok": False, "msg": "Ollama 尚未安装", "skipped": True}
+    base = platforms.endpoints(cfg).get("ollama", "")
+    try:
+        healthy, _models, _detail = await platforms._probe_external(base, "/api/tags", timeout=1.2)
+    except Exception:
+        healthy = False
+    if healthy:
+        return {"ok": True, "msg": "Ollama 已在运行", "skipped": True}
+    if _state("ollama").get("running"):
+        return {"ok": True, "msg": "Ollama 正在启动", "skipped": True}
+    return await start("ollama", base)
+
+
 async def start(key: str, endpoint: str = "") -> dict:
     """已安装平台的“启动”：只拉起服务，不重新走安装、不打印跳过安装的日志。"""
     if key not in platforms.PLATFORMS:

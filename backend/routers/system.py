@@ -620,6 +620,7 @@ def _adopt_deployed_platforms(cfg: dict, items: list[dict]) -> list[str]:
     autoed = {str(x) for x in (cfg.get("platform_auto_added") or []) if str(x)}
     fresh = [i["key"] for i in items
              if i["key"] not in ("llama.cpp", "custom")
+             and i.get("compatible") is not False
              and (i.get("installed") or i.get("healthy"))
              and i["key"] not in autoed]
     selected = platforms.normalize_selected(cfg.get("deploy_platforms"))
@@ -912,6 +913,8 @@ async def set_local_deploy(body: LocalDeployBody, user: dict = Depends(admin_use
     for p in items:
         if p["key"] in ("llama.cpp", "custom") or not p.get("selected"):
             continue
+        if p.get("compatible") is False:
+            continue  # 本机 CPU 不支持的平台不要“开了开关就乱试”，卡片已标原因
         if p.get("installed") and not p.get("healthy") and not platform_deploy.is_running(p["key"]):
             asyncio.create_task(platform_deploy.start(p["key"]))
             starting.append(p["name"])

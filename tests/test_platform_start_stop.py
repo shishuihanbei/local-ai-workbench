@@ -54,6 +54,54 @@ def test_start_ollama_only_starts_without_install(tmp_path, monkeypatch):
     assert st["running"] is False
 
 
+def test_default_engine_starts_ollama_when_enabled(tmp_path, monkeypatch):
+    from backend.services import platform_deploy
+
+    cfg = {**_cfg(tmp_path), "local_enabled": True, "deploy_platforms": ["ollama"]}
+    calls: list[tuple[str, str]] = []
+
+    async def not_healthy(base, path, timeout=0.6):
+        return False, [], "端口未开放"
+
+    async def fake_start(key, endpoint=""):
+        calls.append((key, endpoint))
+        return {"ok": True, "msg": "Ollama 已启动"}
+
+    monkeypatch.setattr(platform_deploy, "load_config", lambda: cfg)
+    monkeypatch.setattr(platform_deploy, "detect", lambda key: {"installed": True, "path": "x"})
+    monkeypatch.setattr(platform_deploy.platforms, "_probe_external", not_healthy)
+    monkeypatch.setattr(platform_deploy, "start", fake_start)
+    monkeypatch.setattr(platform_deploy, "STATE", {})
+    result = asyncio.run(platform_deploy.ensure_default_engine(cfg))
+    assert result["ok"] is True
+    assert calls == [("ollama", "http://127.0.0.1:11434")]
+
+
+def test_default_engine_skips_when_already_running_or_disabled(tmp_path, monkeypatch):
+    from backend.services import platform_deploy
+
+    cfg = {**_cfg(tmp_path), "local_enabled": True, "deploy_platforms": ["ollama"]}
+    calls: list[str] = []
+
+    async def healthy(base, path, timeout=0.6):
+        return True, ["qwen2.5:0.5b"], "已连接"
+
+    async def fake_start(key, endpoint=""):
+        calls.append(key)
+        return {"ok": True}
+
+    monkeypatch.setattr(platform_deploy, "load_config", lambda: cfg)
+    monkeypatch.setattr(platform_deploy, "detect", lambda key: {"installed": True, "path": "x"})
+    monkeypatch.setattr(platform_deploy.platforms, "_probe_external", healthy)
+    monkeypatch.setattr(platform_deploy, "start", fake_start)
+    r = asyncio.run(platform_deploy.ensure_default_engine(cfg))
+    assert r["skipped"] is True and calls == []
+
+    monkeypatch.setattr(platform_deploy, "load_config", lambda: {**cfg, "local_enabled": False})
+    r = asyncio.run(platform_deploy.ensure_default_engine({**cfg, "local_enabled": False}))
+    assert r["skipped"] is True and "关闭" in r["msg"] and calls == []
+
+
 def test_start_does_not_spawn_second_ollama_when_process_alive(tmp_path, monkeypatch):
     from backend.services import platform_deploy
 

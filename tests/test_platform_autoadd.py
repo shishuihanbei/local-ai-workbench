@@ -65,6 +65,50 @@ def test_removing_a_platform_is_respected(client, admin_token, monkeypatch):
     assert r.json()["selected"] == ["llama.cpp", "ollama"], "手动取消勾选后不该被自动塞回去"
 
 
+def test_incompatible_installed_platform_is_not_auto_added(client, admin_token, monkeypatch):
+    cfg = {"deploy_platforms": ["llama.cpp"], "local_enabled": True}
+    system, _platform_deploy = _patch(monkeypatch, cfg)
+    rows = [{**row, "compatible": False} if row["key"] == "lmstudio" else row
+            for row in _ITEMS]
+
+    async def items(_cfg, selected, _srv, scan=False):
+        return [{**row, "selected": row["key"] in selected} for row in rows]
+
+    monkeypatch.setattr(system, "_platform_items", items)
+    r = client.get("/api/system/local-deploy", headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert "ollama" in data["selected"], "兼容的平台照常自动加入"
+    assert "lmstudio" not in data["selected"], "本机 CPU 不兼容的平台不要自动勾上"
+
+
+def test_turning_switch_on_skips_incompatible_platform(client, admin_token, monkeypatch):
+    cfg = {"deploy_platforms": ["llama.cpp", "ollama", "lmstudio"], "local_enabled": False}
+    system, platform_deploy = _patch(monkeypatch, cfg)
+    rows = [{**row, "compatible": False} if row["key"] == "lmstudio" else row
+            for row in _ITEMS]
+
+    async def items(_cfg, selected, _srv, scan=False):
+        return [{**row, "selected": row["key"] in selected} for row in rows]
+
+    monkeypatch.setattr(system, "_platform_items", items)
+    started: list[str] = []
+
+    async def fake_start(key, endpoint=""):
+        started.append(key)
+        return {"ok": True, "msg": "启动成功"}
+
+    monkeypatch.setattr(platform_deploy, "start", fake_start)
+    monkeypatch.setattr(platform_deploy, "is_running", lambda key: False)
+
+    r = client.post("/api/system/local-deploy",
+                    json={"enabled": True, "platforms": ["llama.cpp", "ollama", "lmstudio"]},
+                    headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    time.sleep(0.4)
+    assert started == [], "不兼容的平台不该被开关顺手拉起"
+
+
 def test_turning_switch_on_starts_installed_external_platforms(client, admin_token, monkeypatch):
     cfg = {"deploy_platforms": ["llama.cpp", "ollama", "lmstudio"], "local_enabled": False}
     _system, platform_deploy = _patch(monkeypatch, cfg)

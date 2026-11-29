@@ -160,9 +160,8 @@ function renderLocalStatus(platforms) {
     const live = !!p.healthy;
     const state = live ? "运行中" : (p.process_alive ? "进程在·端口不通" : "已装未跑");
     const n = (p.models || []).length;
-    const detail = (live
-      ? [p.detail || "", n ? n + " 个模型" : ""]
-      : [p.detail || "已安装，未启动", n ? n + " 个模型" : ""])
+    const detailText = p.detail || (live ? "已连接" : "已安装，未启动");
+    const detail = [detailText, n && !String(detailText).includes("个模型") ? n + " 个模型" : ""]
       .filter(Boolean).join(" · ");
     return `<div class="local-status-row">
       <span class="dot ${live ? "on" : "warn"}"></span>
@@ -675,14 +674,17 @@ function renderLocalDeploy(data) {
     .filter((p) => p && p.key !== "custom" && (p.installed || p.healthy))
     .map((p) => p.name || p.key);
   const installedIdle = (platforms || [])
-    .filter((p) => p && p.key !== "custom" && p.installed && !p.healthy)
+    .filter((p) => p && p.key !== "custom" && p.installed && !p.healthy && p.compatible !== false)
+    .map((p) => p.name || p.key);
+  const blockedIdle = (platforms || [])
+    .filter((p) => p && p.key !== "custom" && p.installed && !p.healthy && p.compatible === false)
     .map((p) => p.name || p.key);
   let title, desc, meta;
   if (on && running.length) {
     dot.className = "dot on"; badge.className = "badge good"; badge.textContent = "运行中";
     title = `本地部署已开启 · 引擎 ${running.length} 个`;
     desc = "用户端和 OpenAI 接口可以调用这些平台上的模型。关闭后本地模型会立即从可用列表移除，并拒绝本地模型请求。";
-    meta = `引擎 ${running.join("；")}${installedIdle.length ? `；已装未跑：${installedIdle.join("、")}（开关会自动拉起）` : ""}`;
+    meta = `引擎 ${running.join("；")}${installedIdle.length ? `；已装未跑：${installedIdle.join("、")}（开开关会自动拉起）` : ""}${blockedIdle.length ? `；本机不兼容：${blockedIdle.join("、")}（不会自动启动）` : ""}`;
   } else if (on && srv.running) {
     dot.className = "dot warn"; badge.className = "badge warn"; badge.textContent = "启动中";
     title = "本地部署已开启，服务正在启动";

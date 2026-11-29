@@ -108,7 +108,19 @@ async def lifespan(app: FastAPI):
         except Exception:
             log.exception("恢复上次模型失败")
 
+    async def _warm_default_engine() -> None:
+        """本地部署开着时，启动服务顺便拉起默认 Ollama，不用再点一次“启动”。"""
+        try:
+            from .services import platform_deploy
+            res = await platform_deploy.ensure_default_engine(load_config())
+            msg = str(res.get("msg") or "")
+            if msg:
+                log.info("默认引擎：%s", msg)
+        except Exception:
+            log.exception("自动启动默认引擎失败")
+
     app.state.model_task = asyncio.create_task(_restore_local_model())
+    app.state.platform_task = asyncio.create_task(_warm_default_engine())
     try:
         from .services import retention
         await retention.start()
@@ -137,11 +149,12 @@ async def lifespan(app: FastAPI):
         await scheduler.stop()
     except Exception:
         pass
-    task = getattr(app.state, "model_task", None)
-    if task and not task.done():
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+    for attr in ("model_task", "platform_task"):
+        task = getattr(app.state, attr, None)
+        if task and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
     await logbus.stop()
     try:
         await close_shared()

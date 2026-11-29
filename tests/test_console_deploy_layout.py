@@ -64,6 +64,20 @@ def test_default_ollama_is_reflected_in_deploy_page():
     assert js.index("ollama.running") < js.index("llama.cpp${srv.model")
 
 
+def test_incompatible_engine_is_not_described_as_auto_started():
+    js = _read("backend/console/models.js")
+    assert "blockedIdle" in js
+    assert "本机不兼容" in js and "不会自动启动" in js
+    assert "（开关会自动拉起）" not in js
+
+
+def test_empty_model_state_points_admin_to_deploy_action():
+    js = _read("frontend/models.js")
+    assert 'href="/console#deploy"' in js
+    assert "打开部署页" in js and "拉取一个模型" in js
+    assert "请联系管理员在控制台「用户」页分配" not in js
+
+
 def test_deploy_page_shows_one_storage_root():
     html = _read("backend/console/index.html")
     assert 'id="engineHomePanel"' in html
