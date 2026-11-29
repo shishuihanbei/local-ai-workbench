@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from ..config import CREATE_NO_WINDOW, IS_WINDOWS, load_config, save_config
+from ..config import BASE_DIR, CREATE_NO_WINDOW, IS_WINDOWS, load_config, save_config
 from . import netinfo, tunnel
 
 _PROVIDERS: list[dict[str, Any]] = [
@@ -252,6 +252,12 @@ def _cmd_path(*names: str) -> str:
     return ""
 
 
+def _platform_dir(name: str) -> Path:
+    cfg = load_config()
+    root = Path(cfg.get("platforms_dir") or (BASE_DIR / "platforms"))
+    return root / name
+
+
 def _tailscale_state() -> dict[str, Any]:
     exe = _cmd_path("tailscale", "tailscale.exe")
     if not exe and IS_WINDOWS:
@@ -275,13 +281,20 @@ def _tailscale_state() -> dict[str, Any]:
     ips = [str(x) for x in (self_info.get("TailscaleIPs") or []) if str(x).startswith("100.")]
     peers = data.get("Peer") or {}
     direct = any((not p.get("Relay")) and p.get("Online") for p in peers.values())
+    backend = data.get("BackendState")
+    detail_by_state = {
+        "NeedsLogin": "已安装，等待账号登录授权",
+        "Stopped": "服务已停止",
+        "NoState": "等待启动",
+    }
+    detail = detail_by_state.get(backend, "已安装，未连接")
+    if backend == "Running":
+        detail = "已连接，检测到直连节点" if direct else "已连接，当前节点走中继"
     state.update({
-        "running": data.get("BackendState") == "Running",
+        "running": backend == "Running",
         "address": ips[0] if ips else "",
         "direct": bool(direct),
-        "detail": ("已连接，检测到直连节点" if direct else
-                   ("已连接，当前节点走中继" if data.get("BackendState") == "Running" else
-                    "已安装，未登录或未启动")),
+        "detail": detail,
     })
     return state
 
@@ -289,37 +302,74 @@ def _tailscale_state() -> dict[str, Any]:
 def _zerotier_state() -> dict[str, Any]:
     exe = _cmd_path("zerotier-cli", "zerotier-cli.bat")
     if not exe and IS_WINDOWS:
-        cand = Path(r"C:\Program Files\ZeroTier\One\zerotier-cli.bat")
-        if cand.is_file():
-            exe = str(cand)
+        for cand in (Path(r"C:\Program Files (x86)\ZeroTier\One\zerotier-cli.bat"),
+                     Path(r"C:\Program Files\ZeroTier\One\zerotier-cli.bat")):
+            if cand.is_file():
+                exe = str(cand)
+                break
     if not exe:
         return {"installed": False, "running": False, "detail": "未安装"}
     try:
-        out = subprocess.run([exe, "info"], capture_output=True, text=True, timeout=6,
+        info = subprocess.run([exe, "info"], capture_output=True, text=True, timeout=6,
                              creationflags=CREATE_NO_WINDOW)
-        ok = "200 info" in (out.stdout or "")
-        return {"installed": True, "running": ok,
-                "detail": "已连接" if ok else "已安装，服务未运行或未加入网络"}
+        online = "200 info" in (info.stdout or "")
+        networks = subprocess.run([exe, "listnetworks"], capture_output=True, text=True,
+                                  timeout=6, creationflags=CREATE_NO_WINDOW)
+        joined: list[tuple[str, str]] = []
+        for line in (networks.stdout or "").splitlines()[1:]:
+            tokens = line.split()
+            if len(tokens) >= 7 and tokens[3] in ("OK", "ACTIVE"):
+                network_id, ips = tokens[1], tokens[6]
+                if ips and ips != "-":
+                    joined.append((network_id, ips))
+        address = joined[0][1] if joined else ""
+        detail = "已加入网络" if joined else "已安装，控制面在线但未加入网络"
+        if not online:
+            detail = "已安装，ZeroTier 服务未运行或离线"
+        return {"installed": True, "running": bool(joined), "address": address,
+                "detail": detail}
     except Exception as e:
         return {"installed": True, "running": False, "detail": f"读取状态失败：{str(e)[:80]}"}
 
 
 def _netbird_state() -> dict[str, Any]:
     exe = _cmd_path("netbird", "netbird.exe")
+    if not exe and IS_WINDOWS:
+        for cand in (Path(r"C:\Program Files\Netbird\netbird.exe"),
+                     Path(r"C:\Program Files (x86)\Netbird\netbird.exe")):
+            if cand.is_file():
+                exe = str(cand)
+                break
     if not exe:
         return {"installed": False, "running": False, "detail": "未安装"}
     try:
         out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True,
                              timeout=6, creationflags=CREATE_NO_WINDOW)
         data = json.loads(out.stdout or "{}")
-        return {"installed": True, "running": bool(data.get("Management", {}).get("Connected")),
-                "detail": "已连接" if data.get("Management", {}).get("Connected") else "已安装，未连接"}
+        mgmt = data.get("management") or {}
+        connected = bool(mgmt.get("connected"))
+        status_text = str(data.get("daemonStatus") or "")
+        error = str(mgmt.get("error") or "")
+        if connected:
+            detail = "已连接"
+        elif status_text == "NeedsLogin":
+            detail = "已安装，等待账号登录"
+        elif error:
+            detail = f"已安装，连接异常：{error[:60]}"
+        else:
+            detail = "已安装，未连接"
+        return {"installed": True, "running": connected,
+                "address": str(data.get("netbirdIp") or ""), "detail": detail}
     except Exception as e:
         return {"installed": True, "running": False, "detail": f"读取状态失败：{str(e)[:80]}"}
 
 
 def _frp_installed() -> bool:
-    return bool(_cmd_path("frpc", "frpc.exe"))
+    if _cmd_path("frpc", "frpc.exe", "rathole", "rathole.exe"):
+        return True
+    ext = ".exe" if IS_WINDOWS else ""
+    return any((_platform_dir(folder) / f"{name}{ext}").is_file()
+               for folder, name in (("frp", "frpc"), ("rathole", "rathole")))
 
 
 def _public_ipv6() -> str:
@@ -355,7 +405,7 @@ def _state_for(pid: str) -> dict[str, Any]:
         return _netbird_state()
     if pid == "frp":
         return {"installed": _frp_installed(), "running": False,
-                "detail": "已安装 frpc" if _frp_installed() else "未安装 frpc"}
+                "detail": "frpc / rathole 客户端已安装，还需 VPS 地址和配置" if _frp_installed() else "未安装 frpc / rathole"}
     if pid == "ipv6":
         addr = _public_ipv6()
         return {"installed": bool(addr), "running": bool(addr),
@@ -384,6 +434,9 @@ def _recommend_reason(pid: str, states: dict[str, dict[str, Any]]) -> str:
     if pid == "cloudflare":
         return "Cloudflare 已安装且能一键启动，最省事。"
     if pid == "tailscale":
+        tail = states.get("tailscale", {})
+        if tail.get("installed"):
+            return "Tailscale 客户端已安装，但还未登录授权；登录并用 100.x 地址访问后优先用于直连。"
         return "Tailscale 理论最快，但本机还没安装；装好后用 100.x 地址访问。"
     return "按当前条件推荐；也可以手动选其他方案。"
 
