@@ -210,6 +210,12 @@
         <h3 id="currentTitle">新对话</h3>
         <span id="currentMeta">开始一段新的对话</span>
       </div>
+      <button class="ob-top-chip" id="obChip" type="button" title="部署进度，点开查看" hidden>
+        <svg><use href="#i-download"/></svg><span id="obChipText">部署中</span>
+      </button>
+      <button class="toolbtn ob-top-open" id="obOpen" type="button" title="部署向导：本机配置、平台与模型推荐" hidden>
+        <svg><use href="#i-monitor"/></svg><span>部署向导</span>
+      </button>
       <label class="model-select top-model" title="选择模型">
         <svg><use href="#i-spark"/></svg>
         <select id="modelSelect"></select>

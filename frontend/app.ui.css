@@ -1081,3 +1081,16 @@ html[data-theme="dark"] .conv-item small { color: #818b99; }
   .ob-foot { flex-direction: column; align-items: stretch; }
   .ob-actions { justify-content: flex-end; }
 }
+
+/* 顶栏入口：部署向导按钮 + 部署进度芯片 */
+.ob-top-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--brand) 35%, var(--line)); border-radius: 999px; background: var(--brand-soft); color: var(--brand-ink); font-size: 11.5px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+.ob-top-chip svg { width: 13px; height: 13px; }
+.ob-top-chip.ok { border-color: color-mix(in srgb, var(--good) 40%, transparent); background: var(--good-soft); color: var(--good); }
+.ob-top-chip.danger { border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 12%, var(--panel)); color: var(--danger); }
+.ob-top-open { white-space: nowrap; }
+.ob-top-open svg { width: 14px; height: 14px; }
+@media (max-width: 720px) {
+  .ob-top-open span { display: none; }
+}
+.ob-progress.failed .ob-bar i { background: var(--danger); }
+.ob-progress.failed p { color: var(--danger); }

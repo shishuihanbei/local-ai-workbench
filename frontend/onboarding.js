@@ -1,5 +1,7 @@
-/* 用户端 · 首次登录部署向导：硬件体检 + 平台 / 模型推荐 + 一键部署安装
-   管理员首次登录后弹一次，选好平台和模型点一下就装好、把模型拉下来。 */
+/* 用户端 · 部署向导：硬件体检 + 平台 / 模型推荐 + 一键部署安装
+   - 只在管理员第一次登录（还没看过）时自动弹一次
+   - 顶栏常驻「部署向导」按钮，随时可以再打开
+   - 部署时把弹窗关掉也没关系：顶栏出现进度条，点它就能看到实时状态 */
   "use strict";
 
   const OB = {
@@ -7,13 +9,17 @@
     platform: "",
     tag: "",
     poll: 0,
+    bg: 0,
     running: false,
     done: false,
+    last: null,
+    deploying: "",
   };
 
   const OB_FIT_TEXT = { good: "合适", ok: "能用", warn: "勉强", bad: "不建议" };
 
   function obEl(id) { return $("#" + id); }
+  function obAdmin() { return !!(S.user && S.user.role === "admin"); }
 
   function obScoreText(grade) {
     if (!grade) return "";
@@ -101,16 +107,17 @@
     const plat = (d.platform?.options || []).find((p) => p.key === OB.platform);
     const model = (group?.options || []).find((m) => m.tag === OB.tag);
     const size = model ? `${model.size_gb || 0}GB` : "";
-    obEl("obHint").textContent = OB.running ? "正在部署，别关这个页面…"
+    obEl("obHint").textContent = OB.running ? "正在部署，关掉弹窗也会接着装"
       : `将安装 ${plat ? plat.name : "平台"}${model ? `，并下载 ${model.tag}（约 ${size}）` : ""}`;
     obEl("obDeploy").disabled = OB.running;
-    obEl("obLater").disabled = OB.running;
+    obEl("obDeploy").textContent = OB.running ? "部署中…" : (OB.done ? "开始使用" : "一键部署安装");
   }
 
-  function obSetProgress(pct, msg) {
+  function obSetProgress(pct, msg, tone) {
     const wrap = obEl("obProgress");
     if (!wrap) return;
     wrap.hidden = false;
+    wrap.classList.toggle("failed", tone === "danger");
     obEl("obProgressBar").style.width = `${Math.max(3, Math.min(100, Number(pct) || 0))}%`;
     obEl("obProgressMsg").textContent = msg || "";
   }
@@ -129,10 +136,68 @@
     if (OB.poll) { clearInterval(OB.poll); OB.poll = 0; }
   }
 
+  /* ---------------------------------------------------------------- 顶栏入口 */
+  function obChip(text, tone) {
+    const chip = obEl("obChip");
+    if (!chip) return;
+    if (!text) { chip.hidden = true; return; }
+    chip.hidden = false;
+    chip.classList.toggle("danger", tone === "danger");
+    chip.classList.toggle("ok", tone === "ok");
+    obEl("obChipText").textContent = text;
+  }
+
+  function obJobChip(job) {
+    if (!job) { obChip(""); return; }
+    if (job.running) {
+      obChip(`部署中 ${Math.max(3, Math.round(Number(job.pct) || 0))}%`);
+      return;
+    }
+    if (job.error) { obChip("部署失败", "danger"); return; }
+    if (job.ok) {
+      obChip("部署完成", "ok");
+      setTimeout(() => { if (!OB.running) obChip(""); }, 30000);
+      return;
+    }
+    obChip("");
+  }
+
+  function obAfterDone(job) {
+    OB.running = false;
+    obLoadModels(job);
+    toast(job.ok ? "部署完成，模型已就绪" : "部署没完成，点顶部状态看原因");
+  }
+
+  async function obLoadModels(job) {
+    try {
+      await loadModels();
+      const tag = OB.deploying || (OB.data?.models?.default_tag || "");
+      if (!tag) return;
+      const hit = (S.models || []).find((m) => m.key === tag || (m.key || "").includes(tag.split(":")[0]));
+      if (hit) setModel(hit.key, true);
+    } catch (e) { /* 模型列表刷新失败不影响使用 */ }
+  }
+
+  /* 弹窗关掉以后继续盯着任务：顶栏进度就是靠它更新的 */
+  function obBackgroundPoll() {
+    if (OB.bg) return;
+    OB.bg = setInterval(async () => {
+      let job = null;
+      try { job = await api("/api/onboarding/progress"); } catch (e) { return; }
+      OB.last = job;
+      obJobChip(job);
+      if (!job.running) {
+        clearInterval(OB.bg);
+        OB.bg = 0;
+        obAfterDone(job);
+      }
+    }, 5000);
+  }
+
   async function obFinish(silent) {
     try { await api("/api/onboarding/done", { method: "POST", body: {} }); } catch (e) { /* 记不上不影响使用 */ }
     OB.done = true;
-    if (!silent) toast("已记录，下次登录不再弹这个向导");
+    if (!silent) toast("已记录，下次登录不再自动弹这个向导");
   }
 
   async function loadOnboarding() {
@@ -140,28 +205,81 @@
     OB.data = d;
     OB.platform = d.platform?.recommended || "ollama";
     OB.tag = d.models?.default_tag || "";
-    const job = d.job || {};
-    OB.running = !!job.running;
+    OB.running = !!(d.job && d.job.running);
     return d;
+  }
+
+  function obShowEntry() {
+    const btn = obEl("obOpen");
+    if (btn) btn.hidden = !obAdmin();
+  }
+
+  /* 按任务状态决定弹窗里怎么显示 */
+  function obApplyJob(job) {
+    if (!job) return;
+    OB.last = job;
+    OB.running = !!job.running;
+    if (job.running) {
+      obSetProgress(job.pct || 5, job.msg || "正在部署…");
+      obEl("obDeploy").textContent = "部署中…";
+      obEl("obDeploy").disabled = true;
+      obEl("obHint").textContent = "正在部署，关掉弹窗也会接着装";
+      return;
+    }
+    if (job.error) {
+      OB.done = false;
+      obSetProgress(100, job.error, "danger");
+      obEl("obDeploy").textContent = "重试部署";
+      obEl("obDeploy").disabled = false;
+      obEl("obHint").textContent = "刚才没装完，重试会接着用已下载的部分";
+      return;
+    }
+    if (job.ok && job.finished_at) {
+      OB.done = true;
+      obSetProgress(100, job.msg || "部署完成，可以开始用了");
+      obEl("obDeploy").textContent = "开始使用";
+      obEl("obDeploy").disabled = false;
+      obEl("obHint").textContent = "部署完成，可以开始用了";
+      return;
+    }
+    OB.done = false;
+    OB.running = false;
+    obEl("obProgress").hidden = true;
+    obEl("obDeploy").textContent = "一键部署安装";
+    obEl("obDeploy").disabled = false;
+  }
+
+  async function obOpenWizard() {
+    try {
+      await loadOnboarding();
+    } catch (e) {
+      toast("读不到部署向导，稍后再试", 5000);
+      return;
+    }
+    obRender();
+    let job = OB.last;
+    try { job = await api("/api/onboarding/progress"); } catch (e) { /* 用缓存的 */ }
+    obApplyJob(job);
+    obJobChip(job);
+    obOpen();
+    if (job && job.running) {
+      OB.deploying = OB.deploying || OB.tag;
+      obPollProgress();
+    }
   }
 
   async function maybeShowOnboarding() {
     if (!S.user) return;
+    obShowEntry();
     try {
       const d = await loadOnboarding();
+      obJobChip(d.job);
+      if (d.job && d.job.running) obBackgroundPoll();
       if (!d.show) return;
-      if (d.job && d.job.running) {
-        obRender();
-        obSetProgress(d.job.pct || 5, d.job.msg || "正在部署…");
-        obEl("obDeploy").textContent = "部署中…";
-        obEl("obDeploy").disabled = true;
-        obEl("obLater").disabled = true;
-        obOpen();
-        obPollProgress();
-        return;
-      }
       obRender();
+      obApplyJob(d.job);
       obOpen();
+      if (d.job && d.job.running) obPollProgress();
     } catch (e) {
       /* 读不到向导不影响聊天 */
     }
@@ -172,42 +290,27 @@
     OB.poll = setInterval(async () => {
       let job = null;
       try { job = await api("/api/onboarding/progress"); } catch (e) { return; }
-      OB.running = !!job.running;
-      const pct = job.pct ?? 0;
-      const pull = job.pull_state || {};
-      const msg = job.running
-        ? (pull.running && pull.pct ? `${job.msg}（${pull.pct}%）` : job.msg)
-        : (job.msg || "");
-      obSetProgress(job.running ? pct : 100, msg);
-      obEl("obHint").textContent = job.running ? "正在部署，别关这个页面…" : (job.ok ? "部署完成，可以开始用了" : "");
-      if (job.running) obEl("obDeploy").textContent = "部署中…";
-      obEl("obDeploy").disabled = job.running;
-      obEl("obLater").disabled = job.running;
+      obApplyJob(job);
+      obJobChip(job);
       if (!job.running) {
         clearInterval(OB.poll);
         OB.poll = 0;
         if (job.ok) {
-          obEl("obDeploy").textContent = "开始使用";
-          obEl("obDeploy").disabled = false;
           OB.done = true;
           await obFinish(true);
-          await loadModels().catch(() => {});
-          const hit = S.models.find((m) => m.key === OB.tag || (m.key || "").includes(OB.tag.split(":")[0]));
-          if (hit) setModel(hit.key, true);
+          await obLoadModels(job);
+          const btn = obEl("obDeploy");
+          if (btn) { btn.textContent = "开始使用"; btn.disabled = false; }
           toast("部署完成，模型已就绪");
         } else {
-          obEl("obDeploy").textContent = "重试部署";
-          obEl("obDeploy").disabled = false;
-          uiErrorToast(job.error || job.msg || "部署失败");
+          toast(job.error || job.msg || "部署没完成", 6000);
         }
       }
     }, 2500);
   }
 
-  function uiErrorToast(msg) { toast(msg, 6000); }
-
   async function obStartDeploy() {
-    if (OB.done) { obClose(); return; }
+    if (OB.done && OB.last && OB.last.ok) { obClose(); return; }
     const btn = obEl("obDeploy");
     btn.disabled = true;
     btn.textContent = "正在启动…";
@@ -217,13 +320,19 @@
       });
       if (!r.ok) throw new Error(r.msg || "部署没启动");
       OB.running = true;
+      OB.deploying = OB.tag;
+      OB.last = { running: true, pct: 6, msg: r.msg || "已开始部署…" };
       obSetProgress(6, r.msg || "已开始部署…");
+      obEl("obHint").textContent = "正在部署，关掉弹窗也会接着装";
+      obJobChip(OB.last);
       toast(r.msg || "已开始部署");
       obPollProgress();
+      obBackgroundPoll();
     } catch (e) {
       toast(e.message || "部署没启动", 5000);
       btn.disabled = false;
       btn.textContent = "一键部署安装";
+      if (OB.last && OB.last.error) obSetProgress(100, OB.last.error, "danger");
     }
   }
 
@@ -241,13 +350,15 @@
     }
   });
 
+  /* 关掉 = 最小化：记下“已看过”，之后不再自动弹；进度留在顶栏 */
   function obDismiss() {
+    const wasRunning = OB.running;
     obClose();
-    if (OB.running) {
-      toast("部署在后台继续，下次登录还能看到进度");
-      return;
+    obFinish(wasRunning);
+    if (wasRunning) {
+      obBackgroundPoll();
+      toast("已最小化，顶部会一直显示部署进度，点它随时看");
     }
-    obFinish();
   }
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -257,4 +368,8 @@
     if (later) later.addEventListener("click", obDismiss);
     const deploy = obEl("obDeploy");
     if (deploy) deploy.addEventListener("click", obStartDeploy);
+    const open = obEl("obOpen");
+    if (open) open.addEventListener("click", obOpenWizard);
+    const chip = obEl("obChip");
+    if (chip) chip.addEventListener("click", obOpenWizard);
   });
