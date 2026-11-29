@@ -142,12 +142,20 @@ async def _run_library(message: str, user: dict, cfg: dict[str, Any], body: Any,
 async def _run_web(message: str, cfg: dict[str, Any], body: Any, *, local_hits: int,
                    has_attachments: bool, has_library: bool,
                    turn: int) -> tuple[dict[str, Any], str, dict[str, Any] | None]:
-    if not getattr(body, "web", False):
-        return _step("search_web", "skip", turn=turn, summary="本轮未开启联网"), "", None
+    explicit = bool(getattr(body, "web", False))
+    # 通用助手开启时，对“天气/新闻/股价”等时效问题自动联网；普通对话仍遵守
+    # 输入框里“强制联网默认关闭”的约定，不会因为闲聊就把内容发到外部搜索。
+    auto = (not explicit and bool(getattr(body, "agent_mode", False))
+            and bool(TIME_SENSITIVE.search(message)) and websearch.is_enabled())
     if not websearch.is_enabled():
-        return _step("search_web", "skip", turn=turn,
-                     summary="管理后台已关闭联网检索"), "", {
-            "query": "", "sources": [], "error": "", "skipped": "管理后台已关闭联网检索"}
+        reason = "管理后台已关闭联网检索"
+        return _step("search_web", "skip", turn=turn, summary=reason), "", {
+            "query": "", "sources": [], "error": "", "skipped": reason, "intent": "none"}
+    if not explicit and not auto:
+        reason = "本轮未开启联网"
+        meta = ({"query": "", "sources": [], "error": "", "skipped": reason, "intent": "none"}
+                if TIME_SENSITIVE.search(message) else None)
+        return _step("search_web", "skip", turn=turn, summary=reason), "", meta
     plan = websearch.plan_query(message, has_attachments=has_attachments, has_library=has_library)
     if local_hits >= 2 and not TIME_SENSITIVE.search(message) and plan.get("intent") != "news":
         reason = f"本地资料已命中 {local_hits} 条，跳过联网"
@@ -170,12 +178,12 @@ async def _run_web(message: str, cfg: dict[str, Any], body: Any, *, local_hits: 
         return (_step("search_web", "error", query=plan["query"], turn=turn, dur_ms=dur,
                       error=str(exc), summary=f"联网检索失败：{str(exc)[:80]}"), note, {
             "query": plan["query"], "sources": [], "error": str(exc)[:120] or "联网检索失败",
-            "skipped": "", "intent": plan.get("intent") or "general"})
+            "skipped": "", "intent": plan.get("intent") or "general", "auto": auto})
     dur = int((_now() - started) * 1000)
     sources = [{"title": s["title"], "url": s["url"]} for s in (web.get("sources") or [])]
     meta = {"query": web.get("query") or plan["query"], "sources": sources,
             "error": web.get("error") or "", "skipped": "",
-            "intent": plan.get("intent") or "general"}
+            "intent": plan.get("intent") or "general", "auto": auto}
     if not sources:
         note = prompts.get(
             "function.web_empty",
@@ -189,7 +197,9 @@ async def _run_web(message: str, cfg: dict[str, Any], body: Any, *, local_hits: 
             "function.web_news_hint",
             "以上是新闻类检索结果，回答时注明日期与来源，不要编造未出现的条目。")
     return (_step("search_web", "ok", query=web.get("query") or plan["query"], turn=turn,
-                  dur_ms=dur, count=len(sources), summary="、".join(s["title"] for s in sources[:3]),
+                  dur_ms=dur, count=len(sources),
+                  summary=("通用助手自动联网：" if auto else "") +
+                          "、".join(s["title"] for s in sources[:3]),
                   sources=sources), block, meta)
 
 

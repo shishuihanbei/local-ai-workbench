@@ -596,6 +596,12 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
     }
     agent_tools: list[dict[str, Any]] = []
     candidate_agent = use_agent
+    # 0.5B/1.5B 这类轻量模型工具调用很不稳定：它可能误调 read_attachments，
+    # 拿到“没有附件”后就忽略已经检索到的网页材料。通用助手直接走半自主固定
+    # 顺序，把联网/资料库结果作为系统材料注入，回答才不会被工具空转带偏。
+    if candidate_agent and model_fit.is_light(str(body.model or decision.get("model") or "")):
+        candidate_agent = False
+        agent_tools = []
     if candidate_agent:
         agent_tools = agent_runtime.build_tools(agent_ctx)
         if not agent_tools:

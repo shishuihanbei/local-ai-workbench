@@ -648,6 +648,11 @@ html[data-theme="dark"] .avatar { background: linear-gradient(145deg, #253157, #
   border-radius: 7px; background: var(--panel-soft); color: var(--muted); font-size: 10px;
 }
 .web-skip svg { width: 12px; height: 12px; }
+.web-retry {
+  margin-left: 2px; padding: 1px 6px; border: 1px solid color-mix(in srgb, var(--brand) 28%, var(--line));
+  border-radius: 5px; background: transparent; color: var(--brand-ink); font-size: 10px; cursor: pointer;
+}
+.web-retry:hover { background: var(--brand-soft); }
 .md { min-width: 0; }
 .md > *:first-child { margin-top: 0; }
 .md > *:last-child { margin-bottom: 0; }

@@ -124,7 +124,9 @@
     if (!box || !web) return;
     if (web.skipped) {
       box.hidden = false;
-      box.innerHTML = `<span class="web-skip"><svg><use href="#i-search"/></svg>联网 · 已跳过：${esc(web.skipped)}</span>`;
+      const retry = String(web.skipped).includes("未开启联网")
+        ? ` <button type="button" class="web-retry" data-web-retry>开启联网并重试</button>` : "";
+      box.innerHTML = `<span class="web-skip"><svg><use href="#i-search"/></svg>联网 · 已跳过：${esc(web.skipped)}${retry}</span>`;
       return;
     }
     const sources = Array.isArray(web.sources) ? web.sources : [];

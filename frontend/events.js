@@ -239,6 +239,12 @@
         copyText(text, copy);
         return;
       }
+      if (ev.target.closest("[data-web-retry]")) {
+        setWeb(true);
+        S.lastWeb = true;
+        regenerate();
+        return;
+      }
       if (ev.target.closest("[data-regen]")) regenerate();
     });
 

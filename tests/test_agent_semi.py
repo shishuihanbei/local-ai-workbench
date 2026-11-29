@@ -11,7 +11,7 @@ from backend.services import agent_semi
 
 
 def _body(**kw):
-    base = {"use_kb": None, "web": False, "library_docs": []}
+    base = {"use_kb": None, "web": False, "agent_mode": False, "library_docs": []}
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -110,6 +110,42 @@ async def test_web_failure_leaves_explicit_note(monkeypatch, cfg):
     web_step = next(s for s in res["steps"] if s["tool"] == "search_web")
     assert web_step["status"] == "error"
     assert "联网" in res["prompt"] and "不要编造" in res["prompt"]
+
+
+@pytest.mark.asyncio
+async def test_agent_mode_auto_searches_time_sensitive_question(monkeypatch, cfg):
+    """通用助手开启时，天气/新闻这类时效问题不要求用户再点“强制联网”。"""
+    cfg["kb_enabled"] = False
+    cfg["library_enabled"] = False
+
+    async def fake_research(query, prefer_news=False):
+        return {"query": query, "sources": [{"title": "六安天气", "url": "http://weather.local/1"}],
+                "error": "", "prompt": "【联网】六安天气"}
+
+    monkeypatch.setattr(agent_semi.websearch, "is_enabled", lambda: True)
+    monkeypatch.setattr(agent_semi.websearch, "research", fake_research)
+    monkeypatch.setattr(agent_semi.library, "user_state", _state_off)
+    res = await agent_semi.run("给我看看六安的天气", user={"id": 1}, cfg=cfg,
+                               body=_body(agent_mode=True))
+    web_step = next(s for s in res["steps"] if s["tool"] == "search_web")
+    assert web_step["status"] == "ok" and web_step["count"] == 1
+    assert "自动联网" in web_step["summary"]
+    assert res["meta"]["web"]["auto"] is True
+
+
+@pytest.mark.asyncio
+async def test_web_off_time_sensitive_returns_visible_reason(monkeypatch, cfg):
+    """普通对话关着联网时，时效问题要把“未开启联网”带回前端，而不是静默跳过。"""
+    cfg["kb_enabled"] = False
+    cfg["library_enabled"] = False
+
+    monkeypatch.setattr(agent_semi.websearch, "is_enabled", lambda: True)
+    monkeypatch.setattr(agent_semi.library, "user_state", _state_off)
+    res = await agent_semi.run("给我看看六安的天气", user={"id": 1}, cfg=cfg,
+                               body=_body(agent_mode=False))
+    web_step = next(s for s in res["steps"] if s["tool"] == "search_web")
+    assert web_step["status"] == "skip"
+    assert res["meta"]["web"]["skipped"] == "本轮未开启联网"
 
 
 def _state(global_enabled: bool, personal_enabled: bool) -> dict:
