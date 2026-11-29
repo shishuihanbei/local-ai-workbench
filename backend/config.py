@@ -96,6 +96,7 @@ DEFAULTS: dict[str, Any] = {
     "shortcut_lan_ip": "",                 # 选了 lan 时用哪个网卡地址
     "shortcut_custom_url": "",             # 选了 custom 时的 https/穿透地址
     "allow_register": False,
+    "onboarding_done_users": [],       # 已看过首次部署向导的账号 id（重启后仍记得）
     "org_name": "本地 AI 工作台",
     "org_short_name": "AI 工作台",
     "org_domain": "",

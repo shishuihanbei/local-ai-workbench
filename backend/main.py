@@ -30,8 +30,8 @@ from .db import init_db, close_shared
 from .routers import (admin, apikeys, auth, auth_admin, branding, chat, cluster, collab, database, engines,
                       files, front as front_admin, kb,
                       library, memory,
-                      models, my_memory, openai_api, ops, prompts as prompt_admin, system, upload_admin, users,
-                      workbench)
+                      models, my_memory, onboarding, openai_api, ops, prompts as prompt_admin, system,
+                      upload_admin, users, workbench)
 
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 # Hugging Face / pip 的下载缓存也落回工作台，避免写用户目录
@@ -279,7 +279,8 @@ for r in (auth.router, auth_admin.router, branding.router, users.router, chat.ro
           prompt_admin.router,
           front_admin.router, front_admin.admin_router,
           engines.router,
-          collab.router, collab.admin_router, workbench.router, upload_admin.router):
+          collab.router, collab.admin_router, workbench.router, upload_admin.router,
+          onboarding.router):
     app.include_router(r)
 
 
