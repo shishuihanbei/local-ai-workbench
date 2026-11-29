@@ -1131,7 +1131,31 @@
         <h2>内网穿透</h2>
         <span class="status-line"><i class="dot" id="tunnelDot"></i><span id="tunnelState">检测中…</span></span>
       </div>
-      <p class="tunnel-lead">把本机服务临时发布到公网。不需要公网 IP，也不用设置路由器，默认免费。</p>
+      <p class="tunnel-lead">先选方案，再决定怎么开。Cloudflare 可以在这里一键启动；其他方案显示优缺点、安装状态和接入测速，选好后保存为默认。</p>
+
+      <div class="tunnel-picker">
+        <div class="tunnel-picker-row">
+          <label class="field tunnel-picker-field">
+            <span>穿透方案</span>
+            <select id="tunnelProvider"></select>
+          </label>
+          <button class="btn" id="tunnelTestBtn">测试每个方案</button>
+          <button class="btn primary" id="tunnelSaveProviderBtn">设为默认</button>
+        </div>
+        <div class="tunnel-provider-detail" id="tunnelProviderDetail">正在读取方案…</div>
+        <div class="tunnel-speed-wrap">
+          <div class="tunnel-speed-head">
+            <b>各方案实测</b>
+            <span class="hint" id="tunnelTestHint">未测试；点“测试每个方案”</span>
+          </div>
+          <div id="tunnelSpeedList"></div>
+        </div>
+      </div>
+
+      <div class="tunnel-cloud-head">
+        <h3>Cloudflare 一键穿透</h3>
+        <span class="hint">当前可直接用</span>
+      </div>
 
       <div id="tunnelSetup">
         <label class="field">
@@ -1180,9 +1204,10 @@
     <section class="panel usage-guide">
       <div class="panel-head"><h2>使用说明</h2><span class="hint">本地跳转和外网访问分开设置</span></div>
       <ol class="migrate-steps">
+        <li><b>先选穿透方案</b><span>下拉里能看每个方案的优缺点、安装状态和测速；自己手机 / 笔记本远程用选 Tailscale 或 IPv6，临时发给别人选 Cloudflare，选完点“设为默认”。</span></li>
         <li><b>前端地址自动生成</b><span>打开控制台时按你当前访问的主机地址自动填入；只有使用独立前端时才需要手动改成对应 URL，保存后点“打开前端页面”验证。</span></li>
         <li><b>选要发布的目标</b><span>远程看后台选“管理控制台”；给程序调用选“模型 API”；只聊天选“前端页面”。</span></li>
-        <li><b>一键开启免费穿透</b><span>保持“免费临时地址”，缺组件时点“下载穿透组件”，等状态变成已开启。</span></li>
+        <li><b>一键开启免费穿透</b><span>保持“免费临时地址”，缺组件时点“下载穿透组件”，等状态变成已开启。当前这个按钮启动的是 Cloudflare，其他方案按上面的步骤安装。</span></li>
         <li><b>复制地址或停止</b><span>把公网地址发给需要的人；不用时点“停止穿透”，地址立即失效。</span></li>
       </ol>
     </section>

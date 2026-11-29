@@ -53,6 +53,144 @@ function tunnelTargetLabel(v) {
   return ({ panel: "管理控制台", api: "模型 API", frontend: "本地前端页面" })[v] || "管理控制台";
 }
 
+function tunnelProviderById(id) {
+  return ((S.tunnelProviders && S.tunnelProviders.options) || []).find((p) => p.id === id) || null;
+}
+
+function tunnelTestText(t) {
+  if (!t) return "未测试";
+  if (t.ok === false) return t.detail ? `不可用（${t.detail}）` : "不可用";
+  if (t.mbps !== null && t.mbps !== undefined) return `下行 ${t.mbps} Mbps · 接入 ${t.latency_ms || 0} ms`;
+  if (t.latency_ms) return `接入 ${t.latency_ms} ms`;
+  if (t.detail) return "不可用";
+  return "未测试";
+}
+
+function tunnelProviderStatus(p) {
+  if (!p) return "—";
+  if (!p.installed) return p.detail || "未安装";
+  return p.running ? (p.detail || "已安装，运行中") : (p.detail || "已安装");
+}
+
+function renderTunnelProviderDetail() {
+  const box = $("tunnelProviderDetail");
+  if (!box || !S.tunnelProviders) return;
+  const selected = $("tunnelProvider") ? $("tunnelProvider").value : "auto";
+  const d = S.tunnelProviders;
+  const target = selected === "auto" ? tunnelProviderById(d.recommended) : tunnelProviderById(selected);
+  if (!target) {
+    box.textContent = "没有读到方案，请刷新页面重试。";
+    return;
+  }
+  const auto = selected === "auto";
+  const test = (d.tests || {})[target.id];
+  const status = tunnelProviderStatus(target);
+  const badge = auto ? "自动推荐" : (target.tag || target.kind);
+  const pro = (target.pros || []).map((x) => `<li>${esc(x)}</li>`).join("");
+  const con = (target.cons || []).map((x) => `<li>${esc(x)}</li>`).join("");
+  const steps = (target.steps || []).map((x) => `<li>${esc(x)}</li>`).join("");
+  const link = target.install_url
+    ? `<div class="tp-link"><a href="${esc(target.install_url)}" target="_blank" rel="noopener noreferrer">打开官方下载 / 文档 →</a></div>` : "";
+  box.innerHTML = `
+    <div class="tp-head"><b>${auto ? "自动推荐：" : ""}${esc(target.name)}</b>
+      <span class="tp-tag ${esc(target.tone || "")}">${esc(badge)}</span>
+      <span class="hint">${esc(status)}</span></div>
+    <p class="tp-summary">${esc(auto ? (d.recommend_reason || target.summary) : target.summary)}</p>
+    <div class="tp-cols">
+      <div><b>优点</b><ul>${pro || "<li>—</li>"}</ul></div>
+      <div><b>缺点</b><ul>${con || "<li>—</li>"}</ul></div>
+    </div>
+    <div class="tp-meta">
+      <span class="${target.installed ? "ok" : "bad"}">${esc(target.installed ? "已具备条件" : "当前不可直接用")}</span>
+      <span>接入测试：${esc(test ? tunnelTestText(test) : "未测试")}</span>
+      <span>${target.public_url ? "可生成公开网址" : "只适合自己 / 团队设备"}</span>
+    </div>
+    <ol class="tp-steps">${steps || "<li>按官方文档配置。</li>"}</ol>
+    ${link}`;
+}
+
+function renderTunnelSpeedList() {
+  const box = $("tunnelSpeedList");
+  if (!box || !S.tunnelProviders) return;
+  const tests = S.tunnelProviders.tests || {};
+  const options = (S.tunnelProviders.options || []).filter((p) => p.id !== "auto");
+  box.innerHTML = options.map((p) => {
+    const t = tests[p.id];
+    return `<div class="tp-speed-row">
+      <b title="${esc(p.name)}">${esc(p.name.replace(/（.*?）/g, ""))}</b>
+      <span>${esc(t ? tunnelTestText(t) : "未测试")}</span>
+      <span>${p.installed ? "已安装" : "未安装"}</span>
+      <button type="button" class="tp-use" data-tp-use="${esc(p.id)}">选用</button>
+    </div>`;
+  }).join("");
+  const when = S.tunnelProviders.tested_at
+    ? new Date(S.tunnelProviders.tested_at * 1000).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+  $("tunnelTestHint").textContent = when
+    ? `最近测试 ${when}；未安装的方案只测接入点延迟，不代表最终吞吐。`
+    : "未测试；点“测试每个方案”";
+}
+
+async function loadTunnelProviders() {
+  const d = await api("/api/tunnel/options");
+  S.tunnelProviders = d;
+  const sel = $("tunnelProvider");
+  if (!sel) return;
+  const rec = tunnelProviderById(d.recommended);
+  const recName = rec ? rec.name.replace(/（.*?）/g, "") : "最快可用";
+  sel.innerHTML = [
+    `<option value="auto">自动推荐（当前：${esc(recName)}）</option>`,
+    ...(d.options || []).filter((p) => p.id !== "auto").map((p) =>
+      `<option value="${esc(p.id)}">${esc(p.name)}${p.installed ? "" : " · 未安装"}</option>`),
+  ].join("");
+  sel.value = d.selected || "auto";
+  renderTunnelProviderDetail();
+  renderTunnelSpeedList();
+}
+
+function pickTunnelProvider(id) {
+  const sel = $("tunnelProvider");
+  if (!sel || !tunnelProviderById(id)) return;
+  sel.value = id;
+  renderTunnelProviderDetail();
+}
+
+async function saveTunnelProvider() {
+  const btn = $("tunnelSaveProviderBtn");
+  const provider = $("tunnelProvider").value;
+  btn.disabled = true;
+  btn.textContent = "保存中…";
+  try {
+    const d = await api("/api/tunnel/provider", {
+      method: "POST", body: JSON.stringify({ provider }),
+    });
+    S.tunnelProviders = d;
+    renderTunnelProviderDetail();
+    renderTunnelSpeedList();
+    uiToast(provider === "auto" ? "已设为自动推荐" : "已保存默认穿透方案");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "设为默认";
+  }
+}
+
+async function testTunnelProviders() {
+  const btn = $("tunnelTestBtn");
+  btn.disabled = true;
+  btn.textContent = "测试中…";
+  $("tunnelTestHint").textContent = "正在测接入延迟和 Cloudflare 下行，约 10–20 秒…";
+  try {
+    const d = await api("/api/tunnel/speedtest", {
+      method: "POST", body: JSON.stringify({ provider: "all" }),
+    });
+    S.tunnelProviders = d;
+    renderTunnelProviderDetail();
+    renderTunnelSpeedList();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "测试每个方案";
+  }
+}
+
 function renderTunnelStatus(st) {
   const on = !!st.running;
   const ready = on && !!st.ready;
@@ -123,6 +261,7 @@ async function loadNetwork() {
     $("tunnelDomain").value = st.tunnel_domain || "";
     S.networkLoaded = true;
   }
+  if (!$("tunnelProvider").options.length) await loadTunnelProviders();
   renderTunnelStatus(st);
   await loadTunnelLog();
 }
@@ -141,6 +280,7 @@ async function startTunnel() {
         domain: $("tunnelDomain").value.trim(), target }),
     });
     await loadNetwork();
+    try { await loadTunnelProviders(); } catch { /* 方案状态刷新失败不影响启动 */ }
   } catch (e) {
     btn.disabled = false;
     try { await loadNetwork(); } catch { /* 让错误先展示 */ }
@@ -157,6 +297,7 @@ async function stopTunnel() {
   try {
     await api("/api/tunnel/stop", { method: "POST" });
     await loadNetwork();
+    try { await loadTunnelProviders(); } catch { /* 状态刷新失败不影响停止 */ }
   } finally {
     btn.disabled = false;
     btn.textContent = "停止穿透";
@@ -175,6 +316,7 @@ async function downloadCloudflared() {
   try {
     await api("/api/tunnel/download", { method: "POST" });
     await loadNetwork();
+    try { await loadTunnelProviders(); } catch { /* 状态刷新失败不影响下载 */ }
   } finally {
     btn.disabled = false;
     btn.textContent = "下载穿透组件";

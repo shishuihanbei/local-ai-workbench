@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from ..db import audit
 from ..security import admin_user
 from ..services.tunnel import download_cloudflared, tunnel
+from ..services import tunnel_options as tunnel_catalog
 
 router = APIRouter(prefix="/api", tags=["ops"])
 
@@ -18,10 +19,43 @@ class TunnelBody(BaseModel):
     domain: str | None = None
 
 
+class TunnelProviderBody(BaseModel):
+    provider: str = "auto"
+
+
+class TunnelSpeedBody(BaseModel):
+    provider: str = "all"
+
+
 # ------------------------------------------------------------------ 穿透
 @router.get("/tunnel/status")
 async def tunnel_status(user: dict = Depends(admin_user)):
     return tunnel.status()
+
+
+@router.get("/tunnel/options")
+async def tunnel_options(user: dict = Depends(admin_user)):
+    return tunnel_catalog.catalog()
+
+
+@router.post("/tunnel/provider")
+async def tunnel_set_provider(body: TunnelProviderBody, user: dict = Depends(admin_user)):
+    try:
+        data = tunnel_catalog.set_provider(body.provider)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    await audit(user, "tunnel.provider", body.provider)
+    return {"ok": True, **data}
+
+
+@router.post("/tunnel/speedtest")
+async def tunnel_speedtest(body: TunnelSpeedBody, user: dict = Depends(admin_user)):
+    pid = body.provider or "all"
+    if pid not in ("all", "auto") and pid not in tunnel_catalog.provider_ids():
+        raise HTTPException(400, "未知穿透方案")
+    data = await tunnel_catalog.run_tests("all" if pid in ("all", "auto") else pid)
+    await audit(user, "tunnel.speedtest", pid)
+    return {"ok": True, **data}
 
 
 @router.post("/tunnel/start")

@@ -44,7 +44,7 @@ START_TS = time.time()
 SETTING_KEYS = [
     "upstream_base", "upstream_key", "upstream_port", "ctx", "threads", "gpu_layers",
     "system_prompt", "tts_voice", "session_hours", "models_dir", "llama_dir", "llama_bin",
-    "tunnel_target", "tunnel_token", "tunnel_domain", "github_proxy", "kb_enabled", "kb_top_k",
+    "tunnel_target", "tunnel_provider", "tunnel_token", "tunnel_domain", "github_proxy", "kb_enabled", "kb_top_k",
     "library_enabled", "library_max_chars", "library_max_docs",
     "agent_mode_enabled", "agent_max_turns",
     "agent_tool_kb", "agent_tool_library", "agent_tool_web", "agent_tool_attachments",

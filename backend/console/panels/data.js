@@ -88,6 +88,9 @@ document.addEventListener("click", async (ev) => {
     else if (t.id === "tunnelStopBtn") await stopTunnel();
     else if (t.id === "tunnelOpenBtn") openTunnelUrl();
     else if (t.id === "tunnelDownloadBtn") await downloadCloudflared();
+    else if (t.id === "tunnelTestBtn") await testTunnelProviders();
+    else if (t.id === "tunnelSaveProviderBtn") await saveTunnelProvider();
+    else if (t.dataset.tpUse) pickTunnelProvider(t.dataset.tpUse);
     else if (t.id === "backupBtn") await downloadBackup();
     else if (t.id === "migrationBtn") await downloadMigration();
     else if (t.id === "openMigrationFolderBtn") await openMigrationFolder();
@@ -420,6 +423,10 @@ document.addEventListener("input", (ev) => {
 });
 
 document.addEventListener("change", (ev) => {
+  if (ev.target.id === "tunnelProvider") {
+    renderTunnelProviderDetail();
+    return;
+  }
   if (ev.target.id === "modHitDirection") {
     loadModerationPage().catch((e) => uiToast(e.message));
     return;
