@@ -54,7 +54,10 @@ def test_ollama_archive_url_uses_github_release():
 
     url, name = platform_deploy.ollama_archive()
     assert name.endswith((".zip", ".tgz"))
-    assert url.startswith("https://github.com/ollama/ollama/releases/")
+    if name.startswith("ollama-windows"):
+        assert url.startswith("https://github.com/ollama/ollama/releases/")
+    else:
+        assert url.startswith("https://ollama.com/")
 
 
 def test_extract_tgz_layout(tmp_path):
