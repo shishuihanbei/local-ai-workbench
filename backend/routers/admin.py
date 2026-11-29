@@ -70,9 +70,23 @@ async def overview(days: int = Query(1, ge=1, le=30), user: dict = Depends(admin
     total = await fetch_one(
         "SELECT COUNT(*) c, SUM(total_tokens) tk, SUM(cost) cost, "
         "SUM(CASE WHEN status!='ok' THEN 1 ELSE 0 END) err, "
-        "SUM(CASE WHEN provider='local' THEN 1 ELSE 0 END) local_c, "
         "SUM(cache_hit) cache_c FROM requests WHERE created_at>=?", (since,)) or {}
     count = total.get("c") or 0
+    # 直接命中本地平台（Ollama / llama.cpp / LM Studio）的 provider 是平台名，
+    # 不叫 local；按决策策略统计本地调用，别把它们算成云端。
+    local_rows = await fetch_all(
+        "SELECT provider,decision_json FROM requests WHERE created_at>=?", (since,))
+    local_c = 0
+    for row in local_rows:
+        if row.get("provider") == "local":
+            local_c += 1
+            continue
+        try:
+            decision = json.loads(row.get("decision_json") or "{}")
+        except (TypeError, ValueError):
+            decision = {}
+        if decision.get("strategy") in ("local", "platform"):
+            local_c += 1
     rows = await fetch_all(
         "SELECT ttft_ms,total_ms FROM requests WHERE created_at>=? AND status='ok' "
         "ORDER BY id DESC LIMIT 2000", (since,))
@@ -91,8 +105,8 @@ async def overview(days: int = Query(1, ge=1, le=30), user: dict = Depends(admin
         "cost": round(_num(total.get("cost")), 6),
         "errors": int(total.get("err") or 0),
         "error_rate": round((total.get("err") or 0) * 100 / count, 2) if count else 0,
-        "local_calls": int(total.get("local_c") or 0),
-        "cloud_calls": count - int(total.get("local_c") or 0),
+        "local_calls": local_c,
+        "cloud_calls": count - local_c,
         "cache_hits": int(total.get("cache_c") or 0),
         "p50_ttft": _pct(ttfts, 50), "p95_ttft": _pct(ttfts, 95),
         "p50_total": _pct(totals, 50), "p95_total": _pct(totals, 95),

@@ -108,6 +108,14 @@ def test_platform_card_explains_how_to_use_after_deploy():
     assert ".platform-usage" in css and ".usage-code" in css
 
 
+def test_not_installed_platform_does_not_say_port_closed():
+    """没装过的平台不该显示“端口未开放（进程已经退出）”，那是装过没启动的语义。"""
+    js = _read("backend/console/models.js")
+    assert 'const detailText = (!p.installed && !p.healthy && p.installable)' in js
+    assert "点下方“一键部署”安装并启动" in js
+    assert '<div class="platform-detail">${esc(detailText)}' in js
+
+
 def test_deploying_card_offers_cancel():
     js = _read("backend/console/models.js")
     assert 'data-pcancel=' in js

@@ -18,7 +18,17 @@ if (Test-Path -LiteralPath $cfgPath) {
 }
 if ($Port -le 0) {
   $Port = 9100
-  if ($cfg -and $cfg.port) { try { $Port = [int]$cfg.port } catch { $Port = 9100 } }
+  # 以实际运行端口为准：start.ps1 -Port 9200 时会写 data\workbench.port，
+  # 而 config.json 的 port 只是默认值，不能拿它盖掉正在跑的端口。
+  $portFile = Join-Path $root 'data\workbench.port'
+  if (Test-Path -LiteralPath $portFile) {
+    try {
+      $running = [int]((Get-Content -LiteralPath $portFile -Raw).Trim())
+      if ($running -gt 0) { $Port = $running }
+    } catch { }
+  } elseif ($cfg -and $cfg.port) {
+    try { $Port = [int]$cfg.port } catch { $Port = 9100 }
+  }
 }
 
 $local = 'http://127.0.0.1:' + $Port

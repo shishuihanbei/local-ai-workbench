@@ -73,6 +73,58 @@ def url_candidates(url: str) -> list[str]:
     return [url] + [prefix + url for prefix in prefixes]
 
 
+_SPEED_CACHE: dict[str, tuple[float, list[str]]] = {}
+_SPEED_TTL = 3600
+
+
+async def _probe_speed(candidate: str, sample: int = 512 * 1024) -> tuple[float, int]:
+    """拉一小段测真实下载速度，返回 (MB/s, 实际字节)。失败返回 0。"""
+    got = 0
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(follow_redirects=True,
+                                     timeout=httpx.Timeout(10, connect=6, read=10)) as c:
+            async with c.stream("GET", candidate,
+                                headers={"User-Agent": "workbench-installer",
+                                         "Range": f"bytes=0-{sample - 1}"}) as r:
+                if r.status_code not in (200, 206):
+                    return 0.0, 0
+                async for chunk in r.aiter_bytes(64 * 1024):
+                    got += len(chunk)
+                    if got >= sample:
+                        break
+    except Exception:
+        pass
+    elapsed = max(time.perf_counter() - started, 0.001)
+    return got / 2**20 / elapsed, got
+
+
+async def choose_fastest(candidates: list[str], label: str = "") -> list[str]:
+    """并发测速后按速度排序，避免一直卡在几十 KB/s 的直连上。
+
+    只对多线路（GitHub 直连 + 加速镜像）生效；无网络或全失败时保留原顺序。
+    结果缓存 1 小时，取消后重试也不用再测一遍。
+    """
+    if len(candidates) < 2:
+        return candidates
+    key = "|".join(candidates)
+    cached = _SPEED_CACHE.get(key)
+    if cached and time.time() - cached[0] < _SPEED_TTL:
+        return cached[1]
+    results = await asyncio.gather(*[_probe_speed(c) for c in candidates])
+    scored = [(results[idx][0], idx, c) for idx, c in enumerate(candidates) if results[idx][1] > 0]
+    if not scored:
+        return candidates
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    ordered = [c for _, _, c in scored] + [c for c in candidates if c not in {x[2] for x in scored}]
+    _SPEED_CACHE[key] = (time.time(), ordered)
+    if label:
+        best = scored[0][0]
+        print(f"[installer] {label}测速：最快 {best:.2f} MB/s，线路 {len(ordered)} 条", flush=True)
+    return ordered
+
+
+
 async def fetch_json(url: str) -> dict | list:
     """GitHub API 取 JSON；直连失败自动换加速，避免部分用户打不开 GitHub。"""
     headers = {"User-Agent": "workbench-installer", "Accept": "application/vnd.github+json"}
@@ -208,6 +260,9 @@ async def _download(url: str, dest: Path, on_progress: Callable[[int, int, str],
     part = dest.with_name(dest.name + ".part")
     part.parent.mkdir(parents=True, exist_ok=True)
     attempts = 4
+    candidates = url_candidates(url)
+    if len(candidates) > 1:
+        candidates = await choose_fastest(candidates, label="安装包")
 
     async def probe_total(url: str) -> int:
         """只看响应头拿完整大小；用来识别“忽略 Range 但回了剩余字节”的 CDN。"""
@@ -223,13 +278,13 @@ async def _download(url: str, dest: Path, on_progress: Callable[[int, int, str],
 
     full_size = 0
     if part.exists() and part.stat().st_size:
-        full_size = await probe_total(url_candidates(url)[0])
+        full_size = await probe_total(candidates[0])
 
     def stopped() -> bool:
         return bool(STATE.get("cancel")) or bool(should_cancel and should_cancel())
 
-    for idx, candidate in enumerate(url_candidates(url)):
-        label = "直连" if idx == 0 else "加速镜像"
+    for candidate in candidates:
+        label = "直连" if candidate == url else "加速镜像"
         for attempt in range(1, attempts + 1):
             if stopped():
                 raise DownloadCancelled("部署已取消，已下载的部分已保留，再点一键部署会接着下")

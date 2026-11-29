@@ -403,7 +403,7 @@ def ollama_archive() -> tuple[str, str]:
     """便携包下载地址与文件名后缀：官方 zip / tgz，解压即用，不写注册表。"""
     system = platform.system().lower()
     if system == "windows":
-        return "https://ollama.com/download/ollama-windows-amd64.zip", "ollama-windows-amd64.zip"
+        return "https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip", "ollama-windows-amd64.zip"
     if system == "darwin":
         return "https://ollama.com/download/Ollama-darwin.zip", "Ollama-darwin.zip"
     return "https://ollama.com/download/ollama-linux-amd64.tgz", "ollama-linux-amd64.tgz"

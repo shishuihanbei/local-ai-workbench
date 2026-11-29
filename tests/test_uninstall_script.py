@@ -39,6 +39,10 @@ def test_ps1_removes_service_autostart_and_icons():
     assert "LocalAI-Workbench.cmd" in ps1        # 撤开机自启
     assert "Startup" in ps1
     assert 'Run"' in ps1 or "CurrentVersion\\Run" in ps1
+    # 桌面入口是自建 .wbapp + HKCU 文件类型，卸载要一起清
+    assert ".wbapp" in ps1
+    assert "AIWorkbench.App" in ps1
+    assert "Software\\Classes" in ps1
     # 引擎进程只杀工作台目录里的，不碰系统安装的 Ollama / LM Studio
     assert "ExecutablePath" in ps1
     assert "Stop-Process" in ps1

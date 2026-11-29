@@ -195,3 +195,17 @@ def test_ensure_once(tmp_path, monkeypatch):
     monkeypatch.setattr(shortcuts, "DATA_DIR", tmp_path / "other-data")
     monkeypatch.setattr(shortcuts, "MARKER", tmp_path / "other-data" / ".marker")
     assert shortcuts.ensure_once() is None
+
+
+def test_desktop_launcher_prefers_running_port_file():
+    """config.json 的 port 只是默认值；-Port 9200 时 open 必须读 workbench.port。"""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    ps1 = (root / "open.ps1").read_text(encoding="utf-8")
+    sh = (root / "open.sh").read_text(encoding="utf-8")
+    assert "data\\workbench.port" in ps1
+    assert ps1.index("data\\workbench.port") < ps1.index("$cfg.port")
+    assert 'data", "workbench.port"' in sh
+    assert sh.index('workbench.port') < sh.index('cfg.get("port")')
+

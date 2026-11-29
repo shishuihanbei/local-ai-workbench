@@ -873,7 +873,7 @@ app/
 
 | 组 | 键 |
 |---|---|
-| 服务 | host、port（默认 9000；`start.ps1` 用 `--port 9100` 覆盖，`run.py` 写回 `WORKBENCH_PORT` 供穿透使用）、log_level、serve_frontend、cors_origins、frontend_url |
+| 服务 | host、port（默认 9100；`start.ps1` 也用 9100，运行期以 `WORKBENCH_PORT` 为准）、log_level、serve_frontend、cors_origins、frontend_url |
 | 路径 | models_dir、platforms_dir、llama_dir、llama_bin、hf_endpoint、hf_token |
 | 模型 | model、ctx、threads、gpu_layers、upstream_base、upstream_key、upstream_port、local_enabled、deploy_platforms、platform_endpoints、github_proxy |
 | 会话 | session_hours、token_hours、allow_register |

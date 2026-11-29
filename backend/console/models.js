@@ -490,6 +490,10 @@ function renderPlatforms(data) {
       : p.installed
         ? `已安装${p.version ? " · " + cleanVersion(p.version) : ""}`
         : (p.installable ? "尚未安装，可一键部署" : "需要手动安装");
+    // 没装过的平台不要显示“端口未开放 / 进程已退出”，那是装过但没启动的语义
+    const detailText = (!p.installed && !p.healthy && p.installable)
+      ? "点下方“一键部署”安装并启动"
+      : (p.detail || "");
     const paths = [];
     if (p.installed && p.install_path) paths.push(["程序", p.install_path]);
     if (p.installed && p.models_path) paths.push(["模型", p.models_path]);
@@ -543,7 +547,7 @@ function renderPlatforms(data) {
         ${state}${frontBadge}
       </div>
       <div class="platform-note">${esc(p.note || "")}</div>
-      <div class="platform-detail">${esc(p.detail || "")} ${link}</div>
+      <div class="platform-detail">${esc(detailText)} ${link}</div>
       <div class="platform-installed">${esc(installedText)}</div>
       ${pathRows ? `<div class="platform-paths">${pathRows}</div>` : ""}
       <div class="platform-suit"><span class="badge ${esc(fit.level || "unknown")}">${esc(fit.label || "需确认")}</span><span>${esc(fit.text || "")}</span></div>

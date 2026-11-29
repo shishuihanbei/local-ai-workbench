@@ -102,11 +102,17 @@ try {
     }
 } catch { }
 
-Say "  [3/5] 撤掉开机自启" "Cyan"
+Say "  [3/5] 撤掉开机自启与桌面入口文件类型" "Cyan"
 $startup = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup"
 foreach ($f in @("LocalAI-Workbench.cmd", "LocalAI-Workbench.lnk")) {
     $p = Join-Path $startup $f
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; Say "      已删 $p" }
+}
+# .wbapp 是工作台注册的自定义桌面入口（HKCU\Software\Classes\AIWorkbench.App）
+foreach ($key in @("HKCU:\Software\Classes\AIWorkbench.App", "HKCU:\Software\Classes\.wbapp")) {
+    if (Test-Path -LiteralPath $key) {
+        try { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction Stop; Say "      已删注册表类型 $key" } catch {}
+    }
 }
 try {
     $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction Stop
@@ -129,7 +135,7 @@ try { $sh = New-Object -ComObject WScript.Shell } catch { }
 foreach ($dir in $iconDirs) {
     if (-not (Test-Path -LiteralPath $dir)) { continue }
     Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Extension -in @(".lnk", ".url", ".webloc", ".desktop") } |
+        Where-Object { $_.Extension -in @(".lnk", ".url", ".webloc", ".desktop", ".wbapp") } |
         ForEach-Object {
             $icon = $_
             $hit = $false
@@ -138,6 +144,12 @@ foreach ($dir in $iconDirs) {
                 try {
                     $target = $sh.CreateShortcut($icon.FullName).TargetPath
                     if ($target -and $target -like "$Root*") { $hit = $true }
+                } catch { }
+            } elseif ($icon.Extension -eq ".wbapp") {
+                # .wbapp 没 TargetPath，靠文件里的类型标记识别
+                try {
+                    $text = Get-Content -LiteralPath $icon.FullName -Raw -ErrorAction Stop
+                    if ($text -and $text -like "*AIWorkbench.App*") { $hit = $true }
                 } catch { }
             } elseif ($icon.Extension -in @(".url", ".webloc", ".desktop")) {
                 try {

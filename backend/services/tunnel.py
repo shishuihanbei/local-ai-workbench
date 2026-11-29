@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ..config import BASE_DIR, CREATE_NO_WINDOW, DATA_DIR, IS_WINDOWS, load_config
+from ..config import BASE_DIR, CREATE_NO_WINDOW, DATA_DIR, IS_WINDOWS, load_config, runtime_port
 from . import platform_store
 
 LOG = DATA_DIR / "logs" / "tunnel.log"
@@ -103,7 +103,7 @@ class Tunnel:
             return f"http://127.0.0.1:{port}", port
         if target == "frontend":
             if cfg.get("serve_frontend", True):
-                port = int(cfg.get("port") or 9100)
+                port = runtime_port(cfg)
                 return f"http://127.0.0.1:{port}", port
             front = str(cfg.get("frontend_url") or "").strip()
             if front:
@@ -115,7 +115,7 @@ class Tunnel:
                 if port:
                     return f"http://127.0.0.1:{port}", port
             target = "panel"
-        port = int(cfg.get("port") or 9100)
+        port = runtime_port(cfg)
         return f"http://127.0.0.1:{port}", port
 
     def _failed_hint(self) -> str:

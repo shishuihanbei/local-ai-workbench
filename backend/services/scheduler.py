@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from ..config import load_config
+from ..config import load_config, runtime_port
 from ..db import execute, fetch_all, fetch_one
 from ..security import create_access_token, create_session, revoke_session
 from . import assist, task_agent
@@ -330,9 +330,7 @@ def public_run(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _local_api_base() -> str:
-    cfg = load_config()
-    port = int(cfg.get("port") or 9000)
-    return f"http://127.0.0.1:{port}"
+    return f"http://127.0.0.1:{runtime_port()}"
 
 
 async def _auto_model() -> str:
@@ -497,8 +495,7 @@ async def _notify(task: dict[str, Any], *, status: str, verdict: str,
     if not valid_notify_url(url):
         return False, "投递地址不是合法的 http/https 链接"
     fmt = str(task.get("notify_format") or "json")
-    cfg = load_config()
-    port = int(cfg.get("port") or 9000)
+    port = runtime_port()
     title = f"【任务】{task.get('title') or '未命名任务'} · " + {
         "ok": "已完成", "skipped": "条件未满足", "error": "失败",
         "budget": "超出预算跳过", "stopped": "已停止"}.get(status, status)

@@ -42,7 +42,7 @@ CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 
 DEFAULTS: dict[str, Any] = {
     "host": "0.0.0.0",
-    "port": 9000,
+    "port": 9100,
     "models_dir": str(Path(os.getenv("WORKBENCH_MODELS") or default_models_dir())),
     "platforms_dir": str(Path(os.getenv("WORKBENCH_PLATFORMS") or default_platforms_dir())),
     "llama_dir": str(Path(os.getenv("WORKBENCH_LLAMA") or default_llama_dir())),
@@ -172,6 +172,15 @@ def load_config() -> dict[str, Any]:
             else:
                 cfg[key] = env
     return cfg
+
+
+def runtime_port(cfg: dict[str, Any] | None = None, default: int = 9100) -> int:
+    """当前进程真正监听的端口：run.py 写入 WORKBENCH_PORT，优先于配置文件。"""
+    raw = os.getenv("WORKBENCH_PORT") or (cfg or load_config()).get("port") or default
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
 
 
 def save_config(cfg: dict[str, Any]) -> None:

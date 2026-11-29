@@ -154,3 +154,23 @@ def test_extract_archive_accepts_zip(tmp_path):
     target = tmp_path / "platforms" / "x"
     platform_deploy._extract_archive(arc, target)
     assert (target / "lib" / "ollama" / "ollama.exe").is_file()
+
+
+def test_github_url_gets_mirror_candidates(monkeypatch):
+    monkeypatch.setattr(installer, "mirror_prefixes", lambda: ["https://gh-proxy.com/"])
+    url = "https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip"
+    got = installer.url_candidates(url)
+    assert got[0] == url
+    assert "https://gh-proxy.com/" + url in got
+
+
+def test_choose_fastest_orders_by_measured_speed(monkeypatch):
+    installer._SPEED_CACHE.clear()
+
+    async def fake(candidate: str):
+        return {"slow": (0.1, 1024), "fast": (1.2, 1024), "dead": (0.0, 0)}[candidate]
+
+    monkeypatch.setattr(installer, "_probe_speed", fake)
+    got = asyncio.run(installer.choose_fastest(["slow", "fast", "dead"]))
+    assert got == ["fast", "slow", "dead"]
+

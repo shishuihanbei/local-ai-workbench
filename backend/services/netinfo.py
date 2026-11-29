@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Request
 
-from ..config import load_config
+from ..config import runtime_port
 
 _LAN_IP: str | None = None
 _LOCAL_IPS: set[str] | None = None
@@ -151,8 +151,7 @@ def origin(request: Request) -> str:
 
 
 def detect(request: Request) -> dict[str, Any]:
-    cfg = load_config()
-    port = int(cfg.get("port") or 9100)
+    port = runtime_port()
     host, netloc, scheme = _host_parts(request)
     ip = client_ip(request)
     request_origin = f"{scheme}://{netloc}" if netloc else ""

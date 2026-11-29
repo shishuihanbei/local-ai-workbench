@@ -511,12 +511,47 @@ def test_admin_requests_search_by_conversation_id(client, admin_token):
         asyncio.run(execute("DELETE FROM conversations WHERE id=?", (cid,)))
 
 
+def test_admin_overview_counts_platform_calls_as_local(client, admin_token):
+    """直接命中 Ollama 等本地平台的 provider 是平台名，概览不能算成云端。"""
+    import asyncio
+    import time
+
+    from backend.db import execute
+
+    before = client.get("/api/admin/overview", headers=auth(admin_token)).json()
+
+    async def insert():
+        now = time.time()
+        return await execute(
+            "INSERT INTO requests(trace_id,user_id,provider,model,status,decision_json,created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            ("uatlocal0001", 1, "Ollama", "qwen2.5:0.5b", "ok",
+             json.dumps({"strategy": "platform", "provider": "Ollama"}), now))
+
+    rid = asyncio.run(insert())
+    try:
+        after = client.get("/api/admin/overview", headers=auth(admin_token)).json()
+        assert after["count"] == before["count"] + 1
+        assert after["local_calls"] == before["local_calls"] + 1
+        assert after["cloud_calls"] == before["cloud_calls"]
+    finally:
+        asyncio.run(execute("DELETE FROM requests WHERE id=?", (rid,)))
+
+
+def test_runtime_port_prefers_listen_port_over_stale_config(monkeypatch):
+    from backend.services import netinfo, scheduler
+
+    monkeypatch.setenv("WORKBENCH_PORT", "9200")
+    assert netinfo.runtime_port({"port": 9000}) == 9200
+    assert scheduler._local_api_base() == "http://127.0.0.1:9200"
+
+
 def test_lan_api_address_is_not_loopback(monkeypatch):
     from starlette.requests import Request
 
     from backend.services import netinfo
 
-    monkeypatch.setattr(netinfo, "load_config", lambda: {"port": 9100})
+    monkeypatch.setenv("WORKBENCH_PORT", "9100")
     monkeypatch.setattr(netinfo, "lan_ip", lambda: "192.168.5.38")
     scope = {
         "type": "http", "method": "GET", "scheme": "http", "path": "/api/api-keys/context",

@@ -24,7 +24,12 @@ try:
         cfg = json.load(fh)
 except Exception:
     pass
-port = int(cfg.get("port") or 9100)
+port = 9100
+try:
+    with open(os.path.join(root, "data", "workbench.port"), encoding="utf-8") as fh:
+        port = int(fh.read().strip())
+except Exception:
+    port = int(cfg.get("port") or 9100)
 mode = str(cfg.get("shortcut_mode") or "local")
 ip = str(cfg.get("shortcut_lan_ip") or "").strip()
 if mode == "lan" and not ip:

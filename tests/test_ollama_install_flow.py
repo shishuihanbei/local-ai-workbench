@@ -48,6 +48,15 @@ def test_extract_keeps_nested_lib(tmp_path):
     assert (target / "lib" / "ollama" / "runners" / "cpu" / "ggml.dll").read_bytes() == b"dll"
 
 
+def test_ollama_windows_url_uses_github_release():
+    """Ollama 官网地址不在 GitHub 加速范围，直接用 GitHub Release 才能套镜像测速。"""
+    from backend.services import platform_deploy
+
+    url, name = platform_deploy.ollama_archive()
+    assert name == "ollama-windows-amd64.zip"
+    assert url.startswith("https://github.com/ollama/ollama/releases/")
+
+
 def test_extract_tgz_layout(tmp_path):
     """Linux/macOS 走 tgz：解压后 bin/ 与 lib/ 结构要保留。"""
     from backend.services import platform_deploy

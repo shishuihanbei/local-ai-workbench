@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""启动入口：python run.py [--host 0.0.0.0] [--port 9000] [--reload]"""
+"""启动入口：python run.py [--host 0.0.0.0] [--port 9100] [--reload]"""
 from __future__ import annotations
 
 import argparse
@@ -19,7 +19,7 @@ def main() -> None:
     cfg = load_config()
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default=cfg.get("host", "0.0.0.0"))
-    ap.add_argument("--port", type=int, default=int(cfg.get("port", 9000)))
+    ap.add_argument("--port", type=int, default=int(cfg.get("port", 9100)))
     ap.add_argument("--reload", action="store_true")
     ap.add_argument("--open", action="store_true", help="启动后自动打开浏览器")
     args = ap.parse_args()
