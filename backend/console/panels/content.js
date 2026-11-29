@@ -110,10 +110,12 @@ function renderTunnelProviderDetail() {
 }
 
 function tunnelInstallLabel(p) {
+  // 没有可下载组件的方案（IPv6 / IPv4 / 国内服务商）说的是“条件具备没有”，
+  // 有组件的那几个才说“装没装”。
+  if (!p.downloadable) return p.installed ? "条件已具备" : "需自备条件";
   if (p.installed) return "已安装";
   if (p.downloaded) return "已下载";
-  if (p.downloadable) return "未安装";
-  return "需自备条件";
+  return "未安装";
 }
 
 function tunnelInstallButton(p) {
