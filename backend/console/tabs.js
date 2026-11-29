@@ -18,7 +18,7 @@ S.apiCtx = null;
 S.apiKeys = [];
 S.apiIsAdmin = false;
 S.platforms = [];
-S.platformSelected = ["llama.cpp"];
+S.platformSelected = ["ollama"];
 S.platformEndpoints = {};
 S.platformProxy = "auto";
 S.platformDirty = false;
@@ -353,12 +353,12 @@ const PAGE_TUTORIALS = {
     ],
     example: {
       title: `案例：8GB 显存的机器`,
-      text: `机器有 8GB 显存，想跑 7B 模型，同时保留 Ollama 备用。`,
+      text: `机器有 8GB 显存，想跑 7B 模型，主用 Ollama，同时保留 llama.cpp 备用。`,
       steps: [
         `硬件卡确认显存 8GB、内存够用、磁盘剩余空间大于模型体积。`,
-        `在 llama.cpp 卡里点“一键部署”，已安装会跳过下载；再去模型页下载 7B Q4 并加载。`,
         `在 Ollama 卡里点“一键部署”，已安装会跳过下载并直接启动服务。`,
-        `两个装着好之后，打开本地部署开关（它们已经在启用列表里），llama.cpp 和 Ollama 会一起起来。`,
+        `需要单模型直跑时再在 llama.cpp 卡里点“一键部署”，去模型页下载 7B Q4 并加载。`,
+        `打开本地部署开关（它们已经在启用列表里），Ollama 和 llama.cpp 会一起起来。`,
         `速度不理想时，在 Ollama 里拉同一个模型对比首字延迟。`,
       ],
     },
@@ -389,7 +389,7 @@ const PAGE_TUTORIALS = {
         `回前端切换模型，发一条消息，确认能正常回复。`,
       ],
     },
-    note: `没下载、下载中、加载失败的模型都不会出现在前端切换里。模型文件不要放进工程目录；默认模型目录是 <code>D:\\AI\\models</code>，可在配置里改。`,
+    note: `没下载、下载中、加载失败的模型都不会出现在前端切换里。模型文件不要放进工程源码目录；默认模型目录是程序目录下的 <code>models</code>，可在部署页「存储位置」修改。`,
   },
 
   kb: {

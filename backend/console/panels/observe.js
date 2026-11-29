@@ -345,7 +345,7 @@ function renderRouteProviderOptions() {
   const providers = S.routeProviders || [];
   const localText = locals.length ? ` · ${locals.length} 个文字/代码模型` : "";
   let html = `<optgroup label="本地">`;
-  html += `<option value="local">本地部署（llama.cpp）${esc(localText)}</option></optgroup>`;
+  html += `<option value="local">本地部署（Ollama / llama.cpp）${esc(localText)}</option></optgroup>`;
   if (providers.length) {
     html += `<optgroup label="云端供应商">`;
     for (const p of providers) {

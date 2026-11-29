@@ -5,6 +5,13 @@ function adviceFit(fit) {
     || ["unknown", "需确认"];
 }
 
+function cleanVersion(v) {
+  return String(v || "").trim()
+    .replace(/^Warning:\s*/i, "")
+    .replace(/^client version is\s*/i, "version: ")
+    .replace(/^ollama version is\s*/i, "version: ");
+}
+
 function renderDeployAdvice(hw, platforms) {
   const box = $("deployAdviceBody");
   if (!box) return;
@@ -78,19 +85,26 @@ function renderDeployAdvice(hw, platforms) {
     <div class="advice-model-grid">${modelCards}</div>`;
 }
 
-function renderHardware(hw) {
+function renderHardware(hw, platforms) {
   const gpuText = hw.gpus && hw.gpus.length
     ? hw.gpus.map((g) => `${g.name} · ${(g.vram_mb / 1024).toFixed(0)}GB`).join("；")
     : "未检测到 NVIDIA 显卡（CPU 推理）";
   const disk = (hw.disks || []).map((d) => `${d.path} 剩 ${gb(d.free_gb)}`).join("；");
+  const list = platforms || (S.deployData && S.deployData.platforms) || S.platforms || [];
+  const ollama = list.find((p) => p && p.key === "ollama") || {};
+  const ollamaOn = !!(ollama.installed || ollama.healthy);
+  const ollamaAddr = String(ollama.base_url || "").replace(/^https?:\/\//, "").replace(/\/v1$/, "");
+  const ollamaDetail = ollama.healthy
+    ? `运行中${ollamaAddr ? " · " + ollamaAddr : ""}`
+    : (ollamaOn ? "未启动" : "默认部署平台，点 Ollama 卡一键部署");
   const cards = [
     ["CPU", hw.cpu, `${hw.cores} 线程 · 当前占用 ${hw.cpu_percent}%`],
     ["内存", `${gb(hw.ram_total_gb)}`, `可用 ${gb(hw.ram_free_gb)}`],
     ["显卡", gpuText, hw.gpus && hw.gpus.length ? (Math.max(...hw.gpus.map(g=>g.vram_mb))/1024 < 4 ? "显存较小，建议 CPU 推理" : "可开启 GPU 加速") : "无独显，使用 CPU 推理"],
     ["磁盘", disk || "—", `模型目录 ${hw.models_dir}`],
     ["系统", hw.os, `Python ${hw.python}`],
-    ["llama.cpp", hw.llama.installed ? "已安装" : "未安装",
-      hw.llama.installed ? (hw.llama.version || hw.llama.path) : "请在平台卡点“一键部署”"],
+    ["Ollama（默认）", ollamaOn ? "已安装" : "未安装",
+      [cleanVersion(ollama.version), ollamaDetail].filter(Boolean).join(" · ")],
   ];
   $("hwCards").innerHTML = cards.map(([k, v, s]) => `
     <div class="card"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>
@@ -109,8 +123,8 @@ function renderInstall(st) {
   if ($("depsRow")) $("depsRow").hidden = !showLlama;
   $("installInfo").innerHTML = `
     <div class="status-line"><span class="dot ${llama.installed ? "on" : ""}"></span>
-      <b>${llama.installed ? "llama.cpp 已就绪" : "llama.cpp 正在安装"}</b></div>
-    <div class="mono">${esc(llama.installed ? (llama.path + (llama.version ? " · " + llama.version : "")) : "安装后会写入 " + llama.llama_dir)}</div>
+      <b>${llama.installed ? "llama.cpp 备用已就绪" : "llama.cpp 备用安装中"}</b></div>
+    <div class="mono">${esc(llama.installed ? (llama.path + (llama.version ? " · " + cleanVersion(llama.version) : "")) : "安装后会写入 " + llama.llama_dir)}</div>
     <div class="mono">模型目录：${esc(st.models_dir)} ${st.models_dir_exists ? "（存在）" : "（不存在，会自动创建）"}</div>`;
 
   $("installBtn").hidden = !!llama.installed || !st.supported;
@@ -475,7 +489,7 @@ function renderPlatforms(data) {
     const installedText = blocked
       ? (p.installed ? "已安装，但本机 CPU 无法运行" : "本机 CPU 不支持，不能安装")
       : p.installed
-        ? `已安装${p.version ? " · " + p.version : ""}`
+        ? `已安装${p.version ? " · " + cleanVersion(p.version) : ""}`
         : (p.installable ? "尚未安装，可一键部署" : "需要手动安装");
     const paths = [];
     if (p.installed && p.install_path) paths.push(["程序", p.install_path]);
@@ -679,7 +693,7 @@ function renderLocalDeploy(data) {
     title = "本地部署已开启，还没有引擎在跑";
     desc = deployed.length
       ? `开关会把已装的 ${deployedNames.join("、")} 一起拉起来；起不来时去对应平台卡看进度和报错。`
-      : "本机还没有部署任何本地引擎：先在上方平台卡点一个“一键部署”（llama.cpp、Ollama、LM Studio 任选其一），装好的平台会自动加进开关。";
+      : "本机还没有部署任何本地引擎：先在上方平台卡点一个“一键部署”（Ollama、llama.cpp、LM Studio 任选其一），装好的平台会自动加进开关。";
     meta = deployed.length ? `已装 ${deployed.join("；")}` : (installed ? `模型目录 ${data.models_dir || "—"}` : "未检测到已部署引擎");
   } else {
     dot.className = "dot"; badge.className = "badge off"; badge.textContent = "已关闭";
@@ -703,9 +717,9 @@ function renderModels(data) {
   const items = data.items || [];
   const ready = items.filter((m) => m.downloaded).length;
   const ollama = data.ollama || {};
-  const engineText = srv.running
-    ? `llama.cpp${srv.model ? " " + srv.model : ""} 运行中`
-    : (ollama.running ? "Ollama 运行中" : "暂无运行中的引擎");
+  const engineText = ollama.running
+    ? "Ollama 运行中"
+    : (srv.running ? `llama.cpp${srv.model ? " " + srv.model : ""} 运行中` : "暂无运行中的引擎");
   $("modelHint").textContent = `本地${enabled ? "已开启" : "已关闭"} · ${engineText} · ${items.length} 个模型 · 已下载 ${ready} · 单模型运行，点“加载”会切换当前模型`;
   renderModelFilters(items);
   renderModelReco(data.recommendation);
@@ -891,14 +905,20 @@ function renderService(hw, data, platforms) {
   const hardware = hw || {};
   const list = platforms || ((S.deployData && S.deployData.platforms) || []);
   const lines = [];
-  if (srv.running || (hw && hw.llama && hw.llama.installed) || (S.install && S.install.llama && S.install.llama.installed)) {
-    lines.push(`llama.cpp · 端口 ${esc(srv.port || 8080)} · ${srv.running ? "运行中" : "未启动"}${srv.external ? "（外部进程）" : ""}`);
-  }
+  const hasLlama = list.some((p) => p && p.key === "llama.cpp");
   for (const p of list) {
-    if (!p || p.key === "custom" || p.key === "llama.cpp") continue;
+    if (!p || p.key === "custom") continue;
     if (!p.installed && !p.healthy) continue;
+    if (p.key === "llama.cpp") {
+      lines.push(`llama.cpp · 端口 ${esc(srv.port || 8080)} · ${p.healthy ? "运行中" : "未启动"}${srv.external ? "（外部进程）" : ""}`);
+      continue;
+    }
     const addr = String(p.base_url || "").replace(/^https?:\/\//, "").replace(/\/v1$/, "");
     lines.push(`${esc(p.name || p.key)} · ${esc(addr || "—")} · ${p.healthy ? "运行中" : "未启动"}`);
+  }
+  if (!hasLlama && (srv.running || (hw && hw.llama && hw.llama.installed)
+      || (S.install && S.install.llama && S.install.llama.installed))) {
+    lines.push(`llama.cpp · 端口 ${esc(srv.port || 8080)} · ${srv.running ? "运行中" : "未启动"}${srv.external ? "（外部进程）" : ""}`);
   }
   $("svcRow").innerHTML = `
     <div class="svc"><h3>模型服务</h3>${lines.length ? lines.map((x) => `<p>${x}</p>`).join("") : "<p>本机还没有部署任何本地引擎</p>"}</div>
@@ -912,7 +932,7 @@ function renderDeployment(hw, models, deploy) {
   S.hw = hw;
   S.deployModels = models;
   S.lastDeployAt = Date.now();
-  renderHardware(hw);
+  renderHardware(hw, (deploy || {}).platforms || []);
   renderInstall(hw.install);
   const localData = { ...hw, ...models, ...(deploy || {}),
     local_enabled: deploy ? deploy.enabled : models.local_enabled,
@@ -936,7 +956,8 @@ function renderStorage(st) {
     badge.textContent = "已就绪";
   }
   if ($("storageHint")) {
-    $("storageHint").textContent = `llama.cpp 安装位置：${st.llama_dir}${st.llama_dir_exists ? "（已存在）" : "（安装时自动创建）"}`;
+    const platforms = st.platforms_dir || "";
+    $("storageHint").textContent = `平台安装位置：${platforms}${st.platforms_dir_exists ? "（已存在）" : "（保存后自动创建）"}`;
   }
   if ($("storagePanel")) {
     $("storagePanel").dataset.defaults = JSON.stringify(st.defaults || {});

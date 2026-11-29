@@ -861,7 +861,7 @@ async def clear_websearch_cache(user: dict = Depends(admin_user)):
 
 @router.post("/local-deploy")
 async def set_local_deploy(body: LocalDeployBody, user: dict = Depends(admin_user)):
-    """开启/关闭本地部署；可同时选择多个平台，不选则默认 llama.cpp。"""
+    """开启/关闭本地部署；可同时选择多个平台，不选则默认 Ollama。"""
     cfg = load_config()
     selected = platforms.normalize_selected(
         body.platforms if body.platforms is not None else cfg.get("deploy_platforms"))

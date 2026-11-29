@@ -41,6 +41,29 @@ def test_switch_and_service_talk_about_real_engines():
     assert "本机还没有部署任何本地引擎</p>" in js
 
 
+def test_default_ollama_is_reflected_in_deploy_page():
+    html = _read("backend/console/index.html")
+    js = _read("backend/console/models.js")
+    tabs = _read("backend/console/tabs.js")
+    observe = _read("backend/console/panels/observe.js")
+    # 硬件卡展示默认引擎 Ollama，不再把 llama.cpp 当成本机唯一/默认引擎
+    assert "function renderHardware(hw, platforms)" in js
+    assert '"Ollama（默认）"' in js
+    assert "renderHardware(hw, (deploy || {}).platforms || [])" in js
+    assert '["llama.cpp", hw.llama.installed' not in js
+    assert "function cleanVersion(v)" in js
+    assert "cleanVersion(ollama.version)" in js
+    # 初始勾选、路由页文案、存储位置都按默认 Ollama 表述
+    assert 'S.platformSelected = ["ollama"]' in tabs
+    assert "本地部署（Ollama / llama.cpp）" in html
+    assert "本地部署（Ollama / llama.cpp）" in observe
+    assert "平台安装位置" in js and "llama.cpp 安装位置" not in js
+    assert "D:\\AI\\models" not in tabs
+    assert "默认模型目录是程序目录下的 <code>models</code>" in tabs
+    # 模型页状态优先显示 Ollama 运行中
+    assert js.index("ollama.running") < js.index("llama.cpp${srv.model")
+
+
 def test_deploy_page_shows_one_storage_root():
     html = _read("backend/console/index.html")
     assert 'id="engineHomePanel"' in html
