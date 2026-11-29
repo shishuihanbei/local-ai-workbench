@@ -159,6 +159,14 @@ async def frp_test(body: FrpTestBody, user: dict = Depends(admin_user)):
     return frp.test_server(body.server_addr, body.server_port)
 
 
+@router.post("/tunnel/frp/install")
+async def frp_install(force: bool = False, user: dict = Depends(admin_user)):
+    result = await frp.install(force)
+    await audit(user, "tunnel.frp.install", detail=result.get("msg", ""),
+                status="ok" if result.get("ok") else "fail")
+    return result
+
+
 @router.post("/tunnel/frp/start")
 async def frp_start(body: FrpStartBody, user: dict = Depends(admin_user)):
     if body.server_addr.strip() or body.token.strip():

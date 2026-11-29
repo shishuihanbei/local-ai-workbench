@@ -90,6 +90,7 @@ document.addEventListener("click", async (ev) => {
     else if (t.id === "tunnelDownloadBtn") await downloadCloudflared();
     else if (t.id === "tunnelTestBtn") await testTunnelProviders();
     else if (t.id === "tunnelSaveProviderBtn") await saveTunnelProvider();
+    else if (t.id === "frpInstallBtn") await installFrp();
     else if (t.id === "frpSaveBtn") await saveFrpConfig();
     else if (t.id === "frpTestBtn") await testFrpServer();
     else if (t.id === "frpStartBtn") await startFrpClient();

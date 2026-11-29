@@ -275,12 +275,13 @@ function renderFrp(st) {
     S.frpLoaded = true;
   }
   $("frpStartBtn").hidden = !st.installed || on;
+  $("frpInstallBtn").hidden = !!st.installed;
   $("frpStopBtn").hidden = !on;
   $("frpServer").disabled = on;
   $("frpServerPort").disabled = on;
   $("frpRemotePort").disabled = on;
   const rows = [
-    ["frpc 位置", st.binary ? esc(st.binary) : "未找到 frpc.exe，请放到 platforms/frp"],
+    ["frpc 位置", st.binary ? esc(st.binary) : "未找到 frpc，点“一键下载 frpc”"],
     ["配置文件", st.config_path ? esc(st.config_path) : "—"],
     ["对外地址", st.public_url
       ? `<a href="${esc(st.public_url)}" target="_blank" rel="noopener noreferrer">${esc(st.public_url)}</a>`
@@ -293,7 +294,7 @@ function renderFrp(st) {
   $("frpSummary").innerHTML = rows.map(([k, v]) =>
     `<div class="kv"><b>${esc(k)}</b><span>${v}</span></div>`).join("");
   if (!st.installed) {
-    $("frpHint").textContent = "本机没有 frpc.exe。把 frp 客户端放到 platforms 下的 frp 目录后刷新即可。";
+    $("frpHint").textContent = "本机还没有 frpc。点下方“一键下载 frpc”，工作台会自动下载并解压到 platforms/frp。";
   } else if (st.error) {
     $("frpHint").textContent = `上次启动失败：${st.error}`;
   } else if (on && !st.ready) {
@@ -321,6 +322,22 @@ async function loadFrpLog() {
     const d = await api("/api/tunnel/frp/log?tail=120");
     $("frpLog").textContent = (d.lines || []).join("\n") || "暂无日志";
   } catch { /* 日志失败不影响状态 */ }
+}
+
+async function installFrp() {
+  const btn = $("frpInstallBtn");
+  btn.disabled = true;
+  btn.textContent = "下载中…";
+  try {
+    const d = await api("/api/tunnel/frp/install", { method: "POST" });
+    S.frpLoaded = false;
+    await loadFrp();
+    toast(d.msg || "frpc 已安装");
+    if (d.ok === false) $("frpHint").textContent = d.msg || "下载失败，可稍后重试";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "一键下载 frpc";
+  }
 }
 
 async function saveFrpConfig() {

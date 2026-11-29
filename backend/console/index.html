@@ -1206,7 +1206,7 @@
         <h2>自有 VPS + frp 客户端</h2>
         <span class="status-line"><i class="dot" id="frpDot"></i><span id="frpState">读取中…</span></span>
       </div>
-      <p class="tunnel-lead">在这里填 VPS 信息，工作台会自动生成 frpc.toml 并托管 frpc 进程，不用手写配置。VPS 上要先装好 frps 服务端。</p>
+      <p class="tunnel-lead">在这里填 VPS 信息，工作台会自动生成 frpc.toml 并托管 frpc 进程，不用手写配置。本机缺 frpc 时点“一键下载 frpc”，工作台自己拉包解压，不用手动找压缩包。VPS 上要先装好 frps 服务端。</p>
       <div class="form-grid">
         <label class="field">
           <span>VPS 地址</span>
@@ -1226,6 +1226,7 @@
         </label>
       </div>
       <div class="tunnel-actions">
+        <button class="btn" id="frpInstallBtn" hidden>一键下载 frpc</button>
         <button class="btn" id="frpSaveBtn">保存并生成配置</button>
         <button class="btn" id="frpTestBtn">测试 VPS 连通</button>
         <button class="btn primary" id="frpStartBtn">启动 frp</button>

@@ -1,6 +1,9 @@
 """frp 客户端托管：配置生成、端口校验与接口行为。"""
 from __future__ import annotations
 
+import asyncio
+import zipfile
+
 from backend.services import frp_client
 
 
@@ -90,3 +93,38 @@ def test_api_start_without_address_returns_400(client, admin_token, tmp_path, mo
     r = client.post("/api/tunnel/frp/start", headers=auth(admin_token), json={"server_addr": ""})
     assert r.status_code == 400
     assert "VPS 地址" in r.json()["detail"]
+
+
+def test_install_short_circuits_when_frpc_exists(tmp_path, monkeypatch):
+    """已经装过就别再去下载（新装机器以外都不会走网络）。"""
+    binp = tmp_path / "frpc"
+    binp.write_bytes(b"stub")
+    monkeypatch.setattr(frp_client, "client_bin", lambda cfg=None: binp)
+    out = asyncio.run(frp_client.install())
+    assert out["ok"] is True
+    assert out["installed"] is True
+    assert "无需下载" in out["msg"]
+
+
+def test_extract_member_picks_only_frpc(tmp_path, monkeypatch):
+    """官方包里带 frps 和一堆文档，只取 frpc 落盘。"""
+    monkeypatch.setattr(frp_client, "NAME", "frpc.exe")
+    archive = tmp_path / "frp.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("frp_0.72.0_windows_amd64/frps.exe", "server")
+        zf.writestr("frp_0.72.0_windows_amd64/frpc.exe", "client-bytes")
+        zf.writestr("frp_0.72.0_windows_amd64/README.md", "docs")
+    dest = tmp_path / "frpc.exe"
+    assert frp_client._extract_member(archive, dest) == "frp_0.72.0_windows_amd64/frpc.exe"
+    assert dest.read_bytes() == b"client-bytes"
+    assert not (tmp_path / "frps.exe").exists()
+
+
+def test_api_install_reports_installed(client, admin_token, tmp_path, monkeypatch):
+    from tests.conftest import auth
+    binp = tmp_path / "frpc"
+    binp.write_bytes(b"stub")
+    monkeypatch.setattr(frp_client, "client_bin", lambda cfg=None: binp)
+    r = client.post("/api/tunnel/frp/install", headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True

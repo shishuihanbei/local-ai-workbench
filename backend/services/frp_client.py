@@ -11,12 +11,18 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import shutil
 import socket
 import subprocess
+import sys
+import tarfile
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 from ..config import CREATE_NO_WINDOW, DATA_DIR, IS_WINDOWS, load_config, runtime_port
 from . import platform_store
@@ -25,6 +31,9 @@ CONFIG_PATH = DATA_DIR / "frp.json"
 LOG = DATA_DIR / "logs" / "frp.log"
 NAME = "frpc.exe" if IS_WINDOWS else "frpc"
 LOCAL_NAME = "frpc.toml"
+FRP_VERSION = "0.72.0"
+DOWNLOAD_MIRROR = "https://gh-proxy.com/https://github.com/fatedier/frp/releases/download/v{ver}/{name}"
+DOWNLOAD_ORIGIN = "https://github.com/fatedier/frp/releases/download/v{ver}/{name}"
 
 DEFAULTS: dict[str, Any] = {
     "server_addr": "",
@@ -287,3 +296,102 @@ def log_tail(limit: int = 60) -> list[str]:
     except Exception:
         return []
     return lines[-limit:]
+
+
+# ------------------------------------------------------------------ 一键下载 frpc
+def example_path(cfg: dict[str, Any] | None = None) -> Path:
+    return client_dir(cfg) / "frpc.toml.example"
+
+
+def example_text() -> str:
+    cfg = load_config()
+    return f'''# frpc 配置示例：控制台面板会自动生成正式的 frpc.toml，这里只留个底
+serverAddr = "你的 VPS 地址"
+serverPort = 7000
+auth.token = "和 VPS 上 frps.toml 里一致的 token"
+
+[[proxies]]
+name = "workbench"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = {runtime_port(cfg)}      # 控制台端口，面板会按“穿透目标”自动填
+remotePort = 19100                   # VPS 上访问 http://VPS:19100
+'''
+
+
+def _asset_name() -> str:
+    """按当前系统挑官方压缩包，只有 amd64 / arm64 两种。"""
+    machine = (platform.machine() or "").lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "amd64"
+    if IS_WINDOWS:
+        return f"frp_{FRP_VERSION}_windows_{arch}.zip"
+    if sys.platform == "darwin":
+        return f"frp_{FRP_VERSION}_darwin_{arch}.tar.gz"
+    return f"frp_{FRP_VERSION}_linux_{arch}.tar.gz"
+
+
+def _extract_member(archive: Path, dest: Path) -> str:
+    """只从官方包里取 frpc 一个文件，其它（frps、示例）不落盘。"""
+    if archive.suffix.lower() == ".zip":
+        with zipfile.ZipFile(archive) as zf:
+            for name in zf.namelist():
+                if Path(name).name == NAME:
+                    with zf.open(name) as src, open(dest, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                    return name
+    else:
+        with tarfile.open(archive) as tf:
+            for member in tf.getmembers():
+                if member.isfile() and Path(member.name).name == NAME:
+                    src = tf.extractfile(member)
+                    if src is None:
+                        continue
+                    with src, open(dest, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                    return member.name
+    raise RuntimeError(f"安装包里没找到 {NAME}")
+
+
+async def install(force: bool = False) -> dict[str, Any]:
+    """一键下载 frpc：新装的机器不用自己找压缩包、解压、再拷文件。"""
+    have = client_bin()
+    if have and not force:
+        return {"ok": True, "installed": True, "binary": str(have),
+                "msg": f"frpc 已在本机（{FRP_VERSION}），无需下载"}
+    asset = _asset_name()
+    dest_dir = client_dir()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / NAME
+    archive = dest_dir / asset
+    errors: list[str] = []
+    for template in (DOWNLOAD_MIRROR, DOWNLOAD_ORIGIN):
+        url = template.format(ver=FRP_VERSION, name=asset)
+        part = archive.with_name(archive.name + ".part")
+        try:
+            async with httpx.AsyncClient(timeout=None, follow_redirects=True) as http:
+                async with http.stream("GET", url) as resp:
+                    if resp.status_code != 200:
+                        errors.append(f"HTTP {resp.status_code}")
+                        continue
+                    with open(part, "wb") as fh:
+                        async for chunk in resp.aiter_bytes(1024 * 512):
+                            fh.write(chunk)
+            part.replace(archive)
+            _extract_member(archive, dest)
+        except Exception as e:
+            errors.append(f"{type(e).__name__}: {e}")
+            continue
+        finally:
+            part.unlink(missing_ok=True)
+        archive.unlink(missing_ok=True)
+        if not IS_WINDOWS:
+            os.chmod(dest, 0o755)
+        if not example_path().exists():
+            example_path().write_text(example_text(), "utf-8")
+        size = dest.stat().st_size
+        return {"ok": True, "installed": True, "binary": str(dest), "size": size,
+                "msg": f"已下载 frpc {FRP_VERSION}（{size // 1024 // 1024} MB）到 {dest}"}
+    archive.unlink(missing_ok=True)
+    return {"ok": False, "installed": bool(client_bin()),
+            "msg": "下载失败，可能是网络或镜像不可用：" + "；".join(errors[-2:] or ["未知错误"]),
+            "errors": errors}
