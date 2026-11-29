@@ -62,6 +62,7 @@ workbench/
 ├── start.ps1 / stop.ps1 / restart.ps1 / uninstall.ps1
 ├── start.bat / stop.bat / restart.bat / uninstall.bat
 ├── start.sh / stop.sh / restart.sh / uninstall.sh
+├── reset-password.bat / reset-password.sh  本机管理员密码离线重置
 ├── requirements.txt / requirements-ocr.txt
 └── README.md
 ```
