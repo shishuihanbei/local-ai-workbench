@@ -439,7 +439,6 @@
     }
     applyFrontFeatures();
     pollWorkbench();
-    if (typeof maybeShowOnboarding === "function") maybeShowOnboarding();
     setTimeout(() => $("#messageInput").focus(), 120);
   }
 

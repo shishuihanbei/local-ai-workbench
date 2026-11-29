@@ -23,6 +23,10 @@
   </button>
   <div class="top-actions">
     <span class="api-tag" id="apiTag">API 0.10.0</span>
+    <button class="btn ghost obw-status" id="obWizardChip" type="button" title="部署进度，点开查看" hidden>
+      <span class="obw-chip-dot"></span><span id="obWizardChipText">部署中</span>
+    </button>
+    <button class="btn ghost obw-entry" id="obWizardBtn" type="button" title="部署向导：本机硬件、部署平台与模型推荐">部署向导</button>
     <button class="btn ghost guide-trigger" id="pageGuideBtn" type="button" title="查看当前页面的功能、步骤、案例和注意事项" aria-haspopup="dialog" aria-expanded="false">
       <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M9.7 9.2a2.4 2.4 0 0 1 4.7.8c0 1.6-2.4 1.7-2.4 3.2M12 16.8h.01"/></svg>
       <span>说明</span>
@@ -3123,7 +3127,51 @@ ollama pull qwen2.5:7b
   </div>
 </div>
 
+<div class="guide-modal obw-modal" id="obWizardModal" hidden>
+  <div class="guide-backdrop" data-obw-close></div>
+  <div class="guide-dialog obw-dialog" role="dialog" aria-modal="true" aria-labelledby="obWizardTitle">
+    <div class="guide-dialog-head">
+      <div>
+        <span class="guide-kicker">首次部署向导</span>
+        <h2 id="obWizardTitle">先给这台机器配个合适的模型</h2>
+        <p class="obw-lead">硬件体检、部署平台、默认模型都在这儿选好，点一次就开始装；装的时候可以关掉，顶部会显示进度。</p>
+      </div>
+      <button class="iconbtn guide-close" id="obWizardClose" type="button" title="最小化，部署继续">×</button>
+    </div>
+    <div class="guide-dialog-body obw-body">
+      <section class="obw-sec">
+        <div class="obw-sec-head"><b>1 · 硬件体检</b><span class="obw-badge" id="obWizardGrade"></span></div>
+        <p class="obw-grade-text" id="obWizardGradeText"></p>
+        <div class="obw-hw" id="obWizardHw"></div>
+        <div class="obw-warn" id="obWizardWarn" hidden></div>
+      </section>
+      <section class="obw-sec">
+        <div class="obw-sec-head"><b>2 · 部署平台</b><small>推荐项已选中，可以自己换</small></div>
+        <div class="obw-platforms" id="obWizardPlatforms"></div>
+      </section>
+      <section class="obw-sec">
+        <div class="obw-sec-head"><b>3 · 默认模型</b><small>已下载的会标出来</small></div>
+        <div class="obw-models" id="obWizardModels"></div>
+        <div class="obw-model-detail" id="obWizardModelDetail"></div>
+      </section>
+    </div>
+    <div class="obw-progress" id="obWizardProgress" hidden>
+      <div class="obw-bar"><i id="obWizardProgressBar"></i></div>
+      <p id="obWizardProgressMsg"></p>
+    </div>
+    <div class="guide-dialog-foot obw-foot">
+      <span id="obWizardHint"></span>
+      <div class="obw-actions">
+        <button class="btn ghost" id="obWizardLater" type="button">稍后再说</button>
+        <button class="btn ghost" id="obWizardModel" type="button" hidden>下载所选模型</button>
+        <button class="btn primary" id="obWizardDeploy" type="button">一键部署安装</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="/console/core.js?v=__ASSET_VERSION__"></script>
+<script src="/console/setup-wizard.js?v=__ASSET_VERSION__"></script>
 <script src="/console/models.js?v=__ASSET_VERSION__"></script>
 <script src="/console/session.js?v=__ASSET_VERSION__"></script>
 <script src="/console/tabs.js?v=__ASSET_VERSION__"></script>

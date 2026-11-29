@@ -210,12 +210,7 @@
         <h3 id="currentTitle">新对话</h3>
         <span id="currentMeta">开始一段新的对话</span>
       </div>
-      <button class="ob-top-chip" id="obChip" type="button" title="部署进度，点开查看" hidden>
-        <svg><use href="#i-download"/></svg><span id="obChipText">部署中</span>
-      </button>
-      <button class="toolbtn ob-top-open" id="obOpen" type="button" title="部署向导：本机配置、平台与模型推荐" hidden>
-        <svg><use href="#i-monitor"/></svg><span>部署向导</span>
-      </button>
+
       <label class="model-select top-model" title="选择模型">
         <svg><use href="#i-spark"/></svg>
         <select id="modelSelect"></select>
@@ -891,49 +886,8 @@
   </div>
 </div>
 
-<div class="ob-modal" id="obModal" hidden>
-  <div class="ob-card" role="dialog" aria-modal="true" aria-labelledby="obTitle">
-    <div class="ob-head">
-      <div class="ob-head-text">
-        <b id="obTitle">首次启动：先给这台机器配个合适的模型</b>
-        <small>硬件体检、部署平台、默认模型都在这屏里选好，点一次就开始装</small>
-      </div>
-      <button class="iconbtn small" id="obClose" type="button" title="关闭"><svg><use href="#i-close"/></svg></button>
-    </div>
-    <div class="ob-body">
-      <section class="ob-sec">
-        <div class="ob-sec-head"><b>1 · 硬件体检</b><span class="ob-badge" id="obGrade"></span></div>
-        <p class="ob-grade-text" id="obGradeText"></p>
-        <div class="ob-hw" id="obHw"></div>
-        <div class="ob-warn" id="obWarn" hidden></div>
-      </section>
-      <section class="ob-sec">
-        <div class="ob-sec-head"><b>2 · 部署平台</b><small>推荐项已选中，可以自己换</small></div>
-        <div class="ob-platforms" id="obPlatforms"></div>
-      </section>
-      <section class="ob-sec">
-        <div class="ob-sec-head"><b>3 · 默认模型</b><small>装好后就是对话下拉里的首选</small></div>
-        <div class="ob-models" id="obModels"></div>
-        <div class="ob-model-detail" id="obModelDetail"></div>
-      </section>
-    </div>
-    <div class="ob-progress" id="obProgress" hidden>
-      <div class="ob-bar"><i id="obProgressBar"></i></div>
-      <p id="obProgressMsg"></p>
-    </div>
-    <div class="ob-foot">
-      <span class="ob-hint" id="obHint"></span>
-      <div class="ob-actions">
-        <button type="button" class="ob-ghost" id="obLater">稍后再说</button>
-        <button type="button" class="ob-primary" id="obDeploy">一键部署安装</button>
-      </div>
-    </div>
-  </div>
-</div>
-
 <script src="/core.js?v=__ASSET_VERSION__"></script>
 <script src="/auth.js?v=__ASSET_VERSION__"></script>
-<script src="/onboarding.js?v=__ASSET_VERSION__&r=setup"></script>
 <script src="/models.js?v=__ASSET_VERSION__&r=home"></script>
 <script src="/skills.js?v=__ASSET_VERSION__&r=composer"></script>
 <script src="/attachments.js?v=__ASSET_VERSION__"></script>

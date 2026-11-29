@@ -18,6 +18,7 @@ import time
 from typing import Any
 
 from ..config import load_config, save_config
+from .. import ollama_tags
 from . import deploy_advice, hardware, platform_deploy, platforms
 
 # 平台优缺点：写成普通用户看得懂的话，不用再看官方 README。
@@ -192,6 +193,12 @@ def overview(user: dict[str, Any]) -> dict[str, Any]:
             "cons": list(blurb["cons"]),
         })
 
+    # 本地已有的 tag：用来判断“平台已部署”时模型是不是也下好了
+    try:
+        local = ollama_tags.local_tags(platform_deploy.ollama_models_dir(load_config()))
+    except Exception:
+        local = []
+
     # 只取两条主线：通用助手 / 工具调用、对话写作；其余功能等装机后在控制台补拉。
     fn_map = {fn["id"]: fn for fn in deploy_advice.FUNCTIONS}
     wanted = ("agent", "text")
@@ -203,6 +210,7 @@ def overview(user: dict[str, Any]) -> dict[str, Any]:
         for o in fn_map.get(fn["id"], {}).get("options", []):
             card = _model_card(o, vr, ram)
             if card["tag"]:
+                card["installed"] = bool(ollama_tags.tag_in(card["tag"], local))
                 opts.append(card)
         default_tag = next((o["tag"] for o in opts if o["tag"] == fn["target"]),
                            opts[0]["tag"] if opts else "")
