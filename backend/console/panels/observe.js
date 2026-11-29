@@ -270,18 +270,46 @@ function renderAssistLogs(logs) {
   }).join("") : `<tr><td colspan="6" class="hint">暂无补强记录</td></tr>`;
 }
 
+function assistModels(provider) {
+  return String(provider && provider.models || "")
+    .split(",").map((x) => x.trim()).filter(Boolean);
+}
+
+function syncAssistModelOptions(fillFirst) {
+  const sel = $("asProvider");
+  const input = $("asModel");
+  const list = $("asModelList");
+  if (!sel || !input || !list) return;
+  const pid = Number(sel.value || 0);
+  const provider = ((S.assist && S.assist.providers) || [])
+    .find((p) => Number(p.id) === pid);
+  const models = assistModels(provider);
+  list.innerHTML = models.map((m) => `<option value="${esc(m)}"></option>`).join("");
+  if (fillFirst) input.value = pid ? (models[0] || "") : "";
+  input.placeholder = pid
+    ? (models.length ? `留空=用 ${provider.name} 的第一个模型` : "这个供应商还没填模型，可以手动填")
+    : "留空=自动目标里的第一个模型";
+}
+
 async function loadAssist() {
   const d = await api("/api/admin/assist");
   S.assist = d;
   const sel = $("asProvider");
   if (sel) {
     const cur = String(d.provider_id || 0);
-    sel.innerHTML = `<option value="0">自动选择（优先豆包 / 火山方舟）</option>` +
-      (d.providers || []).map((p) => `<option value="${p.id}">${esc(p.name)}${p.enabled ? "" : "（停用）"} · ${esc(String(p.models || "未填模型").slice(0, 40))}</option>`).join("");
-    sel.value = [...sel.options].some((o) => o.value === cur) ? cur : "0";
+    const auto = (cur === "0" && d.active)
+      ? `自动选择（当前：${d.active_provider} · ${d.active_model}；默认豆包，也可手动切换）`
+      : "自动选择（默认豆包，也可选下方其他供应商）";
+    sel.innerHTML = `<option value="0">${esc(auto)}</option>` +
+      (d.providers || []).map((p) =>
+        `<option value="${p.id}"${p.enabled ? "" : " disabled"}>${esc(p.name)}`
+        + `${p.enabled ? "" : "（已停用）"} · ${esc(String(p.models || "未填模型").slice(0, 40))}</option>`
+      ).join("");
+    sel.value = [...sel.options].some((o) => o.value === cur && !o.disabled) ? cur : "0";
   }
   $("asEnabled").checked = !!d.enabled;
   $("asModel").value = d.model || "";
+  syncAssistModelOptions(false);
   $("asThreshold").value = Number(d.auto_threshold || 0);
   $("asDaily").value = Number(d.daily_tokens || 0);
   $("asSensitive").value = d.sensitive_words || "";
@@ -291,14 +319,15 @@ async function loadAssist() {
   $("asUsage").textContent = `今日用量：${Number(usage.requests || 0)} 次 / ${Number(usage.tokens || 0)} tokens`
     + (d.daily_tokens ? `（预算 ${Number(d.daily_tokens)}）` : "（不限预算）");
   $("assistState").textContent = d.active
-    ? `当前补强目标：${d.active_provider} · ${d.active_model}；复杂任务与本地失败会自动升级`
-    : "还没有可用的补强目标：先在上面添加云端供应商并启用，再选择供应商与模型";
+    ? `${Number(d.provider_id || 0) ? "当前补强目标" : "自动补强目标"}：${d.active_provider} · ${d.active_model}；复杂任务与本地失败会自动升级`
+    : "还没有可用的补强目标：在上面的供应商表单添加豆包、DeepSeek 或任意 OpenAI 兼容云端供应商并启用，再回这里选择供应商与模型";
   $("assistState").className = "hint" + (d.active ? " ok" : " warn");
   renderAssistLogs(d.logs || []);
   if (!$("saveAssist").dataset.ready) {
     $("saveAssist").dataset.ready = "1";
     $("saveAssist").addEventListener("click", saveAssist);
     $("refreshAssist").addEventListener("click", () => loadAssist().catch((e) => uiToast(e.message, true)));
+    $("asProvider").addEventListener("change", () => syncAssistModelOptions(true));
   }
 }
 
@@ -316,7 +345,9 @@ async function saveAssist() {
   };
   try {
     const r = await api("/api/admin/assist", { method: "PUT", body: JSON.stringify(body) });
-    uiToast(r.active ? `已保存，补强目标：${r.active_provider} · ${r.active_model}` : "已保存，但还没有可用的补强目标");
+    uiToast(r.active
+      ? `已保存，${pid ? "当前" : "自动"}补强目标：${r.active_provider} · ${r.active_model}`
+      : "已保存，但还没有可用的补强目标");
     await loadAssist();
   } catch (e) {
     uiToast(e.message, true);

@@ -303,7 +303,8 @@ async def get_assist(user: dict = Depends(admin_user)):
         "active_model": (target or {}).get("model") or "",
         "providers": [{"id": int(p["id"]), "name": p["name"],
                        "base_url": p["base_url"], "models": p["models"],
-                       "enabled": bool(p["enabled"])} for p in providers],
+                       "enabled": bool(p["enabled"])} for p in providers
+                      if not assist._is_local(p["base_url"] or "")],
         "usage": {"requests": int(usage.get("n") or 0), "tokens": int(usage.get("t") or 0)},
         "logs": logs,
     }

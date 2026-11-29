@@ -27,6 +27,31 @@ def test_sensitivity_and_complexity():
     assert assist.estimate_tokens("") == 256
 
 
+def test_assist_provider_list_only_includes_cloud_targets(client: TestClient, admin_token):
+    h = auth(admin_token)
+    client.post("/api/admin/providers", headers=h, json={
+        "name": "local-ollama-assist", "kind": "openai",
+        "base_url": "http://127.0.0.1:11434/v1",
+        "api_key": "", "models": "qwen2.5:7b", "enabled": True,
+    })
+    d = client.get("/api/admin/assist", headers=h).json()
+    assert all("127.0.0.1" not in str(p["base_url"]) for p in d["providers"]), \
+        "云端补强下拉只列云端供应商，不把本地平台混进来"
+
+
+def test_assist_ui_defaults_to_doubao_but_keeps_all_providers():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "backend/console/index.html").read_text(encoding="utf-8")
+    js = (root / "backend/console/panels/observe.js").read_text(encoding="utf-8")
+    assert "豆包 API 为辅" not in html
+    assert "自动选择（默认豆包，也可选下方供应商）" in html
+    assert 'list="asModelList"' in html and 'id="asModelList"' in html
+    assert "(d.providers || []).map" in js
+    assert "默认豆包，也可选下方其他供应商" in js
+    assert "syncAssistModelOptions" in js
+
+
 def test_assist_config_requires_cloud_provider(client: TestClient, admin_token):
     h = auth(admin_token)
     r = client.post("/api/admin/providers", headers=h, json={
