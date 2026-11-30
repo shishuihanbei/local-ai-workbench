@@ -209,3 +209,15 @@ def test_desktop_launcher_prefers_running_port_file():
     assert 'data", "workbench.port"' in sh
     assert sh.index('workbench.port') < sh.index('cfg.get("port")')
 
+
+def test_windows_launchers_quote_paths_with_spaces():
+    """Start-Process 在 PowerShell 5.1 会把参数数组拼成空格串，路径必须显式加引号。"""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    start = (root / "start.ps1").read_text(encoding="utf-8")
+    open_ps1 = (root / "open.ps1").read_text(encoding="utf-8")
+    assert "-ArgumentList $argLine" in start
+    assert '"{0}" --host "{1}" --port {2}' in start
+    assert '"-File "{0}"' in open_ps1 or '-File "{0}"' in open_ps1
+

@@ -74,9 +74,11 @@ if ($DryRun) { Write-Output $url; exit 0 }
 if (-not (Test-WorkbenchUp $local)) {
   $start = Join-Path $root 'start.ps1'
   if (Test-Path -LiteralPath $start) {
+    # Quote the script path explicitly: Start-Process joins string[] args with
+    # spaces on Windows PowerShell 5.1, which breaks paths like "E:\AI Local".
+    $argLine = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -NoBrowser -Port {1}' -f $start, $Port
     Start-Process -FilePath 'powershell.exe' `
-      -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
-                      '-File', $start, '-NoBrowser', '-Port', "$Port") `
+      -ArgumentList $argLine `
       -WindowStyle Hidden
     for ($i = 0; $i -lt 45; $i++) {
       Start-Sleep -Milliseconds 700

@@ -24,7 +24,7 @@ python --version
 D:\LocalAI\workbench
 ```
 
-不要放 `C:\Program Files`、OneDrive 同步目录或含中文空格的深层路径，避免权限和编码问题。
+不要放 `C:\Program Files`、OneDrive 同步目录或含中文的深层路径，避免权限和编码问题。普通目录可以含空格，例如 `E:\AI Local`。
 
 ## 3. 一键启动
 

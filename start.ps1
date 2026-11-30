@@ -262,8 +262,12 @@ if ($Foreground) {
 }
 
 Write-Step "后台启动（不占窗口）"
+$runPy = Join-Path $root "run.py"
+# Windows PowerShell 5.1 的 Start-Process 会把数组参数直接拼成空格串，
+# 路径里有空格时必须自己加引号，否则 run.py 会被截成 "E:\AI"。
+$argLine = '"{0}" --host "{1}" --port {2}' -f $runPy, $HostAddr, $Port
 $proc = Start-Process -FilePath $pyw `
-    -ArgumentList @((Join-Path $root "run.py"), "--host", $HostAddr, "--port", "$Port") `
+    -ArgumentList $argLine `
     -WorkingDirectory $root -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput $outLog -RedirectStandardError $errLog
 @{ pid = $proc.Id; port = $Port; started = (Get-Date).ToString("s") } | ConvertTo-Json -Compress | Set-Content $pidFile
