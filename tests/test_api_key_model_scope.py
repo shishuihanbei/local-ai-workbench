@@ -186,6 +186,25 @@ def test_chat_clamps_oversized_max_tokens_instead_of_400(client, admin_token, mo
         server.server_close()
 
 
+def test_client_session_notes_are_moved_to_system():
+    """WorkBuddy 把会话提醒/时间元数据塞成 user 尾消息，不能盖住真实提问。"""
+    messages = [
+        {"role": "system", "content": "你是编码 Agent。"},
+        {"role": "user", "content": "查查六安的天气"},
+        {"role": "user", "content": "<system-reminder>\nThe following information describes your current session:\nworkspace..."},
+        {"role": "user", "content": "Time sampled while preparing turn 1, step 1: 2026-11-30T13:53:20+08:00"},
+        {"role": "user", "content": "[model changed: above turns used qwen; now phi4]"},
+    ]
+    out = openai_api._normalize_client_messages(messages)
+    assert out[-1]["content"] == "查查六安的天气"
+    assert "current session" in out[0]["content"]
+    assert all("Time sampled" not in str(m.get("content")) for m in out[1:])
+    assert all("model changed" not in str(m.get("content")) for m in out)
+
+    normal = [{"role": "user", "content": "<system-reminder>这是用户自己想发的内容</system-reminder>"}]
+    assert openai_api._normalize_client_messages(normal) == normal
+
+
 def test_ollama_db_key_routes_to_real_platform_tag(monkeypatch):
     key = "pytest-ollama-route"
     _insert_model(key)

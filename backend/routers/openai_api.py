@@ -113,6 +113,58 @@ def _messages_text(messages: list[dict]) -> str:
     return "\n".join(parts)
 
 
+_CLIENT_META_PREFIXES = (
+    "Time sampled while preparing turn",
+    "Browser time zone for this request",
+    "Elapsed since the preceding model-visible message",
+)
+
+
+def _is_client_context(text: str) -> bool:
+    """识别客户端塞进 user 消息里的会话提醒/元数据，而不是真正的用户问题。"""
+    text = text.lstrip()
+    if text.startswith("<system-reminder>") and "current session" in text:
+        return True
+    return any(text.startswith(prefix) for prefix in _CLIENT_META_PREFIXES)
+
+
+def _normalize_client_messages(messages: list[dict]) -> list[dict]:
+    """把 WorkBuddy 等客户端注入的会话上下文从 user 消息提升到 system。
+
+    这类客户端会在真实提问之后追加一条很长的 `<system-reminder>` 和
+    时间元数据，仍标成 user。小模型会把最后这条提醒当成用户问题，出现
+    “你要委派什么任务”之类的答非所问。提升到 system 后，真实提问保持在
+    最后，工具定义和权限说明都不丢。
+    """
+    notes: list[str] = []
+    cleaned: list[dict] = []
+    for item in messages:
+        if not isinstance(item, dict):
+            cleaned.append(item)
+            continue
+        text = item.get("content")
+        if item.get("role") == "user" and isinstance(text, str):
+            stripped = text.strip()
+            if stripped.startswith("[model changed:"):
+                # 模型切换通知是客户端控制信息，不该让模型当成用户提问。
+                continue
+            if _is_client_context(stripped):
+                notes.append(stripped)
+                continue
+        cleaned.append(item)
+    if not notes:
+        return cleaned
+    note_block = "[客户端注入的会话上下文，不是用户问题]\n" + "\n\n".join(notes)
+    if cleaned and cleaned[0].get("role") == "system":
+        head = dict(cleaned[0])
+        base = head.get("content")
+        head["content"] = ((base if isinstance(base, str) else "") + "\n\n" + note_block).strip()
+        cleaned[0] = head
+    else:
+        cleaned.insert(0, {"role": "system", "content": note_block})
+    return cleaned
+
+
 def _replace_json(value: Any, words: list[str], replacement: str) -> Any:
     if isinstance(value, str):
         return moderation.replace_words(value, words, replacement)
@@ -477,6 +529,7 @@ async def chat_completions(request: Request):
         return _error("messages 不能为空")
     if not all(isinstance(m, dict) and m.get("role") for m in messages):
         return _error("messages 格式不正确")
+    messages = _normalize_client_messages(messages)
 
     requested = body.get("model")
     model, bad = await _select_model(user, requested if isinstance(requested, str) else None)
