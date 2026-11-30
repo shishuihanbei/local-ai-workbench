@@ -303,6 +303,10 @@ def _do_update(tag: str) -> None:
     except Exception as exc:
         _write_status(state="error", progress=0, message=f"更新失败：{exc}", error=str(exc))
         _APPLYING = False
+    finally:
+        # 执行器已经独立跑起来了；状态由它在 data/updates/status.json 里维护。
+        # 这里必须释放内存锁，否则更新失败且服务没重启时，控制台会一直显示“正在更新”，无法重试。
+        _APPLYING = False
 
 
 def start_update(tag: str) -> tuple[bool, str]:

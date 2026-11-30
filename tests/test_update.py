@@ -126,6 +126,24 @@ def test_wait_health_accepts_any_version_for_rollback():
         srv.shutdown()
 
 
+def test_update_lock_released_after_runner_starts(monkeypatch):
+    async def fake_download(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(updater, "_download_zip", fake_download)
+    monkeypatch.setattr(updater, "_extract_and_validate", lambda *args: updater.BASE_DIR / "data")
+    monkeypatch.setattr(updater, "_backup_code", lambda: updater.BASE_DIR / "data" / "fake.zip")
+    monkeypatch.setattr(updater, "_write_status", lambda **kwargs: None)
+    monkeypatch.setattr(updater, "_spawn_runner", lambda *args: None)
+    monkeypatch.setattr(updater, "_LATEST", {
+        "tag": "v0.10.1.4", "version": "0.10.1.4",
+        "download_url": "https://example.com/x.zip",
+    })
+    updater._APPLYING = True
+    updater._do_update("v0.10.1.4")
+    assert updater._APPLYING is False
+
+
 def test_windows_stop_protects_update_runner():
     root = Path(__file__).resolve().parents[1]
     stop_script = (root / "stop.ps1").read_text(encoding="utf-8")
