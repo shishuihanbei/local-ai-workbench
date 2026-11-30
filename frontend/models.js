@@ -89,7 +89,7 @@
     $("#modelSelect").value = key;
     if (persist) savePrefs({ model: key });
     const picked = S.models.find((m) => m.key === key);
-    if (picked && picked.light) toast("轻量测试模型只适合短问答，复杂任务会自动切换到默认强模型");
+    if (picked && picked.light) toast("轻量测试模型只适合短问答，复杂任务建议换更大的模型");
     if (typeof syncAgentModelLock === "function") syncAgentModelLock();
     updateWelcome();
   }

@@ -27,6 +27,20 @@ class _Body:
         self.message = message
 
 
+def test_no_switch_unless_opted_in(monkeypatch):
+    """默认不替用户改模型：就算选了 0.5B 做 PPT，也按用户的选择来。"""
+    async def no_platforms(cfg):
+        return []
+
+    monkeypatch.setattr(platform_models, "reachable", no_platforms)
+    assert asyncio.run(model_fit.maybe_escalate(
+        _Body("qwen2.5:0.5b", "帮我生成一份初中二次方程 PPT，内容要全"),
+        {"model": "qwen3-8b"}, "pptx")) is None
+    # 只有一个模型可选时也一样不换
+    assert asyncio.run(model_fit.maybe_escalate(
+        _Body("qwen2.5:0.5b", "帮我写一份总结"), {"model": "qwen2.5:0.5b"}, "")) is None
+
+
 def test_small_model_escalates_for_real_task(monkeypatch, client):
     async def no_platforms(cfg):
         return []
@@ -36,10 +50,11 @@ def test_small_model_escalates_for_real_task(monkeypatch, client):
 
     monkeypatch.setattr(platform_models, "reachable", no_platforms)
     monkeypatch.setattr("backend.db.fetch_all", no_pools)
+    cfg = {"model": "qwen3-8b", "model_fit_enabled": True}
     sw = asyncio.run(model_fit.maybe_escalate(
-        _Body("qwen2.5:0.5b", "帮我生成一份初中二次方程 PPT，内容要全"), {"model": "qwen3-8b"}, "pptx"))
+        _Body("qwen2.5:0.5b", "帮我生成一份初中二次方程 PPT，内容要全"), cfg, "pptx"))
     assert sw and sw["from"] == "qwen2.5:0.5b" and sw["to"] == "qwen3-8b"
 
     # 简单问候仍然允许用轻量模型，不强行切换
     assert asyncio.run(model_fit.maybe_escalate(
-        _Body("qwen2.5:0.5b", "你好"), {"model": "qwen3-8b"}, "")) is None
+        _Body("qwen2.5:0.5b", "你好"), cfg, "")) is None

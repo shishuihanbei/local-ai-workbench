@@ -25,6 +25,17 @@ from ..services import (access, admission, attachments, cluster, collab, docgen,
 from ..services import agent as agent_runtime
 from ..services import agent_semi, assist
 
+# 上游流式生成首字节/两个分片之间最多允许空转多久。原来这里不设读超时，
+# NAS 上的模型一旦卡住，SSE 就会一直挂着，前端只能看到「正在思考」无限转。
+STREAM_IDLE_SECONDS = 180.0
+
+
+def _idle_timeout_error(who: str) -> str:
+    return (f"上游 {who} {int(STREAM_IDLE_SECONDS)} 秒没有任何返回，已判定卡死并中断。"
+            "如果模型跑在 NAS 或纯 CPU 机器上，多半是模型进了内存但推理线程卡住："
+            "重启该机器上的 Ollama，或换一个更轻/更小的模型再试。")
+
+
 def _upstream_error(status: int, detail: str, model: str | None = None) -> str:
     """把上游错误翻成人能看懂的一句话，保留原始细节便于排查。"""
     low = (detail or "").lower()
@@ -734,7 +745,7 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                     if item.get("model") and item.get("base"):
                         targets.append(item)
                 errors: list[str] = []
-                timeout = httpx.Timeout(connect=10, read=None, write=10, pool=10)
+                timeout = httpx.Timeout(connect=10, read=STREAM_IDLE_SECONDS, write=10, pool=10)
                 for idx, target in enumerate(targets):
                     tbase = str(target.get("base") or "").rstrip("/")
                     if not tbase:
@@ -790,6 +801,10 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                         if sent:
                             raise RuntimeError(f"上游 {target.get('provider') or ''} "
                                                f"{tmodel} 中断：{str(exc)[:160]}")
+                        if isinstance(exc, httpx.TimeoutException):
+                            errors.append(_idle_timeout_error(
+                                f"{target.get('provider') or '上游'} {tmodel}"))
+                            continue
                         if idx < len(targets) - 1:
                             errors.append(f"{target.get('provider') or '上游'} "
                                           f"{tmodel}：{str(exc)[:120]}")
@@ -811,7 +826,7 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                 sent = False
                 try:
                     upstream = {**payload, "model": candidate["model"]}
-                    timeout = httpx.Timeout(connect=10, read=None, write=10, pool=10)
+                    timeout = httpx.Timeout(connect=10, read=STREAM_IDLE_SECONDS, write=10, pool=10)
                     async with httpx.AsyncClient(timeout=timeout) as client:
                         async with client.stream(
                                 "POST", f"{candidate['base']}/chat/completions", json=upstream,
@@ -839,7 +854,10 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                         await cluster.record_failure(candidate["node_id"], str(exc))
                         raise RuntimeError(f"上游 {candidate['node_name']} 中断：{str(exc)[:160]}")
                     await cluster.record_failure(candidate["node_id"], str(exc))
-                    errors.append(f"{candidate['node_name']}：{str(exc)[:120]}")
+                    if isinstance(exc, httpx.TimeoutException):
+                        errors.append(_idle_timeout_error(candidate["node_name"]))
+                    else:
+                        errors.append(f"{candidate['node_name']}：{str(exc)[:120]}")
                     continue
                 finally:
                     cluster.end(candidate["node_id"])

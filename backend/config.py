@@ -58,6 +58,7 @@ DEFAULTS: dict[str, Any] = {
     "model": "",                     # 当前加载的模型 key
     "local_enabled": True,           # 管理员是否启用本地模型部署
     "smart_routing_enabled": False,  # 轻量智能路由总开关；默认关闭，不影响原选择
+    "model_fit_enabled": False,      # 小模型自动换强模型；默认关闭，用户选谁就用谁
     "deploy_platforms": ["ollama"],  # 默认推荐 Ollama；llama.cpp 保留高级/离线入口
     "platform_endpoints": {          # 外部平台地址（不带 /v1）
         "ollama": "http://127.0.0.1:11434",

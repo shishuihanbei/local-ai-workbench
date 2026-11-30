@@ -80,6 +80,11 @@ async def stronger_model(cfg: dict[str, Any], current: str) -> dict[str, Any] | 
 
 
 async def maybe_escalate(body, cfg: dict[str, Any], fmt: str = "") -> dict[str, Any] | None:
+    # 默认不替用户改模型：用户在选择器里点的是哪个，就用哪个。
+    # 之前这里一发现「轻量模型 + 重任务」就悄悄换成别的模型，结果只有 1 个可选模型时
+    # 也会换到选择器里根本没有的模型，界面显示的和实际回答的模型对不上。
+    if not bool(cfg.get("model_fit_enabled", False)):
+        return None
     current = str(getattr(body, "model", "") or "").strip()
     if not current or not is_light(current):
         return None

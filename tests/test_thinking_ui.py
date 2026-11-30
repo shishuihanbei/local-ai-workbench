@@ -7,6 +7,7 @@ from pathlib import Path
 
 
 FRONTEND = Path(__file__).parents[1] / "frontend"
+BACKEND = Path(__file__).parents[1] / "backend"
 
 
 def test_reasoning_is_collapsible_and_tool_steps_stay_hidden():
@@ -84,3 +85,16 @@ def test_web_sources_keep_visible_above_composer():
     assert "renderAgentAction(assistant, evt.action);\n            scrollBottom(false);" in generation
     # 紧凑胶囊只留标题，域名不再挤占宽度。
     assert ".web-host { display: none; }" in styles
+
+
+def test_stalled_upstream_breaks_the_wait():
+    """上游卡住时不能一直「正在思考」：前端有 200 秒空转兜底，后端有读超时。"""
+    generation = (FRONTEND / "generation.js").read_text(encoding="utf-8")
+    chat = (BACKEND / "routers" / "chat.py").read_text(encoding="utf-8")
+
+    assert "IDLE_LIMIT_MS" in generation
+    assert "idleKilled" in generation
+    assert "已自动中断" in generation
+    assert "read=None" not in chat
+    assert "STREAM_IDLE_SECONDS" in chat
+    assert "没有任何返回" in chat

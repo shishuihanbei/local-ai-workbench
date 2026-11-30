@@ -76,6 +76,9 @@
     let waitTimer = 0;
     let waitStarted = 0;
     let gotDelta = false;
+    let lastEventAt = Date.now();
+    let idleKilled = false;
+    const IDLE_LIMIT_MS = 200 * 1000; /* 上游 200 秒一个字都不吐就当卡死，别让「正在思考」无限转 */
     const controller = new AbortController();
     S.abort = controller;
     S.stream = { assistant, controller };
@@ -122,6 +125,10 @@
       const sec = Math.floor((Date.now() - waitStarted) / 1000);
       const meta = $("#currentMeta");
       if (meta) meta.textContent = sec >= 5 ? `正在生成… 已等待 ${sec} 秒` : "正在生成…";
+      if (!idleKilled && Date.now() - lastEventAt > IDLE_LIMIT_MS) {
+        idleKilled = true;
+        controller.abort();
+      }
     };
     showWait();
     waitTimer = setInterval(showWait, 1000);
@@ -150,6 +157,7 @@
       while (true) {
         const { value, done: eof } = await reader.read();
         if (eof) break;
+        lastEventAt = Date.now();
         buf += decoder.decode(value, { stream: true });
         const events = buf.split(/\r?\n\r?\n/);
         buf = events.pop() || "";
@@ -172,7 +180,11 @@
               }
             }
             if (evt.kb && evt.kb.length) renderKbTags(assistant, evt.kb);
-            if (evt.model_switch) renderModelSwitch(assistant, evt.model_switch);
+            if (evt.model_switch) {
+              renderModelSwitch(assistant, evt.model_switch);
+              /* 真被换过就把选择器同步成实际用的模型，别让上面写着 0.5B、回答却来自 9B。 */
+              if (evt.model_switch.to) setModel(evt.model_switch.to, false);
+            }
             if (evt.assist && evt.assist.state === "assist") {
               renderModelSwitch(assistant, {
                 from: "本地模型",
@@ -263,7 +275,15 @@
         }
       }
     } catch (e) {
-      if (e.name === "AbortError") {
+      if (e.name === "AbortError" && idleKilled) {
+        const msg = `上游 ${Math.round(IDLE_LIMIT_MS / 1000)} 秒没有任何返回，已自动中断。`
+          + "模型可能卡在 NAS / CPU 上：重启那边的 Ollama，或换一个更小的模型再试。";
+        const errBox = document.createElement("div");
+        errBox.className = "msg-error";
+        errBox.textContent = msg;
+        $(".body", assistant).appendChild(errBox);
+        toast(msg);
+      } else if (e.name === "AbortError") {
         stopped = true;
       } else {
         const errBox = document.createElement("div");
