@@ -363,7 +363,14 @@ def test_storage_paths_default_to_program_root(client, admin_token, tmp_path):
 
 
 def test_frontend_settings_follow_access_host(client, admin_token):
+    import pytest
+
     from backend import config as cfgmod
+    from backend.services import netinfo
+
+    lan_ip = netinfo.lan_ip()
+    if not lan_ip:
+        pytest.skip("当前环境没有可用的局域网地址")
 
     cfg = cfgmod.load_config()
     old = cfg.get("serve_frontend")
@@ -371,16 +378,16 @@ def test_frontend_settings_follow_access_host(client, admin_token):
     cfg["serve_frontend"] = True
     cfg["port"] = 9100
     cfg["shortcut_mode"] = "lan"
-    cfg["shortcut_lan_ip"] = "192.168.5.38"
+    cfg["shortcut_lan_ip"] = lan_ip
     cfgmod.save_config(cfg)
     try:
         r = client.get("/api/system/settings", headers={
             **auth(admin_token),
-            "Host": "192.168.5.38:9100",
+            "Host": f"{lan_ip}:9100",
         })
         assert r.status_code == 200, r.text
         body = r.json()
-        assert body["frontend_url"] == "http://192.168.5.38:9100/"
+        assert body["frontend_url"] == f"http://{lan_ip}:9100/"
         assert body["frontend_url_auto"] is True
 
         r = client.get("/api/system/settings", headers={
@@ -390,7 +397,7 @@ def test_frontend_settings_follow_access_host(client, admin_token):
         assert r.status_code == 200, r.text
         body = r.json()
         # 本机打开控制台时，前端按钮默认走局域网（跟随桌面图标地址偏好）
-        assert body["frontend_url"] == "http://192.168.5.38:9100/"
+        assert body["frontend_url"] == f"http://{lan_ip}:9100/"
         assert body["request_origin"] == "http://127.0.0.1:9100"
 
         r = client.get("/api/system/settings", headers={
