@@ -36,6 +36,8 @@ def test_provider_models_appear_in_frontend_catalog(client, admin_token):
         assert by_key["glm-test-flash"]["loaded"] is True
         assert by_key["glm-test-flash"]["platform_keys"] == ["provider"]
         assert by_key["glm-4.6v-test"]["category"] == "vision"
+        assert by_key["glm-4.6v-test"]["vision"] is True
+        assert by_key["glm-4.6v-test"]["modalities"] == ["text", "image"]
         filters = {f["key"] for f in data["platform_filters"]}
         assert "provider" in filters
     finally:

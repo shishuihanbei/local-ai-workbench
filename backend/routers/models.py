@@ -543,14 +543,21 @@ async def catalog(user: dict = Depends(current_user)):
             if any(m["key"] == name for m in items):
                 continue
             category = _provider_category(name)
+            is_vision = category == "vision"
             items.append({
                 "key": name, "alias": "", "label": name, "family": p["name"],
                 "note": p.get("note") or f"{p['name']} 第三方 API，按供应商计费",
                 "filename": "", "total_bytes": 0, "repo": "", "fit": "api", "sort": 700 + int(p["id"]),
                 "category": category, "category_label": CATEGORY_LABELS.get(category, category),
                 "engine": "provider", "installable": False, "homepage": "",
+                "engine_recommend": "第三方 API", "engine_recommend_key": "provider",
+                "engine_ready": True, "engine_package": "", "engine_gpu": False,
+                "engine_text": "云端接口已启用，不占本机显存",
                 "downloaded": True, "partial": False, "bytes": 0, "pct": 100,
                 "available": True, "loaded": True, "owned_by": "api",
+                "download_method": "api",
+                "vision": is_vision,
+                "modalities": ["text", "image"] if is_vision else ["text"],
                 "platform_key": "provider", "source_platform": p["name"],
                 "download_url": "",
                 "advice": {"level": "good", "label": "第三方 API",
