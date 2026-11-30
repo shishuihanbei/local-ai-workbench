@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -85,11 +86,29 @@ MODEL_PLATFORM_LABELS = {
     "llama.cpp": "llama.cpp",
     "lmstudio": "LM Studio",
     "vllm": "vLLM",
+    "provider": "第三方 API",
     "transformers": "Transformers",
     "comfyui": "ComfyUI",
     "other": "其他独立引擎",
 }
-MODEL_PLATFORM_ORDER = ["ollama", "llama.cpp", "lmstudio", "vllm", "transformers", "comfyui", "other"]
+MODEL_PLATFORM_ORDER = ["ollama", "llama.cpp", "lmstudio", "vllm", "provider",
+                        "transformers", "comfyui", "other"]
+
+
+def _provider_category(name: str) -> str:
+    """第三方模型按命名粗分用途，至少让视觉模型能进“多模态”筛选。"""
+    low = str(name or "").lower()
+    if re.search(r"(?:^|[0-9])v(?:[-_]|$)|(?:^|[-_])vl|vision", low):
+        return "vision"
+    if "embed" in low:
+        return "embedding"
+    if any(k in low for k in ("cogview", "image", "wanx", "seedream")):
+        return "image"
+    if any(k in low for k in ("cogvideo", "video", "seedance")):
+        return "video"
+    if any(k in low for k in ("tts", "asr", "audio", "voice")):
+        return "audio"
+    return "text"
 
 
 def _model_platform_keys(item: dict) -> list[str]:
@@ -517,6 +536,26 @@ async def catalog(user: dict = Depends(current_user)):
             "advice": {"level": "good", "label": "算力池",
                        "text": "由控制台「算力」页统一调度；单次请求仍在一台机器上运行"},
         })
+    # 第三方供应商的模型也要进前台目录，否则用户在控制台加了供应商，
+    # 聊天页模型下拉里却永远选不到，只能去 API 层手写模型名。
+    for p in await fetch_all("SELECT * FROM providers WHERE enabled=1 ORDER BY id"):
+        for name in [x.strip() for x in (p["models"] or "").split(",") if x.strip()]:
+            if any(m["key"] == name for m in items):
+                continue
+            category = _provider_category(name)
+            items.append({
+                "key": name, "alias": "", "label": name, "family": p["name"],
+                "note": p.get("note") or f"{p['name']} 第三方 API，按供应商计费",
+                "filename": "", "total_bytes": 0, "repo": "", "fit": "api", "sort": 700 + int(p["id"]),
+                "category": category, "category_label": CATEGORY_LABELS.get(category, category),
+                "engine": "provider", "installable": False, "homepage": "",
+                "downloaded": True, "partial": False, "bytes": 0, "pct": 100,
+                "available": True, "loaded": True, "owned_by": "api",
+                "platform_key": "provider", "source_platform": p["name"],
+                "download_url": "",
+                "advice": {"level": "good", "label": "第三方 API",
+                           "text": f"走 {p['name']} 的云端接口，不占本机显存，按供应商价格计费"},
+            })
     if local_enabled:
         for platform_model in await platform_models.reachable(cfg):
             if any(m["key"] == platform_model["key"] for m in items):

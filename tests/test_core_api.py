@@ -95,7 +95,10 @@ def test_every_independent_model_maps_to_engine_catalog(client, admin_token):
     data = r.json()
     keys = {e["key"] for e in data.get("engine_catalog", [])}
     missing = [m["key"] for m in data["items"]
-               if m.get("installable") is False and m.get("engine_recommend_key") not in keys]
+               if m.get("installable") is False
+               and m.get("owned_by") not in ("api", "cluster")
+               and m.get("engine") != "provider"
+               and m.get("engine_recommend_key") not in keys]
     assert not missing, missing
 
 
