@@ -45,15 +45,23 @@ function Get-ShortcutBase {
   $mode = 'local'
   if ($cfg -and $cfg.shortcut_mode) { $mode = [string]$cfg.shortcut_mode }
   if ($mode -eq 'lan') {
+    $ips = @()
+    try {
+      $upIndex = @(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' } |
+        Select-Object -ExpandProperty ifIndex)
+      $ips = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
+        Where-Object {
+          $upIndex -contains $_.InterfaceIndex -and
+          $_.AddressState -eq 'Preferred' -and
+          $_.IPAddress -notlike '127.*' -and
+          $_.IPAddress -notlike '169.254.*'
+        } | Select-Object -ExpandProperty IPAddress)
+    } catch { $ips = @() }
     $ip = ''
     if ($cfg -and $cfg.shortcut_lan_ip) { $ip = [string]$cfg.shortcut_lan_ip }
-    if (-not $ip) {
-      try {
-        $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
-          Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
-          Select-Object -First 1 -ExpandProperty IPAddress
-      } catch { $ip = '' }
-    }
+    # Saved IP wins only while it is still assigned to an active adapter.
+    if ($ips.Count -gt 0 -and $ips -notcontains $ip) { $ip = [string]$ips[0] }
+    if (-not $ip -and $ips.Count -gt 0) { $ip = [string]$ips[0] }
     if ($ip) { return ('http://' + $ip + ':' + $Port) }
   }
   if ($mode -eq 'custom') {

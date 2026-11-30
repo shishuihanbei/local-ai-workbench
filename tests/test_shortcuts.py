@@ -126,6 +126,19 @@ def test_lan_mode_uses_chosen_ip(client, admin_token, tmp_path, monkeypatch):
     assert {x["ip"] for x in st["lan_ips"]} == {"192.168.5.38", "10.0.0.7"}
 
 
+def test_stale_lan_ip_falls_back_to_current(client, admin_token, tmp_path, monkeypatch):
+    """保存的旧 IP 已不属于本机时，桌面入口要自动改用当前网卡地址。"""
+    from backend.services import netinfo
+
+    shortcuts, _ = _fake(tmp_path, monkeypatch, shortcut_mode="lan",
+                         shortcut_lan_ip="172.16.0.88")
+    monkeypatch.setattr(netinfo, "lan_ip", lambda: "192.168.5.38")
+    st = client.get("/api/system/shortcuts", headers=auth(admin_token)).json()
+    assert st["lan_ip"] == "192.168.5.38"
+    assert st["urls"]["console"] == "http://192.168.5.38:9123/console/"
+    assert st["urls"]["front"] == "http://192.168.5.38:9123/"
+
+
 def test_custom_mode_uses_https_base(client, admin_token, tmp_path, monkeypatch):
     _fake(tmp_path, monkeypatch, shortcut_mode="custom",
           shortcut_custom_url="https://ai.example.com/")
@@ -152,6 +165,9 @@ def test_save_settings_validates_and_persists(client, admin_token, tmp_path, mon
     bad_ip = client.put("/api/system/shortcuts/settings", headers=auth(admin_token),
                         json={"mode": "lan", "lan_ip": "not-an-ip"})
     assert bad_ip.status_code == 400
+    stale_ip = client.put("/api/system/shortcuts/settings", headers=auth(admin_token),
+                          json={"mode": "lan", "lan_ip": "172.16.0.88"})
+    assert stale_ip.status_code == 400
 
 
 def test_remove_icon(client, admin_token, tmp_path, monkeypatch):
@@ -220,4 +236,7 @@ def test_windows_launchers_quote_paths_with_spaces():
     assert "-ArgumentList $argLine" in start
     assert '"{0}" --host "{1}" --port {2}' in start
     assert '"-File "{0}"' in open_ps1 or '-File "{0}"' in open_ps1
+    # 保存的局域网 IP 只在本机在用网卡上才采用，换网络后不能继续开旧地址。
+    assert "Get-NetAdapter" in open_ps1
+    assert "$ips -notcontains $ip" in open_ps1
 

@@ -78,12 +78,20 @@ def _mode() -> str:
 
 
 def _lan_candidates() -> list[dict]:
-    """本机所有可用于局域网的 IPv4，附带网卡名。"""
+    """本机所有可用于局域网的 IPv4，附带网卡名。
+
+    只取处于 Up 状态的网卡：网线拔掉/无线断开后，系统仍可能保留旧地址，
+    这种地址不能继续出现在下拉和桌面入口里。
+    """
     found: dict[str, str] = {}
     try:
         import psutil  # type: ignore
 
+        stats = psutil.net_if_stats()
         for name, addrs in psutil.net_if_addrs().items():
+            info = stats.get(name)
+            if info is not None and not info.isup:
+                continue
             for a in addrs:
                 ip = str(getattr(a, "address", "") or "")
                 if a.family == socket.AF_INET and ip and not ip.startswith(("127.", "169.254.")):
@@ -99,20 +107,31 @@ def _lan_candidates() -> list[dict]:
                 found[ip] = ""
         except Exception:  # noqa: BLE001
             pass
-    return [{"ip": ip, "iface": name} for ip, name in sorted(found.items())]
+    return [{"ip": ip, "iface": name} for ip, name in found.items()]
 
 
 def _lan_ip() -> str:
+    """当前应该用的局域网地址。
+
+    配置里保存的地址只在仍属于本机在用网卡时才采用；换网络后自动跟随
+    当前默认路由，避免桌面图标继续打开一个已经失效的旧 IP。
+    """
     cfg = load_config()
     chosen = str(cfg.get("shortcut_lan_ip") or "").strip()
-    if chosen:
+    candidates = _lan_candidates()
+    current = {str(item.get("ip") or "") for item in candidates}
+    current.discard("")
+    if chosen and (not current or chosen in current):
         return chosen
     try:
         from .netinfo import lan_ip
 
-        return lan_ip()
+        ip = lan_ip()
+        if ip and (not current or ip in current):
+            return ip
     except Exception:  # noqa: BLE001
-        return ""
+        pass
+    return str(candidates[0].get("ip") or "") if candidates else ""
 
 
 def _base_url() -> str:
@@ -461,6 +480,10 @@ def save_settings(mode: str, lan_ip: str = "", custom_url: str = "") -> dict:
             ipaddress.ip_address(lan_ip)
         except ValueError as exc:
             raise ValueError(f"局域网地址不合法：{lan_ip}") from exc
+        if mode == "lan":
+            current = {str(item.get("ip") or "") for item in _lan_candidates()}
+            if current and lan_ip not in current:
+                raise ValueError(f"这个地址当前不在本机网卡上：{lan_ip}，请选下拉里的当前地址")
     custom_url = str(custom_url or "").strip().rstrip("/")
     if custom_url and not custom_url.startswith(("http://", "https://")):
         raise ValueError("自定义地址要以 http:// 或 https:// 开头")

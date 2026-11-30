@@ -10,19 +10,15 @@ from fastapi import Request
 
 from ..config import runtime_port
 
-_LAN_IP: str | None = None
-_LOCAL_IPS: set[str] | None = None
-
-
 def local_ips() -> set[str]:
     """本机地址集合：回环 + 所有网卡地址 + 主机名解析结果。
 
     用于判断"这个请求是不是从运行工作台的这台电脑发出的"。
     只认 127.0.0.1 会把"本机用局域网 IP 打开"误判成远程（历史 bug）。
+
+    不缓存：插拔网线、切换 Wi-Fi 后地址会变，缓存会让桌面入口继续
+    指向已经不属于本机的旧 IP，浏览器侧表现为超时或被代理拦成 403。
     """
-    global _LOCAL_IPS
-    if _LOCAL_IPS:
-        return _LOCAL_IPS
     ips = {"127.0.0.1", "::1", "localhost"}
     try:
         for item in socket.getaddrinfo(socket.gethostname(), None):
@@ -40,7 +36,6 @@ def local_ips() -> set[str]:
                     ips.add(str(a.address).split("%")[0])
     except Exception:
         pass
-    _LOCAL_IPS = ips
     return ips
 
 
@@ -88,17 +83,17 @@ def client_ip(request: Request) -> str:
 
 
 def lan_ip() -> str:
-    """取本机局域网地址；取不到就退回 hostname 解析。"""
-    global _LAN_IP
-    if _LAN_IP:
-        return _LAN_IP
+    """取本机局域网地址；取不到就退回 hostname 解析。
+
+    每次按当前默认路由重新探测，不再缓存。否则换了网络（有线 → Wi-Fi）
+    后，桌面图标会一直打开启动时那个旧地址。
+    """
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("8.8.8.8", 80))
         ip = s.getsockname()[0]
         s.close()
         if ip and not ip.startswith("127."):
-            _LAN_IP = ip
             return ip
     except Exception:
         pass
@@ -106,7 +101,6 @@ def lan_ip() -> str:
         for item in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ip = item[4][0]
             if ip and not ip.startswith("127."):
-                _LAN_IP = ip
                 return ip
     except Exception:
         pass
