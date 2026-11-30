@@ -59,3 +59,28 @@ def test_web_sources_stay_inside_thinking_while_streaming():
     assert "placeWebSources" in messages
     assert "_answerStarted" in messages
     assert ".reasoning-sources" in styles
+
+
+def test_can_send_while_thinking():
+    """回答进行中仍可输入，直接发送会中断当前回答并发出新消息。"""
+    generation = (FRONTEND / "generation.js").read_text(encoding="utf-8")
+
+    assert '#messageInput").disabled = on' not in generation
+    assert "interruptAndSend" in generation
+    assert "resendAfterStop" in generation
+    assert "回答中，继续发送会打断当前回答" in generation
+    # 中断后不能再用「重载对话」把刚发出的新消息冲掉。
+    assert "stopped && !resend" in generation
+    # 被打断且一个字都没出：去掉这条空回答，别留空头像块。
+    assert "assistant.remove()" in generation
+
+
+def test_web_sources_keep_visible_above_composer():
+    """来源胶囊出现时要贴底滚动，避免被输入框盖住。"""
+    generation = (FRONTEND / "generation.js").read_text(encoding="utf-8")
+    styles = (FRONTEND / "app.css").read_text(encoding="utf-8")
+
+    assert "renderWebTags(assistant, evt.web);\n              scrollBottom(false);" in generation
+    assert "renderAgentAction(assistant, evt.action);\n            scrollBottom(false);" in generation
+    # 紧凑胶囊只留标题，域名不再挤占宽度。
+    assert ".web-host { display: none; }" in styles

@@ -4,7 +4,11 @@
   function streamingOn(on) {
     $("#sendBtn").hidden = on;
     $("#stopBtn").hidden = !on;
-    $("#messageInput").disabled = on;
+    /* 回答期间仍可继续输入；直接发送会打断当前回答，像豆包一样不锁输入框。 */
+    $("#messageInput").disabled = false;
+    $("#messageInput").placeholder = on
+      ? "回答中，继续发送会打断当前回答…"
+      : "给 AI 一个任务，或粘贴一段文字…";
     $("#modelSelect").disabled = on && false;
     $("#composer").classList.toggle("busy", on);
   }
@@ -15,8 +19,13 @@
   }
 
   async function sendMessage(text, opts = {}) {
-    if (S.stream) return toast("正在生成，请稍候");
     if (S.uploading) return toast("文件还在上传，请稍候");
+    if (S.stream) {
+      const next = String(text || "").trim();
+      if (!next) return toast("正在生成，请稍候");
+      if (opts.regenerate) return toast("正在生成，请稍候");
+      return interruptAndSend(next);
+    }
     if (!S.user) return showAuth();
     if (!S.models.length) return toast("当前账号没有可用模型，请联系管理员分配");
     let model = selectedModel();
@@ -51,6 +60,7 @@
     autoResizeInput();
 
     const assistant = addAssistantMessage({ streaming: true, model: currentModel(), agent });
+    scrollBottom(false);
     if (outFormat) {
       setAssistantText(assistant, `正在整理 ${OUT_FORMATS[outFormat]}…`, true);
     }
@@ -177,9 +187,11 @@
               setAssistantText(assistant, `正在整理 ${OUT_FORMATS[evt.output_format] || "文档"}…`, true);
             } else if (evt.web) {
               renderWebTags(assistant, evt.web);
+              scrollBottom(false);
             }
           } else if (evt.type === "agent_action") {
             renderAgentAction(assistant, evt.action);
+            scrollBottom(false);
           } else if (evt.type === "assist") {
             renderModelSwitch(assistant, {
               from: "本地模型",
@@ -270,10 +282,17 @@
           ? `已完成 · 用时 ${Math.max(1, Math.round((Date.now() - waitStarted) / 1000))}s`
           : (stopped ? "已停止" : "已中断");
       }
+      const resend = S.resendAfterStop || "";
+      S.resendAfterStop = "";
       if (content) {
         if (!fileDone) setAssistantText(assistant, content, false);
         renderActions(assistant, content);
-      } else if (!stopped) {
+      } else if (resend && assistant && assistant.parentNode) {
+        /* 被打断且一个字都没出：直接去掉这条空回答，别留一个空头像块。 */
+        assistant.remove();
+      } else if (stopped) {
+        setAssistantText(assistant, "（已停止）", false);
+      } else {
         setAssistantText(assistant, done ? "（没有返回内容）" : "（生成中断）", false);
       }
       S.stream = null;
@@ -281,9 +300,26 @@
       streamingOn(false);
       if (S.cid) {
         updateConversationLater();
-        if (stopped) setTimeout(() => openConversation(S.cid), 350);
+        if (stopped && !resend) setTimeout(() => openConversation(S.cid), 350);
       }
+      if (resend) setTimeout(() => sendMessage(resend), 30);
     }
+  }
+
+  /* 回答中继续发送：先中断当前流，收尾后立刻把这条新消息发出去，输入框不再被锁。 */
+  function interruptAndSend(text) {
+    const msg = String(text || "").trim();
+    if (!msg) return;
+    $("#messageInput").value = "";
+    autoResizeInput();
+    if (!S.abort) {
+      S.stream = null;
+      sendMessage(msg);
+      return;
+    }
+    S.resendAfterStop = msg;
+    toast("已中断当前回答，正在发送新消息");
+    S.abort.abort();
   }
 
   function updateConversationLater() {

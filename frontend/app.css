@@ -688,14 +688,14 @@ html[data-theme="dark"] .avatar { background: linear-gradient(145deg, #253157, #
 .web-tags .web-link,
 .reasoning-sources a,
 .reasoning-sources .web-link {
-  display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 5px; max-width: 190px;
+  display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 5px; max-width: 215px;
   overflow: hidden; padding: 3px 8px; border: 1px solid var(--line); border-radius: 7px;
   background: var(--panel-soft); color: var(--brand-ink); font-size: 10px; text-decoration: none;
 }
 .web-tags a:hover, .reasoning-sources a:hover { border-color: color-mix(in srgb, var(--brand) 35%, var(--line)); }
 .web-no { flex: none; color: var(--muted); font-size: 9.5px; }
 .web-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.web-host { flex: none; color: var(--muted); font-size: 9.5px; opacity: .78; }
+.web-host { display: none; }
 .web-link { color: var(--muted); }
 .web-fail { padding: 3px 8px; border-radius: 7px; background: #fff4e8; color: #9a5b12; font-size: 10px; }
 .web-skip {
