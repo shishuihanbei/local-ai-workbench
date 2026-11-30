@@ -5,6 +5,7 @@ import asyncio
 import os
 import re
 import signal
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -17,6 +18,31 @@ from ..db import execute, fetch_one
 
 LLAMA_LOG = LOG_DIR / "llama.log"
 _dl_tasks: dict[str, asyncio.Task] = {}
+_PORT_FALLBACKS = (8080, 8081, 8082, 8083, 18080, 18081)
+
+
+def _port_bindable(host: str, port: int) -> bool:
+    """真正试绑一次。Windows 上只看“端口没开放”不够：
+    Hyper-V/WSL 可能把 8080 整段保留，TCP 探测看起来是关闭的，进程一 bind 就被系统拒绝。"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind((host, int(port)))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _choose_port(preferred: int) -> int | None:
+    seen: set[int] = set()
+    for port in (int(preferred), *_PORT_FALLBACKS):
+        if port in seen or not 0 < port < 65536:
+            continue
+        seen.add(port)
+        if _port_bindable("127.0.0.1", port):
+            return port
+    return None
 
 
 class LlamaServer:
@@ -100,6 +126,8 @@ class LlamaServer:
         expected = int(row["total_bytes"] or 0)
         if not path.exists():
             return False, "模型文件不存在，请先下载"
+        if path.suffix.lower() != ".gguf":
+            return False, "llama.cpp 只能加载 .gguf 模型，请在模型页下载 GGUF 版本"
         size = path.stat().st_size
         if expected and size + 1024 < expected:
             return False, f"模型未下载完整（{size/2**30:.2f}/{expected/2**30:.2f} GB）"
@@ -108,9 +136,10 @@ class LlamaServer:
             return False, "本机未安装 llama.cpp：请到控制台「部署」页安装后再加载 GGUF；也可以改用 Ollama 拉取同一模型"
 
         if not self.running():
+            preferred = int(cfg.get("upstream_port") or 8080)
             try:
                 async with httpx.AsyncClient(timeout=2) as c:
-                    r = await c.get(f"http://127.0.0.1:{int(cfg.get('upstream_port') or 8080)}/v1/models",
+                    r = await c.get(f"http://127.0.0.1:{preferred}/v1/models",
                                     headers={"Authorization": f"Bearer {cfg.get('upstream_key')}"})
                     if r.status_code == 200:
                         return False, "该端口已被另一个 llama-server 占用（可能是旧面板），请先停止它再加载"
@@ -118,7 +147,13 @@ class LlamaServer:
                 pass
 
         await self.stop()
-        port = int(cfg.get("upstream_port") or 8080)
+        preferred = int(cfg.get("upstream_port") or 8080)
+        port = await asyncio.to_thread(_choose_port, preferred)
+        if not port:
+            return False, f"{preferred} 和备用端口都被占用或被系统保留，请换一个 upstream_port 再启动"
+        if port != preferred:
+            cfg["upstream_port"] = port
+        port_note = f"（端口 {preferred} 不可用，已改用 {port}）" if port != preferred else ""
         cmd = [
             str(exe), "-m", str(path),
             "--host", "127.0.0.1", "--port", str(port),
@@ -129,7 +164,7 @@ class LlamaServer:
         ]
         LLAMA_LOG.parent.mkdir(parents=True, exist_ok=True)
         self._out = open(LLAMA_LOG, "ab", buffering=0)
-        self._out.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start {key} ===\n".encode())
+        self._out.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start {key} port={port} ===\n".encode())
         try:
             self.proc = subprocess.Popen(
                 cmd, cwd=str(exe.parent), stdout=self._out, stderr=subprocess.STDOUT,
@@ -154,12 +189,22 @@ class LlamaServer:
         deadline = time.time() + 90
         while time.time() < deadline:
             if self.proc.poll() is not None:
-                return False, "进程已退出，请查看 llama 日志"
+                code = self.proc.poll()
+                try:
+                    tail = "；".join(
+                        line.strip() for line in llama_log_tail(40)
+                        if line.strip() and not line.strip().startswith("===")
+                    )[-700:]
+                except Exception:
+                    tail = ""
+                self.error = tail or f"llama-server 退出码 {code}"
+                detail = f"：{tail}" if tail else "，日志里没有更多信息"
+                return False, f"进程已退出（exit {code}）{detail}"
             try:
                 async with httpx.AsyncClient(timeout=2) as c:
                     r = await c.get(f"http://127.0.0.1:{port}/health")
                     if r.status_code == 200:
-                        return True, f"已加载 {row['label']}"
+                        return True, f"已加载 {row['label']}{port_note}"
             except Exception:
                 pass
             await asyncio.sleep(1.5)

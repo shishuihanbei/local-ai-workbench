@@ -1287,7 +1287,10 @@ async def _pick_local_model(cfg: dict) -> dict | None:
         rows = [r for r in rows if preferred in (r["key"], r.get("alias"), r.get("label"))] + \
                [r for r in rows if preferred not in (r["key"], r.get("alias"), r.get("label"))]
     for row in rows:
-        path = model_file_path(cfg, row["filename"])
+        filename = str(row.get("filename") or "")
+        if not filename.lower().endswith(".gguf"):
+            continue
+        path = model_file_path(cfg, filename)
         expected = int(row["total_bytes"] or 0)
         if not path.exists():
             continue
