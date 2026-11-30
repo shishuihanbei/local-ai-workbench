@@ -229,15 +229,27 @@ def disks() -> list[dict]:
 def llama_info() -> dict:
     cfg = load_config()
     exe = llama_executable(cfg)
+    if not exe:
+        return {"installed": False, "path": "", "version": "", "llama_dir": cfg["llama_dir"]}
+    path = Path(exe)
+    try:
+        cache_key = (str(path), path.stat().st_mtime_ns)
+    except OSError:
+        cache_key = (str(path), 0)
+    cached = _LLAMA_INFO_CACHE.get(cache_key)
+    if cached:
+        return dict(cached)
     ver = ""
-    if exe:
-        lines = _run([str(exe), "--version"]).strip().splitlines()
-        ver = lines[0][:120] if lines else ""
-    return {"installed": bool(exe), "path": str(exe) if exe else "",
-            "version": ver, "llama_dir": cfg["llama_dir"]}
+    lines = _run([str(exe), "--version"]).strip().splitlines()
+    ver = lines[0][:120] if lines else ""
+    info = {"installed": True, "path": str(path), "version": ver,
+            "llama_dir": cfg["llama_dir"]}
+    _LLAMA_INFO_CACHE[cache_key] = info
+    return dict(info)
 
 
 _PROFILE_CACHE: tuple[float, dict] = (0.0, {})
+_LLAMA_INFO_CACHE: dict[tuple[str, int], dict] = {}
 
 
 def profile(ttl: float = 30.0) -> dict:

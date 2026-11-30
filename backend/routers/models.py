@@ -122,7 +122,7 @@ async def catalog(user: dict = Depends(current_user)):
     # 这些探测彼此独立，全部并行；本机端口没起时也不会串行等超时
     ollama_ep = platforms.endpoints(cfg).get("ollama", "")
     status, prof, reach, ollama_probe, ollama_info = await asyncio.gather(
-        llama.server.status(),
+        llama.server.status(probe_external=local_enabled),
         asyncio.to_thread(hardware.profile),
         platform_models.reachable(cfg, llama_status={"running": False, "healthy": False}),
         platforms._probe_external(ollama_ep, "/api/tags", timeout=2.5),

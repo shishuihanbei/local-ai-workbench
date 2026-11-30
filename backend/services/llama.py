@@ -31,21 +31,23 @@ class LlamaServer:
     def running(self) -> bool:
         return bool(self.proc and self.proc.poll() is None)
 
-    async def status(self) -> dict[str, Any]:
+    async def status(self, probe_external: bool = True) -> dict[str, Any]:
         cfg = load_config()
         port = int(cfg.get("upstream_port") or 8080)
         healthy = False
         served: list[str] = []
         try:
             from . import platforms
-            if not await asyncio.to_thread(platforms._port_open, f"http://127.0.0.1:{port}"):
+            if probe_external and not await asyncio.to_thread(
+                    platforms._port_open, f"http://127.0.0.1:{port}"):
                 raise ConnectionError("端口未开放")
-            async with httpx.AsyncClient(timeout=0.8) as c:
-                r = await c.get(f"http://127.0.0.1:{port}/v1/models",
-                                headers={"Authorization": f"Bearer {cfg['upstream_key']}"})
-                healthy = r.status_code == 200
-                if healthy:
-                    served = [m.get("id", "") for m in r.json().get("data", [])]
+            if probe_external:
+                async with httpx.AsyncClient(timeout=0.8) as c:
+                    r = await c.get(f"http://127.0.0.1:{port}/v1/models",
+                                    headers={"Authorization": f"Bearer {cfg['upstream_key']}"})
+                    healthy = r.status_code == 200
+                    if healthy:
+                        served = [m.get("id", "") for m in r.json().get("data", [])]
         except Exception:
             healthy = False
         own = self.running()
