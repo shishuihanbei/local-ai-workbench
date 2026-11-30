@@ -1408,6 +1408,7 @@ PULL_FIELDS: dict[str, Any] = {
 }
 PULL: dict[str, Any] = dict(PULL_FIELDS)
 PULLS: dict[str, dict[str, Any]] = {}
+_PULL_TASK: asyncio.Task | None = None
 _PULLS_LOADED = False
 _PULL_SAVED_AT = 0.0
 _PULL_FILE = DATA_DIR / "ollama_pulls.json"
@@ -1619,6 +1620,33 @@ async def _wait_tag_visible(base: str, tag: str, models_dir: Path, timeout: floa
         await asyncio.sleep(0.5)
 
 
+async def cancel_pull(tag: str = "") -> dict[str, Any]:
+    """取消当前 Ollama 拉取；已写入的 partial blob 保留，之后可继续拉。"""
+    global _PULL_TASK
+    _load_pulls()
+    current = str(PULL.get("tag") or "")
+    if not PULL.get("running"):
+        return {"ok": False, "msg": "当前没有正在进行的 Ollama 拉取任务"}
+    if tag and ollama_tags.tag_key(tag) != ollama_tags.tag_key(current):
+        return {"ok": False, "msg": f"正在拉取的是 {current}，不是 {tag}"}
+    task = _PULL_TASK
+    target = current or tag
+    if task and not task.done():
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    # 任务被取消时 _pull_task 也会写一次；这里补一次，覆盖任务尚未真正启动的情况
+    if target:
+        _pull_set(tag=target, running=False, ok=None, step="已取消",
+                  msg=f"已取消拉取 {target}，已下载分片保留，可点“继续拉取”",
+                  finished_at=time.time(), resumable=True)
+        _save_pulls(force=True)
+    _PULL_TASK = None
+    return {"ok": True, "msg": f"已取消拉取 {target}，已下载分片保留"}
+
+
 async def ollama_pull(tag: str) -> dict[str, Any]:
     """用 Ollama 自己的 HTTP 接口拉模型，进度按 tag 记，刷新/重启后仍可看到。
 
@@ -1653,7 +1681,8 @@ async def ollama_pull(tag: str) -> dict[str, Any]:
               ok=None, error="", started_at=time.time(), finished_at=0,
               updated_at=time.time(), digest="", bytes=0, total=0, resumable=True)
     _save_pulls(force=True)
-    asyncio.create_task(_pull_task(base, tag))
+    global _PULL_TASK
+    _PULL_TASK = asyncio.create_task(_pull_task(base, tag))
     prefix = "继续拉取" if resume else "开始拉取"
     return {"ok": True, "tag": tag, "resume": resume,
             "msg": f"{prefix} {tag}；模型会落到 {ollama_models_dir(cfg)}"}
@@ -1738,6 +1767,12 @@ async def _pull_task(base: str, tag: str) -> None:
                            "模型页会直接读磁盘 manifest，通常几秒内就能看到，无需重启 Ollama"),
                       finished_at=time.time(), resumable=False, error="")
         _save_pulls(force=True)
+    except asyncio.CancelledError:
+        _pull_set(tag=tag, running=False, ok=None, step="已取消",
+                  msg=f"已取消拉取 {tag}，已下载分片保留，可继续拉取",
+                  finished_at=time.time(), error="", resumable=True)
+        _save_pulls(force=True)
+        raise
     except Exception as exc:
         if _is_partial_remove_error(exc):
             msg = (f"拉取 {tag} 失败：Ollama 的临时分片状态不一致（找不到待清理的 -partial 文件），"
@@ -1747,6 +1782,98 @@ async def _pull_task(base: str, tag: str) -> None:
         _pull_set(tag=tag, running=False, ok=False, step="已中断", error=str(exc)[:300],
                   msg=msg, finished_at=time.time(), resumable=True)
         _save_pulls(force=True)
+    finally:
+        global _PULL_TASK
+        _PULL_TASK = None
+
+
+def _delete_ollama_disk(tag: str, models_dir: Path) -> dict[str, Any]:
+    """Ollama 服务没开时的兜底删除：删 manifest，再删不再被引用的 blob。"""
+    root = models_dir / "manifests"
+    target = None
+    if root.is_dir():
+        for path in root.rglob("*"):
+            try:
+                if not path.is_file():
+                    continue
+                name = ollama_tags._manifest_name(tuple(path.relative_to(root).parts))
+                if name and ollama_tags.tag_in(tag, [name]):
+                    target = path
+                    break
+            except Exception:
+                continue
+    if target is None:
+        return {"ok": False, "msg": f"Ollama 里没有找到 {tag} 的本地副本"}
+    blobs: set[str] = set()
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        conf = data.get("config") if isinstance(data.get("config"), dict) else {}
+        if conf.get("digest"):
+            blobs.add(str(conf["digest"]).replace(":", "-"))
+        for layer in data.get("layers") or []:
+            if isinstance(layer, dict) and layer.get("digest"):
+                blobs.add(str(layer["digest"]).replace(":", "-"))
+    except Exception:
+        pass
+    freed = 0
+    try:
+        target.unlink()
+    except Exception as exc:
+        return {"ok": False, "msg": f"删除 manifest 失败：{exc}"}
+    refs = ollama_tags.manifest_refs(models_dir)
+    blob_dir = models_dir / "blobs"
+    for name in blobs:
+        if name in refs:
+            continue
+        blob = blob_dir / name
+        try:
+            if blob.is_file():
+                freed += blob.stat().st_size
+                blob.unlink()
+        except Exception:
+            continue
+    return {"ok": True, "bytes": freed, "msg": f"已删除 {tag} 的本地副本"}
+
+
+async def ollama_delete(tag: str) -> dict[str, Any]:
+    """删除 Ollama 中的模型副本；不会动工作台清单或其他平台的文件。"""
+    from . import platform_models
+    cfg = load_config()
+    tag = str(tag or "").strip()
+    if not tag:
+        return {"ok": False, "msg": "缺少模型 tag"}
+    base = platforms.endpoints(cfg).get("ollama", "")
+    healthy, _, detail = await platforms._probe_external(base, "/api/tags")
+    if PULL.get("running") and ollama_tags.tag_key(PULL.get("tag") or "") == ollama_tags.tag_key(tag):
+        return {"ok": False, "msg": f"{tag} 正在拉取，请先取消拉取再删除"}
+    if healthy:
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                resp = None
+                for payload in ({"name": tag}, {"model": tag}):
+                    resp = await client.request("DELETE", f"{base}/api/delete", json=payload)
+                    if resp.status_code == 200:
+                        break
+                if resp is not None and resp.status_code == 200:
+                    platform_models.invalidate()
+                    _pull_set(tag=tag, running=False, ok=None, pct=0, step="已删除",
+                              msg=f"已删除 {tag} 的本地副本，可随时重新拉取",
+                              finished_at=time.time(), resumable=False, error="")
+                    _save_pulls(force=True)
+                    return {"ok": True, "msg": f"已删除 {tag} 的本地副本"}
+                body = (resp.text or "")[:200] if resp is not None else ""
+                if resp is not None and resp.status_code not in (404, 405):
+                    return {"ok": False, "msg": f"Ollama 拒绝删除（{resp.status_code}）：{body}"}
+        except Exception as exc:
+            return {"ok": False, "msg": f"调用 Ollama 删除失败：{exc}"}
+    res = _delete_ollama_disk(tag, Path(ollama_models_dir(cfg)))
+    if res.get("ok"):
+        platform_models.invalidate()
+        _pull_set(tag=tag, running=False, ok=None, pct=0, step="已删除",
+                  msg=f"已删除 {tag} 的本地副本（Ollama 未运行，按磁盘清单删除）",
+                  finished_at=time.time(), resumable=False, error="")
+        _save_pulls(force=True)
+    return res
 
 
 # ---------------------------------------------------------------- 卸载（删程序、保模型）

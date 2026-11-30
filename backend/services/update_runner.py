@@ -188,24 +188,63 @@ def restore_backup(backup: Path, root: Path, status: Path, log_path: Path) -> No
     log(log_path, "已从备份恢复旧代码")
 
 
+def rollback_main(root: Path, backup: Path, target: str, status: Path, log_path: Path, port: int) -> int:
+    """用更新前备份回滚代码，保留 data / models / platforms。"""
+    extra = {"target": target, "to_version": target.lstrip("vV"), "log": str(log_path),
+             "backup": str(backup), "restored": False}
+    log(log_path, f"回滚开始：{target} ← {backup}")
+    write_status(status, "restoring", "正在停止服务，准备回滚…", 5, extra)
+    try:
+        if not backup.is_file():
+            raise RuntimeError(f"备份不存在：{backup}")
+        stop_args = ["-KeepPid", str(os.getpid())] if os.name == "nt" else []
+        run_script(root, "stop.ps1" if os.name == "nt" else "stop.sh", stop_args, log_path)
+        if not wait_port_closed(port):
+            raise RuntimeError(f"端口 {port} 仍在监听，旧服务没有完全停止")
+        write_status(status, "restoring", "正在从备份恢复程序文件…", 20, extra)
+        restore_backup(backup, root, status, log_path)
+        write_status(status, "restarting", "代码已恢复，正在启动备份版本…", 96, extra)
+        run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
+                   ["-NoBrowser"] if os.name == "nt" else [], log_path)
+        version = wait_health(port, "")
+        write_status(status, "done", f"已回滚到 {target}（服务版本 {version or '启动待确认'}），页面即将刷新",
+                     100, {**extra, "error": "", "restored": True, "current": version})
+        log(log_path, f"回滚完成：{version}")
+        return 0
+    except Exception as exc:
+        log(log_path, f"回滚失败：{exc}")
+        write_status(status, "error", f"回滚失败：{exc}", 0, {**extra, "error": str(exc)})
+        try:
+            run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
+                       ["-NoBrowser"] if os.name == "nt" else [], log_path)
+        except Exception:
+            pass
+        return 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
-    ap.add_argument("--stage", required=True)
+    ap.add_argument("--stage", default="")
     ap.add_argument("--target", required=True)
-    ap.add_argument("--backup", required=True)
-    ap.add_argument("--zip", required=True)
+    ap.add_argument("--backup", default="")
+    ap.add_argument("--zip", default="")
+    ap.add_argument("--restore", default="")
     ap.add_argument("--status", required=True)
     ap.add_argument("--log", required=True)
     args = ap.parse_args()
 
     root = Path(args.root)
-    stage = Path(args.stage)
-    backup = Path(args.backup)
-    zip_path = Path(args.zip)
+    stage = Path(args.stage) if args.stage else None
+    backup = Path(args.backup) if args.backup else None
+    zip_path = Path(args.zip) if args.zip else None
     status = Path(args.status)
     log_path = Path(args.log)
     port = read_port(root)
+
+    if args.restore:
+        return rollback_main(root, Path(args.restore), args.target, status, log_path, port)
+
     extra = {"target": args.target, "to_version": args.target.lstrip("vV"), "log": str(log_path)}
 
     log(log_path, f"更新开始：{args.target}，端口 {port}")

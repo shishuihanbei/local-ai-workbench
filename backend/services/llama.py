@@ -300,6 +300,11 @@ async def download_model(key: str, url: str | None = None) -> dict[str, Any]:
             part.replace(target)
             await execute("UPDATE downloads SET status='done', bytes=?, total=?, finished_at=? WHERE id=?",
                           (have, have, time.time(), download_id))
+        except asyncio.CancelledError:
+            # 用户主动取消：保留 .part，下次点“继续下载”会用 Range 续传。
+            await execute("UPDATE downloads SET status='interrupted', bytes=?, error=?, finished_at=? WHERE id=?",
+                          (have, "用户已取消下载", time.time(), download_id))
+            raise
         except Exception as e:
             await execute("UPDATE downloads SET status='error', error=?, finished_at=? WHERE id=?",
                           (str(e)[:300], time.time(), download_id))
@@ -308,6 +313,20 @@ async def download_model(key: str, url: str | None = None) -> dict[str, Any]:
 
     _dl_tasks[key] = asyncio.create_task(_run())
     return {"ok": True, "msg": "已加入下载队列", "id": download_id}
+
+
+async def cancel_download(key: str) -> dict[str, Any]:
+    """取消正在跑的 GGUF 下载；已下载的分片保留，方便下次续传。"""
+    task = _dl_tasks.get(key)
+    if not task or task.done():
+        return {"ok": False, "msg": "这个模型没有正在进行的下载任务"}
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    _dl_tasks.pop(key, None)
+    return {"ok": True, "msg": "已取消下载，已下载的分片保留，可随时继续"}
 
 
 async def download_progress(key: str) -> dict[str, Any]:

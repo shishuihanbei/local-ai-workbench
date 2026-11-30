@@ -1432,10 +1432,19 @@
             <p id="updateStatus">准备中…</p>
           </div>
           <p class="update-error" id="updateError" hidden></p>
+          <div class="update-rollback" id="updateRollbackBox" hidden>
+            <div class="update-rollback-copy">
+              <b>更新前备份</b>
+              <span id="updateRollbackText">上次更新前的代码备份还在，可一键回滚。</span>
+            </div>
+            <button class="btn small ghost" id="updateRollbackBtn" type="button">回滚到这个备份</button>
+          </div>
         </div>
         <div class="autostart-actions update-actions">
           <button class="btn primary big" id="updateCheckBtn" type="button">检查更新</button>
           <button class="btn primary big" id="updateApplyBtn" type="button" hidden>立即更新</button>
+          <button class="btn small ghost" id="updateSkipBtn" type="button" hidden>跳过此版本</button>
+          <button class="btn small ghost" id="updateResumeBtn" type="button" hidden>取消跳过</button>
           <button class="btn small ghost" id="updateRetryBtn" type="button" hidden>重试</button>
         </div>
       </div>
@@ -1959,6 +1968,13 @@ ollama pull qwen2.5:7b
           <button class="btn small" id="refreshModels" title="把内置清单里缺失的模型补回来，不覆盖已有模型">更新</button>
         </div>
       </div>
+      <div class="model-deploy-warn" id="modelDeployWarn" hidden>
+        <b>本地部署已关闭</b>
+        <span>模型不会加载，用户端聊天也看不到本地模型。已下载的模型还在，不会丢。</span>
+        <button class="btn small primary" id="modelGotoDeploy" type="button">去部署页开启</button>
+      </div>
+      <div class="model-storage" id="modelStorage" hidden></div>
+      <div class="model-tasks" id="modelTasks" hidden></div>
       <div class="ollama-pull" id="ollamaPullBox" hidden>
         <div class="ollama-pull-head">
           <b>从 Ollama 拉取模型</b>

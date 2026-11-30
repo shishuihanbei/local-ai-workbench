@@ -95,8 +95,20 @@ document.addEventListener("click", async (ev) => {
       if (panel) panel.hidden = true;
       return;
     }
+    if (t.id === "modelGotoDeploy") {
+      await switchTab("deploy");
+      return;
+    }
     if (t.dataset && t.dataset.mcat) {
+      S.modelOnlyReady = false;
       S.modelCategory = t.dataset.mcat;
+      const items = (S.models && S.models.items) || [];
+      renderModelFilters(items);
+      renderModelRows();
+      return;
+    }
+    if (t.dataset && t.dataset.mready) {
+      S.modelOnlyReady = !S.modelOnlyReady;
       const items = (S.models && S.models.items) || [];
       renderModelFilters(items);
       renderModelRows();
@@ -538,6 +550,71 @@ document.addEventListener("click", async (ev) => {
       } catch (e) {
         uiToast("复制失败，请手动选中命令复制");
       }
+    }
+    else if (t.dataset.mcancel) {
+      const key = t.dataset.mcancel;
+      t.disabled = true;
+      t.textContent = "取消中…";
+      try {
+        const r = await api(`/api/models/${encodeURIComponent(key)}/cancel`, { method: "POST" });
+        uiToast(r.msg || (r.ok ? "已取消" : "没有正在进行的任务"), r.ok ? "good" : "bad");
+        await loadAll();
+      } catch (e) {
+        uiToast(e.message);
+        t.disabled = false;
+        t.textContent = "取消下载";
+      }
+      return;
+    }
+    else if (t.dataset.mdefault) {
+      const key = t.dataset.mdefault;
+      t.disabled = true;
+      try {
+        const r = await api("/api/models/default", { method: "POST", body: { key } });
+        if (S.models) S.models.default_model = key;
+        renderModelRows();
+        uiToast(r.msg || "已设为默认模型", "good");
+        await loadAll();
+      } catch (e) {
+        uiToast(e.message);
+        t.disabled = false;
+      }
+      return;
+    }
+    else if (t.dataset.mdel) {
+      const key = t.dataset.mdel;
+      const item = ((S.models && S.models.items) || []).find((m) => m.key === key) || {};
+      const what = item.partial && !(item.downloaded || item.ollama_pulled)
+        ? "清理这个没下完的分片？已下载的其他模型不受影响。"
+        : `删除 ${item.label || key} 的本地副本？模型清单会保留，之后还能重新下载；聊天里的历史记录不会删除。`;
+      if (!await confirmInline(what, item.partial && !(item.downloaded || item.ollama_pulled) ? "清理" : "删除副本")) return;
+      t.disabled = true;
+      t.textContent = "删除中…";
+      try {
+        const r = await api(`/api/models/${encodeURIComponent(key)}/discard`, { method: "POST" });
+        uiToast(r.msg || "已删除本地副本", "good");
+        await loadAll();
+      } catch (e) {
+        uiToast(e.message);
+        t.disabled = false;
+        t.textContent = "删除副本";
+      }
+      return;
+    }
+    else if (t.id === "modelCleanBtn") {
+      if (!await confirmInline("清理所有没下完的 .part 文件和半截仓库目录？已下载的模型不会被删。", "清理半截下载")) return;
+      t.disabled = true;
+      t.textContent = "清理中…";
+      try {
+        const r = await api("/api/models/cleanup-partials", { method: "POST" });
+        uiToast(r.msg || "已清理", r.ok ? "good" : "bad");
+        await loadAll();
+      } catch (e) {
+        uiToast(e.message);
+        t.disabled = false;
+        t.textContent = "清理半截下载";
+      }
+      return;
     }
     else if (t.dataset.dl) {
       const dlKey = t.dataset.dl;

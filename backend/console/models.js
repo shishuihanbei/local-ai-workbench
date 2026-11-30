@@ -230,7 +230,9 @@ function statusBadge(m) {
   const d = m.download || {};
   const st = m.ollama_state || {};
   if (m.engine === "Ollama") {
-    if (m.ollama_pulled) return `<span class="badge good">已拉取</span>`;
+    if (m.ollama_pulled) {
+      return `<span class="badge good">已拉取</span>${m.available === false ? `<div class="sub warn-text">本地部署已关闭，去聊天前先在顶栏「部署」开启</div>` : ""}`;
+    }
     if (st.running) return `<span class="badge ok">拉取中 ${st.pct || 0}%</span>`;
     if (st.resumable || m.ollama_partial) return `<span class="badge warn">已中断 ${st.pct || 0}%</span>`;
     if (m.ollama_ready) return `<span class="badge ok">可拉取</span>`;
@@ -298,6 +300,67 @@ function ollamaAction(m) {
 
 function modelReady(m) {
   return !!(m.downloaded || m.ollama_pulled);
+}
+
+function humanBytes(n) {
+  n = Math.max(0, Number(n || 0));
+  if (n >= 2 ** 30) return `${(n / 2 ** 30).toFixed(2)} GB`;
+  if (n >= 2 ** 20) return `${Math.round(n / 2 ** 20)} MB`;
+  if (n >= 2 ** 10) return `${Math.round(n / 2 ** 10)} KB`;
+  return `${n} B`;
+}
+
+function renderModelStorage(st) {
+  const box = $("modelStorage");
+  if (!box) return;
+  if (!st) { box.hidden = true; return; }
+  box.hidden = false;
+  const free = Number(st.disk_free || 0);
+  const total = Number(st.disk_total || 0);
+  const usedPct = total ? Math.min(100, Math.round((1 - free / total) * 100)) : 0;
+  const partial = Number(st.partial_count || 0);
+  box.innerHTML = `<div class="model-storage-head">
+      <b>模型盘</b>
+      <span>已下载 ${st.download_count || 0} 个 · ${esc(st.download_text || "0 B")}`
+      + `${st.ollama_count ? ` · Ollama ${st.ollama_count} 个` : ""}`
+      + `${partial ? ` · 半截 ${partial} 个占 ${esc(st.partial_text)}` : " · 没有半截文件"}`
+      + ` · 磁盘剩 ${esc(humanBytes(free))}${total ? ` / ${esc(humanBytes(total))}` : ""}</span>
+    </div>
+    <div class="model-storage-bar" title="整块磁盘已用 ${usedPct}%"><i style="width:${usedPct}%"></i></div>
+    <div class="model-storage-foot">
+      <span>${esc(st.models_dir || "")}</span>
+      ${partial ? `<button class="btn small ghost" id="modelCleanBtn" title="删除没下完的 .part 文件和半截仓库目录，不影响已下载模型">清理半截下载 ${esc(st.partial_text)}</button>` : ""}
+    </div>`;
+}
+
+function renderModelTasks(data) {
+  const box = $("modelTasks");
+  if (!box) return;
+  const tasks = (data && data.tasks) || [];
+  if (!tasks.length) { box.hidden = true; box.innerHTML = ""; return; }
+  box.hidden = false;
+  box.innerHTML = `<div class="model-tasks-head"><b>下载任务</b><span>${tasks.length} 个进行中/可继续</span></div>`
+    + tasks.map((t) => {
+      const pct = Math.max(0, Math.min(100, Number(t.pct || 0)));
+      const kind = t.kind === "ollama" ? `Ollama ${t.tag || ""}` : (t.kind === "repo" ? "整仓库" : "GGUF");
+      const state = t.state === "running" ? `下载中 ${pct}%` : "已中断";
+      const size = t.total ? ` · ${humanBytes(t.bytes)} / ${humanBytes(t.total)}` : (t.bytes ? ` · ${humanBytes(t.bytes)}` : "");
+      let action = "";
+      if (t.state === "running") {
+        action = t.cancelable
+          ? `<button class="btn small ghost" data-mcancel="${esc(t.key)}">取消</button>`
+          : `<span class="sub" title="整仓库下载线程无法安全中断，等下载完可删除">不可中途取消</span>`;
+      } else if (t.kind === "ollama") {
+        action = `<button class="btn small ghost" data-opull="${esc(t.tag)}">继续拉取</button>`;
+      } else if (t.cancelable) {
+        action = `<button class="btn small ghost" data-dl="${esc(t.key)}">继续下载</button>`;
+      }
+      return `<div class="model-task">
+        <div class="model-task-main"><b>${esc(t.label || t.key)}</b><span class="sub">${esc(kind)} · ${esc(state)}${esc(size)}${t.error ? " · " + esc(t.error) : ""}</span></div>
+        <div class="model-task-bar"><i style="width:${pct}%"></i></div>
+        <div class="model-task-actions">${action}</div>
+      </div>`;
+    }).join("");
 }
 
 /* 模型列表优先展示本机已有的：使用中 → 已下载 / 已拉取 → 正在下载 → 下过一半 → 其余。
@@ -372,8 +435,10 @@ function renderModelFilters(items) {
   for (const m of scope) counts[m.category || "text"] = (counts[m.category || "text"] || 0) + 1;
   const chips = [["all", "全部", scope.length]].concat(
     MODEL_CATEGORY_ORDER.filter(([k]) => counts[k]).map(([k, label]) => [k, label, counts[k]]));
+  const ready = scope.filter(modelReady).length;
   box.innerHTML = chips.map(([key, label, n]) =>
-    `<button class="model-filter ${S.modelCategory === key ? "active" : ""}" data-mcat="${esc(key)}">${esc(label)} <b>${n}</b></button>`).join("");
+    `<button class="model-filter ${S.modelCategory === key && !S.modelOnlyReady ? "active" : ""}" data-mcat="${esc(key)}">${esc(label)} <b>${n}</b></button>`).join("")
+    + `<button class="model-filter model-ready-filter ${S.modelOnlyReady ? "active" : ""}" data-mready="1" title="只显示已经下载或已经拉取的模型">我的模型 <b>${ready}</b></button>`;
 }
 
 function renderModelPlatformFilter(data) {
@@ -410,13 +475,15 @@ function renderModelRows() {
   if (platform !== "all") {
     filtered = filtered.filter((m) => (m.platform_keys || []).includes(platform));
   }
+  if (S.modelOnlyReady) filtered = filtered.filter(modelReady);
   if (q) filtered = filtered.filter((m) => modelHaystack(m).includes(q));
   if (countEl) {
     countEl.textContent = `共 ${items.length} 个模型 · 平台 ${platformLabel} · 当前显示 ${filtered.length} 个`
+      + (S.modelOnlyReady ? " · 只看已下载" : "")
       + (q ? ` · 搜索“${S.modelSearch.trim()}”` : "");
   }
   if (!filtered.length) {
-    $("modelRows").innerHTML = `<tr><td colspan="7" style="color:#6b7280">当前平台没有匹配的模型，换个平台、关键词，或点「全部平台」看完整清单</td></tr>`;
+    $("modelRows").innerHTML = `<tr><td colspan="7" style="color:#6b7280">${S.modelOnlyReady ? "还没有已下载的模型：在下面选一个点「下载」或「用 Ollama 拉取」" : "当前平台没有匹配的模型，换个平台、关键词，或点「全部平台」看完整清单"}</td></tr>`;
     return;
   }
   const groups = S.modelCategory === "all"
@@ -435,6 +502,7 @@ function renderModelRows() {
       const dl = m.download || {};
       const running = dl.state === "running";
       const failed = dl.state === "error";
+      const isDefault = !!(data.default_model && data.default_model === m.key);
       if (m.installable === false) {
         if (m.engine_repo) {
           const tip = m.engine_ready
@@ -448,14 +516,29 @@ function renderModelRows() {
         if (m.homepage) act.push(`<a class="btn small" href="${esc(m.homepage)}" target="_blank" rel="noreferrer">查看项目</a>`);
         else if (!m.engine_repo) act.push(`<span class="badge off">未接入</span>`);
       } else {
-        if (running) act.push(`<button class="btn small" disabled>下载中…</button>`);
-        else if (!m.downloaded) act.push(`<button class="btn small" data-dl="${esc(m.key)}">${failed ? "重试下载" : (m.partial ? "继续下载" : "下载")}</button>`);
+        if (running) {
+          act.push(dl.cancelable
+            ? `<button class="btn small ghost" data-mcancel="${esc(m.key)}">取消下载</button>`
+            : `<button class="btn small" disabled>下载中…</button>`);
+        } else if (!m.downloaded) act.push(`<button class="btn small" data-dl="${esc(m.key)}">${failed ? "重试下载" : (m.partial ? "继续下载" : "下载")}</button>`);
         if (m.downloaded && !m.loaded && m.engine === "llama.cpp" && m.engine_ready === false) {
           act.push(`<button class="btn small" disabled title="本机未安装 llama.cpp；到「部署」页安装后才能加载这个本地 GGUF">需装 llama.cpp</button>`);
         } else if (m.downloaded && !m.loaded) {
           act.push(`<button class="btn small" data-load="${esc(m.key)}" title="${m.available === false ? "加载模型会重新开启本地部署" : ""}">${m.available === false ? "加载并开启" : "加载"}</button>`);
         }
         if (m.loaded) act.push(`<span class="badge ok">使用中</span>`);
+      }
+      // 已就绪的模型给出明确闭环：设为默认 + 去聊天；本地部署关闭时在这里直接提示
+      if (modelReady(m) && m.owned_by !== "cluster") {
+        if (isDefault) act.push(`<span class="badge good">默认</span>`);
+        else act.push(`<button class="btn small ghost" data-mdefault="${esc(m.key)}" title="设为默认后，用户端新会话和 API Key 默认用它">设为默认</button>`);
+        if (m.available !== false) {
+          act.push(`<a class="btn small ghost" href="/?model=${encodeURIComponent(m.key)}" target="_blank" rel="noreferrer" title="打开聊天页并在模型下拉里选中这个模型">去聊天</a>`);
+        }
+      }
+      if (m.loaded && m.owned_by !== "cluster") act.push(`<button class="btn small danger" disabled title="正在使用中，先加载别的模型或卸载再删除">删除副本</button>`);
+      else if (m.owned_by !== "cluster" && (modelReady(m) || m.partial || m.ollama_partial)) {
+        act.push(`<button class="btn small danger" data-mdel="${esc(m.key)}" title="${m.partial && !modelReady(m) ? "清理没下完的分片" : "删除本地副本，清单保留，可重新下载"}">${m.partial && !modelReady(m) ? "清理半截" : "删除副本"}</button>`);
       }
       // Ollama 用 registry tag 取模型：只有 Ollama 里真的拉到了才隐藏拉取按钮；
       // 本地有同名 GGUF 不代表 Ollama 能用，仍然允许单独拉取/续传。
@@ -779,12 +862,20 @@ function renderModels(data) {
   const srv = data.server || {};
   const enabled = data.local_enabled !== false;
   const items = data.items || [];
-  const ready = items.filter((m) => m.downloaded).length;
+  const ready = items.filter(modelReady).length;
+  const defaultKey = data.default_model || "";
+  const defaultItem = defaultKey ? items.find((m) => m.key === defaultKey) : null;
   const ollama = data.ollama || {};
   const engineText = ollama.running
     ? "Ollama 运行中"
     : (srv.running ? `llama.cpp${srv.model ? " " + srv.model : ""} 运行中` : "暂无运行中的引擎");
-  $("modelHint").textContent = `本地${enabled ? "已开启" : "已关闭"} · ${engineText} · ${items.length} 个模型 · 已下载 ${ready} · 单模型运行，点“加载”会切换当前模型`;
+  $("modelHint").textContent = `本地${enabled ? "已开启" : "已关闭"} · ${engineText} · ${items.length} 个模型 · 已下载 ${ready}`
+    + (defaultItem ? ` · 默认 ${defaultItem.label || defaultKey}` : "")
+    + " · 单模型运行，点“加载”会切换当前模型";
+  const warn = $("modelDeployWarn");
+  if (warn) warn.hidden = enabled;
+  renderModelStorage(data.storage);
+  renderModelTasks(data);
   renderModelPlatformFilter(data);
   renderModelFilters(items);
   renderModelReco(data.recommendation);

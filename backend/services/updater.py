@@ -20,7 +20,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from ..config import BASE_DIR, CREATE_NO_WINDOW, DATA_DIR, IS_WINDOWS
+from ..config import BASE_DIR, CREATE_NO_WINDOW, DATA_DIR, IS_WINDOWS, load_config, save_config
 from ..version import VERSION
 from . import installer
 
@@ -138,16 +138,45 @@ async def check_for_update(force: bool = False) -> dict:
     info = _release_info(latest)
     _LATEST = info
     current = VERSION
-    has_update = bool(info and version_key(info["version"]) > version_key(current))
+    newer = bool(info and version_key(info["version"]) > version_key(current))
+    skipped_tag = str(load_config().get("update_skipped_tag") or "").strip()
+    skipped = bool(newer and skipped_tag and info and
+                   version_key(info["version"]) == version_key(skipped_tag))
+    has_update = bool(newer and not skipped)
     return {
         "ok": True,
         "current": current,
         "latest": info,
         "has_update": has_update,
+        "skipped": skipped,
+        "skipped_tag": skipped_tag if skipped else "",
         "checked_at": time.time(),
         "repo": REPO,
         "runtime": runtime_support(),
     }
+
+
+def skip_update(tag: str) -> dict:
+    """记住要跳过的版本；只影响提醒，不会阻止用户手动更新。"""
+    global _CHECK_CACHE
+    tag = str(tag or "").strip()
+    if not tag:
+        return {"ok": False, "msg": "缺少要跳过的版本号"}
+    cfg = load_config()
+    cfg["update_skipped_tag"] = tag
+    save_config(cfg)
+    _CHECK_CACHE = (0.0, None)
+    return {"ok": True, "skipped_tag": tag, "msg": f"已跳过 {tag}，有新版本时仍会提醒；也可以随时取消跳过"}
+
+
+def clear_skip() -> dict:
+    global _CHECK_CACHE
+    cfg = load_config()
+    old = str(cfg.get("update_skipped_tag") or "")
+    cfg["update_skipped_tag"] = ""
+    save_config(cfg)
+    _CHECK_CACHE = (0.0, None)
+    return {"ok": True, "cleared": old, "msg": "已取消跳过，下次检查会正常提示更新"}
 
 
 def _write_status(**patch) -> dict:
@@ -384,6 +413,135 @@ async def _download_zip(url: str, dest: Path) -> None:
             errors.append(f"{label}失败：{type(exc).__name__}")
             continue
     raise UpdateError("更新包下载失败（直连和加速都没通）：" + "；".join(errors[-3:]))
+
+
+def _runner_python() -> str:
+    return getattr(sys, "_base_executable", None) or sys.executable
+
+
+def _spawn_restore(backup: Path, tag: str) -> int:
+    """启动独立执行器，用更新前备份回滚代码。"""
+    UPDATES_DIR.mkdir(parents=True, exist_ok=True)
+    runner = UPDATES_DIR / "apply_update.py"
+    shutil.copy2(_runner_path(), runner)
+    log_path = UPDATES_DIR / "apply.log"
+    args = [
+        _runner_python(), str(runner),
+        "--root", str(BASE_DIR),
+        "--restore", str(backup),
+        "--target", tag,
+        "--status", str(STATUS_FILE),
+        "--log", str(log_path),
+    ]
+    with open(log_path, "a", encoding="utf-8") as log:
+        log.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] 启动回滚进程：{tag} ← {backup.name}\n")
+        log.flush()
+    if IS_WINDOWS:
+        try:
+            return _spawn_windows_detached(args, BASE_DIR, log_path)
+        except Exception as exc:
+            with open(log_path, "a", encoding="utf-8") as log:
+                log.write(f"WMI 方式失败，退回普通子进程：{exc}\n")
+    with open(log_path, "a", encoding="utf-8") as log:
+        proc = subprocess.Popen(
+            args, cwd=str(BASE_DIR), stdout=log, stderr=subprocess.STDOUT,
+            close_fds=True, creationflags=CREATE_NO_WINDOW, start_new_session=not IS_WINDOWS,
+        )
+    return proc.pid
+
+
+def _backup_version(path: Path) -> str:
+    m = re.search(r"workbench-(\d+(?:\.\d+)*)-\d{8}-\d{6}\.zip$", path.name)
+    return m.group(1) if m else ""
+
+
+def list_backups() -> list[dict]:
+    if not BACKUP_DIR.is_dir():
+        return []
+    items = []
+    for path in sorted(BACKUP_DIR.glob("workbench-*.zip"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        version = _backup_version(path)
+        items.append({
+            "name": path.name, "version": version,
+            "bytes": st.st_size, "created_at": st.st_mtime,
+            "label": f"{version or '未知版本'} · {time.strftime('%Y-%m-%d %H:%M', time.localtime(st.st_mtime))}",
+        })
+    return items[:20]
+
+
+def _resolve_backup(name: str = "") -> Path | None:
+    name = str(name or "").strip()
+    if name:
+        p = Path(name)
+        if p.is_absolute() or ".." in p.parts:
+            return None
+        p = BACKUP_DIR / p.name
+    else:
+        # 优先用上次更新记录里的备份；没有就看最新的备份文件
+        try:
+            data = json.loads(STATUS_FILE.read_text(encoding="utf-8"))
+            rel = str(data.get("backup") or "")
+            if rel:
+                candidate = (BASE_DIR / rel).resolve()
+                if candidate.is_file() and str(candidate.parent) == str(BACKUP_DIR.resolve()):
+                    return candidate
+        except Exception:
+            pass
+        backups = list_backups()
+        if not backups:
+            return None
+        p = BACKUP_DIR / backups[0]["name"]
+    try:
+        p = p.resolve()
+        if p.parent != BACKUP_DIR.resolve() or not p.is_file() or p.suffix.lower() != ".zip":
+            return None
+    except Exception:
+        return None
+    return p
+
+
+def start_rollback(backup_name: str = "") -> tuple[bool, str, dict]:
+    """一键回滚到更新前备份；保留 data/models/platforms。"""
+    global _APPLYING
+    runtime = runtime_support()
+    if not runtime["supported"]:
+        return False, runtime["reason"], {}
+    path = _resolve_backup(backup_name)
+    if not path:
+        return False, "没有找到可用的更新前备份；只有成功更新过才会生成备份", {}
+    tag = _backup_version(path)
+    if not tag:
+        return False, "备份文件名里没有版本号，无法回滚", {}
+    with LOCK:
+        if _APPLYING:
+            return False, "已有更新/回滚正在进行，请稍候", {}
+        state = get_status().get("state")
+        if state in ("downloading", "checking", "backup", "applying", "restarting", "restoring"):
+            return False, "已有更新/回滚正在进行，请稍候", {}
+        _APPLYING = True
+    info = {"backup": path.name, "version": tag}
+
+    def _run() -> None:
+        global _APPLYING
+        try:
+            _write_status(state="restoring", progress=1, target=f"v{tag}",
+                          from_version=VERSION, to_version=tag,
+                          backup=str(path.relative_to(BASE_DIR)),
+                          message=f"准备回滚到 {tag}…", error="", restored=False)
+            pid = _spawn_restore(path, f"v{tag}")
+            _write_status(state="restoring", progress=5, message="回滚进程已启动，正在停止服务…",
+                          runner_pid=pid)
+        except Exception as exc:
+            _write_status(state="error", progress=0, message=f"回滚启动失败：{exc}", error=str(exc))
+        finally:
+            _APPLYING = False
+
+    threading.Thread(target=_run, daemon=True).start()
+    return True, f"已开始回滚到 {tag}，服务会重启约 10–30 秒", info
 
 
 def _do_update(tag: str) -> None:

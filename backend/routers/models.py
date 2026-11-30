@@ -23,6 +23,50 @@ router = APIRouter(prefix="/api/models", tags=["models"])
 MAX_MODEL_BYTES = int(os.getenv("WORKBENCH_MAX_MODEL_UPLOAD_GB") or 8) * 1024 ** 3
 MIN_DISK_FREE = 512 * 1024 ** 2
 
+
+def _human_bytes(n: int) -> str:
+    n = max(0, int(n or 0))
+    if n >= 2 ** 30:
+        return f"{n / 2 ** 30:.2f} GB"
+    if n >= 2 ** 20:
+        return f"{n / 2 ** 20:.0f} MB"
+    if n >= 2 ** 10:
+        return f"{n / 2 ** 10:.0f} KB"
+    return f"{n} B"
+
+
+def _dir_bytes(path: Path) -> int:
+    total = 0
+    try:
+        if path.is_file():
+            return path.stat().st_size
+        if not path.is_dir():
+            return 0
+        for root, dirs, files in os.walk(path):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for name in files:
+                try:
+                    total += (Path(root) / name).stat().st_size
+                except OSError:
+                    continue
+    except OSError:
+        return 0
+    return total
+
+
+def _disk_guard(target_dir: Path, need: int, what: str) -> None:
+    """下载/上传前按实际体积检查剩余空间，避免下到一半把盘写满。"""
+    try:
+        free = shutil.disk_usage(target_dir).free
+    except Exception:
+        return
+    if free < int(need or 0) + MIN_DISK_FREE:
+        raise HTTPException(
+            507,
+            f"磁盘空间不够：{what}还需要约 {_human_bytes(need)}，"
+            f"当前只剩 {_human_bytes(free)}。先删除旧模型或到「存储」页换模型目录",
+        )
+
 CATEGORY_LABELS = {
     "text": "文字 / 对话",
     "code": "代码 / 编程",
@@ -85,6 +129,55 @@ def _size_gb(item: dict) -> float:
     return total / 2 ** 30
 
 
+def _storage_stats(cfg: dict, items: list[dict]) -> dict:
+    """统计模型盘：已下载、半截文件、可清理空间和磁盘余量。"""
+    models_dir = Path(cfg["models_dir"])
+    total = used = free = 0
+    try:
+        usage = shutil.disk_usage(models_dir if models_dir.exists() else models_dir.parent)
+        total, used, free = usage.total, usage.used, usage.free
+    except Exception:
+        pass
+    downloaded_bytes = downloaded_count = 0
+    partial_bytes = partial_count = 0
+    ollama_count = 0
+    for m in items:
+        if m.get("owned_by") not in (None, "local") or m.get("engine") == "cluster":
+            continue
+        if (m.get("download_method") == "gguf" or m.get("installable")) and m.get("filename"):
+            path = model_file_path(cfg, m.get("filename") or "")
+            part = path.with_name(path.name + ".part")
+            part_size = part.stat().st_size if part.exists() else 0
+            if m.get("downloaded") and path.exists():
+                downloaded_bytes += path.stat().st_size
+                downloaded_count += 1
+            elif not m.get("downloaded") and (path.exists() or part_size):
+                partial_bytes += path.stat().st_size if path.exists() else part_size
+                partial_count += 1
+        elif m.get("engine") == "Ollama":
+            if m.get("ollama_pulled"):
+                ollama_count += 1
+        elif m.get("download_method") == "repo":
+            repo_path = models_dir / str(m.get("key") or "")
+            size = _dir_bytes(repo_path)
+            if m.get("downloaded"):
+                downloaded_bytes += size
+                downloaded_count += 1
+            elif size:
+                partial_bytes += size
+                partial_count += 1
+    return {
+        "models_dir": str(models_dir),
+        "disk_total": total, "disk_used": used, "disk_free": free,
+        "download_bytes": downloaded_bytes, "download_text": _human_bytes(downloaded_bytes),
+        "download_count": downloaded_count,
+        "partial_bytes": partial_bytes, "partial_text": _human_bytes(partial_bytes),
+        "partial_count": partial_count,
+        "ollama_count": ollama_count,
+        "min_free": MIN_DISK_FREE,
+    }
+
+
 def _pick(items: list[dict], low: float, high: float, target: float, role: str) -> dict | None:
     """在本机建议里挑一个最合适的；优先已下载/已拉取的。"""
     cands = []
@@ -140,6 +233,87 @@ class LoadBody(BaseModel):
 class SelectBody(BaseModel):
     key: str
     force: bool = False
+
+
+class DefaultBody(BaseModel):
+    key: str
+
+
+@router.post("/cleanup-partials")
+async def cleanup_partials(user: dict = Depends(admin_user)):
+    """清理没下完的本地文件：GGUF 的 .part、半截仓库目录和 Ollama 孤儿分片。"""
+    cfg = load_config()
+    freed = 0
+    removed: list[str] = []
+    skipped: list[str] = []
+    rows = await fetch_all("SELECT * FROM models")
+    for row in rows:
+        key = row["key"]
+        if llama.download_active(key):
+            skipped.append(key)
+            continue
+        if (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
+            # Ollama 的分片在 platforms 目录，由 cleanup_orphan_partials 统一处理
+            continue
+        if int(row.get("installable", 1)):
+            path = model_file_path(cfg, row.get("filename") or "")
+            part = path.with_name(path.name + ".part")
+            if len(part.name) > 5 and part.name.endswith(".part") and part.is_file():
+                try:
+                    freed += part.stat().st_size
+                    part.unlink()
+                    removed.append(path.name)
+                except OSError:
+                    continue
+        else:
+            st = hf_models.status(key)
+            if st.get("running"):
+                skipped.append(key)
+                continue
+            dest = Path(cfg["models_dir"]) / key
+            if dest.is_dir() and not (dest / ".workbench-downloaded").exists():
+                size = _dir_bytes(dest)
+                if hf_models.remove(key).get("ok"):
+                    freed += size
+                    removed.append(key)
+    ollama = platform_deploy.cleanup_orphan_partials()
+    freed += int(ollama.get("bytes") or 0)
+    await audit(user, "model.cleanup.partials", detail=f"{len(removed)} 个，{freed} bytes")
+    msg = (f"已清理 {len(removed) + int(ollama.get('count') or 0)} 个半截文件，"
+           f"释放 {_human_bytes(freed)}") if freed or removed else "没有需要清理的半截文件"
+    if skipped:
+        msg += f"；{len(skipped)} 个正在下载，先取消再清理"
+    return {"ok": True, "bytes": freed, "count": len(removed) + int(ollama.get("count") or 0),
+            "removed": removed, "skipped": skipped, "msg": msg}
+
+
+@router.post("/default")
+async def set_default(body: DefaultBody, user: dict = Depends(admin_user)):
+    """把已就绪模型设为默认：用户端新会话/API Key 会优先用它。"""
+    cfg = load_config()
+    row = await fetch_one("SELECT * FROM models WHERE key=?", (body.key,))
+    platform_item = None
+    if not row:
+        platform_item = next((m for m in await platform_models.reachable(cfg)
+                              if m["key"] == body.key), None)
+    if row:
+        ready = False
+        if int(row.get("installable", 1)):
+            path = model_file_path(cfg, row.get("filename") or "")
+            expected = int(row.get("total_bytes") or 0)
+            ready = path.exists() and (not expected or path.stat().st_size + 1024 >= expected)
+        elif (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
+            ready = True
+        else:
+            ready = hf_models.downloaded(cfg, body.key)
+        if not ready:
+            raise HTTPException(400, "这个模型还没下载完整，先下载后再设为默认")
+    elif not platform_item:
+        raise HTTPException(404, "模型清单里没有这个模型")
+    cfg["model"] = body.key
+    save_config(cfg)
+    await audit(user, "model.default", body.key)
+    return {"ok": True, "default_model": body.key, "msg": f"已把 {body.key} 设为默认模型"}
 
 
 class AddBody(BaseModel):
@@ -309,7 +483,8 @@ async def catalog(user: dict = Depends(current_user)):
             "pct": pct_val,
             "download": {"state": dl_state, "pct": pct_val, "bytes": size,
                          "total": dl_total, "error": dl_error,
-                         "started_at": dl_started},
+                         "started_at": dl_started, "cancelable": bool(installable)},
+            "download_method": "gguf" if installable else ("ollama" if is_ollama else "repo"),
             "available": local_enabled,
             "loaded": bool(installable and local_enabled and status["model"] in (r["key"], r.get("alias") or "")),
             "owned_by": "local",
@@ -366,9 +541,33 @@ async def catalog(user: dict = Depends(current_user)):
                 "count": platform_counts[key],
             })
     recommended_platform = platforms.DEFAULT_SELECTED[0]
+    tasks = []
+    for m in visible:
+        dl = m.get("download") or {}
+        if dl.get("state") in ("running", "interrupted") and not m.get("downloaded"):
+            tasks.append({
+                "key": m["key"], "label": m.get("label") or m["key"],
+                "kind": "gguf" if m.get("download_method") == "gguf" else "repo",
+                "cancelable": bool(dl.get("cancelable")),
+                "state": dl.get("state"), "pct": dl.get("pct") or 0,
+                "bytes": dl.get("bytes") or 0, "total": dl.get("total") or 0,
+                "error": dl.get("error") or "",
+            })
+        ost = m.get("ollama_state") or {}
+        if ost.get("running"):
+            tasks.append({
+                "key": m["key"], "label": m.get("label") or m["key"],
+                "kind": "ollama", "tag": m.get("ollama_tag") or "",
+                "cancelable": True, "state": "running", "pct": ost.get("pct") or 0,
+                "bytes": ost.get("bytes") or 0, "total": ost.get("total") or 0,
+                "error": "",
+            })
     return {
         "items": visible, "server": status,
         "models_dir": cfg["models_dir"], "local_enabled": local_enabled,
+        "default_model": str(cfg.get("model") or ""),
+        "storage": _storage_stats(cfg, visible),
+        "tasks": tasks,
         "platform_filters": platform_filters,
         "recommended_platform": recommended_platform,
         # Ollama 是否可用跟着模型列表一起返回，模型页不用先切到「部署」页才有数据
@@ -461,6 +660,7 @@ async def download(key: str, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
     if not row:
         raise HTTPException(404, "模型不存在")
+    cfg = load_config()
     if not int(row.get("installable", 1)):
         repo = model_repo(row["key"], row.get("repo") or "")
         if not repo:
@@ -472,13 +672,38 @@ async def download(key: str, user: dict = Depends(admin_user)):
             raise HTTPException(400, f"本机还没安装 {rec['name']}，下载按钮暂不可用。{rec['text']}")
         res = hf_models.start(key, repo)
         if not res.get("ok"):
+            if res.get("disk"):
+                raise HTTPException(507, res.get("msg", "磁盘空间不够"))
             raise HTTPException(400, res.get("msg", "下载失败"))
         await audit(user, "model.download.hf", key, repo)
         return res
+    path = model_file_path(cfg, row.get("filename") or "")
+    part = path.with_name(path.name + ".part")
+    have = part.stat().st_size if part.exists() else 0
+    expected = int(row.get("total_bytes") or 0)
+    need = max(0, expected - have) if expected else 0
+    _disk_guard(path.parent, need, f"{row.get('label') or key} 下载")
     res = await llama.download_model(key)
     if not res.get("ok"):
         raise HTTPException(400, res.get("msg", "下载失败"))
     await audit(user, "model.download", key)
+    return res
+
+
+@router.post("/{key}/cancel")
+async def cancel_download(key: str, user: dict = Depends(admin_user)):
+    row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
+    if not row:
+        raise HTTPException(404, "模型不存在")
+    if not int(row.get("installable", 1)):
+        if (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
+            tag = row.get("ollama_tag") or ""
+            res = await platform_deploy.cancel_pull(tag)
+        else:
+            raise HTTPException(400, "整仓库下载暂时不能中途取消，等它下完可一键清理")
+    else:
+        res = await llama.cancel_download(key)
+    await audit(user, "model.download.cancel", key, detail=str(res.get("msg", ""))[:300])
     return res
 
 
@@ -602,6 +827,9 @@ async def upload(file: UploadFile = File(...), user: dict = Depends(admin_user))
     free = shutil.disk_usage(dest.parent).free
     if free < MIN_DISK_FREE:
         raise HTTPException(507, "磁盘剩余空间不足 512MB，无法上传")
+    if file.size and free < int(file.size) + MIN_DISK_FREE:
+        raise HTTPException(507, f"磁盘空间不够：这个文件 {_human_bytes(file.size)}，"
+                                 f"当前只剩 {_human_bytes(free)}")
     tmp = dest.with_name(dest.name + ".part")
     size = 0
     try:
@@ -628,17 +856,92 @@ async def upload(file: UploadFile = File(...), user: dict = Depends(admin_user))
     return {"ok": True, "key": key, "bytes": size}
 
 
-@router.delete("/{key}")
-async def delete_model(key: str, remove_file: bool = False, user: dict = Depends(admin_user)):
+async def _check_model_idle(key: str, row: dict, cfg: dict) -> None:
+    """正在使用/正在下载时不允许删文件或移出清单。"""
+    status = await llama.server.status()
+    if status.get("healthy") and status.get("model") in (key, row.get("alias") or ""):
+        raise HTTPException(409, "这个模型正在被本地引擎使用，先加载别的模型或卸载后再删除")
+    if llama.download_active(key):
+        raise HTTPException(409, "模型正在下载，先取消下载或等下载结束再删除")
+    if not int(row.get("installable", 1)):
+        st = hf_models.status(key) if not ((row.get("engine") or "") == "Ollama" or row.get("ollama_tag")) else {}
+        if st.get("running"):
+            raise HTTPException(409, "模型正在下载，先取消下载或等下载结束再删除")
+        tag = str(row.get("ollama_tag") or "")
+        if tag:
+            pull = platform_deploy.pull_state(tag)
+            if pull.get("running"):
+                raise HTTPException(409, f"{tag} 正在拉取，先取消拉取再删除")
+
+
+async def _discard_copy(key: str, row: dict, cfg: dict) -> dict:
+    """删除本地副本，但保留清单行；返回释放字节。"""
+    if int(row.get("installable", 1)):
+        path = model_file_path(cfg, row.get("filename") or "")
+        if not row.get("filename"):
+            return {"ok": False, "msg": "这个模型没有登记本地文件名"}
+        part = path.with_name(path.name + ".part")
+        freed = 0
+        if path.is_file():
+            freed += path.stat().st_size
+        if part.exists():
+            freed += part.stat().st_size
+        if not path.exists() and not part.exists():
+            return {"ok": True, "bytes": 0, "msg": "本地已经没有这个模型文件"}
+        try:
+            path.unlink(missing_ok=True)
+            part.unlink(missing_ok=True)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "msg": f"删除模型文件失败：{exc}"}
+        return {"ok": True, "bytes": freed, "msg": f"已删除本地模型文件，释放 {_human_bytes(freed)}"}
+    if (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
+        tag = str(row.get("ollama_tag") or "")
+        if not tag:
+            return {"ok": False, "msg": "这个 Ollama 模型没有登记 tag"}
+        return await platform_deploy.ollama_delete(tag)
+    return hf_models.remove(key)
+
+
+@router.post("/{key}/discard")
+async def discard_model(key: str, user: dict = Depends(admin_user)):
+    """只删本地副本（GGUF / 仓库目录 / Ollama tag），模型清单行保留，可重新下载。"""
     row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
     if not row:
         raise HTTPException(404, "模型不存在")
+    cfg = load_config()
+    await _check_model_idle(key, row, cfg)
+    res = await _discard_copy(key, row, cfg)
+    if not res.get("ok"):
+        raise HTTPException(409, res.get("msg") or "删除失败")
+    await audit(user, "model.discard", key, detail=str(res.get("msg") or "")[:300])
+    return res
+
+
+@router.delete("/{key}")
+async def delete_model(key: str, remove_file: bool = False, user: dict = Depends(admin_user)):
+    """移出模型清单。本地副本还在时拒绝，避免用户以为文件被删了。"""
+    row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
+    if not row:
+        raise HTTPException(404, "模型不存在")
+    cfg = load_config()
+    await _check_model_idle(key, row, cfg)
     if remove_file:
-        path = model_file_path(load_config(), row["filename"])
-        try:
-            path.unlink(missing_ok=True)
-        except Exception as e:
-            raise HTTPException(400, f"删除文件失败：{e}")
+        res = await _discard_copy(key, row, cfg)
+        if not res.get("ok"):
+            raise HTTPException(409, res.get("msg") or "删除本地副本失败")
+    present = False
+    if int(row.get("installable", 1)):
+        path = model_file_path(cfg, row.get("filename") or "")
+        part = path.with_name(path.name + ".part")
+        present = bool(row.get("filename")) and (path.exists() or part.exists())
+    elif (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
+        tag = str(row.get("ollama_tag") or "")
+        present = bool(tag) and ollama_tags.tag_in(
+            tag, ollama_tags.local_tags(platform_deploy.ollama_models_dir(cfg)))
+    else:
+        present = hf_models.downloaded(cfg, key)
+    if present and not remove_file:
+        raise HTTPException(409, "本地副本还在，先点「删除副本」再移出清单，或删除时勾选同时删本地文件")
     await execute("DELETE FROM models WHERE key=?", (key,))
     await audit(user, "model.delete", key, f"remove_file={remove_file}")
     return {"ok": True}

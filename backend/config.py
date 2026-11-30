@@ -65,6 +65,7 @@ DEFAULTS: dict[str, Any] = {
         "custom": "http://127.0.0.1:8001",
     },
     "github_proxy": "auto",           # auto=自动换加速镜像；off=只用直连；也可填加速地址前缀
+    "update_skipped_tag": "",          # 用户点过“跳过此版本”的 Release tag
     "system_prompt": (
         "你是运行在用户本机内网上的助手，回答要准确、简洁，默认使用简体中文。"
     ),

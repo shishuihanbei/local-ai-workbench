@@ -321,6 +321,47 @@ input, select, textarea { color: var(--text); }
 .model-filter:hover { border-color: #b9c6f7; color: var(--text); }
 .model-filter.active { border-color: #4f6ef7; background: #eef2ff; color: #3450d4; font-weight: 600; }
 .model-filter b { font-weight: 600; font-size: 11px; opacity: .8; }
+.model-ready-filter { border-color: #cfe4d5; background: #f6fcf8; color: #2f7a4a; }
+.model-ready-filter.active { border-color: #2f9e62; background: #e9f9ef; color: #1f7d49; }
+.model-deploy-warn {
+  margin: 10px 0 4px; padding: 10px 12px; border: 1px solid #f2d3ae; border-radius: 10px;
+  background: #fff8ef; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center;
+}
+.model-deploy-warn[hidden] { display: none; }
+.model-deploy-warn b { color: #a3520b; font-size: 12.5px; }
+.model-deploy-warn span { color: #8a5a25; font-size: 11.5px; flex: 1; min-width: 220px; }
+.model-storage {
+  margin: 10px 0 6px; padding: 10px 12px; border: 1px solid #e4eaf6; border-radius: 10px;
+  background: #fbfcff;
+}
+.model-storage[hidden] { display: none; }
+.model-storage-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+.model-storage-head b { color: var(--text); font-size: 12.5px; }
+.model-storage-head span { color: var(--muted); font-size: 11.5px; }
+.model-storage-bar { height: 4px; margin: 7px 0 5px; border-radius: 999px; background: #e8edf7; overflow: hidden; }
+.model-storage-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #9db2ff, #4f6ef7); }
+.model-storage-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.model-storage-foot > span { color: #8a94a6; font-size: 11px; word-break: break-all; }
+.model-tasks {
+  margin: 10px 0 6px; padding: 10px 12px; border: 1px solid #e2e9fb; border-radius: 10px;
+  background: linear-gradient(180deg, #f7f9ff, #ffffff); display: grid; gap: 9px;
+}
+.model-tasks[hidden] { display: none; }
+.model-tasks-head { display: flex; align-items: baseline; gap: 10px; }
+.model-tasks-head b { color: #31406a; font-size: 12.5px; }
+.model-tasks-head span { color: var(--muted); font-size: 11.5px; }
+.model-task { display: grid; grid-template-columns: minmax(0, 1fr) 160px auto; gap: 12px; align-items: center; }
+.model-task-main { min-width: 0; display: grid; gap: 2px; }
+.model-task-main b { color: var(--text); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-task-main .sub { color: var(--muted); font-size: 11.5px; }
+.model-task-bar { height: 6px; border-radius: 999px; background: #e7ecf7; overflow: hidden; }
+.model-task-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #4f6ef7, #7d95ff); }
+.model-task-actions { display: flex; justify-content: flex-end; }
+.warn-text { color: #b45309; }
+@media (max-width: 760px) {
+  .model-task { grid-template-columns: 1fr; gap: 6px; }
+  .model-task-actions { justify-content: flex-start; }
+}
 .model-note { margin-bottom: 10px; color: var(--muted); font-size: 11.5px; line-height: 1.55; }
 .panel-tools .model-search,
 .panel-tools .model-platform {
@@ -2203,6 +2244,15 @@ body.guide-open { overflow: hidden; }
 .update-bar { height: 7px; border-radius: 999px; background: #e7ecf7; overflow: hidden; }
 .update-bar i { display: block; width: 0; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #4f6ef7, #7d95ff); transition: width .25s ease; }
 .update-progress p { margin: 0; color: #5b687d; font-size: 12px; line-height: 1.55; }
+.update-rollback {
+  margin-top: 12px; padding: 10px 12px; border: 1px dashed #d7dfef; border-radius: 10px;
+  background: #fbfcff; display: flex; align-items: center; gap: 10px; justify-content: space-between;
+  flex-wrap: wrap;
+}
+.update-rollback[hidden] { display: none; }
+.update-rollback-copy { display: grid; gap: 2px; max-width: 640px; }
+.update-rollback-copy b { color: #44506a; font-size: 12px; }
+.update-rollback-copy span { color: var(--muted); font-size: 11.5px; line-height: 1.55; }
 .update-error { margin: 10px 0 0; padding: 9px 11px; border: 1px solid #f0c9c9; border-radius: 9px; background: #fff7f7; color: #a32323; font-size: 12.5px; line-height: 1.6; }
 .update-error[hidden] { display: none; }
 .update-actions { padding-top: 2px; }

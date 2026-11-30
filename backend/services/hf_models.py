@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -114,10 +115,22 @@ def start(key: str, repo: str) -> dict[str, Any]:
         return {"ok": True, "msg": "已在下载中", "state": status(key)}
     cfg = load_config()
     dest = Path(cfg["models_dir"]) / key
-    dest.mkdir(parents=True, exist_ok=True)
     endpoint = str(cfg.get("hf_endpoint") or "https://hf-mirror.com").strip()
     token = str(cfg.get("hf_token") or "").strip()
     total = _total_bytes(repo, endpoint)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        free = shutil.disk_usage(dest.parent).free
+    except Exception:
+        free = 0
+    need = max(512 * 1024 ** 2, int(total * 0.98) if total else 0)
+    if free and free < need + 256 * 1024 ** 2:
+        return {
+            "ok": False, "disk": True,
+            "msg": (f"磁盘空间不够：这个仓库约需 {total / 2**30:.1f} GB，"
+                    f"当前只剩 {free / 2**30:.1f} GB。先清理旧模型或换模型目录"),
+        }
+    dest.mkdir(parents=True, exist_ok=True)
     init = _blank(key)
     init.pop("key", None)
     _set(key, **init, running=True, total_bytes=total,
@@ -125,3 +138,30 @@ def start(key: str, repo: str) -> dict[str, Any]:
     threading.Thread(target=_run, args=(key, repo, dest, endpoint, token),
                      daemon=True, name=f"hf-download-{key}").start()
     return {"ok": True, "msg": "已开始下载", "state": status(key)}
+
+
+def partial_bytes(cfg: dict[str, Any], key: str) -> int:
+    """半截仓库已经占用的磁盘空间。"""
+    dest = Path(cfg["models_dir"]) / key
+    if not dest.exists() or (dest / _MARKER).exists():
+        return 0
+    return _dir_bytes(dest)
+
+
+def remove(key: str) -> dict[str, Any]:
+    """删除整仓库本地目录（含半截目录和完成标记）。"""
+    cfg = load_config()
+    dest = Path(cfg["models_dir"]) / key
+    if not dest.exists():
+        _STATE.pop(key, None)
+        return {"ok": True, "bytes": 0, "msg": "本地没有这个仓库目录"}
+    st = _STATE.get(key) or {}
+    if st.get("running"):
+        return {"ok": False, "msg": "这个仓库正在下载，先取消或等下载结束再删除"}
+    bytes_before = _dir_bytes(dest)
+    try:
+        shutil.rmtree(dest)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "msg": f"删除目录失败：{exc}"}
+    _STATE.pop(key, None)
+    return {"ok": True, "bytes": bytes_before, "msg": f"已删除本地副本，释放 {bytes_before / 2**30:.2f} GB"}

@@ -820,6 +820,20 @@ async def pull_ollama_status(tag: str | None = None, user: dict = Depends(admin_
     return platform_deploy.pull_state(tag)
 
 
+@router.post("/local-platforms/ollama/pull/cancel")
+async def cancel_ollama_pull(body: OllamaPullBody | None = None, user: dict = Depends(admin_user)):
+    """取消当前 Ollama 拉取，已下载分片保留，可继续拉取。"""
+    tag = str((body.tag if body else "") or "")
+    if tag:
+        try:
+            tag = ollama_tags.normalize_tag(tag)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    result = await platform_deploy.cancel_pull(tag)
+    await audit(user, "system.platform.ollama.cancel", tag, detail=str(result.get("msg", ""))[:300])
+    return result
+
+
 @router.post("/local-platforms/ollama/cleanup")
 async def cleanup_ollama_partials(user: dict = Depends(admin_user)):
     """清理没有被任何 manifest 引用的旧下载分片，给模型盘腾空间。"""

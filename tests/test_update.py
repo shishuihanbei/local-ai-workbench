@@ -252,6 +252,67 @@ def test_index_exposes_header_update_and_dynamic_version():
     assert "headerUpdateClick" in js
 
 
+def test_skip_version_roundtrip(client, admin_token, monkeypatch):
+    tag = _newer_tag()
+
+    async def fake(_force=False):
+        return [_release(tag, "跳过版本说明")]
+
+    monkeypatch.setattr(updater, "_fetch_releases", fake)
+    try:
+        r = client.get("/api/system/update/check?force=1", headers=auth(admin_token))
+        assert r.status_code == 200, r.text
+        assert r.json()["has_update"] is True
+
+        r = client.post("/api/system/update/skip", headers=auth(admin_token), json={"tag": tag})
+        assert r.status_code == 200, r.text
+        assert r.json()["skipped_tag"] == tag
+
+        info = client.get("/api/system/update/check?force=1", headers=auth(admin_token)).json()
+        assert info["has_update"] is False
+        assert info["skipped"] is True
+        assert info["skipped_tag"] == tag
+        assert info["latest"]["tag"] == tag
+
+        r = client.delete("/api/system/update/skip", headers=auth(admin_token))
+        assert r.status_code == 200, r.text
+        assert client.get("/api/system/update/check?force=1",
+                          headers=auth(admin_token)).json()["has_update"] is True
+    finally:
+        updater.clear_skip()
+
+
+def test_rollback_only_resolves_backup_dir(tmp_path, monkeypatch):
+    backups = tmp_path / "updates" / "backups"
+    backups.mkdir(parents=True)
+    good = backups / "workbench-0.10.1.10-20261130-120000.zip"
+    with zipfile.ZipFile(good, "w") as z:
+        z.writestr("backend/version.py", 'VERSION = "0.10.1.10"\n')
+    monkeypatch.setattr(updater, "BACKUP_DIR", backups)
+    monkeypatch.setattr(updater, "STATUS_FILE", tmp_path / "updates" / "status.json")
+    assert updater._backup_version(good) == "0.10.1.10"
+    assert updater._resolve_backup(good.name) == good.resolve()
+    assert updater._resolve_backup("../status.json") is None
+    assert updater._resolve_backup("").name == good.name
+
+    backups = tmp_path / "backups" / "workbench-0.10.1.10-20261130-120000.zip"
+    backups.mkdir(parents=True)
+    backups.joinpath("x.txt").write_text("not zip", encoding="utf-8")
+    monkeypatch.setattr(updater, "BACKUP_DIR", backups)
+    assert updater._resolve_backup("") is None
+
+
+def test_update_page_exposes_skip_and_rollback():
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "backend" / "console" / "index.html").read_text(encoding="utf-8")
+    js = (root / "backend" / "console" / "update.js").read_text(encoding="utf-8")
+    for token in ('id="updateSkipBtn"', 'id="updateResumeBtn"',
+                  'id="updateRollbackBox"', 'id="updateRollbackBtn"'):
+        assert token in html
+    for token in ("skipCurrent", "resumeSkipped", "rollbackCurrent", "loadRollback"):
+        assert token in js
+
+
 def test_container_deployment_rejects_in_place_update(monkeypatch):
     monkeypatch.setattr(updater, "_in_container", lambda: True)
     runtime = updater.runtime_support()

@@ -34,6 +34,17 @@
         && ["text", "code", "vision"].includes(m.category || "text")
         && modelSelectable(m, d));
       S.serverModel = S.localEnabled ? ((d.server && d.server.model) || "") : "";
+      // 控制台“去聊天”带 ?model=key 打开前台时，直接选中这个模型并清掉 query，
+      // 避免用户之后手动换模型、刷新页面又被强行切回来。
+      try {
+        const wanted = new URLSearchParams(location.search).get("model");
+        if (wanted && S.models.some((m) => m.key === wanted)) {
+          savePrefs({ model: wanted });
+          const url = new URL(location.href);
+          url.searchParams.delete("model");
+          history.replaceState({}, "", url.pathname + url.search + url.hash);
+        }
+      } catch (e) { /* 忽略 */ }
     } catch {
       S.models = [];
     }
