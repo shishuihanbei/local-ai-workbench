@@ -170,6 +170,24 @@ def test_get_status_keeps_live_update_runner(tmp_path, monkeypatch):
     assert st["state"] == "applying"
 
 
+def test_run_script_avoids_inherited_pipe(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "stop.ps1").write_text("", encoding="utf-8")
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured.update(kwargs)
+        kwargs["stdout"].write("ok")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(update_runner.subprocess, "run", fake_run)
+    update_runner.run_script(root, "stop.ps1", [], tmp_path / "apply.log")
+    assert "stdout" in captured
+    assert captured["stdout"].name.endswith(".out")
+
+
 def test_windows_stop_protects_update_runner():
     root = Path(__file__).resolve().parents[1]
     stop_script = (root / "stop.ps1").read_text(encoding="utf-8")

@@ -83,12 +83,24 @@ def run_script(root: Path, name: str, args: list[str], log_path: Path) -> None:
     else:
         cmd = ["bash", str(script), *args]
     log(log_path, "执行：" + " ".join(cmd))
-    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=300)
-    if proc.stdout.strip():
-        log(log_path, proc.stdout.strip()[-8000:])
-    if proc.stderr.strip():
-        log(log_path, proc.stderr.strip()[-8000:])
+    # 不能把子进程 stdout 接到管道：start.ps1 拉起的后台服务可能继承这个管道，
+    # 导致 start.ps1 明明已经退出，subprocess 还在等管道 EOF，更新状态卡在 restarting。
+    # 改成写临时文件，父进程退出即可返回。
+    out_path = log_path.with_name(log_path.name + f".{name}.out")
+    err_path = log_path.with_name(log_path.name + f".{name}.err")
+    with open(out_path, "w", encoding="utf-8") as out, open(err_path, "w", encoding="utf-8") as err:
+        proc = subprocess.run(cmd, cwd=str(root), stdout=out, stderr=err, timeout=300)
+    for path, label in ((out_path, ""), (err_path, "错误输出：")):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+        except Exception:
+            text = ""
+        if text:
+            log(log_path, label + text[-8000:])
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            pass
     if proc.returncode != 0:
         raise RuntimeError(f"{name} 退出码 {proc.returncode}")
 
