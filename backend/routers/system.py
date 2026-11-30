@@ -620,7 +620,12 @@ async def _pick_local_model(cfg: dict) -> dict | None:
         rows = [r for r in rows if preferred in (r["key"], r.get("alias"), r.get("label"))] + \
                [r for r in rows if preferred not in (r["key"], r.get("alias"), r.get("label"))]
     for row in rows:
-        path = model_file_path(cfg, row["filename"])
+        if not int(row.get("installable", 1)):
+            continue
+        filename = str(row.get("filename") or "")
+        if not filename.lower().endswith(".gguf"):
+            continue
+        path = model_file_path(cfg, filename)
         expected = int(row["total_bytes"] or 0)
         if not path.exists():
             continue
@@ -916,13 +921,39 @@ async def set_local_deploy(body: LocalDeployBody, user: dict = Depends(admin_use
         save_config(cfg)
         await llama.server.stop()
         srv = await llama.server.status()
+        # 总开关关掉就该把工作台自己拉起的引擎一起停掉，否则 Ollama 等还在后台占 CPU/内存。
+        # 只停“工作台托管”的进程；系统/外部启动的服务不杀，只在提示里说明。
+        probe_keys = [k for k in platforms.PLATFORMS if k != "custom"]
+        before = await _platform_items(cfg, probe_keys, srv, True)
+        stopped: list[str] = []
+        leftovers: list[str] = []
+        for item in before:
+            key = str(item.get("key") or "")
+            if key in ("custom", "llama.cpp"):
+                continue
+            if not (item.get("healthy") or item.get("process_alive")):
+                continue
+            res = await platform_deploy.stop(key, platforms.endpoints(cfg).get(key, ""))
+            if res.get("ok"):
+                stopped.append(str(item.get("name") or key))
+            else:
+                leftovers.append(f"{item.get('name') or key}：{res.get('msg') or '未停止'}")
+        platform_deploy.invalidate_detect()
+        platform_models.invalidate()
+        srv = await llama.server.status()
         items = await _platform_items(cfg, selected, srv)
-        warning = ""
+        notes: list[str] = []
+        if stopped:
+            notes.append("已停止 " + "、".join(stopped))
         if srv.get("healthy") and srv.get("external"):
-            warning = "外部 llama-server 仍在运行；工作台已停止使用本地模型，但未强制结束外部进程"
-        await audit(user, "system.local.disable", detail=warning or "已关闭本地部署")
-        return {"ok": True, "enabled": False, "started": False, "msg": warning or "本地部署已关闭",
-                "server": srv, "selected": selected, "platforms": items}
+            notes.append("外部 llama-server 仍在运行，工作台未强制结束")
+        if leftovers:
+            notes.append("外部启动未强制结束：" + "；".join(leftovers))
+        msg = "本地部署已关闭" + ("；" + "；".join(notes) if notes else "")
+        await audit(user, "system.local.disable", detail=msg)
+        return {"ok": True, "enabled": False, "started": False, "msg": msg,
+                "server": srv, "selected": selected, "platforms": items, "stopped": stopped,
+                "leftovers": leftovers}
 
     cfg["local_enabled"] = True
     save_config(cfg)

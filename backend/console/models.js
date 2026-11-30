@@ -691,7 +691,7 @@ function renderLocalDeploy(data) {
   if (on && running.length) {
     dot.className = "dot on"; badge.className = "badge good"; badge.textContent = "运行中";
     title = `本地部署已开启 · 引擎 ${running.length} 个`;
-    desc = "用户端和 OpenAI 接口可以调用这些平台上的模型。关闭后本地模型会立即从可用列表移除，并拒绝本地模型请求。";
+    desc = "用户端和 OpenAI 接口可以调用这些平台上的模型。关闭后本地模型会立即从可用列表移除，拒绝本地模型请求，并停止工作台托管的引擎。";
     meta = `引擎 ${running.join("；")}${installedIdle.length ? `；已装未跑：${installedIdle.join("、")}（开开关会自动拉起）` : ""}${blockedIdle.length ? `；本机不兼容：${blockedIdle.join("、")}（不会自动启动）` : ""}`;
   } else if (on && srv.running) {
     dot.className = "dot warn"; badge.className = "badge warn"; badge.textContent = "启动中";
@@ -708,11 +708,14 @@ function renderLocalDeploy(data) {
   } else {
     dot.className = "dot"; badge.className = "badge off"; badge.textContent = "已关闭";
     title = "本地部署已关闭";
-    desc = "用户端不会显示本地模型，OpenAI 接口也会拒绝本地模型请求；配置了第三方供应商时会自动改用云端。";
+    desc = "用户端不会显示本地模型，OpenAI 接口也会拒绝本地模型请求；工作台托管的 Ollama、llama.cpp 等引擎会一起停止，外部手动启动的服务不会被强制结束。";
     if (srv.external || srv.healthy) {
       meta = "检测到 8080 端口仍有外部 llama-server 运行，工作台不会强制结束它。";
     } else {
-      meta = deployed.length ? `已部署但已停用：${deployed.join("；")}` : "本机没有已部署的本地引擎。";
+      const externalRunning = platforms.filter((p) => p && p.key !== "custom" && p.healthy && !p.managed);
+      meta = externalRunning.length
+        ? `本地部署已关闭；外部服务仍在运行：${externalRunning.map((p) => p.name || p.key).join("、")}（工作台不会强制结束）`
+        : (deployed.length ? `已部署但已停用：${deployed.join("；")}` : "本机没有已部署的本地引擎。");
     }
   }
   $("localDeployTitle").textContent = title;

@@ -134,3 +134,23 @@ def test_turning_switch_on_starts_installed_external_platforms(client, admin_tok
     assert "正在启动" in r.json()["msg"] and "LM Studio" in r.json()["msg"]
     time.sleep(0.4)
     assert started == ["lmstudio"], "在跑的 Ollama 不用重启，只拉起装了没跑的 LM Studio"
+
+
+def test_turning_switch_off_stops_managed_engines(client, admin_token, monkeypatch):
+    cfg = {"deploy_platforms": ["llama.cpp", "ollama"], "local_enabled": True}
+    _system, platform_deploy = _patch(monkeypatch, cfg)
+    stopped: list[str] = []
+
+    async def fake_stop(key, endpoint=""):
+        stopped.append(key)
+        return {"ok": True, "msg": "已停止"}
+
+    monkeypatch.setattr(platform_deploy, "stop", fake_stop)
+
+    r = client.post("/api/system/local-deploy", json={"enabled": False},
+                    headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    assert cfg["local_enabled"] is False
+    assert stopped == ["ollama"], "只停正在运行、且由工作台托管的引擎"
+    assert "已停止 Ollama" in r.json()["msg"]
+
