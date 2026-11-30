@@ -40,7 +40,7 @@
       btn.title = (status && (status.error || status.message)) || "上次更新失败，点一下重试";
       return;
     }
-    if (state === "done" && status && status.restored) {
+    if (state === "done" && status && status.restored && !(info && (info.has_update || info.skipped))) {
       text.textContent = status.target ? `已回滚到 ${status.target}` : "已回滚";
       btn.title = "上次更新已回滚到备份版本；点一下重新检查新版本";
       return;

@@ -350,3 +350,10 @@ def test_update_check_api(client, admin_token, monkeypatch):
     st = client.get("/api/system/update/status", headers=auth(admin_token))
     assert st.status_code == 200
     assert st.json()["ok"] is True
+
+def test_update_header_shows_new_release_after_rollback():
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "backend" / "console" / "update.js").read_text(encoding="utf-8")
+    assert "status.restored && !(info && (info.has_update || info.skipped))" in js, (
+        "回滚后如果远端又有新版本，顶栏应继续显示“更新到”，不能被回滚文案盖住"
+    )
