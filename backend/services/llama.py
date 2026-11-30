@@ -122,6 +122,8 @@ class LlamaServer:
         row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
         if not row:
             return False, "未知模型"
+        if not int(row.get("installable", 1)):
+            return False, "这个模型需要 Transformers / vLLM 等独立引擎，不能交给 llama.cpp 加载"
         path = model_file_path(cfg, row["filename"])
         expected = int(row["total_bytes"] or 0)
         if not path.exists():

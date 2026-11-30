@@ -1287,6 +1287,8 @@ async def _pick_local_model(cfg: dict) -> dict | None:
         rows = [r for r in rows if preferred in (r["key"], r.get("alias"), r.get("label"))] + \
                [r for r in rows if preferred not in (r["key"], r.get("alias"), r.get("label"))]
     for row in rows:
+        if not int(row.get("installable", 1)):
+            continue
         filename = str(row.get("filename") or "")
         if not filename.lower().endswith(".gguf"):
             continue
