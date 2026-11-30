@@ -545,13 +545,14 @@ function autoRouteMap() {
 async function loadRoutes() {
   await loadRouteOptions();
   const d = await api("/api/admin/routes");
+  S.routes = d.items || [];
   $("routeRows").innerHTML = d.items.length ? d.items.map((r) => `<tr>
       <td><div class="name">${esc(r.name)}</div><div class="sub">${esc(r.note || "")}</div></td>
       <td><span class="badge ok">${esc(r.strategy)}</span></td>
       <td><span class="badge ${r.provider_id ? "good" : "off"}">${esc(routeProviderName(r.provider_id, r.strategy))}</span></td>
       <td class="mono" style="font-size:12px">${esc(r.model_map || "{}")}</td>
       <td>${r.enabled ? `<span class="badge good">启用</span>` : `<span class="badge off">停用</span>`}</td>
-      <td class="right"><button class="btn small" data-rdel="${r.id}">删除</button></td></tr>`).join("")
+      <td class="right"><button class="btn small" data-rtdel="${r.id}">删除</button></td></tr>`).join("")
     : `<tr><td colspan="6" style="color:var(--muted)">还没有路由策略，当前默认 local_first</td></tr>`;
 }
 

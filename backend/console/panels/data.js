@@ -375,9 +375,12 @@ document.addEventListener("click", async (ev) => {
       $("rtName").value = ""; $("rtMap").value = "";
       await loadRoutes();
     }
-    else if (t.dataset.rdel) {
-      await api("/api/admin/routes/" + t.dataset.rdel, { method: "DELETE" });
+    else if (t.dataset.rtdel) {
+      const route = (S.routes || []).find((x) => String(x.id) === String(t.dataset.rtdel));
+      if (!(await confirmInline(`删除路由 ${route ? route.name : ""}？删除后该条自动转发规则会立即失效。`, "确认删除"))) return;
+      await api("/api/admin/routes/" + t.dataset.rtdel, { method: "DELETE" });
       await loadRoutes();
+      uiToast("路由已删除");
     }
   } catch (e) { uiToast(e.message); }
 });

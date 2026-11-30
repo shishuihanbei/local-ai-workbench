@@ -25,3 +25,11 @@ def test_provider_model_picker_renders_and_syncs():
 def test_provider_form_resets_picker():
     js = (CONSOLE / "panels" / "data.js").read_text(encoding="utf-8")
     assert "clearProviderModelPicker();" in js
+
+
+def test_route_delete_does_not_reuse_role_delete_handler():
+    observe = (CONSOLE / "panels" / "observe.js").read_text(encoding="utf-8")
+    data = (CONSOLE / "panels" / "data.js").read_text(encoding="utf-8")
+    assert 'data-rtdel="${r.id}"' in observe
+    assert "t.dataset.rtdel" in data
+    assert 'api("/api/admin/routes/" + t.dataset.rtdel, { method: "DELETE" })' in data
