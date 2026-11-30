@@ -145,6 +145,37 @@ def get_status() -> dict:
     data.setdefault("message", "尚未检查更新")
     data.setdefault("progress", 0)
     data["current"] = VERSION
+
+    # 更新进程被杀、机器断电或服务被手动重启后，status.json 可能停在 applying。
+    # 这里根据执行器 PID 判断它是否还活着，避免控制台永远卡在“更新中”且按钮不可用。
+    state = str(data.get("state") or "")
+    if state in ("applying", "restarting", "restoring"):
+        pid = 0
+        try:
+            pid = int(data.get("runner_pid") or 0)
+        except Exception:
+            pid = 0
+        age = time.time() - float(data.get("updated_at") or 0)
+        alive = False
+        if pid:
+            try:
+                import psutil
+                alive = psutil.pid_exists(pid)
+            except Exception:
+                alive = True
+        if (pid and not alive) or (not pid and age > 120):
+            data["state"] = "error"
+            data["progress"] = 0
+            data["message"] = "上次更新进程已中断，当前版本没有被替换，可以直接重试"
+            data["error"] = "更新进程已退出，未完成替换"
+            data["updated_at"] = time.time()
+            try:
+                tmp = STATUS_FILE.with_name("status.json.tmp")
+                tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp, STATUS_FILE)
+            except Exception:
+                pass
+
     if _APPLYING:
         data["busy"] = True
     return data
@@ -199,7 +230,7 @@ def _runner_path() -> Path:
     return Path(__file__).with_name("update_runner.py")
 
 
-def _spawn_windows_detached(args: list[str], cwd: Path, log_path: Path) -> None:
+def _spawn_windows_detached(args: list[str], cwd: Path, log_path: Path) -> int:
     """用 WMI 创建更新进程，让它脱离当前服务的进程树。
 
     直接用 Popen 时，更新进程仍是服务的子进程；stop.ps1 清理服务进程树时
@@ -226,11 +257,16 @@ def _spawn_windows_detached(args: list[str], cwd: Path, log_path: Path) -> None:
     output = (proc.stdout or "").strip()
     if proc.returncode != 0 or "PID=" not in output:
         raise RuntimeError(f"WMI 启动更新进程失败：{output or proc.stderr.strip() or proc.returncode}")
+    try:
+        pid = int(re.search(r"PID=(\d+)", output).group(1))
+    except Exception as exc:
+        raise RuntimeError(f"WMI 没有返回更新进程 PID：{output}") from exc
     with open(log_path, "a", encoding="utf-8") as log:
         log.write(f"WMI 更新进程：{output}\n")
+    return pid
 
 
-def _spawn_runner(src: Path, tag: str, backup: Path, zip_path: Path) -> None:
+def _spawn_runner(src: Path, tag: str, backup: Path, zip_path: Path) -> int:
     UPDATES_DIR.mkdir(parents=True, exist_ok=True)
     runner = UPDATES_DIR / "apply_update.py"
     shutil.copy2(_runner_path(), runner)
@@ -254,13 +290,12 @@ def _spawn_runner(src: Path, tag: str, backup: Path, zip_path: Path) -> None:
         log.flush()
     if IS_WINDOWS:
         try:
-            _spawn_windows_detached(args, BASE_DIR, log_path)
-            return
+            return _spawn_windows_detached(args, BASE_DIR, log_path)
         except Exception as exc:
             with open(log_path, "a", encoding="utf-8") as log:
                 log.write(f"WMI 方式失败，退回普通子进程：{exc}\n")
     with open(log_path, "a", encoding="utf-8") as log:
-        subprocess.Popen(
+        proc = subprocess.Popen(
             args,
             cwd=str(BASE_DIR),
             stdout=log,
@@ -269,6 +304,7 @@ def _spawn_runner(src: Path, tag: str, backup: Path, zip_path: Path) -> None:
             creationflags=CREATE_NO_WINDOW,
             start_new_session=not IS_WINDOWS,
         )
+    return proc.pid
 
 
 def _download_progress(done: int, total: int, label: str) -> None:
@@ -339,7 +375,8 @@ def _do_update(tag: str) -> None:
         backup = _backup_code()
         _write_status(state="applying", progress=78, message="更新包已准备好，正在重启并替换代码…",
                       backup=str(backup.relative_to(BASE_DIR)))
-        _spawn_runner(src, tag, backup, zip_path)
+        runner_pid = _spawn_runner(src, tag, backup, zip_path)
+        _write_status(state="applying", progress=80, message="正在停止旧服务…", runner_pid=runner_pid)
     except Exception as exc:
         _write_status(state="error", progress=0, message=f"更新失败：{exc}", error=str(exc))
         _APPLYING = False

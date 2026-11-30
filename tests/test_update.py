@@ -144,6 +144,32 @@ def test_update_lock_released_after_runner_starts(monkeypatch):
     assert updater._APPLYING is False
 
 
+def test_get_status_recovers_dead_update_runner(tmp_path, monkeypatch):
+    status = tmp_path / "status.json"
+    status.write_text(
+        '{"state":"applying","progress":80,"message":"正在停止旧服务…",'
+        '"runner_pid":99999999,"updated_at":' + str(time.time()) + '}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(updater, "STATUS_FILE", status)
+    st = updater.get_status()
+    assert st["state"] == "error"
+    assert "中断" in st["message"]
+
+
+def test_get_status_keeps_live_update_runner(tmp_path, monkeypatch):
+    import os
+    status = tmp_path / "status.json"
+    status.write_text(
+        '{"state":"applying","progress":80,"message":"正在停止旧服务…",'
+        f'"runner_pid":{os.getpid()},"updated_at":' + str(time.time()) + "}",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(updater, "STATUS_FILE", status)
+    st = updater.get_status()
+    assert st["state"] == "applying"
+
+
 def test_windows_stop_protects_update_runner():
     root = Path(__file__).resolve().parents[1]
     stop_script = (root / "stop.ps1").read_text(encoding="utf-8")
