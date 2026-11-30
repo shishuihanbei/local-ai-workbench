@@ -42,6 +42,21 @@ async def _api_user(request: Request) -> dict[str, Any] | None:
     return user
 
 
+def _normalize_max_tokens(value: Any, default: int = 2048, ceiling: int = 8192) -> int:
+    """客户端常按模型元数据发送很大的 max_tokens，直接拒绝会让整轮失败。
+
+    OpenAI 兼容层应把超出本地能力的值收敛到上限，而不是返回 400；0/空值
+    按默认输出长度处理。
+    """
+    try:
+        n = int(value) if value not in (None, "") else default
+    except (TypeError, ValueError):
+        n = default
+    if n < 1:
+        n = default
+    return min(n, ceiling)
+
+
 def _error(message: str, status: int = 400, type_: str = "invalid_request_error",
            code: str | None = None) -> JSONResponse:
     return JSONResponse(
@@ -487,12 +502,8 @@ async def chat_completions(request: Request):
             return _error("未配置上游模型服务地址", 503, "server_error", "upstream_not_configured")
 
     stream = bool(body.get("stream", False))
-    try:
-        max_tokens = int(body.get("max_tokens") or body.get("max_completion_tokens") or 2048)
-    except (TypeError, ValueError):
-        return _error("max_tokens 必须是整数")
-    if max_tokens < 1 or max_tokens > 8192:
-        return _error("max_tokens 需要在 1–8192 之间")
+    max_tokens = _normalize_max_tokens(
+        body.get("max_tokens") or body.get("max_completion_tokens"))
     payload: dict[str, Any] = {
         "model": decision["model"],
         "messages": messages,

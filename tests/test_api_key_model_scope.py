@@ -96,6 +96,7 @@ def test_chat_with_undownloaded_local_model_refuses_without_pulling(client, admi
 
 class _NoAuthUpstream(BaseHTTPRequestHandler):
     seen_auth: list[str | None] = []
+    seen_payloads: list[dict] = []
 
     def log_message(self, *args):
         return
@@ -104,6 +105,7 @@ class _NoAuthUpstream(BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length") or 0)
         payload = json.loads(self.rfile.read(length) or b"{}")
         type(self).seen_auth.append(self.headers.get("Authorization"))
+        type(self).seen_payloads.append(payload)
         if payload.get("stream"):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -152,6 +154,33 @@ def test_direct_upstream_without_key_omits_authorization(client, admin_token, mo
         assert r.status_code == 200, r.text
         assert r.json()["choices"][0]["message"]["content"] == "收到"
         assert _NoAuthUpstream.seen_auth[-1] is None
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_chat_clamps_oversized_max_tokens_instead_of_400(client, admin_token, monkeypatch):
+    """模型元数据里的 16384/128000 不能直接变成 400；应夹到 8192 继续调用。"""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _NoAuthUpstream)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    async def fake_resolve(body, cfg=None):
+        return {"base": f"http://127.0.0.1:{port}/v1", "key": "", "model": body.model,
+                "provider": "local", "reason": "pytest"}
+
+    monkeypatch.setattr(openai_api.routing, "resolve", fake_resolve)
+    try:
+        token = _api_key(client, admin_token)
+        r = client.post("/v1/chat/completions",
+                        headers={"Authorization": "Bearer " + token},
+                        json={"model": "pytest-direct-upstream",
+                              "messages": [{"role": "user", "content": "你好"}],
+                              "max_tokens": 16384, "stream": False})
+        assert r.status_code == 200, r.text
+        assert _NoAuthUpstream.seen_payloads[-1]["max_tokens"] == 8192
+        assert openai_api._normalize_max_tokens(0) == 2048
+        assert openai_api._normalize_max_tokens("128000") == 8192
     finally:
         server.shutdown()
         server.server_close()
