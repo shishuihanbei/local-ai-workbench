@@ -1,0 +1,115 @@
+"""自动更新：版本比较、Release 选择和更新包校验。"""
+from __future__ import annotations
+
+import zipfile
+
+import pytest
+
+from backend.services import updater, update_runner
+from backend.services.update_runner import should_copy
+from tests.conftest import auth
+
+
+def _release(tag: str, body: str = "更新说明") -> dict:
+    return {
+        "tag_name": tag,
+        "name": f"{tag} 测试版本",
+        "body": body,
+        "published_at": "2026-11-30T00:00:00Z",
+        "html_url": f"https://github.com/shishuihanbei/local-ai-workbench/releases/tag/{tag}",
+    }
+
+
+def test_version_key_and_pick_latest():
+    assert updater.version_key("v0.10.1.1") == (0, 10, 1, 1)
+    assert updater.version_key("0.9") == (0, 9, 0, 0)
+    rels = [_release("v0.10.1.0"), _release("v0.10.1.2"), _release("v0.10.1.1")]
+    assert updater._pick_latest(rels)["tag_name"] == "v0.10.1.2"
+    assert updater._pick_latest([{**rels[0], "prerelease": True}]) is None
+
+
+def _newer_tag() -> str:
+    parts = list(updater.version_key(updater.VERSION))
+    parts[-1] += 1
+    return "v" + ".".join(str(p) for p in parts)
+
+
+@pytest.mark.asyncio
+async def test_check_for_update_marks_newer_release(monkeypatch):
+    tag = _newer_tag()
+
+    async def fake(_force=False):
+        return [_release(tag, "新版本说明")]
+
+    monkeypatch.setattr(updater, "_fetch_releases", fake)
+    info = await updater.check_for_update(force=True)
+    assert info["ok"] is True
+    assert info["has_update"] is True
+    assert info["latest"]["tag"] == tag
+    assert info["latest"]["download_url"].endswith(f"/{tag}.zip")
+
+
+def test_extract_checks_package_version(tmp_path, monkeypatch):
+    src = tmp_path / "archive" / "local-ai-workbench-0.10.1.2"
+    (src / "backend").mkdir(parents=True)
+    (src / "backend" / "version.py").write_text('VERSION = "0.10.1.2"\n', encoding="utf-8")
+    zip_path = tmp_path / "update.zip"
+    with zipfile.ZipFile(zip_path, "w") as z:
+        z.write(src / "backend" / "version.py", "local-ai-workbench-0.10.1.2/backend/version.py")
+
+    monkeypatch.setattr(updater, "UPDATES_DIR", tmp_path / "updates")
+    stage = updater._extract_and_validate(zip_path, "v0.10.1.2")
+    assert (stage / "backend" / "version.py").exists()
+
+    with pytest.raises(updater.UpdateError):
+        updater._extract_and_validate(zip_path, "v0.10.1.3")
+
+
+def test_update_package_never_overwrites_runtime_data():
+    assert not should_copy("data")
+    assert not should_copy("models")
+    assert not should_copy("platforms")
+    assert not should_copy(".venv")
+    assert should_copy("backend")
+    assert should_copy("frontend")
+    assert should_copy("start.ps1")
+
+
+def test_copy_tree_replaces_code_but_keeps_data(tmp_path):
+    root = tmp_path / "root"
+    stage = tmp_path / "stage"
+    (root / "data").mkdir(parents=True)
+    (root / "backend").mkdir(parents=True)
+    (root / "data" / "secret.txt").write_text("keep", encoding="utf-8")
+    (root / "backend" / "old.py").write_text("old", encoding="utf-8")
+    (stage / "data").mkdir(parents=True)
+    (stage / "backend").mkdir(parents=True)
+    (stage / "data" / "evil.txt").write_text("do not copy", encoding="utf-8")
+    (stage / "backend" / "new.py").write_text("new", encoding="utf-8")
+    status = root / "data" / "updates" / "status.json"
+
+    update_runner.copy_tree(stage, root, status, 10, 20, root / "data" / "apply.log")
+
+    assert (root / "data" / "secret.txt").read_text(encoding="utf-8") == "keep"
+    assert not (root / "data" / "evil.txt").exists()
+    assert (root / "backend" / "new.py").read_text(encoding="utf-8") == "new"
+    assert not (root / "backend" / "old.py").exists()
+
+
+def test_update_check_api(client, admin_token, monkeypatch):
+    tag = _newer_tag()
+
+    async def fake(_force=False):
+        return [_release(tag, "接口更新说明")]
+
+    monkeypatch.setattr(updater, "_fetch_releases", fake)
+    r = client.get("/api/system/update/check?force=1", headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["has_update"] is True
+    assert body["latest"]["tag"] == tag
+    assert body["latest"]["body"] == "接口更新说明"
+
+    st = client.get("/api/system/update/status", headers=auth(admin_token))
+    assert st.status_code == 200
+    assert st.json()["ok"] is True

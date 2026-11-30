@@ -1,0 +1,221 @@
+"""独立更新执行器：停止旧服务 → 替换代码 → 启动新版本。
+
+这个脚本只使用标准库，并且会被复制到 data/updates 后再启动，
+所以替换 backend/ 时不会把自己的运行代码删掉。
+
+用法（由 backend/services/updater.py 自动调用）：
+  python apply_update.py --root ... --stage ... --target v0.10.1.2 --backup ... --zip ...
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+PROTECTED = {
+    "data", "models", "platforms", ".venv", "venv", ".git", ".github",
+    ".pytest_cache", "__pycache__", "tests", "dist", "build",
+}
+PROTECTED_SUFFIX = (".log", ".db", ".db-wal", ".db-shm", ".pid", ".port", ".tmp")
+STATUS_DEFAULT = {
+    "state": "idle", "message": "", "progress": 0,
+    "target": "", "from_version": "", "to_version": "",
+}
+
+
+def log(path: Path, message: str) -> None:
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(f"[{stamp}] {message}\n")
+    except Exception:
+        pass
+
+
+def write_status(path: Path, state: str, message: str, progress: int, extra: dict | None = None) -> None:
+    try:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            data = dict(STATUS_DEFAULT)
+        data.update({"state": state, "message": message, "progress": int(progress),
+                     "updated_at": time.time()})
+        if extra:
+            data.update(extra)
+        tmp = path.with_name("status.json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def read_port(root: Path) -> int:
+    try:
+        cfg = json.loads((root / "data" / "config.json").read_text(encoding="utf-8"))
+        return int(cfg.get("port") or 9100)
+    except Exception:
+        return 9100
+
+
+def port_open(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1.5):
+            return True
+    except Exception:
+        return False
+
+
+def run_script(root: Path, name: str, args: list[str], log_path: Path) -> None:
+    script = root / name
+    if not script.exists():
+        raise RuntimeError(f"找不到启动脚本：{name}")
+    if os.name == "nt":
+        cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *args]
+    else:
+        cmd = ["bash", str(script), *args]
+    log(log_path, "执行：" + " ".join(cmd))
+    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=300)
+    if proc.stdout.strip():
+        log(log_path, proc.stdout.strip()[-8000:])
+    if proc.stderr.strip():
+        log(log_path, proc.stderr.strip()[-8000:])
+    if proc.returncode != 0:
+        raise RuntimeError(f"{name} 退出码 {proc.returncode}")
+
+
+def wait_port_closed(port: int, seconds: int = 25) -> bool:
+    for _ in range(seconds * 2):
+        if not port_open(port):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def wait_health(port: int, target: str, seconds: int = 90) -> str:
+    """等新服务起来；返回健康检查里的版本号。"""
+    last = ""
+    for _ in range(seconds * 2):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=3) as r:
+                body = json.loads(r.read().decode("utf-8"))
+                last = str(body.get("version") or "")
+                if last:
+                    if target.lstrip("vV") == last.lstrip("vV"):
+                        return last
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return last
+
+
+def should_copy(name: str) -> bool:
+    return name not in PROTECTED and not name.endswith(PROTECTED_SUFFIX)
+
+
+def copy_tree(src: Path, root: Path, status: Path, progress_start: int, progress_end: int,
+              log_path: Path) -> None:
+    items = [p for p in sorted(src.iterdir(), key=lambda p: p.name) if should_copy(p.name)]
+    if not items:
+        raise RuntimeError("更新包为空")
+    total = max(1, len(items))
+    for idx, item in enumerate(items, 1):
+        dest = root / item.name
+        log(log_path, f"替换 {item.name}")
+        if dest.is_dir():
+            shutil.rmtree(dest)
+        elif dest.exists():
+            dest.unlink()
+        if item.is_dir():
+            shutil.copytree(item, dest)
+        else:
+            shutil.copy2(item, dest)
+        pct = progress_start + int((progress_end - progress_start) * idx / total)
+        write_status(status, "applying", f"正在替换程序文件（{idx}/{total}）…", pct)
+
+
+def restore_backup(backup: Path, root: Path, status: Path, log_path: Path) -> None:
+    if not backup.exists():
+        raise RuntimeError("没有找到更新前备份，无法自动回滚")
+    restore_root = root / "data" / "updates" / f"restore-{int(time.time())}"
+    if restore_root.exists():
+        shutil.rmtree(restore_root, ignore_errors=True)
+    restore_root.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(backup) as z:
+        z.extractall(restore_root)
+    copy_tree(restore_root, root, status, 5, 55, log_path)
+    shutil.rmtree(restore_root, ignore_errors=True)
+    log(log_path, "已从备份恢复旧代码")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", required=True)
+    ap.add_argument("--stage", required=True)
+    ap.add_argument("--target", required=True)
+    ap.add_argument("--backup", required=True)
+    ap.add_argument("--zip", required=True)
+    ap.add_argument("--status", required=True)
+    ap.add_argument("--log", required=True)
+    args = ap.parse_args()
+
+    root = Path(args.root)
+    stage = Path(args.stage)
+    backup = Path(args.backup)
+    zip_path = Path(args.zip)
+    status = Path(args.status)
+    log_path = Path(args.log)
+    port = read_port(root)
+    extra = {"target": args.target, "to_version": args.target.lstrip("vV"), "log": str(log_path)}
+
+    log(log_path, f"更新开始：{args.target}，端口 {port}")
+    write_status(status, "applying", "正在停止旧服务…", 80, extra)
+    try:
+        if not backup.exists():
+            raise RuntimeError(f"备份不存在：{backup}")
+        run_script(root, "stop.ps1" if os.name == "nt" else "stop.sh", [], log_path)
+        if not wait_port_closed(port):
+            raise RuntimeError(f"端口 {port} 仍在监听，旧服务没有完全停止")
+        write_status(status, "applying", "正在替换程序文件…", 82, extra)
+        copy_tree(stage, root, status, 82, 95, log_path)
+        write_status(status, "restarting", "代码已替换，正在启动新版本…", 96, extra)
+        run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
+                   ["-NoBrowser"] if os.name == "nt" else [], log_path)
+        version = wait_health(port, args.target)
+        if version.lstrip("vV") != args.target.lstrip("vV"):
+            raise RuntimeError(f"新服务没有按要求启动，健康检查版本：{version or '无响应'}")
+        write_status(status, "done", f"已更新到 {args.target}，页面即将自动刷新", 100, extra)
+        log(log_path, f"更新完成：{version}")
+        shutil.rmtree(stage, ignore_errors=True)
+        zip_path.unlink(missing_ok=True)
+        return 0
+    except Exception as exc:
+        log(log_path, f"更新失败：{exc}")
+        write_status(status, "error", f"更新失败：{exc}", 0, {**extra, "error": str(exc)})
+        try:
+            write_status(status, "restoring", "更新失败，正在回滚旧版本…", 5, extra)
+            restore_backup(backup, root, status, log_path)
+            run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
+                       ["-NoBrowser"] if os.name == "nt" else [], log_path)
+            old = wait_health(port, "")
+            write_status(status, "error", f"更新失败，已回滚到旧版本（{old or '启动待确认'}）：{exc}",
+                         0, {**extra, "error": str(exc), "restored": True})
+        except Exception as restore_exc:
+            log(log_path, f"回滚也失败：{restore_exc}")
+            write_status(status, "error",
+                         f"更新失败且回滚失败，请手动覆盖安装：{exc}；回滚错误：{restore_exc}",
+                         0, {**extra, "error": str(exc), "restore_error": str(restore_exc)})
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

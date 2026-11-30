@@ -1282,6 +1282,7 @@ async function loadAll() {
   await loadDeployment(true);
   await loadAutostart();
   await loadShortcuts();
+  if (typeof loadUpdatePanel === "function") loadUpdatePanel(false).catch(() => {});
   renderModels(S.deployModels);
   clearInterval(S.timer);
   S.timer = setInterval(refreshLight, 10000);

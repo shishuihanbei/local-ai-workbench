@@ -2177,6 +2177,24 @@ body.guide-open { overflow: hidden; }
   .autostart-actions .btn { width: 100%; }
 }
 
+/* ---------------------------------------------------------------- 版本更新 */
+.update-panel { border-color: #d9e2fb; background: linear-gradient(180deg, #f8faff 0%, #ffffff 58%); }
+.update-body { align-items: flex-start; }
+.update-copy { max-width: 860px; }
+.update-notes {
+  margin: 10px 0 0; padding: 10px 12px; max-height: 210px; overflow: auto;
+  border: 1px solid #e1e7f4; border-radius: 10px; background: #fff;
+  color: #4b5563; font-size: 12px; line-height: 1.65; white-space: pre-wrap;
+}
+.update-progress { margin: 12px 0 0; display: grid; gap: 7px; max-width: 620px; }
+.update-progress[hidden] { display: none; }
+.update-bar { height: 7px; border-radius: 999px; background: #e7ecf7; overflow: hidden; }
+.update-bar i { display: block; width: 0; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #4f6ef7, #7d95ff); transition: width .25s ease; }
+.update-progress p { margin: 0; color: #5b687d; font-size: 12px; line-height: 1.55; }
+.update-error { margin: 10px 0 0; padding: 9px 11px; border: 1px solid #f0c9c9; border-radius: 9px; background: #fff7f7; color: #a32323; font-size: 12.5px; line-height: 1.6; }
+.update-error[hidden] { display: none; }
+.update-actions { padding-top: 2px; }
+
 /* ---------------------------------------------------------------- 桌面快捷方式 */
 .shortcut-links { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 4px; }
 .shortcut-link {

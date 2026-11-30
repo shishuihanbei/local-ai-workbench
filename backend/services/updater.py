@@ -1,0 +1,321 @@
+"""控制台一键更新：检查 GitHub Release、下载源码包、备份并交给独立进程替换代码。
+
+设计约束：
+- 只从固定的 GitHub 仓库取版本，不接受用户传入任意下载地址。
+- 更新包只替换程序代码；data / models / platforms / .venv 永远不动。
+- 真正替换代码时当前服务会被停止，所以由独立 runner 进程完成复制和重启；
+  更新进度写到 data/updates/status.json，重启后控制台还能读到结果。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import zipfile
+from pathlib import Path
+
+from ..config import BASE_DIR, CREATE_NO_WINDOW, DATA_DIR, IS_WINDOWS
+from ..version import VERSION
+from . import installer
+
+REPO = "shishuihanbei/local-ai-workbench"
+RELEASES_API = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
+
+UPDATES_DIR = DATA_DIR / "updates"
+BACKUP_DIR = UPDATES_DIR / "backups"
+STATUS_FILE = UPDATES_DIR / "status.json"
+LOCK = threading.Lock()
+
+# 更新程序时绝对不覆盖这些目录/文件。
+PROTECTED = {
+    "data", "models", "platforms", ".venv", "venv", ".git", ".github",
+    ".pytest_cache", "__pycache__", "tests", "dist", "build",
+}
+PROTECTED_SUFFIX = (".log", ".db", ".db-wal", ".db-shm", ".pid", ".port", ".tmp")
+
+_CHECK_CACHE: tuple[float, dict | None] = (0.0, None)
+_CHECK_TTL = 600.0
+_LATEST: dict | None = None
+_APPLYING = False
+
+
+class UpdateError(RuntimeError):
+    pass
+
+
+def version_key(value: str | None) -> tuple[int, int, int, int]:
+    """把 v0.10.1.2 这类版本转成可比较的四段数字。"""
+    nums = [int(x) for x in re.findall(r"\d+", str(value or ""))[:4]]
+    while len(nums) < 4:
+        nums.append(0)
+    return tuple(nums)  # type: ignore[return-value]
+
+
+def _version_label(version: str) -> str:
+    return f"v{version}" if not str(version).startswith("v") else str(version)
+
+
+def _pick_latest(releases: list[dict]) -> dict | None:
+    usable = []
+    for rel in releases:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        tag = str(rel.get("tag_name") or "")
+        if not tag or not re.search(r"\d", tag):
+            continue
+        usable.append((version_key(tag), rel))
+    return max(usable, key=lambda item: item[0])[1] if usable else None
+
+
+def _release_info(rel: dict | None) -> dict | None:
+    if not rel:
+        return None
+    tag = str(rel.get("tag_name") or "")
+    return {
+        "tag": tag,
+        "version": tag.lstrip("vV"),
+        "name": rel.get("name") or tag,
+        "body": rel.get("body") or "",
+        "published_at": rel.get("published_at") or "",
+        "html_url": rel.get("html_url") or "",
+        "zip_url": rel.get("zipball_url") or f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
+        "download_url": f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
+    }
+
+
+async def _fetch_releases(force: bool = False) -> list[dict]:
+    global _CHECK_CACHE
+    now = time.time()
+    if not force and _CHECK_CACHE[1] and now - _CHECK_CACHE[0] < _CHECK_TTL:
+        return list((_CHECK_CACHE[1] or {}).get("releases") or [])
+    data = await installer.fetch_json(RELEASES_API)
+    if not isinstance(data, list):
+        raise UpdateError("GitHub 返回的 Release 列表格式不对")
+    _CHECK_CACHE = (now, {"releases": data})
+    return data
+
+
+async def check_for_update(force: bool = False) -> dict:
+    global _LATEST
+    releases = await _fetch_releases(force)
+    latest = _pick_latest(releases)
+    info = _release_info(latest)
+    _LATEST = info
+    current = VERSION
+    has_update = bool(info and version_key(info["version"]) > version_key(current))
+    return {
+        "ok": True,
+        "current": current,
+        "latest": info,
+        "has_update": has_update,
+        "checked_at": time.time(),
+        "repo": REPO,
+    }
+
+
+def _write_status(**patch) -> dict:
+    UPDATES_DIR.mkdir(parents=True, exist_ok=True)
+    with LOCK:
+        try:
+            old = json.loads(STATUS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            old = {}
+        old.update(patch)
+        old["updated_at"] = time.time()
+        if "started_at" not in old:
+            old["started_at"] = time.time()
+        tmp = STATUS_FILE.with_name("status.json.tmp")
+        tmp.write_text(json.dumps(old, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, STATUS_FILE)
+        return old
+
+
+def get_status() -> dict:
+    try:
+        data = json.loads(STATUS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        data = {}
+    data.setdefault("state", "idle")
+    data.setdefault("message", "尚未检查更新")
+    data.setdefault("progress", 0)
+    data["current"] = VERSION
+    if _APPLYING:
+        data["busy"] = True
+    return data
+
+
+def _backup_code() -> Path:
+    """把即将被覆盖的程序代码压成一个 zip，失败时能回滚。"""
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    path = BACKUP_DIR / f"workbench-{VERSION}-{stamp}.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        for entry in sorted(BASE_DIR.iterdir(), key=lambda p: p.name):
+            if entry.name in PROTECTED or entry.name.endswith(PROTECTED_SUFFIX):
+                continue
+            if not (entry.is_dir() or entry.is_file()):
+                continue
+            if entry.is_dir():
+                for sub in entry.rglob("*"):
+                    if sub.is_dir() or sub.name.startswith("."):
+                        continue
+                    z.write(sub, sub.relative_to(BASE_DIR).as_posix())
+            else:
+                z.write(entry, entry.name)
+    return path
+
+
+def _extract_and_validate(zip_path: Path, tag: str) -> Path:
+    installer._check_archive(zip_path)
+    stage_root = UPDATES_DIR / f"stage-{tag.lstrip('vV')}-{int(time.time())}"
+    if stage_root.exists():
+        shutil.rmtree(stage_root, ignore_errors=True)
+    stage_root.mkdir(parents=True, exist_ok=True)
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            z.extractall(stage_root)
+    except Exception as exc:
+        raise UpdateError(f"更新包解压失败：{exc}") from exc
+    candidates = [p for p in stage_root.iterdir() if p.is_dir() and (p / "backend" / "version.py").exists()]
+    if not candidates:
+        raise UpdateError("更新包里没有找到 backend/version.py，可能不是完整源码包")
+    src = candidates[0]
+    version_text = (src / "backend" / "version.py").read_text(encoding="utf-8")
+    m = re.search(r'VERSION\s*=\s*"([^"]+)"', version_text)
+    if not m:
+        raise UpdateError("更新包里的版本号格式不对")
+    if version_key(m.group(1)) != version_key(tag):
+        raise UpdateError(f"更新包版本 {m.group(1)} 与 Release {tag} 不一致")
+    return src
+
+
+def _runner_path() -> Path:
+    return Path(__file__).with_name("update_runner.py")
+
+
+def _spawn_runner(src: Path, tag: str, backup: Path, zip_path: Path) -> None:
+    if not IS_WINDOWS:
+        # Linux/macOS 也能更新，但当前主战场是 Windows；脚本用同一份 runner。
+        pass
+    UPDATES_DIR.mkdir(parents=True, exist_ok=True)
+    runner = UPDATES_DIR / "apply_update.py"
+    shutil.copy2(_runner_path(), runner)
+    log_path = UPDATES_DIR / "apply.log"
+    args = [
+        sys.executable, str(runner),
+        "--root", str(BASE_DIR),
+        "--stage", str(src),
+        "--target", tag,
+        "--backup", str(backup),
+        "--zip", str(zip_path),
+        "--status", str(STATUS_FILE),
+        "--log", str(log_path),
+    ]
+    with open(log_path, "a", encoding="utf-8") as log:
+        log.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] 启动更新进程：{tag}\n")
+        log.flush()
+        subprocess.Popen(
+            args,
+            cwd=str(BASE_DIR),
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            close_fds=True,
+            creationflags=CREATE_NO_WINDOW,
+            start_new_session=not IS_WINDOWS,
+        )
+
+
+def _download_progress(done: int, total: int, label: str) -> None:
+    if total:
+        pct = min(59, 10 + int(done * 49 / total))
+    else:
+        pct = 10
+    now = time.time()
+    if pct - int(get_status().get("progress") or 0) >= 3 or now - float(get_status().get("progress_at") or 0) > 0.5:
+        _write_status(state="downloading", progress=pct,
+                      message=f"{label}下载中 {done / 2**20:.1f}/{total / 2**20:.1f} MB" if total
+                      else f"{label}下载中 {done / 2**20:.1f} MB",
+                      progress_at=now)
+
+
+async def _download_zip(url: str, dest: Path) -> None:
+    """下载源码包；按直连/加速线路逐个尝试，失败自动换线路。"""
+    import httpx
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    candidates = await installer.choose_fastest(installer.url_candidates(url), label="更新包")
+    errors: list[str] = []
+    for idx, candidate in enumerate(candidates):
+        label = "直连" if idx == 0 else "加速"
+        part = dest.with_name(dest.name + ".part")
+        try:
+            part.unlink(missing_ok=True)
+            async with httpx.AsyncClient(follow_redirects=True,
+                                         timeout=httpx.Timeout(60, connect=12, read=120)) as client:
+                async with client.stream("GET", candidate,
+                                         headers={"User-Agent": "workbench-updater"}) as r:
+                    r.raise_for_status()
+                    total = int(r.headers.get("content-length") or 0)
+                    done = 0
+                    with part.open("wb") as f:
+                        async for chunk in r.aiter_bytes(1024 * 512):
+                            f.write(chunk)
+                            done += len(chunk)
+                            _download_progress(done, total, label)
+            if not installer.looks_like_zip(part):
+                raise UpdateError("下载回来的不是 zip，可能被网络拦截或镜像返回了网页")
+            os.replace(part, dest)
+            return
+        except Exception as exc:
+            part.unlink(missing_ok=True)
+            errors.append(f"{label}失败：{type(exc).__name__}")
+            continue
+    raise UpdateError("更新包下载失败（直连和加速都没通）：" + "；".join(errors[-3:]))
+
+
+def _do_update(tag: str) -> None:
+    global _APPLYING
+    try:
+        current = VERSION
+        info = _LATEST
+        if not info or info.get("tag") != tag:
+            raise UpdateError("目标版本已变化，请重新检查更新")
+        if version_key(info["version"]) <= version_key(current):
+            raise UpdateError("当前已经是最新版本")
+        zip_path = UPDATES_DIR / f"workbench-{tag.lstrip('vV')}.zip"
+        UPDATES_DIR.mkdir(parents=True, exist_ok=True)
+        _write_status(state="downloading", progress=1, target=tag, from_version=current,
+                      to_version=info["version"], message="正在下载更新包…", error="")
+        asyncio.run(_download_zip(info["download_url"], zip_path))
+        _write_status(state="checking", progress=62, message="正在校验更新包…")
+        src = _extract_and_validate(zip_path, tag)
+        _write_status(state="backup", progress=68, message="正在备份当前程序代码…")
+        backup = _backup_code()
+        _write_status(state="applying", progress=78, message="更新包已准备好，正在重启并替换代码…",
+                      backup=str(backup.relative_to(BASE_DIR)))
+        _spawn_runner(src, tag, backup, zip_path)
+    except Exception as exc:
+        _write_status(state="error", progress=0, message=f"更新失败：{exc}", error=str(exc))
+        _APPLYING = False
+
+
+def start_update(tag: str) -> tuple[bool, str]:
+    global _APPLYING
+    with LOCK:
+        if _APPLYING:
+            return False, "更新正在进行，请稍候"
+        current_status = get_status()
+        if current_status.get("state") in ("downloading", "backup", "applying", "restarting"):
+            return False, "更新正在进行，请稍候"
+        _APPLYING = True
+    _write_status(state="downloading", progress=0, target=tag,
+                  from_version=VERSION, to_version=str(tag).lstrip("vV"),
+                  message="准备下载更新包…", error="")
+    threading.Thread(target=_do_update, args=(tag,), daemon=True).start()
+    return True, "已开始更新，下载和安装会自动完成"
