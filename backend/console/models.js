@@ -321,8 +321,8 @@ function renderModelStorage(st) {
   const partial = Number(st.partial_count || 0);
   box.innerHTML = `<div class="model-storage-head">
       <b>模型盘</b>
-      <span>已下载 ${st.download_count || 0} 个 · ${esc(st.download_text || "0 B")}`
-      + `${st.ollama_count ? ` · Ollama ${st.ollama_count} 个` : ""}`
+      <span>本地文件 ${st.download_count || 0} 个 · ${esc(st.download_text || "0 B")}`
+      + `${st.ollama_count ? ` · Ollama 已拉取 ${st.ollama_count} 个` : ""}`
       + `${partial ? ` · 半截 ${partial} 个占 ${esc(st.partial_text)}` : " · 没有半截文件"}`
       + ` · 磁盘剩 ${esc(humanBytes(free))}${total ? ` / ${esc(humanBytes(total))}` : ""}</span>
     </div>
@@ -533,11 +533,13 @@ function renderModelRows() {
         if (isDefault) act.push(`<span class="badge good">默认</span>`);
         else act.push(`<button class="btn small ghost" data-mdefault="${esc(m.key)}" title="设为默认后，用户端新会话和 API Key 默认用它">设为默认</button>`);
         if (m.available !== false) {
-          act.push(`<a class="btn small ghost" href="/?model=${encodeURIComponent(m.key)}" target="_blank" rel="noreferrer" title="打开聊天页并在模型下拉里选中这个模型">去聊天</a>`);
+          // 前端只列平台实际可选的模型的 key：Ollama 清单行用 registry tag 才能对上
+          const chatKey = String(m.engine || "").toLowerCase() === "ollama" && m.ollama_tag ? m.ollama_tag : m.key;
+          act.push(`<a class="btn small ghost" href="/?model=${encodeURIComponent(chatKey)}" target="_blank" rel="noreferrer" title="打开聊天页并在模型下拉里选中这个模型">去聊天</a>`);
         }
       }
-      if (m.loaded && m.owned_by !== "cluster") act.push(`<button class="btn small danger" disabled title="正在使用中，先加载别的模型或卸载再删除">删除副本</button>`);
-      else if (m.owned_by !== "cluster" && (modelReady(m) || m.partial || m.ollama_partial)) {
+      if (m.loaded && m.owned_by !== "cluster" && m.owned_by !== "platform") act.push(`<button class="btn small danger" disabled title="正在使用中，先加载别的模型或卸载再删除">删除副本</button>`);
+      else if (m.owned_by !== "cluster" && m.owned_by !== "platform" && (modelReady(m) || m.partial || m.ollama_partial)) {
         act.push(`<button class="btn small danger" data-mdel="${esc(m.key)}" title="${m.partial && !modelReady(m) ? "清理没下完的分片" : "删除本地副本，清单保留，可重新下载"}">${m.partial && !modelReady(m) ? "清理半截" : "删除副本"}</button>`);
       }
       // Ollama 用 registry tag 取模型：只有 Ollama 里真的拉到了才隐藏拉取按钮；

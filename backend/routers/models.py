@@ -142,7 +142,13 @@ def _storage_stats(cfg: dict, items: list[dict]) -> dict:
     partial_bytes = partial_count = 0
     ollama_count = 0
     for m in items:
-        if m.get("owned_by") not in (None, "local") or m.get("engine") == "cluster":
+        if m.get("engine") == "cluster":
+            continue
+        if str(m.get("engine") or "").lower() == "ollama" or m.get("ollama_tag"):
+            if m.get("ollama_pulled") or m.get("downloaded"):
+                ollama_count += 1
+            continue
+        if m.get("owned_by") not in (None, "local"):
             continue
         if (m.get("download_method") == "gguf" or m.get("installable")) and m.get("filename"):
             path = model_file_path(cfg, m.get("filename") or "")
@@ -303,7 +309,9 @@ async def set_default(body: DefaultBody, user: dict = Depends(admin_user)):
             expected = int(row.get("total_bytes") or 0)
             ready = path.exists() and (not expected or path.stat().st_size + 1024 >= expected)
         elif (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
-            ready = True
+            tag = str(row.get("ollama_tag") or "")
+            ready = bool(tag) and ollama_tags.tag_in(
+                tag, ollama_tags.local_tags(platform_deploy.ollama_models_dir(cfg)))
         else:
             ready = hf_models.downloaded(cfg, body.key)
         if not ready:
