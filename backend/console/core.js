@@ -56,7 +56,16 @@ function errorMessage(d, fallback = "请求失败") {
 
 async function api(path, opts = {}) {
   const o = { ...opts, headers: { ...(opts.headers || {}) }, credentials: "same-origin" };
-  if (o.body && typeof o.body === "string") o.headers["Content-Type"] = "application/json";
+  if (o.body && typeof o.body === "string") {
+    o.headers["Content-Type"] = "application/json";
+  } else if (o.body && typeof o.body === "object"
+             && !(o.body instanceof FormData) && !(o.body instanceof Blob)
+             && !(o.body instanceof URLSearchParams)) {
+    // fetch 不会自动序列化普通对象，直接传对象会变成 "[object Object]"，
+    // 后端因此报 “Input should be a valid dictionary...”。
+    o.body = JSON.stringify(o.body);
+    o.headers["Content-Type"] = "application/json";
+  }
   const tk = token();
   if (tk) o.headers["Authorization"] = "Bearer " + tk;
   else {
