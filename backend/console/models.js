@@ -247,8 +247,10 @@ function statusBadge(m) {
       ? `<span class="badge ok">引擎就绪</span>`
       : `<span class="badge warn">需独立引擎</span>`;
   }
-  if (m.available === false) return `<span class="badge off">本地已关闭</span>`;
-  if (m.downloaded) return `<span class="badge good">已下载</span>`;
+  if (m.available === false && !m.downloaded) return `<span class="badge off">本地已关闭</span>`;
+  if (m.downloaded) {
+    return `<span class="badge good">已下载</span>${m.available === false ? `<div class="sub">本地部署已关闭，点“加载并开启”即可使用</div>` : ""}`;
+  }
   if (d.state === "interrupted" || m.partial) return `<span class="badge warn">已中断 ${m.pct || 0}%</span>`;
   return `<span class="badge off">未下载</span>`;
 }
@@ -292,6 +294,29 @@ function ollamaAction(m) {
     return `<button class="btn small ghost" data-opull="${esc(m.ollama_tag)}" ${m.ollama_ready ? "" : "disabled"} title="${esc(tip)}">继续拉取${m.ollama_partial ? " " + mb(m.ollama_partial) : ""}</button>`;
   }
   return `<button class="btn small ghost" data-opull="${esc(m.ollama_tag)}" ${m.ollama_ready ? "" : "disabled"} title="${esc(`执行 ollama pull ${m.ollama_tag}，落到 Ollama 的模型目录`)}">用 Ollama 拉取</button>`;
+}
+
+function modelReady(m) {
+  return !!(m.downloaded || m.ollama_pulled);
+}
+
+/* 模型列表优先展示本机已有的：使用中 → 已下载 / 已拉取 → 正在下载 → 下过一半 → 其余。
+   同一优先级的模型保持原有顺序，避免每次刷新都跳来跳去。 */
+function modelPriority(m) {
+  if (m.loaded) return 0;
+  if (modelReady(m)) return 1;
+  const dl = m.download || {};
+  const os = m.ollama_state || {};
+  if (dl.state === "running" || os.running) return 2;
+  if (dl.state === "interrupted" || m.partial || os.resumable || m.ollama_partial) return 3;
+  return 4;
+}
+
+function prioritizeModels(list) {
+  return list
+    .map((m, idx) => ({ m, idx, p: modelPriority(m) }))
+    .sort((a, b) => a.p - b.p || a.idx - b.idx)
+    .map((x) => x.m);
 }
 
 function modelCategoryLabel(key) {
@@ -399,10 +424,11 @@ function renderModelRows() {
     : [[S.modelCategory, modelCategoryLabel(S.modelCategory)]];
   const html = [];
   for (const [cat, label] of groups) {
-    const list = filtered.filter((m) => (m.category || "text") === cat);
+    const list = prioritizeModels(filtered.filter((m) => (m.category || "text") === cat));
     if (!list.length) continue;
     if (S.modelCategory === "all") {
-      html.push(`<tr class="model-group"><td colspan="7"><span>${esc(label)}</span><em>${list.length} 个</em></td></tr>`);
+      const ready = list.filter(modelReady).length;
+      html.push(`<tr class="model-group"><td colspan="7"><span>${esc(label)}</span><em>${list.length} 个${ready ? ` · 已下载 ${ready} 个置顶` : ""}</em></td></tr>`);
     }
     for (const m of list) {
       const act = [];
