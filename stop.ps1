@@ -1,4 +1,8 @@
-﻿# 停止工作台（Windows）
+# 停止工作台（Windows）
+param(
+    [int]$KeepPid = 0
+)
+
 $ErrorActionPreference = "SilentlyContinue"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
@@ -7,6 +11,7 @@ $portFile = Join-Path $root "data\workbench.port"
 
 function Kill-Tree($procId) {
     if (-not $procId) { return }
+    if ($KeepPid -gt 0 -and [int]$procId -eq $KeepPid) { return }
     $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$procId" -ErrorAction SilentlyContinue
     foreach ($ch in $children) { Kill-Tree $ch.ProcessId }
     if (Get-Process -Id $procId -ErrorAction SilentlyContinue) {
@@ -48,3 +53,4 @@ if ($port -gt 0) {
 
 Remove-Item $pidFile -Force
 Remove-Item $portFile -Force
+

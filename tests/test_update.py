@@ -1,7 +1,9 @@
 """自动更新：版本比较、Release 选择和更新包校验。"""
 from __future__ import annotations
 
+import time
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -94,6 +96,42 @@ def test_copy_tree_replaces_code_but_keeps_data(tmp_path):
     assert not (root / "data" / "evil.txt").exists()
     assert (root / "backend" / "new.py").read_text(encoding="utf-8") == "new"
     assert not (root / "backend" / "old.py").exists()
+
+
+def test_wait_health_accepts_any_version_for_rollback():
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"status":"ok","version":"0.10.1.1"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        started = time.time()
+        assert update_runner.wait_health(port, "", seconds=3) == "0.10.1.1"
+        assert time.time() - started < 2, "回滚时不应等满 90 秒"
+    finally:
+        srv.shutdown()
+
+
+def test_windows_stop_protects_update_runner():
+    root = Path(__file__).resolve().parents[1]
+    stop_script = (root / "stop.ps1").read_text(encoding="utf-8")
+    runner = (root / "backend" / "services" / "update_runner.py").read_text(encoding="utf-8")
+    assert "KeepPid" in stop_script
+    assert '"-KeepPid"' in runner
 
 
 def test_update_check_api(client, admin_token, monkeypatch):

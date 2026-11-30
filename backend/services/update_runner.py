@@ -110,6 +110,8 @@ def wait_health(port: int, target: str, seconds: int = 90) -> str:
                 body = json.loads(r.read().decode("utf-8"))
                 last = str(body.get("version") or "")
                 if last:
+                    if not target:
+                        return last
                     if target.lstrip("vV") == last.lstrip("vV"):
                         return last
         except Exception:
@@ -182,7 +184,8 @@ def main() -> int:
     try:
         if not backup.exists():
             raise RuntimeError(f"备份不存在：{backup}")
-        run_script(root, "stop.ps1" if os.name == "nt" else "stop.sh", [], log_path)
+        stop_args = ["-KeepPid", str(os.getpid())] if os.name == "nt" else []
+        run_script(root, "stop.ps1" if os.name == "nt" else "stop.sh", stop_args, log_path)
         if not wait_port_closed(port):
             raise RuntimeError(f"端口 {port} 仍在监听，旧服务没有完全停止")
         write_status(status, "applying", "正在替换程序文件…", 82, extra)
@@ -219,3 +222,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

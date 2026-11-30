@@ -110,6 +110,17 @@
     const tick = async () => {
       if (!S.updateRestartProbe) return;
       try {
+        const sr = await fetch("/api/system/update/status", { cache: "no-store", credentials: "same-origin" });
+        if (sr.ok) {
+          const st = await sr.json();
+          if (st.state === "error") {
+            S.updateStatus = st;
+            S.updateRestartProbe = false;
+            renderStatus(st);
+            await loadUpdatePanel(false);
+            return;
+          }
+        }
         const r = await fetch("/api/health", { cache: "no-store", credentials: "same-origin" });
         const d = await r.json();
         if (d && d.version && String(d.version).replace(/^v/i, "") === String(target).replace(/^v/i, "")) {
