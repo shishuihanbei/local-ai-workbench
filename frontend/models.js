@@ -38,8 +38,10 @@
       // 避免用户之后手动换模型、刷新页面又被强行切回来。
       try {
         const wanted = new URLSearchParams(location.search).get("model");
-        if (wanted && S.models.some((m) => m.key === wanted)) {
-          savePrefs({ model: wanted });
+        const normTag = (v) => String(v || "").trim().toLowerCase().replace(/:latest$/, "");
+        const picked = wanted ? S.models.find((m) => m.key === wanted || normTag(m.key) === normTag(wanted)) : null;
+        if (picked) {
+          savePrefs({ model: picked.key });
           const url = new URL(location.href);
           url.searchParams.delete("model");
           history.replaceState({}, "", url.pathname + url.search + url.hash);

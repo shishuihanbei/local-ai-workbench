@@ -137,3 +137,10 @@ def test_model_page_exposes_ready_filter_and_actions():
         assert token in js
     assert "modelReady" in js and "renderModelStorage" in js and "renderModelTasks" in js
 
+
+
+def test_frontend_model_query_normalizes_latest_tag():
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "frontend" / "models.js").read_text(encoding="utf-8")
+    assert "normTag" in js and ":latest" in js
+    assert "history.replaceState" in js, "选中模型后要清掉 ?model=，避免刷新反复覆盖偏好"
