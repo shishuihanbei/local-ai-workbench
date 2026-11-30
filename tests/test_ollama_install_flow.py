@@ -155,3 +155,4 @@ def test_start_passes_models_env(tmp_path, monkeypatch):
     assert seen["cmd"][1] == "serve"
     assert seen["env"]["OLLAMA_MODELS"] == str(tmp_path / "models" / "ollama")
     assert seen["env"]["OLLAMA_HOST"] == "127.0.0.1:11434"
+    assert seen["env"]["OLLAMA_CONTEXT_LENGTH"] == "8192"

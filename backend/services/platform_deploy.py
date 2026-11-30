@@ -875,6 +875,9 @@ async def _start_ollama(key: str, endpoint: str = "", force: bool = False) -> tu
     env.setdefault("OLLAMA_MAX_LOADED_MODELS", "1")
     env.setdefault("OLLAMA_NUM_PARALLEL", "1")
     env.setdefault("OLLAMA_KEEP_ALIVE", "5m")
+    # 默认 4096 装不下 WorkBuddy 这类客户端的长 Agent 提示 + 工具定义 + 工具结果，
+    # 会在工具回填后被截断，表现为空回复或答非所问。8K 对 3B~4B Q4 模型仍然轻量。
+    env.setdefault("OLLAMA_CONTEXT_LENGTH", "8192")
     flags = CREATE_NO_WINDOW if IS_WINDOWS else 0
     PROC = subprocess.Popen([exe, "serve"], stdout=log, stderr=subprocess.STDOUT,
                             creationflags=flags, env=env)
