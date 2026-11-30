@@ -43,9 +43,12 @@
             <span class="reasoning-label">思考过程</span>
             <span class="reasoning-dots"><i></i><i></i><i></i></span>
             <span class="reasoning-time"></span>
+            <span class="reasoning-brief"></span>
             <svg class="reasoning-arrow"><use href="#i-chevron-right"/></svg>
           </summary>
           <pre></pre>
+          <div class="reasoning-steps" hidden></div>
+          <div class="reasoning-notes" hidden></div>
         </details>
         <div class="msg-text ${opts.streaming ? "streaming" : ""}"></div>
         <div class="kb-tags" hidden></div>
@@ -61,12 +64,17 @@
       textEl.classList.remove("streaming");
       textEl.innerHTML = renderMarkdown(opts.content);
     } else if (opts.streaming) {
-      textEl.innerHTML = `<span class="typing"><i></i><i></i><i></i></span>`;
+      textEl.innerHTML = "";
     }
     if (opts.kb && opts.kb.length) renderKbTags(row, opts.kb);
+    if (opts.agent_trace && opts.agent_trace.length) {
+      opts.agent_trace.forEach((action) => noteAssistantAction(row, action));
+      renderThinkingSteps(row);
+    }
     if (opts.web) renderWebTags(row, opts.web);
     if (opts.files && opts.files.length) renderFiles(row, opts.files);
     if (opts.actions) renderActions(row, opts.content || "");
+    if (!opts.streaming) finishAssistantThinking(row, { seconds: 0 });
     $("#messages").appendChild(row);
     scrollBottom(true);
     return row;
@@ -95,6 +103,19 @@
     box.open = false;
     $(".reasoning-label", box).textContent = "正在思考";
     $(".reasoning-time", box).textContent = "";
+    $(".reasoning-brief", box).textContent = "";
+    const pre = $(".reasoning pre", box);
+    if (pre) pre.textContent = "";
+    const steps = $(".reasoning-steps", box);
+    if (steps) {
+      steps.hidden = true;
+      steps.innerHTML = "";
+    }
+    const notes = $(".reasoning-notes", box);
+    if (notes) {
+      notes.hidden = true;
+      notes.innerHTML = "";
+    }
   }
 
   function renderAssistantReasoning(row, text, opts = {}) {
@@ -126,6 +147,124 @@
     read_attachments: "附件",
   };
 
+  const THINKING_TOOL_ICONS = {
+    search_knowledge_base: "i-book",
+    search_library: "i-folder",
+    search_web: "i-search",
+    read_attachments: "i-file",
+  };
+
+  function actionQuery(action) {
+    const q = action && (action.query || (action.arguments && action.arguments.query));
+    return String(q || "").trim();
+  }
+
+  function thinkingToolSteps(actions) {
+    const seen = new Set();
+    const out = [];
+    (actions || []).forEach((a) => {
+      if (!a || !a.tool || a.status === "skip") return;
+      if (a.tool === "search_web" && a.status === "error") return; // 失败说明统一放在联网提示里
+      const count = Number(a.count || 0);
+      const status = a.status || "ok";
+      let text = "";
+      if (a.tool === "search_web") {
+        text = count ? `搜索到 ${count} 个网页` : "联网检索完成";
+      } else if (a.tool === "search_knowledge_base") {
+        text = status === "error" ? "知识库检索失败" : (count ? `知识库命中 ${count} 条` : "知识库已检索");
+      } else if (a.tool === "search_library") {
+        text = status === "error" ? "资料库检索失败" : (count ? `资料库命中 ${count} 篇` : "资料库已检索");
+      } else if (a.tool === "read_attachments") {
+        if (status !== "error" && !count) return; // 没有附件时不再显示空步骤
+        text = status === "error" ? "附件读取失败" : `读取了 ${count} 个附件`;
+      } else {
+        text = `${THINKING_TOOL_LABELS[a.tool] || a.tool}${status === "error" ? "检索失败" : "已检索"}`;
+      }
+      const key = `${a.tool}|${status}|${count}|${actionQuery(a)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ text, icon: THINKING_TOOL_ICONS[a.tool] || "i-search", status });
+    });
+    return out;
+  }
+
+  function thinkingWebBrief(actions) {
+    const ok = (actions || []).filter((a) => a && a.tool === "search_web" && (a.status || "ok") === "ok");
+    if (!ok.length) return "";
+    const queries = new Set();
+    const sources = new Set();
+    ok.forEach((a) => {
+      const q = actionQuery(a);
+      if (q) queries.add(q);
+      (a.sources || []).forEach((s) => {
+        const key = (s && (s.url || s.title)) || "";
+        if (key) sources.add(key);
+      });
+    });
+    const qCount = queries.size || ok.length;
+    const sCount = sources.size;
+    return `搜索 ${qCount} 个关键词${sCount ? `，参考 ${sCount} 篇资料` : ""}`;
+  }
+
+  function renderThinkingSteps(row) {
+    const box = $(".reasoning", row);
+    const wrap = $(".reasoning-steps", row);
+    if (!box || !wrap) return;
+    const steps = thinkingToolSteps(row._agentActions || []);
+    if (!steps.length) {
+      wrap.hidden = true;
+      wrap.innerHTML = "";
+      return;
+    }
+    wrap.hidden = false;
+    wrap.innerHTML = steps.map((s) => (
+      `<div class="reasoning-step${s.status === "error" ? " error" : ""}">` +
+      `<svg><use href="#${s.icon}"/></svg><span>${esc(s.text)}</span></div>`
+    )).join("");
+    const live = !!row._thinkingStarted && !row._thinkingFinished;
+    if (live) {
+      box.hidden = false;
+      box.open = true;
+      box.dataset.state = "thinking";
+    }
+  }
+
+  function setReasoningNote(row, html, opts = {}) {
+    const box = $(".reasoning", row);
+    const notes = $(".reasoning-notes", row);
+    if (!box || !notes) return;
+    notes.hidden = false;
+    notes.innerHTML = html;
+    box.hidden = false;
+    const live = !!row._thinkingStarted && !row._thinkingFinished;
+    if (live) {
+      box.dataset.state = "thinking";
+      $(".reasoning-label", box).textContent = "正在思考";
+      $(".reasoning-time", box).textContent = "";
+      if (opts.open !== false) box.open = true;
+    } else {
+      box.dataset.state = "done";
+      $(".reasoning-label", box).textContent = "已思考";
+    }
+  }
+
+  function renderWebNote(row, web) {
+    if (!web) return;
+    if (web.skipped) {
+      const retry = String(web.skipped).includes("未开启联网")
+        ? `<button type="button" class="web-retry" data-web-retry>开启联网并重试</button>` : "";
+      setReasoningNote(row,
+        `<span class="reasoning-note"><svg><use href="#i-search"/></svg><span>联网 · 已跳过：${esc(web.skipped)}</span>${retry}</span>`,
+        { open: !row._thinkingFinished });
+      return;
+    }
+    if (web.error) {
+      setReasoningNote(row,
+        `<span class="reasoning-note fail"><svg><use href="#i-search"/></svg><span>联网 · ${esc(web.error)}</span></span>`,
+        { open: !row._thinkingFinished });
+    }
+  }
+
   function thinkingToolSummary(actions) {
     const seen = new Set();
     const parts = [];
@@ -155,25 +294,43 @@
     if (!box || row._thinkingFinished) return;
     row._thinkingFinished = true;
     const pre = $(".reasoning pre", box);
+    const steps = $(".reasoning-steps", box);
+    const notes = $(".reasoning-notes", box);
     const reasoning = pre ? pre.textContent.trim() : "";
+    const stepText = steps && !steps.hidden ? steps.textContent.trim() : "";
+    const noteText = notes && !notes.hidden ? notes.textContent.trim() : "";
     const toolText = thinkingToolSummary(row._agentActions || []);
-    const body = reasoning || toolText;
+    const body = reasoning || stepText || noteText || toolText;
     if (!body) {
       box.hidden = true;
       box.removeAttribute("open");
       return;
     }
-    if (!reasoning && pre) pre.textContent = toolText;
+    if (!reasoning && !stepText && pre && toolText) pre.textContent = toolText;
     box.hidden = false;
     box.dataset.state = "done";
     box.open = false;
     $(".reasoning-label", box).textContent = "已思考";
-    const sec = Math.max(1, Math.round((Date.now() - (row._thinkingStarted || Date.now())) / 1000));
-    $(".reasoning-time", box).textContent = sec ? `${sec} 秒` : "";
+    const sec = opts.seconds !== undefined
+      ? Math.max(0, Number(opts.seconds) || 0)
+      : Math.max(1, Math.round((Date.now() - (row._thinkingStarted || Date.now())) / 1000));
+    $(".reasoning-time", box).textContent = sec > 0 ? `${sec} 秒` : "";
+    $(".reasoning-brief", box).textContent = thinkingWebBrief(row._agentActions || []);
   }
 
   function setAssistantReasoning(row, text) {
     renderAssistantReasoning(row, text, { done: false });
+  }
+
+  function collapseAssistantThinking(row) {
+    const box = $(".reasoning", row);
+    if (!box || box.hidden) return;
+    box.open = false;
+    box.dataset.state = "done";
+    $(".reasoning-label", box).textContent = "已思考";
+    const sec = Math.max(1, Math.round((Date.now() - (row._thinkingStarted || Date.now())) / 1000));
+    $(".reasoning-time", box).textContent = `${sec} 秒`;
+    $(".reasoning-brief", box).textContent = thinkingWebBrief(row._agentActions || []);
   }
 
   function renderModelSwitch(row, sw) {
@@ -200,22 +357,13 @@
     const box = $(".web-tags", row);
     if (!box || !web) return;
     if (web.skipped) {
-      box.hidden = false;
-      const retry = String(web.skipped).includes("未开启联网")
-        ? ` <button type="button" class="web-retry" data-web-retry>开启联网并重试</button>` : "";
-      box.innerHTML = `<span class="web-skip"><svg><use href="#i-search"/></svg>联网 · 已跳过：${esc(web.skipped)}${retry}</span>`;
+      renderWebNote(row, web);
       return;
     }
     const sources = Array.isArray(web.sources) ? web.sources : [];
-    if (web.error && !sources.length) {
-      box.hidden = false;
-      box.innerHTML = `<span class="web-fail">联网 · ${esc(web.error)}</span>`;
-      return;
-    }
+    if (web.error) renderWebNote(row, web);
     if (!sources.length) return;
     box.hidden = false;
-    const q = web.query ? `检索词：${web.query}` : "联网来源";
-    const label = web.query ? `联网 · ${web.query}` : "联网来源";
     const links = sources.map((s, i) => {
       const href = s.url || "";
       if (!/^(https?:\/\/|\/)/i.test(href)) {
@@ -225,12 +373,13 @@
       const short = `${i + 1}. ${s.title || s.url}`;
       return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" title="${esc(s.url)}">${esc(short)}</a>`;
     }).join("");
-    box.innerHTML = `<span class="web-label" title="${esc(q)}"><svg><use href="#i-search"/></svg>${esc(label)}</span>${links}`;
+    box.innerHTML = `<span class="web-label"><svg><use href="#i-search"/></svg>来源</span>${links}`;
   }
 
   function renderAgentAction(row, action = {}) {
     if (!row || !action || !action.tool) return;
     noteAssistantAction(row, action);
+    renderThinkingSteps(row);
     const box = $(".reasoning", row);
     if (box && action.status !== "skip" && !$(".reasoning pre", box).textContent.trim()) {
       box.hidden = false;

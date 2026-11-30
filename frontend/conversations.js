@@ -112,6 +112,7 @@
             agent: meta.agent || null,
             kb: meta.kb || [],
             web: meta.web || null,
+            agent_trace: Array.isArray(meta.agent_trace) ? meta.agent_trace : [],
             files: meta.files || [],
             model_switch: meta.model_switch || null,
             actions: true,

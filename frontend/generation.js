@@ -53,9 +53,6 @@
     const assistant = addAssistantMessage({ streaming: true, model: currentModel(), agent });
     if (outFormat) {
       setAssistantText(assistant, `正在整理 ${OUT_FORMATS[outFormat]}…`, true);
-    } else if (web) {
-      const textEl0 = $(".msg-text", assistant);
-      if (textEl0) setAssistantText(assistant, "正在联网检索网页…", true);
     }
     const textEl = $(".msg-text", assistant);
     let content = "";
@@ -180,11 +177,9 @@
               setAssistantText(assistant, `正在整理 ${OUT_FORMATS[evt.output_format] || "文档"}…`, true);
             } else if (evt.web) {
               renderWebTags(assistant, evt.web);
-              if (!content) setAssistantText(assistant, "正在生成回答…", true);
             }
           } else if (evt.type === "agent_action") {
             renderAgentAction(assistant, evt.action);
-            if (!content && !gotDelta) setAssistantText(assistant, "正在思考…", true);
           } else if (evt.type === "assist") {
             renderModelSwitch(assistant, {
               from: "本地模型",
@@ -206,6 +201,7 @@
             pending = true;
             if (!gotDelta) {
               gotDelta = true;
+              collapseAssistantThinking(assistant);
               if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
               const meta = $("#currentMeta");
               if (meta) meta.textContent = "正在输出…";

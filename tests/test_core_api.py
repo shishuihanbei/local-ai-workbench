@@ -467,7 +467,8 @@ def test_frontend_web_toggle_contract():
     assert "联网" in html
     assert "web: !!web" in js
     assert "renderWebTags" in js
-    assert "正在联网检索网页" in js
+    assert "renderWebNote" in js
+    assert "正在思考" in js
 
 
 def test_frontend_chat_deep_link_contract():

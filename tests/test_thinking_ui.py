@@ -26,7 +26,25 @@ def test_reasoning_is_collapsible_and_tool_steps_stay_hidden():
     assert "正在思考" in messages
     assert "已思考" in messages
 
+    # 正文不再重复「正在思考…」，联网进度和搜索结果摘要都收进思考条。
+    assert 'setAssistantText(assistant, "正在思考…"' not in generation
+    assert 'setAssistantText(assistant, "正在生成回答…"' not in generation
+    assert "renderWebNote" in messages
+    assert "reasoning-steps" in messages
+    assert "reasoning-brief" in messages
+    assert "搜索 " in messages
+    assert "参考 " in messages
+
+    # 没有附件时不显示「附件已读取」这类空步骤。
+    assert "附件已读取" not in messages
+
+    # 首字开始输出时立即收起思考条，正文出现后不再停留在展开的「正在思考」。
+    assert "collapseAssistantThinking" in messages
+    assert "collapseAssistantThinking(assistant)" in generation
+
     # 主动作和异常收尾都必须收束思考条，避免一直停在「正在思考」。
     assert "finishAssistantThinking(assistant)" in generation
     assert ".reasoning summary" in styles
     assert 'data-state="thinking"' in styles
+    assert ".reasoning-step" in styles
+    assert ".reasoning-note" in styles
