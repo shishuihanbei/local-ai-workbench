@@ -339,12 +339,32 @@ function renderModelReco(reco) {
 function renderModelFilters(items) {
   const box = $("modelFilters");
   if (!box) return;
+  const platform = S.modelPlatform || "all";
+  const scope = platform === "all"
+    ? items
+    : items.filter((m) => (m.platform_keys || []).includes(platform));
   const counts = {};
-  for (const m of items) counts[m.category || "text"] = (counts[m.category || "text"] || 0) + 1;
-  const chips = [["all", "全部", items.length]].concat(
+  for (const m of scope) counts[m.category || "text"] = (counts[m.category || "text"] || 0) + 1;
+  const chips = [["all", "全部", scope.length]].concat(
     MODEL_CATEGORY_ORDER.filter(([k]) => counts[k]).map(([k, label]) => [k, label, counts[k]]));
   box.innerHTML = chips.map(([key, label, n]) =>
     `<button class="model-filter ${S.modelCategory === key ? "active" : ""}" data-mcat="${esc(key)}">${esc(label)} <b>${n}</b></button>`).join("");
+}
+
+function renderModelPlatformFilter(data) {
+  const sel = $("modelPlatform");
+  if (!sel) return;
+  const filters = (data.platform_filters || []).slice();
+  if (!filters.length) filters.push({ key: "all", label: "全部平台", count: (data.items || []).length });
+  const rec = data.recommended_platform || "ollama";
+  if (!S.modelPlatform || !filters.some((f) => f.key === S.modelPlatform)) {
+    S.modelPlatform = filters.some((f) => f.key === rec) ? rec : "all";
+  }
+  sel.innerHTML = filters.map((f) => {
+    const label = f.key === rec ? `${f.label}（推荐）` : f.label;
+    return `<option value="${esc(f.key)}">${esc(label)} · ${Number(f.count || 0)}</option>`;
+  }).join("");
+  sel.value = S.modelPlatform;
 }
 
 function renderModelRows() {
@@ -357,16 +377,21 @@ function renderModelRows() {
     $("modelRows").innerHTML = `<tr><td colspan="7" style="color:#6b7280">还没有模型清单</td></tr>`;
     return;
   }
+  const platform = S.modelPlatform || "all";
+  const platformLabel = ((data.platform_filters || []).find((f) => f.key === platform) || {}).label || "全部平台";
   let filtered = S.modelCategory === "all"
     ? items
     : items.filter((m) => (m.category || "text") === S.modelCategory);
+  if (platform !== "all") {
+    filtered = filtered.filter((m) => (m.platform_keys || []).includes(platform));
+  }
   if (q) filtered = filtered.filter((m) => modelHaystack(m).includes(q));
   if (countEl) {
-    countEl.textContent = `共 ${items.length} 个模型 · 当前显示 ${filtered.length} 个`
+    countEl.textContent = `共 ${items.length} 个模型 · 平台 ${platformLabel} · 当前显示 ${filtered.length} 个`
       + (q ? ` · 搜索“${S.modelSearch.trim()}”` : "");
   }
   if (!filtered.length) {
-    $("modelRows").innerHTML = `<tr><td colspan="7" style="color:#6b7280">没有匹配的模型，换个关键词，或点「全部」看完整清单</td></tr>`;
+    $("modelRows").innerHTML = `<tr><td colspan="7" style="color:#6b7280">当前平台没有匹配的模型，换个平台、关键词，或点「全部平台」看完整清单</td></tr>`;
     return;
   }
   const groups = S.modelCategory === "all"
@@ -734,6 +759,7 @@ function renderModels(data) {
     ? "Ollama 运行中"
     : (srv.running ? `llama.cpp${srv.model ? " " + srv.model : ""} 运行中` : "暂无运行中的引擎");
   $("modelHint").textContent = `本地${enabled ? "已开启" : "已关闭"} · ${engineText} · ${items.length} 个模型 · 已下载 ${ready} · 单模型运行，点“加载”会切换当前模型`;
+  renderModelPlatformFilter(data);
   renderModelFilters(items);
   renderModelReco(data.recommendation);
   renderModelRows();

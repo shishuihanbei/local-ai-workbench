@@ -35,6 +35,50 @@ CATEGORY_LABELS = {
     "rerank": "重排序",
 }
 
+# 模型页的“按平台筛选”：同一个模型可能同时支持多个平台。
+MODEL_PLATFORM_LABELS = {
+    "ollama": "Ollama",
+    "llama.cpp": "llama.cpp",
+    "lmstudio": "LM Studio",
+    "vllm": "vLLM",
+    "transformers": "Transformers",
+    "comfyui": "ComfyUI",
+    "other": "其他独立引擎",
+}
+MODEL_PLATFORM_ORDER = ["ollama", "llama.cpp", "lmstudio", "vllm", "transformers", "comfyui", "other"]
+
+
+def _model_platform_keys(item: dict) -> list[str]:
+    """从模型记录推断它能用哪些平台，供模型页下拉筛选。
+
+    注意是“平台能接这个模型”，不是“这个模型当前已经下载”：
+    Ollama 看 registry tag，llama.cpp / LM Studio 看 GGUF，vLLM / Transformers 看独立引擎。
+    """
+    keys: set[str] = set()
+    src = str(item.get("platform_key") or "").strip()
+    if src in MODEL_PLATFORM_LABELS:
+        keys.add(src)
+    elif src:
+        keys.add("other")
+
+    text = " ".join(str(item.get(k) or "") for k in
+                    ("engine", "engine_recommend", "engine_recommend_key", "engine_package")).lower()
+    if item.get("ollama_tag") or "ollama" in text:
+        keys.add("ollama")
+    if bool(item.get("installable")):
+        keys.update(("llama.cpp", "lmstudio"))
+    if "llama.cpp" in text:
+        keys.add("llama.cpp")
+    if "lmstudio" in text or "lm studio" in text:
+        keys.add("lmstudio")
+    if "vllm" in text:
+        keys.add("vllm")
+    if "transformers" in text:
+        keys.add("transformers")
+    if "comfyui" in text:
+        keys.add("comfyui")
+    return [k for k in MODEL_PLATFORM_ORDER if k in keys] or ["other"]
+
 
 def _size_gb(item: dict) -> float:
     total = int(item.get("total_bytes") or item.get("bytes") or 0)
@@ -296,6 +340,7 @@ async def catalog(user: dict = Depends(current_user)):
                 continue
             items.append(platform_model)
     for m in items:
+        m["platform_keys"] = _model_platform_keys(m)
         m["params_b"] = model_fit.params_b(m.get("key") or "", m.get("label") or "",
                                            m.get("filename") or "")
         m["light"] = bool(m["params_b"] and m["params_b"] <= model_fit.LIGHT_MAX_B)
@@ -309,9 +354,23 @@ async def catalog(user: dict = Depends(current_user)):
             )
             m["pros"], m["cons"] = g["pros"], g["cons"]
     visible = await access.filter_catalog(items, user)
+    platform_counts: dict[str, int] = {}
+    for m in visible:
+        for k in (m.get("platform_keys") or ["other"]):
+            platform_counts[k] = platform_counts.get(k, 0) + 1
+    platform_filters = [{"key": "all", "label": "全部平台", "count": len(visible)}]
+    for key in MODEL_PLATFORM_ORDER:
+        if platform_counts.get(key):
+            platform_filters.append({
+                "key": key, "label": MODEL_PLATFORM_LABELS[key],
+                "count": platform_counts[key],
+            })
+    recommended_platform = platforms.DEFAULT_SELECTED[0]
     return {
         "items": visible, "server": status,
         "models_dir": cfg["models_dir"], "local_enabled": local_enabled,
+        "platform_filters": platform_filters,
+        "recommended_platform": recommended_platform,
         # Ollama 是否可用跟着模型列表一起返回，模型页不用先切到「部署」页才有数据
         "ollama": {
             "installed": bool(ollama_info.get("installed")),

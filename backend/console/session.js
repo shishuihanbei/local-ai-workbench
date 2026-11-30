@@ -7,6 +7,15 @@ document.addEventListener("input", (ev) => {
     renderModelRows();
   }
 });
+
+document.addEventListener("change", (ev) => {
+  const t = ev.target;
+  if (t && t.id === "modelPlatform") {
+    S.modelPlatform = t.value || "all";
+    renderModelFilters((S.models && S.models.items) || []);
+    renderModelRows();
+  }
+});
 document.addEventListener("click", async (ev) => {
   const t = ev.target.closest("button");
   if (!t) return;

@@ -14,7 +14,7 @@ from __future__ import annotations
 VERSION = "0.10.1.0"
 
 # 静态资源缓存键。默认跟主版本一致；只改前端资源、不动后端时可以让它单独前进。
-ASSET_VERSION = "0.10.1.0.1"
+ASSET_VERSION = "0.10.1.0.2"
 
 # 打包格式版本：备份 / 迁移 / 分享包的 zip 结构版本，与产品版本解耦。
 FORMAT_VERSION = 1
