@@ -532,9 +532,31 @@ html[data-theme="dark"] .avatar { background: linear-gradient(145deg, #253157, #
   color: var(--brand-ink); font-size: 9.5px; font-weight: 650;
 }
 .msg-author b { color: var(--text-2); font-size: 11.5px; }
-.reasoning { margin-bottom: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-soft); overflow: hidden; }
-.reasoning summary { padding: 9px 11px; color: var(--muted); font-size: 11.5px; cursor: pointer; user-select: none; }
-.reasoning pre { max-height: 280px; margin: 0; padding: 0 12px 12px; overflow: auto; color: var(--muted); font: 12px/1.65 var(--mono); white-space: pre-wrap; }
+.reasoning { margin: 0 0 9px; overflow: visible; }
+.reasoning summary {
+  display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%;
+  padding: 5px 9px; border-radius: 9px; background: var(--panel-soft);
+  color: var(--muted); font-size: 11.5px; line-height: 1.4; cursor: pointer; user-select: none;
+  list-style: none; transition: background .15s, color .15s;
+}
+.reasoning summary::-webkit-details-marker { display: none; }
+.reasoning summary:hover { background: color-mix(in srgb, var(--brand) 7%, var(--panel-soft)); color: var(--text-2); }
+.reasoning-icon { width: 13px; height: 13px; flex: none; opacity: .75; }
+.reasoning-label { flex: none; }
+.reasoning-time { flex: none; color: var(--muted); opacity: .8; }
+.reasoning-arrow { width: 12px; height: 12px; flex: none; opacity: .55; transition: transform .15s; }
+.reasoning[open] .reasoning-arrow { transform: rotate(90deg); }
+.reasoning-dots { display: none; align-items: center; gap: 3px; }
+.reasoning-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: blink 1.1s infinite; }
+.reasoning-dots i:nth-child(2) { animation-delay: .15s; }
+.reasoning-dots i:nth-child(3) { animation-delay: .3s; }
+.reasoning[data-state="thinking"] .reasoning-dots { display: inline-flex; }
+.reasoning[data-state="thinking"] .reasoning-arrow { display: none; }
+.reasoning pre {
+  max-height: 280px; margin: 6px 0 0; padding: 10px 12px; overflow: auto;
+  border-radius: 10px; background: var(--panel-soft); color: var(--muted);
+  font: 12.5px/1.7 var(--font); white-space: pre-wrap; word-break: break-word;
+}
 .msg-text { font-size: var(--chat-font); line-height: 1.85; color: var(--text); word-break: break-word; }
 .msg-text.streaming { white-space: normal; }
 .msg-error { padding: 10px 12px; border-radius: 10px; background: var(--danger-soft); color: var(--danger); font-size: 12.5px; line-height: 1.6; }

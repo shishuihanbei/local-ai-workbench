@@ -184,7 +184,7 @@
             }
           } else if (evt.type === "agent_action") {
             renderAgentAction(assistant, evt.action);
-            if (!content && !gotDelta) setAssistantText(assistant, "正在调用工具检索资料…", true);
+            if (!content && !gotDelta) setAssistantText(assistant, "正在思考…", true);
           } else if (evt.type === "assist") {
             renderModelSwitch(assistant, {
               from: "本地模型",
@@ -249,6 +249,7 @@
               renderActions(assistant, content);
             }
             if (evt.ttft_ms) $("#currentMeta").textContent = `首字 ${(evt.ttft_ms / 1000).toFixed(1)}s · ${evt.tokens || 0} tokens`;
+            finishAssistantThinking(assistant);
             scrollBottom(fileDone);
           }
         }
@@ -264,6 +265,7 @@
         toast(e.message);
       }
     } finally {
+      finishAssistantThinking(assistant);
       if (timer) clearTimeout(timer);
       if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
       const meta = $("#currentMeta");

@@ -37,8 +37,16 @@
       <div class="msg-avatar${agent ? " has-agent" : ""}">${esc(agent ? (agent.avatar || "AI") : "AI")}</div>
       <div class="body">
         <div class="msg-author"><b>${esc(agent ? agent.name : "AI 助手")}</b>${agent ? '<span class="msg-author-tag">智能体</span>' : ""}</div>
-        <details class="reasoning" ${opts.reasoning ? "" : "hidden"}><summary>思考过程</summary><pre></pre></details>
-        <div class="agent-trace" hidden></div>
+        <details class="reasoning" hidden>
+          <summary>
+            <svg class="reasoning-icon"><use href="#i-brain"/></svg>
+            <span class="reasoning-label">思考过程</span>
+            <span class="reasoning-dots"><i></i><i></i><i></i></span>
+            <span class="reasoning-time"></span>
+            <svg class="reasoning-arrow"><use href="#i-chevron-right"/></svg>
+          </summary>
+          <pre></pre>
+        </details>
         <div class="msg-text ${opts.streaming ? "streaming" : ""}"></div>
         <div class="kb-tags" hidden></div>
         <div class="web-tags" hidden></div>
@@ -46,10 +54,9 @@
         <div class="msg-actions"></div>
       </div>`;
     const textEl = $(".msg-text", row);
-    const reasonEl = $(".reasoning pre", row);
-    if (opts.reasoning) reasonEl.textContent = opts.reasoning;
+    if (opts.reasoning) renderAssistantReasoning(row, opts.reasoning, { done: true });
     if (opts.model_switch) renderModelSwitch(row, opts.model_switch);
-    else if (isLightModel(opts.model)) renderLightWarning(row, opts.model);
+    if (opts.streaming) startAssistantThinking(row);
     if (opts.content && !opts.streaming) {
       textEl.classList.remove("streaming");
       textEl.innerHTML = renderMarkdown(opts.content);
@@ -77,26 +84,96 @@
     }
   }
 
-  function setAssistantReasoning(row, text) {
+  function startAssistantThinking(row) {
+    const box = $(".reasoning", row);
+    if (!box) return;
+    row._thinkingStarted = Date.now();
+    row._thinkingFinished = false;
+    row._agentActions = [];
+    box.hidden = false;
+    box.dataset.state = "thinking";
+    box.open = false;
+    $(".reasoning-label", box).textContent = "正在思考";
+    $(".reasoning-time", box).textContent = "";
+  }
+
+  function renderAssistantReasoning(row, text, opts = {}) {
     if (!text) return;
     const box = $(".reasoning", row);
     const pre = $(".reasoning pre", row);
-    if (box) box.hidden = false;
-    if (pre) pre.textContent = text;
+    if (!box || !pre) return;
+    const first = !pre.textContent;
+    box.hidden = false;
+    pre.textContent = text;
+    if (opts.done) {
+      box.dataset.state = "done";
+      box.open = false;
+      $(".reasoning-label", box).textContent = "已思考";
+      const sec = Number(opts.seconds || 0);
+      $(".reasoning-time", box).textContent = sec > 0 ? `${sec} 秒` : "";
+    } else {
+      box.dataset.state = "thinking";
+      if (first) box.open = true;
+      $(".reasoning-label", box).textContent = "正在思考";
+      $(".reasoning-time", box).textContent = "";
+    }
   }
 
-  function isLightModel(name) {
-    return /(?:^|[^\d])(?:0\.5|1\.5)\s*b(?:[^a-z]|$)/i.test(String(name || ""));
+  const THINKING_TOOL_LABELS = {
+    search_knowledge_base: "知识库",
+    search_library: "资料库",
+    search_web: "联网",
+    read_attachments: "附件",
+  };
+
+  function thinkingToolSummary(actions) {
+    const seen = new Set();
+    const parts = [];
+    (actions || []).forEach((a) => {
+      if (!a || !a.tool || a.status === "skip") return;
+      const label = THINKING_TOOL_LABELS[a.tool] || a.tool;
+      const count = Number(a.count || 0);
+      const status = a.status || "ok";
+      const key = `${a.tool}|${status}|${count}|${a.query || ""}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (status === "error") parts.push(`${label}检索失败`);
+      else if (a.tool === "read_attachments" && count) parts.push(`读取了 ${count} 个附件`);
+      else if (count) parts.push(`${label}命中 ${count} 条`);
+      else parts.push(`${label}已检索`);
+    });
+    return parts.length ? parts.join("，") : "";
   }
 
-  function renderLightWarning(row, model) {
-    if (!row) return;
-    const text = $(".msg-text", row);
-    if (!text) return;
-    const el = document.createElement("div");
-    el.className = "msg-notice warn";
-    el.innerHTML = `<svg><use href="#i-refresh"/></svg><span>这条回复由轻量测试模型 <b>${esc(model)}</b> 生成，复杂任务容易答非所问；点“重新生成”会自动改用强模型并生成可预览文件。</span>`;
-    $(".body", row).insertBefore(el, text);
+  function noteAssistantAction(row, action) {
+    if (!row._agentActions) row._agentActions = [];
+    row._agentActions.push(action);
+  }
+
+  function finishAssistantThinking(row, opts = {}) {
+    const box = $(".reasoning", row);
+    if (!box || row._thinkingFinished) return;
+    row._thinkingFinished = true;
+    const pre = $(".reasoning pre", box);
+    const reasoning = pre ? pre.textContent.trim() : "";
+    const toolText = thinkingToolSummary(row._agentActions || []);
+    const body = reasoning || toolText;
+    if (!body) {
+      box.hidden = true;
+      box.removeAttribute("open");
+      return;
+    }
+    if (!reasoning && pre) pre.textContent = toolText;
+    box.hidden = false;
+    box.dataset.state = "done";
+    box.open = false;
+    $(".reasoning-label", box).textContent = "已思考";
+    const sec = Math.max(1, Math.round((Date.now() - (row._thinkingStarted || Date.now())) / 1000));
+    $(".reasoning-time", box).textContent = sec ? `${sec} 秒` : "";
+  }
+
+  function setAssistantReasoning(row, text) {
+    renderAssistantReasoning(row, text, { done: false });
   }
 
   function renderModelSwitch(row, sw) {
@@ -151,33 +228,15 @@
     box.innerHTML = `<span class="web-label" title="${esc(q)}"><svg><use href="#i-search"/></svg>${esc(label)}</span>${links}`;
   }
 
-  const AGENT_TOOL_LABELS = {
-    search_knowledge_base: "检索知识库",
-    search_library: "检索资料库",
-    search_web: "联网检索",
-    read_attachments: "读取附件",
-  };
-
   function renderAgentAction(row, action = {}) {
-    const box = $(".agent-trace", row);
-    if (!box || !action || !action.tool) return;
-    box.hidden = false;
-    const label = AGENT_TOOL_LABELS[action.tool] || action.tool;
-    const query = action.arguments && action.arguments.query ? String(action.arguments.query) : "";
-    const status = action.status || "ok";
-    const count = Number(action.count || 0);
-    let note = "";
-    if (status === "skip") note = " · 跳过";
-    else if (status === "error") note = " · 失败";
-    else if (count && ["search_knowledge_base", "search_library", "search_web"].includes(action.tool)) {
-      note = ` · ${count} 条`;
+    if (!row || !action || !action.tool) return;
+    noteAssistantAction(row, action);
+    const box = $(".reasoning", row);
+    if (box && action.status !== "skip" && !$(".reasoning pre", box).textContent.trim()) {
+      box.hidden = false;
+      box.dataset.state = "thinking";
+      $(".reasoning-label", box).textContent = "正在检索";
     }
-    const item = document.createElement("div");
-    item.className = `agent-action ${status === "error" ? "error" : (status === "skip" ? "skip" : "ok")}`;
-    item.title = String(action.summary || "");
-    item.innerHTML = `<svg><use href="#i-brain"/></svg><span>${esc(label)}${query ? `：${esc(query)}` : ""}${esc(note)}</span>`;
-    box.appendChild(item);
-    scrollBottom(false);
   }
 
   function fileExpiry(f, nowMs = Date.now()) {
