@@ -59,15 +59,7 @@
     const opts = S.models.map((m) => `<option value="${esc(m.key)}">${esc(modelLabel(m))}</option>`).join("");
     select.innerHTML = opts || `<option value="">暂无可用模型</option>`;
     let current = (S.prefs && S.prefs.model) || "";
-    const currentObj = S.models.find((m) => m.key === current);
-    if (currentObj && currentObj.light) {
-      const better = S.models.find((m) => modelRunnable(m) && !m.light)
-        || S.models.find((m) => m.downloaded !== false && !m.light);
-      if (better) {
-        current = better.key;
-        savePrefs({ model: current });
-      }
-    }
+    /* 用户存的模型只要还在列表里就照用，不再因为「它是轻量模型」就悄悄改选别的。 */
     if (!current || !S.models.some((m) => m.key === current)) {
       const fallback = S.models.find((m) => modelRunnable(m) && !m.light)
         || S.models.find((m) => modelRunnable(m))

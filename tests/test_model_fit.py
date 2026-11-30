@@ -2,8 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from backend.services import model_fit, platform_models
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_picker_keeps_the_model_user_chose():
+    """下拉不再因为「轻量」就偷偷把已保存的模型改选成别的。"""
+    src = (ROOT / "frontend" / "models.js").read_text("utf-8")
+    assert "currentObj.light" not in src
 
 
 def test_params_and_light_model():
