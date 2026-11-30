@@ -429,13 +429,20 @@
     else newChat(false);
     if (window.innerWidth <= 900) closeSidebar();
     initWbRecommendations();
-    if (!S.modelPoll) S.modelPoll = setInterval(() => { if (S.user && !S.stream) loadModels(); }, 30000);
-    if (!S.wbPoll) S.wbPoll = setInterval(pollWorkbench, 45000);
-    if (!S.frontPoll) S.frontPoll = setInterval(syncFrontFeatures, 60000);
+    if (!S.modelPoll) S.modelPoll = setInterval(() => {
+      if (S.user && !S.stream && !document.hidden) loadModels();
+    }, 30000);
+    if (!S.wbPoll) S.wbPoll = setInterval(() => { if (!document.hidden) pollWorkbench(); }, 45000);
+    if (!S.frontPoll) S.frontPoll = setInterval(() => { if (!document.hidden) syncFrontFeatures(); }, 60000);
     if (!S.frontFocusBound) {
       S.frontFocusBound = true;
       window.addEventListener("focus", () => syncFrontFeatures().catch(() => {}));
-      document.addEventListener("visibilitychange", () => { if (!document.hidden) syncFrontFeatures().catch(() => {}); });
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) return;
+        syncFrontFeatures().catch(() => {});
+        if (S.user && !S.stream) loadModels();
+        pollWorkbench();
+      });
     }
     applyFrontFeatures();
     pollWorkbench();

@@ -39,6 +39,10 @@ STATE: dict[str, dict[str, Any]] = {}
 log = logging.getLogger("workbench.platform_deploy")
 PROCS: dict[str, subprocess.Popen] = {}
 LOG_DIR = DATA_DIR / "logs"
+_DETECT_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+_DETECT_TTL = 30.0
+_WHICH_CACHE: dict[tuple[str, ...], tuple[float, str]] = {}
+_WHICH_TTL = 120.0
 
 # LM Studio 的无界面版：官方 zip 解压后自带 llmster / lms，模型和程序都能留在工作台目录
 LLMSTER_VERSION = "0.0.27-1"
@@ -107,10 +111,16 @@ def request_cancel(key: str) -> dict[str, Any]:
 
 
 def _which(*names: str) -> str:
+    key = tuple(names)
+    cached = _WHICH_CACHE.get(key)
+    if cached and time.time() - cached[0] <= _WHICH_TTL:
+        return cached[1]
     for name in names:
         found = shutil.which(name)
         if found:
+            _WHICH_CACHE[key] = (time.time(), found)
             return found
+    _WHICH_CACHE[key] = (time.time(), "")
     return ""
 
 
@@ -494,7 +504,22 @@ def _version(cmd: list[str]) -> str:
 
 
 def detect(key: str) -> dict[str, Any]:
-    """只做本机检测，不联网、不安装。"""
+    """只做本机检测，不联网、不安装。检测结果短缓存，避免每次刷新都跑 where/版本命令。"""
+    cfg = load_config()
+    cache_key = (key, str(cfg.get("platforms_dir") or ""), str(cfg.get("models_dir") or ""))
+    cached = _DETECT_CACHE.get(cache_key)
+    if cached and time.time() - cached[0] <= _DETECT_TTL:
+        return dict(cached[1])
+    result = _detect_impl(key)
+    _DETECT_CACHE[cache_key] = (time.time(), result)
+    return dict(result)
+
+
+def invalidate_detect() -> None:
+    _DETECT_CACHE.clear()
+
+
+def _detect_impl(key: str) -> dict[str, Any]:
     if key == "llama.cpp":
         info = hardware.llama_info()
         return {"installed": bool(info.get("installed")), "path": info.get("path", ""),
@@ -845,6 +870,11 @@ async def _start_ollama(key: str, endpoint: str = "", force: bool = False) -> tu
     env = platform_store.child_env(cfg)
     env["OLLAMA_HOST"] = _host_port(base)
     env["OLLAMA_MODELS"] = str(models)   # 统一落在 models/ollama，而不是 ~/.ollama
+    # 只留一个模型在显存/内存里，单请求串行；空闲 5 分钟后自动卸载。
+    # 老机器内存小，多个模型同时常驻会把系统挤到换页。
+    env.setdefault("OLLAMA_MAX_LOADED_MODELS", "1")
+    env.setdefault("OLLAMA_NUM_PARALLEL", "1")
+    env.setdefault("OLLAMA_KEEP_ALIVE", "5m")
     flags = CREATE_NO_WINDOW if IS_WINDOWS else 0
     PROC = subprocess.Popen([exe, "serve"], stdout=log, stderr=subprocess.STDOUT,
                             creationflags=flags, env=env)

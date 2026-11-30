@@ -26,6 +26,17 @@ from ..services import (autostart, backup, deploy_advice, hardware, installer, l
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
+# 部署状态会被控制台定时刷新；平台探测有 2.5 秒超时，缓存 45 秒，
+# 避免空闲时反复扫全部平台。scan=1 用于打开部署页/装完平台后强制刷新。
+_LOCAL_DEPLOY_CACHE: tuple[float, tuple, dict] = (0.0, (), {})
+_LOCAL_DEPLOY_TTL = 45.0
+
+
+def _invalidate_local_deploy_cache() -> None:
+    global _LOCAL_DEPLOY_CACHE
+    _LOCAL_DEPLOY_CACHE = (0.0, (), {})
+    platform_deploy.invalidate_detect()
+
 
 async def _admin_from_request(request: Request, token: str | None = None) -> dict:
     user = await user_from_any_token(token) if token else None
@@ -530,7 +541,8 @@ async def delete_shortcuts(user: dict = Depends(admin_user)):
 @router.get("/hardware")
 async def hardware_profile(user: dict = Depends(admin_user)):
     """本机配置：CPU、内存、磁盘、GPU、llama.cpp 状态、模型目录。"""
-    prof = hardware.profile()
+    # profile 会采 0.5 秒 CPU，放线程池，避免阻塞其他接口。
+    prof = await run_in_threadpool(hardware.profile)
     prof["deploy_advice"] = deploy_advice.advice(prof)
     prof["install"] = installer.status()
     return prof
@@ -590,7 +602,8 @@ def _clean_github_proxy(value: str | None) -> str | None:
 
 async def _platform_items(cfg: dict, selected: list[str], srv: dict, scan: bool = False) -> list[dict]:
     items = await platforms.status(cfg, selected, srv, probe_all=scan)
-    return platform_deploy.enrich(items)
+    # enrich 里会扫 PATH、查进程、采 0.5 秒 CPU，放线程池，别堵住事件循环。
+    return await run_in_threadpool(platform_deploy.enrich, items)
 
 
 async def _pick_local_model(cfg: dict) -> dict | None:
@@ -642,14 +655,21 @@ async def local_deploy_status(scan: bool = Query(False), user: dict = Depends(ad
     开关里也只列 Ollama。现在每次打开部署页都扫一遍全部平台，
     并把新发现的已装平台自动并入启用列表。
     """
+    global _LOCAL_DEPLOY_CACHE
     cfg = load_config()
+    key = (tuple(platforms.normalize_selected(cfg.get("deploy_platforms"))),
+           bool(cfg.get("local_enabled", True)),
+           tuple(sorted(platforms.endpoints(cfg).items())))
+    if (not scan and _LOCAL_DEPLOY_CACHE[2] and _LOCAL_DEPLOY_CACHE[1] == key
+            and time.time() - _LOCAL_DEPLOY_CACHE[0] <= _LOCAL_DEPLOY_TTL):
+        return _LOCAL_DEPLOY_CACHE[2]
     selected = platforms.normalize_selected(cfg.get("deploy_platforms"))
     srv = await llama.server.status()
-    items = await _platform_items(cfg, selected, srv, True)
+    items = await _platform_items(cfg, selected, srv, scan)
     selected = _adopt_deployed_platforms(cfg, items)
     for item in items:
         item["selected"] = item["key"] in selected
-    return {
+    result = {
         "enabled": bool(cfg.get("local_enabled", True)),
         "installed": hardware.llama_info()["installed"],
         "model": srv.get("model") or cfg.get("model") or "",
@@ -659,6 +679,9 @@ async def local_deploy_status(scan: bool = Query(False), user: dict = Depends(ad
         "endpoints": platforms.endpoints(cfg),
         "github_proxy": cfg.get("github_proxy") or "auto",
     }
+    if not scan:
+        _LOCAL_DEPLOY_CACHE = (time.time(), key, result)
+    return result
 
 
 @router.put("/local-platforms")
@@ -675,6 +698,7 @@ async def save_local_platforms(body: LocalPlatformsBody, user: dict = Depends(ad
     if proxy is not None:
         cfg["github_proxy"] = proxy
     save_config(cfg)
+    _invalidate_local_deploy_cache()
     srv = await llama.server.status()
     items = await _platform_items(cfg, selected, srv)
     await audit(user, "system.local.platforms", detail=",".join(selected))
@@ -705,6 +729,7 @@ async def start_platform(key: str, endpoint: str = Query(""), user: dict = Depen
     if not platform_deploy.detect(key).get("installed"):
         return {"ok": False, "msg": "还没有安装，请先点“一键部署”", "state": platform_deploy.get_state(key)}
     platform_models.invalidate()
+    _invalidate_local_deploy_cache()
     asyncio.create_task(platform_deploy.start(key, endpoint=(endpoint or "").strip()[:300]))
     await audit(user, "system.platform.start", key)
     return {"ok": True, "msg": "已开始启动", "key": key}
@@ -716,6 +741,8 @@ async def stop_platform(key: str, user: dict = Depends(admin_user)):
     if key not in platforms.PLATFORMS:
         raise HTTPException(404, "未知平台")
     result = await platform_deploy.stop(key)
+    _invalidate_local_deploy_cache()
+    platform_models.invalidate()
     await audit(user, "system.platform.stop", key, detail=str(result.get("msg", ""))[:300])
     return result
 
@@ -731,6 +758,7 @@ async def deploy_platform(key: str, force: bool = Query(False), endpoint: str = 
         return {"ok": False, "msg": "这个平台正在部署，请稍等", "state": platform_deploy.get_state(key)}
     endpoint = (endpoint or "").strip()[:300]
     platform_models.invalidate()
+    _invalidate_local_deploy_cache()
     asyncio.create_task(platform_deploy.deploy(key, force=force, endpoint=endpoint))
     await audit(user, "system.platform.deploy", key, detail=f"force={bool(force)}")
     return {"ok": True, "msg": "已开始部署", "key": key,
@@ -743,6 +771,7 @@ async def adopt_ollama_models(user: dict = Depends(admin_user)):
     result = await platform_deploy.adopt_ollama_models()
     await audit(user, "system.platform.ollama.adopt", detail=str(result.get("msg", ""))[:300])
     platform_models.invalidate()
+    _invalidate_local_deploy_cache()
     return result
 
 
@@ -753,6 +782,8 @@ async def uninstall_platform(key: str, user: dict = Depends(admin_user)):
     if key not in platforms.PLATFORMS:
         raise HTTPException(404, "未知平台")
     result = await platform_deploy.uninstall(key)
+    _invalidate_local_deploy_cache()
+    platform_models.invalidate()
     await audit(user, "system.platform.uninstall", key, detail=str(result.get("msg", ""))[:300])
     return result
 

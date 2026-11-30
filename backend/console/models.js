@@ -1000,11 +1000,12 @@ async function saveStorage() {
   }
 }
 
-async function loadDeployment() {
+async function loadDeployment(scan = false) {
+  const deployUrl = scan ? "/api/system/local-deploy?scan=1" : "/api/system/local-deploy";
   const [hw, models, deploy, storage, home] = await Promise.all([
     api("/api/system/hardware"),
     api("/api/models"),
-    api("/api/system/local-deploy"),
+    api(deployUrl),
     api("/api/system/storage"),
     api("/api/system/engine-home").catch(() => null),
   ]);
@@ -1241,26 +1242,31 @@ async function removeShortcuts() {
 async function loadModelsTab() {
   const models = await api("/api/models");
   renderModels(models);
-  if (!S.timer) S.timer = setInterval(refreshLight, 3000);
+  if (!S.timer) S.timer = setInterval(refreshLight, 10000);
 }
 
 async function loadAll() {
-  await loadDeployment();
+  await loadDeployment(true);
   await loadAutostart();
   await loadShortcuts();
   renderModels(S.deployModels);
   clearInterval(S.timer);
-  S.timer = setInterval(refreshLight, 3000);
+  S.timer = setInterval(refreshLight, 10000);
 }
 
 async function refreshLight() {
+  if (document.hidden) return;
   try {
     if (S.tab === "models") {
       const m = await api("/api/models");
       renderModels(m);
-    } else if (S.tab === "deploy" && Date.now() - (S.lastDeployAt || 0) > 8000) {
-      await loadDeployment();
+    } else if (S.tab === "deploy" && Date.now() - (S.lastDeployAt || 0) > 30000) {
+      await loadDeployment(false);
     }
   } catch (e) { /* 忽略轮询失败 */ }
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshLight();
+});
 

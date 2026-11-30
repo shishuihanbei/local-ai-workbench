@@ -1209,10 +1209,11 @@ async function switchTab(name) {
   const navToggle = $("navToggle");
   if (navToggle) navToggle.title = `当前页面：${t[1]} · 打开页面导航`;
   ensureGuideDetails(name);
+  if (S.tunnelTimer) { clearInterval(S.tunnelTimer); S.tunnelTimer = 0; }
   if (name === "network") {
     S.tunnelTimer = setInterval(() => {
-      if (S.tab === "network") loadTunnelStatus().catch(() => {});
-    }, 3000);
+      if (!document.hidden && S.tab === "network") loadTunnelStatus().catch(() => {});
+    }, 5000);
   }
   await refreshCurrent();
 }

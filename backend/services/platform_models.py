@@ -66,6 +66,7 @@ def invalidate() -> None:
     """平台地址、部署状态或模型列表变化后清空缓存。"""
     _CACHE["at"] = 0.0
     _CACHE["items"] = []
+    platforms.invalidate_probes()
 
 
 def _v1_base(root: str) -> str:

@@ -44,6 +44,10 @@ logging.basicConfig(
               logging.StreamHandler()],
 )
 log = logging.getLogger("workbench")
+# httpx 默认会把每次平台探测按 INFO 写一行，空闲轮询时会持续刷日志；
+# 只保留警告，减少磁盘写入和日志线程唤醒。
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 @asynccontextmanager

@@ -740,6 +740,8 @@ async def connect() -> aiosqlite.Connection:
     db = await aiosqlite.connect(DB_PATH)
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA journal_mode=WAL")
+    await db.execute("PRAGMA synchronous=NORMAL")
+    await db.execute("PRAGMA busy_timeout=5000")
     await db.execute("PRAGMA foreign_keys=ON")
     return db
 
@@ -773,6 +775,8 @@ async def _shared_connection() -> aiosqlite.Connection:
         _shared = await aiosqlite.connect(DB_PATH)
         _shared.row_factory = aiosqlite.Row
         await _shared.execute("PRAGMA journal_mode=WAL")
+        await _shared.execute("PRAGMA synchronous=NORMAL")
+        await _shared.execute("PRAGMA busy_timeout=5000")
         await _shared.execute("PRAGMA foreign_keys=ON")
     return _shared
 

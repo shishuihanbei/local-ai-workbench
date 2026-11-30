@@ -5,11 +5,22 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 import httpx
 
 from . import hardware, llama
+
+# 控制台会周期性刷新平台状态；同一地址 10 秒内只探测一次，
+# 避免 Ollama 正在加载模型时每个页面轮询都等一次超时。
+_PROBE_CACHE: dict[tuple[str, str], tuple[float, tuple[bool, list[str], str]]] = {}
+_PROBE_TTL = 10.0
+_PROBE_FAIL_TTL = 3.0
+
+
+def invalidate_probes() -> None:
+    _PROBE_CACHE.clear()
 
 PLATFORMS: dict[str, dict[str, Any]] = {
     "llama.cpp": {
@@ -139,15 +150,25 @@ def _port_open(base: str, timeout: float = 0.25) -> bool:
 async def _probe_external(base: str, path: str, timeout: float = 0.6) -> tuple[bool, list[str], str]:
     if not base:
         return False, [], "没有填写服务地址"
+    key = (base.rstrip("/"), path)
+    cached = _PROBE_CACHE.get(key)
+    if cached:
+        ttl = _PROBE_TTL if cached[1][0] else _PROBE_FAIL_TTL
+        if time.time() - cached[0] <= ttl:
+            return cached[1]
     url = base.rstrip("/") + path
     try:
         if not await asyncio.to_thread(_port_open, base):
-            return False, [], "端口未开放（进程可能已经退出）"
+            result = (False, [], "端口未开放（进程可能已经退出）")
+            _PROBE_CACHE[key] = (time.time(), result)
+            return result
         # 本机服务正常时几十毫秒就回；超时说明没起或地址不通，不能拖住整个控制台
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.get(url)
         if resp.status_code != 200:
-            return False, [], f"端口在监听，但接口返回 HTTP {resp.status_code}"
+            result = (False, [], f"端口在监听，但接口返回 HTTP {resp.status_code}")
+            _PROBE_CACHE[key] = (time.time(), result)
+            return result
         payload = resp.json()
         rows = payload.get("models") if isinstance(payload, dict) else None
         if rows is None and isinstance(payload, dict):
@@ -159,11 +180,15 @@ async def _probe_external(base: str, path: str, timeout: float = 0.6) -> tuple[b
             elif isinstance(row, str):
                 names.append(row)
         names = [n for n in names if n]
-        return True, names[:8], f"已连接 · {len(names)} 个模型"
+        result = (True, names[:8], f"已连接 · {len(names)} 个模型")
+        _PROBE_CACHE[key] = (time.time(), result)
+        return result
     except httpx.TimeoutException:
-        return False, [], "端口在监听，但接口超时（可能正在加载模型或 CPU 忙）"
+        result = (False, [], "端口在监听，但接口超时（可能正在加载模型或 CPU 忙）")
     except Exception as exc:
-        return False, [], f"未连接：{type(exc).__name__}"
+        result = (False, [], f"未连接：{type(exc).__name__}")
+    _PROBE_CACHE[key] = (time.time(), result)
+    return result
 
 
 def suitability(key: str, prof: dict) -> dict:

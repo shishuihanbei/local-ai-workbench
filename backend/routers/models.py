@@ -121,14 +121,15 @@ async def catalog(user: dict = Depends(current_user)):
     dl_map = {r["model_key"]: r for r in dl_rows}
     # 这些探测彼此独立，全部并行；本机端口没起时也不会串行等超时
     ollama_ep = platforms.endpoints(cfg).get("ollama", "")
-    status, prof, engine_state, reach, ollama_probe, ollama_info = await asyncio.gather(
+    status, prof, reach, ollama_probe, ollama_info = await asyncio.gather(
         llama.server.status(),
         asyncio.to_thread(hardware.profile),
-        asyncio.to_thread(lambda: engines.status(hardware.profile())),
         platform_models.reachable(cfg, llama_status={"running": False, "healthy": False}),
         platforms._probe_external(ollama_ep, "/api/tags", timeout=2.5),
         asyncio.to_thread(platform_deploy.detect, "ollama"),
     )
+    # 复用同一份硬件画像，别再采一次 0.5 秒 CPU。
+    engine_state = await asyncio.to_thread(engines.status, prof)
     # Ollama 是另一套模型体系（registry tag + blobs），这里只把“同名模型在 Ollama 里叫什么”
     # 和“Ollama 现在能不能用”带给前端，真正的下载仍然走各自的引擎。
     disk_tags = ollama_tags.local_tags(platform_deploy.ollama_models_dir(cfg))

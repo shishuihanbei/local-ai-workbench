@@ -38,6 +38,7 @@ def _patch(monkeypatch, cfg: dict):
         return {"running": False, "healthy": False, "models": []}
 
     monkeypatch.setattr(system.llama.server, "status", srv_status)
+    system._invalidate_local_deploy_cache()
     return system, platform_deploy
 
 
