@@ -961,6 +961,7 @@ async def set_local_deploy(body: LocalDeployBody, user: dict = Depends(admin_use
 
     cfg["local_enabled"] = True
     save_config(cfg)
+    _invalidate_local_deploy_cache()
     srv = await llama.server.status()
     notes: list[str] = []
 

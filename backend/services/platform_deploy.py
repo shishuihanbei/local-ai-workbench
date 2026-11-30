@@ -654,7 +654,7 @@ def enrich(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # 健康检查失败不等于进程没在：大模型加载/CPU 满载时 HTTP 会短暂超时。
         # 进程还在就把真实 PID 显示出来，避免“已安装，未启动”把人误导去重新装。
         if (not item.get("healthy") and item.get("installed")
-                and key in ("ollama", "lmstudio")):
+                and key in ("ollama", "lmstudio", "vllm")):
             pids = _managed_pids(key)
             if pids:
                 item["process_alive"] = True
@@ -1659,38 +1659,63 @@ async def ollama_pull(tag: str) -> dict[str, Any]:
             "msg": f"{prefix} {tag}；模型会落到 {ollama_models_dir(cfg)}"}
 
 
+def _is_partial_remove_error(exc: Exception | str) -> bool:
+    """Ollama 下载器偶尔会去删一个已经被改名/删掉的 -partial 分片。
+
+    Go 侧报 ``remove ...blobs\\sha256-...-partial-0: The system cannot find the file specified.``。
+    这通常是上一次中断或并行分片收尾留下的瞬时状态，重新发起一次 pull 就能继续。
+    """
+    text = str(exc).lower()
+    if "-partial" not in text:
+        return False
+    return any(x in text for x in ("cannot find the file", "no such file", "找不到",
+                                   "系统找不到指定的文件"))
+
+
+async def _stream_pull(base: str, tag: str) -> None:
+    async with httpx.AsyncClient(timeout=None) as client:
+        async with client.stream("POST", f"{base}/api/pull",
+                                 json={"name": tag, "stream": True}) as resp:
+            if resp.status_code != 200:
+                body = (await resp.aread()).decode("utf-8", "replace")[:300]
+                raise RuntimeError(f"Ollama 返回 {resp.status_code}：{body}")
+            async for line in resp.aiter_lines():
+                line = (line or "").strip()
+                if not line:
+                    continue
+                try:
+                    payload = json.loads(line)
+                except Exception:
+                    continue
+                status = str(payload.get("status") or "").strip()
+                total = int(payload.get("total") or 0)
+                done = int(payload.get("completed") or 0)
+                digest = _digest_from_status(status)
+                if payload.get("error"):
+                    raise RuntimeError(str(payload["error"])[:300])
+                if total and done:
+                    pct = 5 + round(min(done / total, 0.99) * 85, 1)
+                    _pull_set(tag=tag, pct=pct, step="下载", digest=digest,
+                              bytes=done, total=total,
+                              msg=f"{status or '下载'} {done / 2**20:.0f}/{total / 2**20:.0f} MB")
+                elif status:
+                    _pull_set(tag=tag, step="处理", msg=status[:160],
+                              pct=max(PULL.get("pct", 0), 5), digest=digest or PULL.get("digest", ""))
+
+
 async def _pull_task(base: str, tag: str) -> None:
     from . import platform_models  # 拉完让模型列表缓存立刻失效
     try:
         _pull_set(tag=tag, pct=3, step="连接", msg=f"连接 {base} 拉取 {tag}")
-        async with httpx.AsyncClient(timeout=None) as client:
-            async with client.stream("POST", f"{base}/api/pull",
-                                     json={"name": tag, "stream": True}) as resp:
-                if resp.status_code != 200:
-                    body = (await resp.aread()).decode("utf-8", "replace")[:300]
-                    raise RuntimeError(f"Ollama 返回 {resp.status_code}：{body}")
-                async for line in resp.aiter_lines():
-                    line = (line or "").strip()
-                    if not line:
-                        continue
-                    try:
-                        payload = json.loads(line)
-                    except Exception:
-                        continue
-                    status = str(payload.get("status") or "").strip()
-                    total = int(payload.get("total") or 0)
-                    done = int(payload.get("completed") or 0)
-                    digest = _digest_from_status(status)
-                    if payload.get("error"):
-                        raise RuntimeError(str(payload["error"])[:300])
-                    if total and done:
-                        pct = 5 + round(min(done / total, 0.99) * 85, 1)
-                        _pull_set(tag=tag, pct=pct, step="下载", digest=digest,
-                                  bytes=done, total=total,
-                                  msg=f"{status or '下载'} {done / 2**20:.0f}/{total / 2**20:.0f} MB")
-                    elif status:
-                        _pull_set(tag=tag, step="处理", msg=status[:160],
-                                  pct=max(PULL.get("pct", 0), 5), digest=digest or PULL.get("digest", ""))
+        try:
+            await _stream_pull(base, tag)
+        except Exception as exc:
+            if not _is_partial_remove_error(exc):
+                raise
+            # 不清分片、不从头下载：先让 Ollama 重新发起一次拉取，复用现有分片。
+            _pull_set(tag=tag, step="重试", msg="Ollama 清理旧分片时找不到文件，正在自动重试")
+            await asyncio.sleep(2)
+            await _stream_pull(base, tag)
         platform_models.invalidate()
         models_dir = Path(ollama_models_dir(load_config()))
         _pull_set(tag=tag, step="刷新索引", msg=f"{tag} 下载完成，正在等 Ollama 更新模型列表",
@@ -1714,9 +1739,13 @@ async def _pull_task(base: str, tag: str) -> None:
                       finished_at=time.time(), resumable=False, error="")
         _save_pulls(force=True)
     except Exception as exc:
+        if _is_partial_remove_error(exc):
+            msg = (f"拉取 {tag} 失败：Ollama 的临时分片状态不一致（找不到待清理的 -partial 文件），"
+                   "已自动重试一次仍失败。请先在平台卡点“清理旧分片”，再点“继续拉取”。")
+        else:
+            msg = f"拉取 {tag} 失败：{str(exc)[:200]}（已保留分片，可继续拉取）"
         _pull_set(tag=tag, running=False, ok=False, step="已中断", error=str(exc)[:300],
-                  msg=f"拉取 {tag} 失败：{str(exc)[:200]}（已保留分片，可继续拉取）",
-                  finished_at=time.time(), resumable=True)
+                  msg=msg, finished_at=time.time(), resumable=True)
         _save_pulls(force=True)
 
 
@@ -1942,3 +1971,7 @@ async def deploy(key: str, force: bool = False, endpoint: str = "") -> dict:
         _set(key, running=False, ok=False, step="失败", msg=f"部署失败：{exc}",
              error=str(exc), finished_at=time.time())
         return {"ok": False, "msg": str(exc), "state": get_state(key)}
+    finally:
+        # 部署过程中可能已经把“未安装”写进 30 秒检测缓存；装完必须立刻让页面看到真实状态。
+        invalidate_detect()
+        platform_models.invalidate()
