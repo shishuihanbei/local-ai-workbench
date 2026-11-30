@@ -36,6 +36,7 @@ VISION_JPEG_QUALITY = 86
 VISION_MAX_BYTES = 3 * 1024 * 1024
 
 _OCR_ENGINE = None
+_OCR_BACKEND = ""
 _OCR_LOCK = threading.Lock()
 
 
@@ -48,23 +49,62 @@ def _decode(raw: bytes) -> str:
     return ""
 
 
+def _detect_ocr_backend() -> str:
+    """优先用新版 rapidocr（支持 Python 3.13），旧环境继续兼容 1.x。"""
+    import importlib.util
+    if importlib.util.find_spec("rapidocr") is not None:
+        return "rapidocr"
+    if importlib.util.find_spec("rapidocr_onnxruntime") is not None:
+        return "rapidocr_onnxruntime"
+    return ""
+
+
+def _ensure_ocr_engine():
+    global _OCR_ENGINE, _OCR_BACKEND
+    if _OCR_ENGINE is not None:
+        return _OCR_BACKEND, _OCR_ENGINE
+    backend = _detect_ocr_backend()
+    if backend == "rapidocr":
+        from rapidocr import RapidOCR
+        _OCR_ENGINE = RapidOCR()
+    elif backend == "rapidocr_onnxruntime":
+        from rapidocr_onnxruntime import RapidOCR
+        _OCR_ENGINE = RapidOCR()
+    else:
+        raise RuntimeError("OCR 组件未安装")
+    _OCR_BACKEND = backend
+    return _OCR_BACKEND, _OCR_ENGINE
+
+
 def _run_ocr(arr) -> str:
-    global _OCR_ENGINE
-    with _OCR_LOCK:
-        if _OCR_ENGINE is None:
-            from rapidocr_onnxruntime import RapidOCR
-            _OCR_ENGINE = RapidOCR()
-        try:
-            result, _ = _OCR_ENGINE(arr)
-        except Exception as e:
-            log.warning("OCR 执行失败: %s", e)
-            return ""
+    try:
+        with _OCR_LOCK:
+            backend, engine = _ensure_ocr_engine()
+            if backend == "rapidocr":
+                out = engine(arr)
+                texts = list(getattr(out, "txts", ()) or ())
+                scores = list(getattr(out, "scores", ()) or ())
+                if not scores:
+                    scores = [1.0] * len(texts)
+                items = list(zip(texts, scores))
+            else:
+                result, _ = engine(arr)
+                items = []
+                for item in result or []:
+                    if len(item) < 2:
+                        continue
+                    score = item[2] if len(item) > 2 else 1.0
+                    items.append((item[1], score))
+    except Exception as e:
+        log.warning("OCR 执行失败: %s", e)
+        return ""
     lines = []
-    for item in result or []:
-        if len(item) < 2:
-            continue
-        text = str(item[1]).strip()
-        score = float(item[2]) if len(item) > 2 else 1.0
+    for text, score in items:
+        text = str(text).strip()
+        try:
+            score = float(score)
+        except (TypeError, ValueError):
+            score = 1.0
         if text and score >= 0.45:
             lines.append(text)
     return "\n".join(lines)
@@ -379,10 +419,11 @@ def public(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def engine_status() -> dict[str, Any]:
-    import importlib.util
+    backend = _detect_ocr_backend()
     return {
         "engine": "RapidOCR",
-        "installed": importlib.util.find_spec("rapidocr_onnxruntime") is not None,
+        "backend": backend,
+        "installed": bool(backend),
         "pdf_pages": OCR_MAX_PAGES,
         "doc_images": OCR_MAX_IMAGES,
         "max_bytes": MAX_BYTES,

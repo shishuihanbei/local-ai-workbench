@@ -4,7 +4,7 @@
 
 ## 1. 准备 Python
 
-需要 **Python 3.10 及以上**，推荐 3.12（图片 OCR 组件只支持 3.10–3.12）。
+需要 **Python 3.10 及以上**，推荐 3.12 或 3.13（图片 OCR 组件支持 3.10–3.13）。
 
 - 从 [python.org](https://www.python.org/downloads/windows/) 下载 3.12 安装包。
 - 安装时勾选 **Add python.exe to PATH**。

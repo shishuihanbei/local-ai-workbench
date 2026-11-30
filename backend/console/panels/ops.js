@@ -545,7 +545,7 @@ function renderParseEngine(engine) {
   $("parseEngineState").textContent = ok ? `${engine.engine} 已就绪` : `${engine.engine || "OCR"} 未安装`;
   $("parseEngineHint").textContent = ok
     ? `引擎 ${engine.engine}；扫描 PDF 最多识别 ${engine.pdf_pages} 页，文档内图片最多 ${engine.doc_images} 张；单文件上限 ${dbFmtBytes(engine.max_bytes)}，正文最多 ${fmtInt(engine.max_chars)} 字。图片格式：${(engine.images || []).join(" / ")}。`
-    : "未检测到 RapidOCR。图片和扫描 PDF 会解析失败；可先安装 rapidocr_onnxruntime，再回到本页重试。";
+    : "未检测到 RapidOCR。图片和扫描 PDF 会解析失败；可先安装 rapidocr（Python 3.13 也可用），再回到本页重试。";
 }
 
 function renderParseRows() {

@@ -252,7 +252,9 @@ def test_library_upload_supports_word_pdf_excel(client, admin_token):
 
 
 def test_image_and_scanned_pdf_are_read_by_ocr(client, admin_token):
-    pytest.importorskip("rapidocr_onnxruntime", reason="OCR 组件未安装")
+    from importlib.util import find_spec
+    if find_spec("rapidocr") is None and find_spec("rapidocr_onnxruntime") is None:
+        pytest.skip("OCR 组件未安装")
     suffix = str(int(time.time()))[-6:]
     tok, _ = _make_user(client, admin_token, f"libocr{suffix}")
     marker = f"OCR IMAGE {suffix}"

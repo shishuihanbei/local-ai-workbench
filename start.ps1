@@ -52,7 +52,7 @@ function Get-PythonVersion($exe) {
 }
 
 function Test-PythonVersion($v) {
-    return ($v -and $v.Major -eq 3 -and $v.Minor -ge 10 -and $v.Minor -le 12)
+    return ($v -and $v.Major -eq 3 -and $v.Minor -ge 10 -and $v.Minor -le 13)
 }
 
 function Find-Python([switch]$CompatibleOnly) {
@@ -107,7 +107,7 @@ if ($venvVersion -and (Test-PythonVersion $venvVersion)) {
     $useExisting = $true
 } elseif ($venvVersion) {
     Write-Step "现有 .venv 是 Python $($venvVersion.Text)"
-    Write-Step "资料库 OCR 需要 Python 3.10–3.12，正在寻找合适版本"
+    Write-Step "资料库 OCR 需要 Python 3.10–3.13，正在寻找合适版本"
     $compatible = Find-Python -CompatibleOnly
     if ($compatible) {
         $sysPy = $compatible
@@ -119,21 +119,21 @@ if ($venvVersion -and (Test-PythonVersion $venvVersion)) {
             Rename-Item -LiteralPath (Join-Path $root ".venv") -NewName (Split-Path $backup -Leaf) -ErrorAction Stop
         } catch { Fail "旧虚拟环境改名失败，请先关闭正在运行的工作台，再重新运行 start.bat。" }
     } else {
-        Write-Step "没找到 Python 3.10–3.12；先用 Python $($venvVersion.Text) 启动，OCR 暂不可用"
+        Write-Step "没找到 Python 3.10–3.13；先用 Python $($venvVersion.Text) 启动，OCR 暂不可用"
         $useExisting = $true
     }
 } else {
-    Write-Step "检测 Python（优先使用 3.10–3.12）"
+    Write-Step "检测 Python（优先使用 3.10–3.13）"
     $sysPy = Find-Python -CompatibleOnly
     if (-not $sysPy) {
         $sysPy = Find-Python
         if ($sysPy) {
             $sv = Get-PythonVersion $sysPy
-            Write-Host "    未找到 Python 3.10–3.12，将使用 Python $($sv.Text)；OCR 暂不可用" -ForegroundColor Yellow
+            Write-Host "    未找到 Python 3.10–3.13，将使用 Python $($sv.Text)；OCR 暂不可用" -ForegroundColor Yellow
         }
     }
     if (-not $sysPy) {
-        Fail "没找到 Python 3.10+。请先安装 Python 3.12（勾选 Add python.exe to PATH），再重新运行 start.bat。`n下载：https://www.python.org/downloads/release/python-3127/"
+        Fail "没找到 Python 3.10+。请先安装 Python 3.12 或 3.13（勾选 Add python.exe to PATH），再重新运行 start.bat。`n下载：https://www.python.org/downloads/release/python-3127/"
     }
 }
 
@@ -173,7 +173,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # OCR 是可选组件：缺少它时聊天、资料库、格式解析照常，只有图片/扫描件不识别文字。
-& $py -c "import rapidocr_onnxruntime" 2>$null
+$ocrImport = "import importlib.util as u, sys; sys.exit(0 if (u.find_spec('rapidocr') or u.find_spec('rapidocr_onnxruntime')) else 1)"
+& $py -c $ocrImport 2>$null
 if ($LASTEXITCODE -ne 0) {
     $ocrPy = Get-PythonVersion $py
     if (Test-PythonVersion $ocrPy) {
@@ -184,12 +185,12 @@ if ($LASTEXITCODE -ne 0) {
             Write-Step "镜像失败，改用官方 PyPI 安装 OCR"
             & $py -m pip install -r $ocrReq --disable-pip-version-check
         }
-        & $py -c "import rapidocr_onnxruntime" 2>$null
+        & $py -c $ocrImport 2>$null
         if ($LASTEXITCODE -eq 0) { Write-Host "    OCR 组件已就绪" } else {
             Write-Host "    [提示] OCR 组件没装成功；其余功能正常，图片/扫描件暂不识别文字。" -ForegroundColor Yellow
         }
     } else {
-        Write-Host "    [提示] 当前 Python $($ocrPy.Text) 不支持 OCR 组件（需要 3.10–3.12）；其余功能正常。" -ForegroundColor Yellow
+        Write-Host "    [提示] 当前 Python $($ocrPy.Text) 不支持 OCR 组件（需要 3.10–3.13）；其余功能正常。" -ForegroundColor Yellow
     }
 } else {
     Write-Host "    OCR 组件齐全"

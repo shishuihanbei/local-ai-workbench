@@ -33,8 +33,8 @@ if [ -z "$PY" ]; then
 fi
 PYVER="$("$PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
 case "$PYVER" in
-  3.10|3.11|3.12) ;;
-  *) echo "[提示] Python $PYVER 可用，但图片/扫描件 OCR 组件只支持 3.10–3.12，需要 OCR 请换 3.12。" ;;
+  3.10|3.11|3.12|3.13) ;;
+  *) echo "[提示] Python $PYVER 可用，但图片/扫描件 OCR 组件只支持 3.10–3.13，需要 OCR 请换 3.12 或 3.13。" ;;
 esac
 
 if ! id "$APP_USER" >/dev/null 2>&1; then
