@@ -1,5 +1,38 @@
 # 更新日志
 
+## 0.10.1.1 — 2026-11-30
+
+### 新增
+
+- 模型页新增「按部署平台筛选」下拉框：默认选中推荐平台 Ollama，另有全部平台、llama.cpp、LM Studio、vLLM、Transformers、ComfyUI、其他独立引擎。
+- 下拉只展示实际有模型支持的平台并带数量；平台筛选与用途分类、搜索框叠加生效，分类计数会按当前平台重新计算。
+- 控制台部署页新增「查看启动日志」入口，可查看 llama.cpp / Ollama / 隧道 / 应用日志尾部，无需再去桌面找日志文件。
+
+### 修复
+
+- 修复 llama.cpp 选中视觉模型时把 `models` 目录当成 GGUF 文件加载、报 `Permission denied` 的问题；现在只接受 `installable=1` 且扩展名为 `.gguf` 的模型，没有可用 GGUF 时启动前明确提示。
+- llama.cpp 启动端口增加真实试绑与自动回退，避开被 Hyper-V / WSL / 其他程序占用的 `8080`，依次尝试 `8081`、`8082`、`8083`、`18080`、`18081`；进程退出时回显日志尾部。
+- 修复 Ollama 拉取时临时分片被提前改名/删除导致的 `remove ...partial-0: The system cannot find the file specified`；遇到该错误自动重试一次，不清分片、保留断点续传，重试仍失败时给出清理旧分片的明确提示。
+- 修复控制台部署请求体被序列化成 `"[object Object]"` 导致的 `Input should be a valid dictionary or object to extract fields from`；普通对象自动 JSON 序列化，`FormData` / `Blob` / `URLSearchParams` 保持原样。
+- 修复部署结束或失败后平台状态缓存仍显示「未安装」的问题；部署完成、失败和开关切换后都会清理平台探测与检测缓存。
+- 「关闭本地部署」现在会停止工作台自己托管的 llama.cpp、Ollama、LM Studio、vLLM；外部手动启动的服务不强制结束，只在提示中说明。
+
+### 性能
+
+- 控制台轮询降频，页面隐藏时暂停；部署状态增加 TTL 缓存，平台探测、`llama-server --version`、`shutil.which` PATH 查询均增加缓存。
+- SQLite 调整为 `synchronous=NORMAL`、`busy_timeout=5000`，httpx / httpcore 日志降级。
+- 实测 `/api/models` 热请求从约 `0.797s` 降到 `0.083s`，空闲 60 秒 CPU 增量从约 `1.8–2.1s` 降到约 `1.0s`。
+
+### 升级说明
+
+- 直接覆盖程序文件后重启即可，无需迁移数据库。
+- 新机如果仍是从旧的 `v0.10.1.0` 包安装，需要重新拉取本版本或覆盖安装，才能获得 llama.cpp、Ollama 分片重试、启动日志和模型平台筛选修复。
+
+### 验证
+
+- 全量测试：`441 passed, 2 skipped`
+- 控制台实测：平台下拉默认 `Ollama（推荐）`，显示 26 个；切到全部平台显示 65 个；切到 llama.cpp 显示 15 个，分类计数同步变化。
+
 ## 0.10.1.0 — 2026-11-29
 
 ### 新增
