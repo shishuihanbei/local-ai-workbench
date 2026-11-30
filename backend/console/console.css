@@ -238,6 +238,7 @@ input, select, textarea { color: var(--text); }
 
 .advice-text { color: var(--muted); font-size: 12px; margin-top: 4px; max-width: 340px; }
 .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.provider-actions { flex-wrap: nowrap; }
 
 .svc-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .svc { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }

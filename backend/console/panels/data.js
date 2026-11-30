@@ -351,6 +351,20 @@ document.addEventListener("click", async (ev) => {
         else uiToast(e.message);
       } finally { t.disabled = false; }
     }
+    else if (t.dataset.ptoggle) {
+      const p = (S.providers || []).find((x) => String(x.id) === String(t.dataset.ptoggle));
+      if (!p) return;
+      const next = !p.enabled;
+      if (!next && !(await confirmInline(
+        `停用供应商 ${p.name}？停用后不再参与路由和云端补强，配置与 Key 仍然保留。`,
+        "确认停用"))) return;
+      t.disabled = true;
+      await api(`/api/admin/providers/${p.id}`, {
+        method: "PATCH", body: JSON.stringify({ enabled: next }),
+      });
+      await loadProviders();
+      uiToast(next ? `已启用 ${p.name}` : `已停用 ${p.name}`, "good");
+    }
     else if (t.dataset.ptest) await testProvider(t.dataset.ptest);
     else if (t.dataset.pdel) {
       if (!(await confirmInline("删除该供应商？", "确认删除"))) return;

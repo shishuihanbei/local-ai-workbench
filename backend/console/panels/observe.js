@@ -333,7 +333,9 @@ async function loadProviders() {
       <td class="mono">${esc(p.api_key_masked || "—")}</td>
       <td>$${Number(p.price_in || 0).toFixed(2)} / $${Number(p.price_out || 0).toFixed(2)}</td>
       <td>${p.enabled ? `<span class="badge good">启用</span>` : `<span class="badge off">停用</span>`}</td>
-      <td class="right"><div class="row-actions">
+      <td class="right"><div class="row-actions provider-actions">
+        <button class="btn small${p.enabled ? "" : " primary"}" data-ptoggle="${p.id}"
+          title="${p.enabled ? "停用后不再参与路由和云端补强，配置与 Key 保留" : "重新启用，恢复参与路由和云端补强"}">${p.enabled ? "停用" : "启用"}</button>
         <button class="btn small" data-ptest="${p.id}">测试</button>
         <button class="btn small" data-pdel="${p.id}">删除</button>
       </div></td></tr>`).join("")

@@ -39,6 +39,48 @@ def test_assist_provider_list_only_includes_cloud_targets(client: TestClient, ad
         "云端补强下拉只列云端供应商，不把本地平台混进来"
 
 
+def test_provider_can_be_disabled_then_reenabled(client: TestClient, admin_token):
+    h = auth(admin_token)
+    name = "provider-toggle-test"
+    for item in client.get("/api/admin/providers", headers=h).json()["items"]:
+        if item["name"] == name:
+            client.delete(f"/api/admin/providers/{item['id']}", headers=h)
+
+    r = client.post("/api/admin/providers", headers=h, json={
+        "name": name, "kind": "openai", "base_url": "https://example.com/v1",
+        "api_key": "sk-toggle", "models": "toggle-model", "enabled": True,
+    })
+    assert r.status_code == 200, r.text
+    pid = next(p["id"] for p in client.get("/api/admin/providers", headers=h).json()["items"]
+               if p["name"] == name)
+    try:
+        off = client.patch(f"/api/admin/providers/{pid}", headers=h, json={"enabled": False})
+        assert off.status_code == 200, off.text
+        item = next(p for p in client.get("/api/admin/providers", headers=h).json()["items"]
+                    if p["id"] == pid)
+        assert not item["enabled"]
+        assert item["api_key_masked"] == "****（无法解密）" or item["api_key_masked"].startswith("****")
+
+        on = client.patch(f"/api/admin/providers/{pid}", headers=h, json={"enabled": True})
+        assert on.status_code == 200, on.text
+        item = next(p for p in client.get("/api/admin/providers", headers=h).json()["items"]
+                    if p["id"] == pid)
+        assert item["enabled"]
+    finally:
+        client.delete(f"/api/admin/providers/{pid}", headers=h)
+
+
+def test_provider_status_has_disable_action():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "backend/console/panels/observe.js").read_text(encoding="utf-8")
+    data_js = (root / "backend/console/panels/data.js").read_text(encoding="utf-8")
+    assert "data-ptoggle" in js
+    assert "停用" in js and "启用" in js
+    assert "t.dataset.ptoggle" in data_js
+    assert "确认停用" in data_js
+
+
 def test_assist_ui_defaults_to_doubao_but_keeps_all_providers():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
