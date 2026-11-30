@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from backend.config import DB_PATH, load_config
+from backend.routers import openai_api
 from backend.services import platform_models
 from tests.conftest import auth
 
@@ -87,6 +91,55 @@ def test_chat_with_undownloaded_local_model_refuses_without_pulling(client, admi
         assert "不会自动拉取" in body["error"]["message"]
     finally:
         _cleanup(key)
+
+
+class _NoAuthUpstream(BaseHTTPRequestHandler):
+    seen_auth: list[str | None] = []
+
+    def log_message(self, *args):
+        return
+
+    def do_POST(self):
+        length = int(self.headers.get("content-length") or 0)
+        self.rfile.read(length)
+        type(self).seen_auth.append(self.headers.get("Authorization"))
+        raw = json.dumps({
+            "id": "chatcmpl-noauth", "object": "chat.completion", "model": "fake-local",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "收到"},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 2},
+        }).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+def test_direct_upstream_without_key_omits_authorization(client, admin_token, monkeypatch):
+    """本地上游没配 key 时不能发 `Authorization: Bearer `（空值会被 httpx 拒绝）。"""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _NoAuthUpstream)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    async def fake_resolve(body, cfg=None):
+        return {"base": f"http://127.0.0.1:{port}/v1", "key": "", "model": body.model,
+                "provider": "local", "reason": "pytest"}
+
+    monkeypatch.setattr(openai_api.routing, "resolve", fake_resolve)
+    try:
+        token = _api_key(client, admin_token)
+        r = client.post("/v1/chat/completions",
+                        headers={"Authorization": "Bearer " + token},
+                        json={"model": "pytest-direct-upstream",
+                              "messages": [{"role": "user", "content": "你好"}],
+                              "stream": False})
+        assert r.status_code == 200, r.text
+        assert r.json()["choices"][0]["message"]["content"] == "收到"
+        assert _NoAuthUpstream.seen_auth[-1] is None
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_custom_openai_platform_is_api_direct(monkeypatch):

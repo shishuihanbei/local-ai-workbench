@@ -523,8 +523,10 @@ async def chat_completions(request: Request):
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     base = str(decision["base"]).rstrip("/")
-    key = str(decision.get("key") or "")
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    key = str(decision.get("key") or "").strip()
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
     timeout = httpx.Timeout(connect=10, read=None if stream else 300, write=10, pool=10)
 
     if not stream:
