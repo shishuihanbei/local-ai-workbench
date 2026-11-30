@@ -60,6 +60,12 @@ def test_v1_models_lists_only_downloaded_local_and_cloud_api(client, admin_token
         assert key in rows, "完整下载的本地模型应可用"
         assert missing not in rows, "没下完的本地模型不能冒充可用模型"
         assert rows["cloud-chat"] == provider_name, "API Key 直连模型仍应可用"
+
+        # 有些客户端把“测试连接/刷新模型”发成 POST，不能因此 405 整轮失败。
+        rp = client.post("/v1/models", headers={"Authorization": "Bearer " + token},
+                         json={})
+        assert rp.status_code == 200, rp.text
+        assert {m["id"] for m in rp.json()["data"]} == set(rows)
     finally:
         with _db() as db:
             db.execute("DELETE FROM providers WHERE name=?", (provider_name,))

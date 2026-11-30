@@ -416,8 +416,7 @@ async def _pool_event_stream(*, request: Request, user: dict, pool: dict, candid
                     full="".join(content), ttft_ms=ttft_ms, stream=True)
 
 
-@router.get("/v1/models")
-async def models(request: Request):
+async def _model_list(request: Request):
     user = await _api_user(request)
     if not user:
         return _error("API Key 无效或已撤销", 401, "authentication_error", "invalid_api_key")
@@ -427,6 +426,21 @@ async def models(request: Request):
         "data": [{"id": m["id"], "object": "model", "created": 0,
                   "owned_by": m["owned_by"]} for m in items],
     }
+
+
+@router.get("/v1/models")
+async def models(request: Request):
+    return await _model_list(request)
+
+
+@router.post("/v1/models", include_in_schema=False)
+async def models_post(request: Request):
+    """兼容把“读取模型列表”误发成 POST 的客户端。
+
+    OpenAI 规范是 GET，但部分手机端、桌面端和自建脚本在“测试连接”时直接
+    POST /v1/models。这里按同一鉴权返回列表，避免它们拿到 405 后整轮失败。
+    """
+    return await _model_list(request)
 
 
 @router.post("/v1/chat/completions")
