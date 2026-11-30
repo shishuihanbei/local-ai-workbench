@@ -21,7 +21,8 @@ def _models_of(p: dict) -> list[str]:
     return [m.strip() for m in (p.get("models") or "").split(",") if m.strip()]
 
 
-async def resolve(body, cfg: dict | None = None) -> dict:
+async def resolve(body, cfg: dict | None = None, user: dict | None = None,
+                 messages: list[dict] | None = None) -> dict:
     cfg = cfg or load_config()
     if getattr(body, "model", None):
         pool = await fetch_one("SELECT * FROM cluster_pools WHERE name=? AND enabled=1",
@@ -42,6 +43,11 @@ async def resolve(body, cfg: dict | None = None) -> dict:
                 "price_in": 0.0,
                 "price_out": 0.0,
             }
+    if cfg.get("smart_routing_enabled"):
+        from . import smart_routing
+        smart = await smart_routing.route(body, cfg, user=user, messages=messages)
+        if smart:
+            return smart
     local_enabled = bool(cfg.get("local_enabled", True))
     local = {
         "provider": "local",
@@ -167,3 +173,11 @@ async def resolve(body, cfg: dict | None = None) -> dict:
             "price_in": chosen["price_in"], "price_out": chosen["price_out"],
         }
     return local
+
+
+async def materialize_fallbacks(decision: dict, cfg: dict | None = None) -> list[dict]:
+    """智能路由的备用目标；首包失败时才需要真正解密供应商 Key。"""
+    if not decision.get("fallback") or decision.get("strategy") != "smart":
+        return []
+    from . import smart_routing
+    return await smart_routing.materialize_fallbacks(decision, cfg)

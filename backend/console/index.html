@@ -75,6 +75,7 @@
     <button class="tab" data-tab="models">模型</button>
     <button class="tab" data-tab="providers">供应商</button>
     <button class="tab" data-tab="routes">路由</button>
+    <button class="tab" data-tab="smart" title="规则 + 模型标签 + 失败备用">智能路由</button>
     <button class="tab" data-tab="skills" title="自定义技能">技能</button>
     <button class="tab" data-tab="prompts" title="提示词中心">提示词</button>
     <button class="tab" data-tab="agents" title="智能体">智能体</button>
@@ -349,6 +350,86 @@
         <li><b>选策略</b><span>本地模型够用就 local_first；云端更稳就 cloud_first；指定模型用 manual。</span></li>
         <li><b>绑定供应商和模型</b><span>下拉框分「本地部署」和「云端供应商」；选中供应商后，直接勾选它在供应商页保存的云端模型，第一个勾选项用于自动转发。</span></li>
         <li><b>回前端验证</b><span>切换模型发一条消息，再到「调用记录」确认来源是 local 还是 cloud。</span></li>
+      </ol>
+    </section>
+  </div>
+
+  <div class="tab-pane" id="pane-smart" hidden>
+    <section class="backup-hero page-hero hero-smart">
+      <div class="backup-hero-text">
+        <span class="eyebrow">规则 + 模型标签 + 失败备用</span>
+        <h1>让模型选择跟着任务走</h1>
+        <p>按图片、长文、代码、简单问答和复杂推理自动挑模型；每次记录为什么选它。默认关闭，关闭时不影响原来的模型选择。</p>
+        <div class="hero-tags"><span>总开关</span><span>可解释规则</span><span>备用模型</span><span>路由记录</span></div>
+      </div>
+      <div class="backup-hero-mark"><strong>AI</strong><span>轻量智能路由</span></div>
+    </section>
+
+    <section class="panel smart-master-panel">
+      <div class="smart-master-copy">
+        <div class="smart-master-title">
+          <span class="badge off" id="smartStateBadge">未开启</span>
+          <h2>轻量智能路由总开关</h2>
+        </div>
+        <p>开启后，聊天和 OpenAI 兼容接口会按当前输入自动选模型；前端手动选的模型不再决定最终目标。关闭后完全恢复原来的路由逻辑。</p>
+        <div class="smart-master-note" id="smartSwitchNote">默认关闭。先看下面的模型标签和试算结果，确认没问题再开启。</div>
+      </div>
+      <div class="smart-master-action">
+        <span>总开关</span>
+        <label class="front-switch" title="开启 / 关闭智能路由">
+          <input type="checkbox" id="smartEnabled">
+          <span></span>
+        </label>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>选择规则</h2><span class="hint">不调模型，只看输入和标签</span></div>
+      <div class="smart-rule-grid">
+        <div class="smart-rule"><b>图片输入</b><span>只选带「视觉」标签的模型；没有视觉模型时保持原选择，避免把图片丢掉。</span></div>
+        <div class="smart-rule"><b>长文 / 大上下文</b><span>按输入长度估算 token，优先选上下文足够大的模型。</span></div>
+        <div class="smart-rule"><b>代码任务</b><span>命中代码、脚本、报错等关键词时，优先选带「代码」标签的模型。</span></div>
+        <div class="smart-rule"><b>简单问答</b><span>短问题优先小模型和本地模型，够用、快、不花云端费用。</span></div>
+        <div class="smart-rule"><b>复杂推理</b><span>长任务、方案、分析、报告等优先大模型和带「推理」标签的模型。</span></div>
+        <div class="smart-rule"><b>失败备用</b><span>主模型首包失败、还没输出内容时，自动尝试后面 1–2 个备用模型。</span></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>试算一次</h2><span class="hint">只做选择，不会真的调用模型</span></div>
+      <div class="smart-preview">
+        <textarea id="smartPreviewText" rows="3" placeholder="粘贴一段真实问题，例如：帮我写一个 Python 脚本，读取 Excel 并生成日报…"></textarea>
+        <div class="smart-preview-actions">
+          <label class="smart-check"><input type="checkbox" id="smartPreviewVision"> 模拟带图片</label>
+          <button class="btn primary" id="smartPreviewBtn">试 算</button>
+        </div>
+        <div class="smart-preview-result" id="smartPreviewResult">填一段输入，点“试算”看它会选哪个模型、为什么。</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>可用模型与标签</h2><span class="hint">标签由模型名和本地模型目录推断，不精确的地方会直接留空</span></div>
+      <div class="smart-stats" id="smartStats"></div>
+      <div class="smart-candidate-grid" id="smartCandidates"><div class="empty">正在读取可用模型…</div></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>最近智能路由</h2><span class="hint">来自最近 7 天的请求记录</span></div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>时间</th><th>输入</th><th>识别</th><th>最终模型</th><th>原因</th><th>状态</th></tr></thead>
+          <tbody id="smartLogRows"><tr><td colspan="6" class="hint">还没有智能路由记录</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel usage-guide">
+      <div class="panel-head"><h2>使用说明</h2><span class="hint">先试算，再开总开关</span></div>
+      <ol class="migrate-steps">
+        <li><b>先看标签</b><span>视觉、代码、上下文、参数量都是按模型名推断；云端模型命名特殊时，标签可能不全。</span></li>
+        <li><b>再试算</b><span>用几句真实问题分别试代码、长文、短问答，确认选中的模型符合预期。</span></li>
+        <li><b>最后开总开关</b><span>开启后所有新请求都走智能选择；觉得不合适，关掉即恢复原行为，不需要删配置。</span></li>
+        <li><b>看记录</b><span>到「调用记录」或本页下方查看每次选择理由；有“已切换备用”标记说明主模型首包失败过。</span></li>
       </ol>
     </section>
   </div>

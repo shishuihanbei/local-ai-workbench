@@ -547,7 +547,8 @@ async def chat_completions(request: Request):
                           503, "server_error", "pool_empty")
         decision = _pool_decision(pool)
     else:
-        decision = await routing.resolve(SimpleNamespace(model=model), cfg)
+        decision = await routing.resolve(SimpleNamespace(model=model), cfg,
+                                         user=user, messages=messages)
         if decision.get("disabled"):
             return _error(decision.get("reason") or "本地部署已关闭", 503, "server_error",
                           "local_disabled")

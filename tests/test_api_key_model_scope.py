@@ -139,7 +139,7 @@ def test_direct_upstream_without_key_omits_authorization(client, admin_token, mo
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
 
-    async def fake_resolve(body, cfg=None):
+    async def fake_resolve(body, cfg=None, user=None, messages=None):
         return {"base": f"http://127.0.0.1:{port}/v1", "key": "", "model": body.model,
                 "provider": "local", "reason": "pytest"}
 
@@ -165,7 +165,7 @@ def test_chat_clamps_oversized_max_tokens_instead_of_400(client, admin_token, mo
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
 
-    async def fake_resolve(body, cfg=None):
+    async def fake_resolve(body, cfg=None, user=None, messages=None):
         return {"base": f"http://127.0.0.1:{port}/v1", "key": "", "model": body.model,
                 "provider": "local", "reason": "pytest"}
 
@@ -231,7 +231,7 @@ def test_responses_api_nonstream_and_stream(client, admin_token, monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
 
-    async def fake_resolve(body, cfg=None):
+    async def fake_resolve(body, cfg=None, user=None, messages=None):
         return {"base": f"http://127.0.0.1:{port}/v1", "key": "", "model": body.model,
                 "provider": "local", "reason": "pytest"}
 

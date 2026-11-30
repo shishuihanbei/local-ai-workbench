@@ -8,6 +8,7 @@ S.providers = [];
 S.routeProviders = [];
 S.routeModels = [];
 S.routeLocalEnabled = true;
+S.smartRoute = null;
 S.users = [];
 S.modelOptions = [];
 S.editingUser = null;
@@ -80,6 +81,7 @@ const TITLES = {
   requests: ["请求级事实表 · Token / 延迟 / 成本", "调用记录"],
   providers: ["第三方 API 接入", "供应商"],
   routes: ["本地优先 / 云端优先 / 手动", "路由"],
+  smart: ["规则 + 模型标签 + 失败备用", "智能路由"],
   users: ["账号 · 模型权限 · 会话", "用户"],
   skills: ["自定义技能 · 提示词注入 · 用户端菜单", "技能"],
   prompts: ["核心提示词 · 技能 · 功能规则 · 热更新与版本", "提示词"],
@@ -1225,6 +1227,7 @@ async function refreshCurrent() {
     else if (S.tab === "requests") await loadRequests();
     else if (S.tab === "providers") await Promise.all([loadProviders(), loadAssist()]);
     else if (S.tab === "routes") await loadRoutes();
+    else if (S.tab === "smart") await loadSmartRoute();
     else if (S.tab === "users") await loadUsers();
     else if (S.tab === "org") await loadOrgPage();
     else if (S.tab === "moderation") await loadModerationPage();

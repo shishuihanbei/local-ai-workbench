@@ -191,6 +191,12 @@
               to: `${evt.provider || "云端"} · ${evt.model || ""}`,
               reason: evt.reason || "本地失败，已由云端补强",
             });
+          } else if (evt.type === "route_switch") {
+            renderModelSwitch(assistant, {
+              from: evt.from,
+              to: `${evt.provider || "备用"} · ${evt.to || ""}`,
+              reason: evt.reason || "主模型首包失败，已自动切换备用模型",
+            });
           } else if (evt.type === "reasoning") {
             reasoning += evt.text || "";
             setAssistantReasoning(assistant, reasoning);

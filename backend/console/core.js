@@ -246,7 +246,7 @@ const TAB_MODULES = {
   front: "front",
   agents: "agents", partners: "partners", squads: "squads", announcements: "announcements",
   tickets: "tickets", "conv-shares": "conv_shares",
-  auth: "auth", providers: "providers", routes: "routes", api: "api",
+  auth: "auth", providers: "providers", routes: "routes", smart: "routes", api: "api",
   network: "network", websearch: "websearch", parsing: "parsing",
   deploy: "deploy", cluster: "cluster", models: "models",
   kb: "kb", library: "library", memory: "memory", backup: "backup",

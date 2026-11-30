@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from ..db import audit, execute, fetch_all, fetch_one
 from ..config import load_config, save_config
 from ..security import admin_user
-from ..services import assist, branding, moderation, secrets_store, skills
+from ..services import assist, branding, moderation, secrets_store, skills, smart_routing
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -390,6 +390,80 @@ async def create_route(body: RouteBody, user: dict = Depends(admin_user)):
 async def delete_route(rid: int, user: dict = Depends(admin_user)):
     await execute("DELETE FROM routes WHERE id=?", (rid,))
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ 轻量智能路由
+class SmartRoutingBody(BaseModel):
+    enabled: bool = False
+
+
+class SmartPreviewBody(BaseModel):
+    message: str = Field(min_length=1, max_length=12000)
+    vision: bool = False
+    output_format: str = Field(default="", max_length=20)
+
+
+def _smart_log_row(row: dict) -> dict:
+    try:
+        decision = json.loads(row.get("decision_json") or "{}")
+    except Exception:
+        decision = {}
+    smart = decision.get("smart") or {}
+    return {
+        "time": float(row.get("created_at") or 0),
+        "model": row.get("model") or decision.get("model") or "",
+        "provider": row.get("provider") or decision.get("provider") or "",
+        "status": row.get("status") or "ok",
+        "prompt": (row.get("prompt_rendered") or "").replace("\n", " ")[:80],
+        "intent": smart.get("intent_label") or smart.get("intent") or "智能选择",
+        "reason": decision.get("reason") or "",
+        "signals": smart.get("signals") or [],
+        "tags": smart.get("tag_labels") or [],
+        "switched": bool(smart.get("switched")),
+        "fallback_from": smart.get("fallback_from") or "",
+    }
+
+
+@router.get("/smart-routing")
+async def get_smart_routing(user: dict = Depends(admin_user)):
+    cfg = load_config()
+    items = await smart_routing.candidates(cfg)
+    public = smart_routing.public_state(items)
+    since = time.time() - 7 * 86400
+    rows = await fetch_all(
+        "SELECT created_at,model,provider,status,prompt_rendered,decision_json FROM requests "
+        "WHERE created_at>=? AND (decision_json LIKE ? OR decision_json LIKE ?) "
+        "ORDER BY id DESC LIMIT 12",
+        (since, '%"strategy": "smart"%', '%"strategy":"smart"%'))
+    return {
+        "enabled": bool(cfg.get("smart_routing_enabled", False)),
+        "candidates": public,
+        "stats": {
+            "total": len(public),
+            "local": sum(1 for c in public if c.get("tags", {}).get("local")),
+            "cloud": sum(1 for c in public if not c.get("tags", {}).get("local")),
+            "vision": sum(1 for c in public if c.get("tags", {}).get("vision")),
+            "code": sum(1 for c in public if c.get("tags", {}).get("code")),
+        },
+        "recent": [_smart_log_row(r) for r in rows],
+    }
+
+
+@router.put("/smart-routing")
+async def put_smart_routing(body: SmartRoutingBody, user: dict = Depends(admin_user)):
+    cfg = load_config()
+    cfg["smart_routing_enabled"] = bool(body.enabled)
+    save_config(cfg)
+    await audit(user, "smart_routing.update", "smart_routing",
+                f"enabled={bool(body.enabled)}")
+    return {"ok": True, "enabled": bool(body.enabled)}
+
+
+@router.post("/smart-routing/preview")
+async def preview_smart_routing(body: SmartPreviewBody, user: dict = Depends(admin_user)):
+    return await smart_routing.preview(
+        body.message, has_image=bool(body.vision),
+        output_format=body.output_format.strip(), user=user)
 
 
 # ------------------------------------------------------------------ 缓存 / 实验（占位，M4 用）

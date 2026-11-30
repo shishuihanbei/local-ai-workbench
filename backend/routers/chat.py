@@ -478,7 +478,7 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
         raise HTTPException(
             400, "输入内容包含敏感词：" + "、".join(guard["matches"][:6]))
     body.message = guard["text"]
-    decision = await routing.resolve(body, cfg)
+    decision = await routing.resolve(body, cfg, user=user)
     if decision.get("disabled"):
         raise HTTPException(503, decision.get("reason") or "本地部署已关闭")
     local_decision = decision
@@ -692,6 +692,7 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
         "stream": True,
         **params,
     }
+    smart_fallbacks = await routing.materialize_fallbacks(decision, cfg)
     upstream_started = time.monotonic()
     retrieve_ms = int((upstream_started - ctx["t0"]) * 1000)
     mod_cfg = moderation.settings()
@@ -704,7 +705,7 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
         words=mod_words, replacement=mod_cfg["replace_with"], min_chars=mod_cfg["min_chars"])
 
     async def event_stream() -> AsyncIterator[bytes]:
-        nonlocal assist_info
+        nonlocal assist_info, decision, model_name
         content_buf: list[str] = []
         reason_buf: list[str] = []
         err = ""
@@ -719,24 +720,85 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
         agent_trace: list[dict[str, Any]] = []
 
         async def upstream_lines():
+            nonlocal model_name, decision
             if use_agent:
                 return
             if not is_pool:
-                if not base:
-                    raise RuntimeError("未配置上游模型服务地址")
+                targets = [{
+                    "provider": decision.get("provider"), "provider_id": decision.get("provider_id"),
+                    "base": base, "key": key, "model": model_name,
+                    "price_in": decision.get("price_in") or 0,
+                    "price_out": decision.get("price_out") or 0,
+                }]
+                for item in smart_fallbacks:
+                    if item.get("model") and item.get("base"):
+                        targets.append(item)
+                errors: list[str] = []
                 timeout = httpx.Timeout(connect=10, read=None, write=10, pool=10)
-                async with httpx.AsyncClient(timeout=timeout) as client:
-                    headers = {"Content-Type": "application/json"}
-                    if key:
-                        headers["Authorization"] = f"Bearer {key}"
-                    async with client.stream(
-                            "POST", f"{base}/chat/completions", json=payload,
-                            headers=headers) as r:
-                        if r.status_code != 200:
-                            detail = (await r.aread()).decode("utf-8", "replace")[:300]
-                            raise RuntimeError(_upstream_error(r.status_code, detail, payload.get("model")))
-                        async for line in r.aiter_lines():
-                            yield line
+                for idx, target in enumerate(targets):
+                    tbase = str(target.get("base") or "").rstrip("/")
+                    if not tbase:
+                        errors.append(f"{target.get('provider') or '上游'} 未配置地址")
+                        continue
+                    tkey = str(target.get("key") or "")
+                    tmodel = str(target.get("model") or model_name)
+                    sent = False
+                    try:
+                        headers = {"Content-Type": "application/json"}
+                        if tkey:
+                            headers["Authorization"] = f"Bearer {tkey}"
+                        async with httpx.AsyncClient(timeout=timeout) as client:
+                            async with client.stream(
+                                    "POST", f"{tbase}/chat/completions",
+                                    json={**payload, "model": tmodel},
+                                    headers=headers) as r:
+                                if r.status_code != 200:
+                                    detail = (await r.aread()).decode("utf-8", "replace")[:300]
+                                    if idx < len(targets) - 1:
+                                        errors.append(f"{target.get('provider') or '上游'} "
+                                                      f"{tmodel} HTTP {r.status_code}")
+                                        continue
+                                    raise RuntimeError(_upstream_error(
+                                        r.status_code, detail, tmodel))
+                                if idx > 0:
+                                    old_model = model_name
+                                    model_name = tmodel
+                                    decision.update({
+                                        "provider": target.get("provider"),
+                                        "provider_id": target.get("provider_id"),
+                                        "base": tbase,
+                                        "model": tmodel,
+                                        "price_in": float(target.get("price_in") or 0),
+                                        "price_out": float(target.get("price_out") or 0),
+                                    })
+                                    smart = decision.setdefault("smart", {})
+                                    smart["switched"] = True
+                                    smart["fallback_from"] = old_model
+                                    smart["fallback_used"] = tmodel
+                                    yield ("data: " + json.dumps({
+                                        "type": "route_switch", "from": old_model,
+                                        "to": tmodel, "provider": target.get("provider"),
+                                        "reason": "主模型首包失败，已自动切换备用模型",
+                                    }, ensure_ascii=False))
+                                async for line in r.aiter_lines():
+                                    sent = True
+                                    yield line
+                        return
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        if sent:
+                            raise RuntimeError(f"上游 {target.get('provider') or ''} "
+                                               f"{tmodel} 中断：{str(exc)[:160]}")
+                        if idx < len(targets) - 1:
+                            errors.append(f"{target.get('provider') or '上游'} "
+                                          f"{tmodel}：{str(exc)[:120]}")
+                            continue
+                        raise RuntimeError(
+                            "所有候选模型都失败"
+                            + ("：" + "；".join(errors[-3:]) if errors else ""))
+                if errors:
+                    raise RuntimeError("所有候选模型都失败：" + "；".join(errors[-3:]))
                 return
 
             attempts = pool_candidates[:max(
@@ -874,6 +936,9 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                 try:
                     obj = json.loads(data)
                 except Exception:
+                    continue
+                if obj.get("type") == "route_switch":
+                    yield f"data: {json.dumps(obj, ensure_ascii=False)}\n\n".encode()
                     continue
                 if obj.get("usage"):
                     usage = obj["usage"]

@@ -357,8 +357,8 @@ document.addEventListener("click", async (ev) => {
       await api("/api/admin/providers/" + t.dataset.pdel, { method: "DELETE" });
       await loadProviders();
     }
-    else if (t.id === "addRoute") {
-      const providerValue = $("rtProvider").value;
+    else if (t.id === "smartPreviewBtn") await runSmartPreview();
+    else if (t.id === "addRoute") {      const providerValue = $("rtProvider").value;
       const isCloud = providerValue && providerValue !== "local";
       let modelMap = {};
       try { modelMap = JSON.parse($("rtMap").value || "{}") || {}; } catch (e) { modelMap = {}; }
@@ -382,6 +382,12 @@ document.addEventListener("click", async (ev) => {
       uiToast("路由已删除");
     }
   } catch (e) { uiToast(e.message); }
+});
+
+document.addEventListener("change", async (ev) => {
+  if (ev.target && ev.target.id === "smartEnabled") {
+    await setSmartRouting(!!ev.target.checked);
+  }
 });
 
 document.addEventListener("keydown", (ev) => {

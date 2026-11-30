@@ -590,3 +590,135 @@ async function loadRoutes() {
     : `<tr><td colspan="6" style="color:var(--muted)">还没有路由策略，当前默认 local_first</td></tr>`;
 }
 
+
+/* ---------------------------------------------------------------- 智能路由 */
+function smartTagsHtml(tags) {
+  const list = Array.isArray(tags) ? tags : [];
+  return list.map((t) => `<span class="smart-tag">${esc(t)}</span>`).join("");
+}
+
+function renderSmartCandidates(items) {
+  const box = $("smartCandidates");
+  if (!box) return;
+  if (!items.length) {
+    box.innerHTML = `<div class="empty">还没有可用模型。先到「模型」或「供应商」页接入至少一个模型。</div>`;
+    return;
+  }
+  box.innerHTML = items.map((c) => `
+    <article class="smart-candidate ${c.kind === "provider" ? "cloud" : "local"}">
+      <div class="smart-candidate-head">
+        <b title="${esc(c.model)}">${esc(c.model)}</b>
+        <span class="badge ${c.kind === "provider" ? "ok" : "good"}">${esc(c.source || c.provider)}</span>
+      </div>
+      <div class="smart-tags">${smartTagsHtml(c.tag_labels) || `<span class="smart-tag muted">通用</span>`}</div>
+      <div class="smart-candidate-meta">
+        <span>上下文：${c.tags.context_tokens ? `${Math.round(c.tags.context_tokens / 1024)}K` : "未标注"}</span>
+        <span>参数：${c.tags.params_b ? `${c.tags.params_b}B` : "未标注"}</span>
+      </div>
+    </article>`).join("");
+}
+
+function renderSmartRecent(items) {
+  const box = $("smartLogRows");
+  if (!box) return;
+  if (!items.length) {
+    box.innerHTML = `<tr><td colspan="6" class="hint">还没有智能路由记录。开启总开关并发一条消息后，这里会出现选择理由。</td></tr>`;
+    return;
+  }
+  box.innerHTML = items.map((r) => `<tr>
+    <td class="nowrap">${fmtTime(r.time)}</td>
+    <td title="${esc(r.prompt)}">${esc(r.prompt || "—")}</td>
+    <td><span class="badge ok">${esc(r.intent)}</span>${r.switched ? `<div class="smart-switch-flag">已切换备用</div>` : ""}</td>
+    <td><div class="name">${esc(r.model || "—")}</div><div class="sub">${esc(r.provider || "")}</div></td>
+    <td title="${esc(r.reason)}">${esc((r.signals || []).slice(0, 2).join("；") || r.reason || "—")}</td>
+    <td><span class="badge ${r.status === "ok" ? "good" : "off"}">${r.status === "ok" ? "成功" : esc(r.status)}</span></td>
+  </tr>`).join("");
+}
+
+function renderSmartState(enabled) {
+  const badge = $("smartStateBadge");
+  const note = $("smartSwitchNote");
+  if (badge) {
+    badge.className = "badge " + (enabled ? "good" : "off");
+    badge.textContent = enabled ? "已开启" : "未开启";
+  }
+  if (note) {
+    note.textContent = enabled
+      ? "已开启：新请求会按输入自动选模型；关闭后立即恢复原来的模型选择。"
+      : "默认关闭。先看下面的模型标签和试算结果，确认没问题再开启。";
+    note.className = "smart-master-note " + (enabled ? "on" : "");
+  }
+}
+
+async function loadSmartRoute() {
+  const d = await api("/api/admin/smart-routing");
+  S.smartRoute = d;
+  const enabled = !!d.enabled;
+  if ($("smartEnabled")) $("smartEnabled").checked = enabled;
+  renderSmartState(enabled);
+  const stats = d.stats || {};
+  $("smartStats").innerHTML = [
+    ["可用模型", stats.total || 0],
+    ["本地", stats.local || 0],
+    ["云端", stats.cloud || 0],
+    ["视觉", stats.vision || 0],
+    ["代码", stats.code || 0],
+  ].map(([k, v]) => `<span><b>${v}</b>${k}</span>`).join("");
+  renderSmartCandidates(d.candidates || []);
+  renderSmartRecent(d.recent || []);
+}
+
+async function setSmartRouting(enabled) {
+  const before = !!($("smartEnabled") && !$("smartEnabled").checked);
+  renderSmartState(enabled);
+  try {
+    await api("/api/admin/smart-routing", { method: "PUT", body: { enabled } });
+    uiToast(enabled ? "智能路由已开启" : "智能路由已关闭");
+    await loadSmartRoute();
+  } catch (e) {
+    if ($("smartEnabled")) $("smartEnabled").checked = !enabled;
+    renderSmartState(!enabled);
+    uiToast(e.message);
+  }
+}
+
+async function runSmartPreview() {
+  const text = ($("smartPreviewText").value || "").trim();
+  if (!text) { uiToast("先填一段要试算的问题"); return; }
+  const btn = $("smartPreviewBtn");
+  const box = $("smartPreviewResult");
+  btn.disabled = true;
+  box.className = "smart-preview-result";
+  box.textContent = "正在试算…";
+  try {
+    const d = await api("/api/admin/smart-routing/preview", {
+      method: "POST",
+      body: {
+        message: text,
+        vision: !!($("smartPreviewVision") && $("smartPreviewVision").checked),
+      },
+    });
+    const p = d.primary;
+    if (!p) {
+      box.className = "smart-preview-result warn";
+      box.textContent = "这次没有可选的模型：可能没有视觉模型，或当前账号没有可用模型。";
+      return;
+    }
+    const fb = (d.fallbacks || []).map((x) => esc(x.model)).join("、") || "无";
+    box.className = "smart-preview-result";
+    box.innerHTML = `
+      <div class="smart-preview-intent"><b>${esc(d.intent_label || d.intent)}</b>
+        <span>${esc((d.signals || []).join("；"))}</span></div>
+      <div class="smart-preview-pick">
+        <div><span>主模型</span><b>${esc(p.model)}</b><small>${esc(p.source || p.provider)} · ${esc((p.tag_labels || []).join(" / ") || "通用")}</small></div>
+        <div><span>备用</span><b>${fb}</b><small>主模型首包失败时按顺序尝试</small></div>
+      </div>`;
+  } catch (e) {
+    box.className = "smart-preview-result warn";
+    box.textContent = "试算失败：" + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+
