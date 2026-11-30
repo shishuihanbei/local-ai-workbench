@@ -1,4 +1,4 @@
-# 停止工作台（Windows）
+﻿# 停止工作台（Windows）
 param(
     [int]$KeepPid = 0
 )

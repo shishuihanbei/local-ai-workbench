@@ -190,7 +190,9 @@ def test_run_script_avoids_inherited_pipe(tmp_path, monkeypatch):
 
 def test_windows_stop_protects_update_runner():
     root = Path(__file__).resolve().parents[1]
-    stop_script = (root / "stop.ps1").read_text(encoding="utf-8")
+    stop_bytes = (root / "stop.ps1").read_bytes()
+    assert stop_bytes.startswith(b"\xef\xbb\xbf"), "stop.ps1 必须有 UTF-8 BOM，否则 PowerShell 5.1 会解析中文注释出错"
+    stop_script = stop_bytes.decode("utf-8-sig")
     runner = (root / "backend" / "services" / "update_runner.py").read_text(encoding="utf-8")
     assert "KeepPid" in stop_script
     assert '"-KeepPid"' in runner

@@ -63,12 +63,20 @@
     const applyBtn = $("updateApplyBtn");
     const checkBtn = $("updateCheckBtn");
     const busy = !!status.busy || UPDATE_BUSY_STATES.has(status.state);
-    if (applyBtn) applyBtn.disabled = busy;
+    const hasUpdate = !!(S.update && S.update.has_update);
+    if (applyBtn) {
+      applyBtn.disabled = busy;
+      if (hasUpdate) applyBtn.hidden = false;
+    }
     if (checkBtn) checkBtn.disabled = busy;
     if (status.state === "done") {
-      setBadge("已更新", "good");
-      if (applyBtn) applyBtn.hidden = true;
-      if (status.target) {
+      if (hasUpdate) {
+        setBadge("有新版本", "warn");
+      } else {
+        setBadge("已更新", "good");
+        if (applyBtn) applyBtn.hidden = true;
+      }
+      if (!hasUpdate && status.target) {
         const key = "wb_update_reloaded_" + status.target;
         let already = false;
         try { already = sessionStorage.getItem(key) === "1"; } catch (e) { /* 忽略 */ }
