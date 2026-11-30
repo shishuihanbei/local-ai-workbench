@@ -739,6 +739,10 @@ async def start_platform(key: str, endpoint: str = Query(""), user: dict = Depen
         return {"ok": False, "msg": "这个平台正在启动，请稍等", "state": platform_deploy.get_state(key)}
     if not platform_deploy.detect(key).get("installed"):
         return {"ok": False, "msg": "还没有安装，请先点“一键部署”", "state": platform_deploy.get_state(key)}
+    if key == "llama.cpp" and not await _pick_local_model(load_config()):
+        return {"ok": False,
+                "msg": "llama.cpp 需要 GGUF 模型：请先在「模型」页下载一个 .gguf 文件，下载完整后再点启动；当前没有可加载的 GGUF。",
+                "state": platform_deploy.get_state(key)}
     platform_models.invalidate()
     _invalidate_local_deploy_cache()
     asyncio.create_task(platform_deploy.start(key, endpoint=(endpoint or "").strip()[:300]))

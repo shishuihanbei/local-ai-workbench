@@ -154,3 +154,25 @@ def test_turning_switch_off_stops_managed_engines(client, admin_token, monkeypat
     assert stopped == ["ollama"], "只停正在运行、且由工作台托管的引擎"
     assert "已停止 Ollama" in r.json()["msg"]
 
+
+def test_llama_start_without_gguf_returns_hint(client, admin_token, monkeypatch):
+    from backend.routers import system
+    from backend.services import platform_deploy
+
+    cfg = {"deploy_platforms": ["llama.cpp"], "local_enabled": True}
+    _system, _pd = _patch(monkeypatch, cfg)
+
+    async def no_model(_cfg):
+        return None
+
+    monkeypatch.setattr(system, "_pick_local_model", no_model)
+    monkeypatch.setattr(platform_deploy, "detect", lambda key: {"installed": True})
+    monkeypatch.setattr(platform_deploy, "is_running", lambda key: False)
+
+    r = client.post("/api/system/local-platforms/llama.cpp/start", headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is False
+    assert "GGUF" in body["msg"] and "模型" in body["msg"]
+
+
