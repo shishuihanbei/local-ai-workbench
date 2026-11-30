@@ -232,7 +232,22 @@
         <input id="pvName" placeholder="名称，如 deepseek">
         <input id="pvBase" placeholder="Base URL，如 https://api.deepseek.com/v1">
         <input id="pvKey" placeholder="API Key（加密存储，不回显）" type="password">
-        <input id="pvModels" placeholder="模型列表，逗号分隔">
+        <div class="model-picker provider-model-picker">
+          <div class="model-picker-head">
+            <b>模型 <span class="hint" id="pvModelCount">已选 0 个</span></b>
+            <div class="row-actions">
+              <button class="btn small ghost" id="pvModelAll" type="button">全选</button>
+              <button class="btn small ghost" id="pvModelNone" type="button">清空</button>
+            </div>
+          </div>
+          <div class="model-grid" id="pvModelChecks"></div>
+          <div class="provider-model-add">
+            <input id="pvModelCustom" placeholder="没有列出的模型，输入后回车添加">
+            <button class="btn small" id="pvModelAdd" type="button">添加</button>
+          </div>
+          <div class="form-note" id="pvModelNote">勾选要接入的模型；模型名以供应商文档为准。</div>
+          <input id="pvModels" type="hidden">
+        </div>
         <input id="pvIn" placeholder="输入价 / 百万 token" type="number" step="0.01">
         <input id="pvOut" placeholder="输出价 / 百万 token" type="number" step="0.01">
         <button class="btn primary" id="addProvider">添 加</button>

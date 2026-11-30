@@ -508,6 +508,11 @@ input, select, textarea { color: var(--text); }
 .model-grid .empty { color: var(--muted); font-size: 12px; grid-column: 1/-1; }
 .model-grid .group { grid-column: 1/-1; color: var(--muted); font-size: 11px; margin-top: 4px; }
 .model-pill { display: inline-block; padding: 2px 7px; margin: 1px 3px 1px 0; border-radius: 6px; background: #f4f6fb; border: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+.provider-model-picker { grid-column: 1 / -1; margin-top: 4px; }
+.provider-model-picker .model-grid { max-height: 190px; overflow-y: auto; padding-right: 2px; }
+.provider-model-add { display: flex; gap: 8px; margin-top: 10px; }
+.provider-model-add input { flex: 1; min-width: 0; }
+.provider-model-add .btn { flex: 0 0 auto; }
 .editor-actions { margin-top: 14px; }
 
 .auth-status { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }

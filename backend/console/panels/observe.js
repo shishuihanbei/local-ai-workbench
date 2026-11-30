@@ -178,7 +178,9 @@ const PROVIDER_PRESETS = [
   { key: "moonshot", label: "月之暗面 Kimi", name: "moonshot", base: "https://api.moonshot.cn/v1",
     models: "moonshot-v1-8k,moonshot-v1-32k,moonshot-v1-128k", note: "Kimi 官方 OpenAI 兼容接口。" },
   { key: "zhipu", label: "智谱 GLM", name: "zhipu", base: "https://open.bigmodel.cn/api/paas/v4",
-    models: "glm-4-plus,glm-4-flash,glm-4-air", note: "智谱开放平台的 OpenAI 兼容接口。" },
+    models: "glm-4.7-flash,glm-4.6v-flash",
+    options: "glm-4.7-flash,glm-4.6v-flash,glm-4-plus,glm-4-flash,glm-4-air",
+    note: "智谱开放平台的 OpenAI 兼容接口。" },
   { key: "ark", label: "火山方舟 / 豆包", name: "ark", base: "https://ark.cn-beijing.volces.com/api/v3",
     models: "", note: "模型列表要填火山方舟的推理接入点 ID（ep-...），不是模型展示名。" },
   { key: "qianfan", label: "百度千帆 / 文心", name: "qianfan", base: "https://qianfan.baidubce.com/v2",
@@ -215,24 +217,114 @@ function renderProviderPresets() {
   sel.dataset.ready = "1";
 }
 
+let providerModelOptions = [];
+let providerModelSelected = new Set();
+
+function splitProviderModels(value) {
+  const out = [];
+  String(value || "").split(/[,\n，]/).forEach((x) => {
+    const v = x.trim();
+    if (v && !out.includes(v)) out.push(v);
+  });
+  return out;
+}
+
+function syncProviderModelValue() {
+  const picked = Array.from(document.querySelectorAll("#pvModelChecks input[type=checkbox]:checked"))
+    .map((x) => x.value);
+  if ($("pvModels")) $("pvModels").value = picked.join(",");
+  if ($("pvModelCount")) $("pvModelCount").textContent = `已选 ${picked.length} 个`;
+}
+
+function bindProviderModelPicker() {
+  const box = $("pvModelChecks");
+  if (!box || box.dataset.bound) return;
+  box.dataset.bound = "1";
+  box.addEventListener("change", (ev) => {
+    if (ev.target.matches('input[type="checkbox"]')) syncProviderModelValue();
+  });
+  $("pvModelAll").addEventListener("click", () => {
+    box.querySelectorAll('input[type="checkbox"]').forEach((x) => { x.checked = true; });
+    syncProviderModelValue();
+  });
+  $("pvModelNone").addEventListener("click", () => {
+    box.querySelectorAll('input[type="checkbox"]').forEach((x) => { x.checked = false; });
+    syncProviderModelValue();
+  });
+  $("pvModelAdd").addEventListener("click", addProviderModel);
+  $("pvModelCustom").addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" || ev.isComposing) return;
+    ev.preventDefault();
+    addProviderModel();
+  });
+}
+
+function renderProviderModelPicker(options, selected) {
+  providerModelOptions = splitProviderModels(options);
+  providerModelSelected = new Set(splitProviderModels(selected));
+  providerModelSelected.forEach((m) => {
+    if (!providerModelOptions.includes(m)) providerModelOptions.push(m);
+  });
+  const box = $("pvModelChecks");
+  if (!box) return;
+  bindProviderModelPicker();
+  box.innerHTML = providerModelOptions.length ? providerModelOptions.map((m) => `
+    <label title="${esc(m)}"><input type="checkbox" value="${esc(m)}" ${providerModelSelected.has(m) ? "checked" : ""}>
+      <span>${esc(m)}</span></label>`).join("")
+    : `<div class="empty">暂无预置模型，在下方输入模型名后点“添加”。</div>`;
+  syncProviderModelValue();
+}
+
+function addProviderModel() {
+  const input = $("pvModelCustom");
+  if (!input) return;
+  const names = splitProviderModels(input.value);
+  if (!names.length) return;
+  names.forEach((m) => {
+    if (!providerModelOptions.includes(m)) providerModelOptions.push(m);
+    providerModelSelected.add(m);
+  });
+  input.value = "";
+  renderProviderModelPicker(providerModelOptions, [...providerModelSelected]);
+  input.focus();
+}
+
+function clearProviderModelPicker() {
+  providerModelOptions = [];
+  providerModelSelected = new Set();
+  if ($("pvModelCustom")) $("pvModelCustom").value = "";
+  renderProviderModelPicker([], []);
+}
+
+function initProviderModelPicker() {
+  if (!$("pvModelChecks")) return;
+  bindProviderModelPicker();
+  if ($("pvModels").dataset.ready) return;
+  $("pvModels").dataset.ready = "1";
+  renderProviderModelPicker([], []);
+}
+
 function applyProviderPreset(key) {
   const preset = PROVIDER_PRESETS.find((p) => p.key === key);
   const note = $("pvPresetNote");
   if (!preset) {
-    if (note) note.textContent = "选择常见供应商会自动填入地址和模型，所有字段仍可修改；不在列表里就选最后一项“自定义”。";
+    clearProviderModelPicker();
+    if (note) note.textContent = "选择常见供应商会自动列出常用模型，勾选后添加；不在列表里就选最后一项“自定义”。";
     return;
   }
   $("pvName").value = preset.name;
   $("pvBase").value = preset.base;
-  $("pvModels").value = preset.models;
+  renderProviderModelPicker(preset.options || preset.models, preset.models);
+  $("pvModelCustom").value = "";
+  $("pvModelCustom").placeholder = "没有列出的模型，输入后回车添加";
   $("pvIn").value = "";
   $("pvOut").value = "";
-  $("pvModels").placeholder = preset.key === "ark" ? "推理接入点 ID，如 ep-2024..." : "模型列表，逗号分隔";
   if (note) note.textContent = preset.note;
 }
 
 async function loadProviders() {
   renderProviderPresets();
+  initProviderModelPicker();
   const d = await api("/api/admin/providers");
   S.providers = d.items;
   $("providerRows").innerHTML = d.items.length ? d.items.map((p) => `<tr>

@@ -296,10 +296,10 @@ document.addEventListener("click", async (ev) => {
       };
       if (!body.name || !body.base_url) throw new Error("名称和 Base URL 必填");
       await api("/api/admin/providers", { method: "POST", body: JSON.stringify(body) });
-      ["pvName", "pvBase", "pvKey", "pvModels", "pvIn", "pvOut"].forEach((k) => ($(k).value = ""));
+      ["pvName", "pvBase", "pvKey", "pvIn", "pvOut"].forEach((k) => ($(k).value = ""));
       $("pvPreset").value = "";
-      $("pvModels").placeholder = "模型列表，逗号分隔";
-      $("pvPresetNote").textContent = "选择常见供应商会自动填入地址和模型，所有字段仍可修改；不在列表里就选最后一项“自定义”。";
+      clearProviderModelPicker();
+      $("pvPresetNote").textContent = "选择常见供应商会自动列出常用模型，勾选后添加；不在列表里就选最后一项“自定义”。";
       await loadProviders();
     }
     else if (t.dataset.authFill) {
@@ -400,9 +400,10 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
   if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing || !ev.target.matches("input")) return;
+  if (ev.target.id === "pvModelCustom") return;
   const actions = {
     pvName: "addProvider", pvBase: "addProvider", pvKey: "addProvider",
-    pvModels: "addProvider", pvIn: "addProvider", pvOut: "addProvider",
+    pvIn: "addProvider", pvOut: "addProvider",
     rtName: "addRoute", rtMap: "addRoute",
     apiKeyName: "createApiKeyBtn",
     frontendUrl: "saveFrontendBtn",
