@@ -521,6 +521,10 @@ function renderPlatforms(data) {
       ? `<button class="btn small" data-pdeploy="${esc(p.key)}">${esc(label)}</button>
          <button class="btn small ghost" data-custom-guide>接入说明</button>`
       : `<button class="btn small ${p.action === "install" ? "primary" : ""}" data-pdeploy="${esc(p.key)}" ${disabled ? "disabled" : ""} title="${esc(blocked ? (p.block_reason || label) : "")}">${esc(label)}</button>${manage}${adopt}${stop}${uninstall}`;
+    const logFile = p.key === "llama.cpp" ? "llama" : (p.key === "ollama" ? "ollama" : "");
+    const logLink = p.installed && logFile
+      ? `<a class="link" href="/api/system/logs?file=${logFile}&tail=300&plain=1" target="_blank" rel="noreferrer">查看启动日志</a>`
+      : "";
     const u = p.usage || {};
     const frontBadge = u.frontend_ready
       ? `<span class="badge good" title="服务健康时，这些模型会自动出现在用户端模型下拉">已接入用户端 · ${u.frontend_count} 个模型</span>`
@@ -554,7 +558,7 @@ function renderPlatforms(data) {
       <div class="platform-types">${types || `<span class="chip">未标注</span>`}</div>
       ${url}
       ${usage}
-      <div class="platform-actions">${action}</div>
+      <div class="platform-actions">${action}${logLink}</div>
       <div class="platform-progress" data-platform-progress="${esc(p.key)}" hidden>
         <div class="bar"><i data-platform-bar="${esc(p.key)}"></i></div>
         <div class="progress-text" data-platform-text="${esc(p.key)}"></div>

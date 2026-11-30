@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 import psutil
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from ..errors import NOT_LOCAL, APIError
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -162,20 +162,26 @@ async def stats(user: dict = Depends(current_user)):
 
 LOG_FILES = {
     "llama": LOG_DIR / "llama.log",
+    "ollama": LOG_DIR / "ollama.log",
     "tunnel": LOG_DIR / "tunnel.log",
     "app": LOG_DIR / "app.log",
 }
 
 
 @router.get("/logs")
-async def logs(file: str = Query("llama"), tail: int = 200, user: dict = Depends(admin_user)):
+async def logs(file: str = Query("llama"), tail: int = 200, plain: int = 0,
+               user: dict = Depends(admin_user)):
     p = LOG_FILES.get(file)
     if not p:
         raise HTTPException(404, "未知日志")
-    if not p.exists():
-        return {"lines": [], "file": file}
-    text = p.read_bytes()[-300_000:].decode("utf-8", "replace")
-    return {"lines": text.splitlines()[-min(tail, 1000):], "file": file}
+    lines = []
+    if p.exists():
+        text = p.read_bytes()[-300_000:].decode("utf-8", "replace")
+        lines = text.splitlines()[-min(tail, 1000):]
+    if plain:
+        body = "\n".join(lines) or "暂无日志"
+        return PlainTextResponse(body, headers={"Cache-Control": "no-store"})
+    return {"lines": lines, "file": file}
 
 
 @router.get("/settings")
