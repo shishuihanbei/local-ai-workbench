@@ -471,6 +471,16 @@ def test_frontend_web_toggle_contract():
     assert "正在思考" in js
 
 
+def test_frontend_home_suggestions_contract():
+    """对话模式首页应保留四条通用入门建议。"""
+    from pathlib import Path
+
+    root = Path(__file__).parents[1]
+    js = "".join(p.read_text(encoding="utf-8") for p in sorted((root / "frontend").glob("*.js")))
+    for label in ["写一份工作总结", "解释一个技术概念", "帮我润色一段文字", "写一个 Python 脚本"]:
+        assert label in js
+
+
 def test_frontend_chat_deep_link_contract():
     """每一段对话都应能通过 /chat/<id> 直接打开。"""
     from pathlib import Path

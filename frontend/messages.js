@@ -19,7 +19,7 @@
       ? `<div class="msg-images">${images.map((f) => `<button type="button" class="msg-image" data-img-preview="${esc(f.url)}" data-img-name="${esc(f.name || "图片")}" title="点击放大"><img src="${esc(f.url)}" alt="${esc(f.name || "图片")}" loading="lazy"></button>`).join("")}</div>`
       : "";
     const filesHtml = docs.length
-      ? `<div class="msg-files">${docs.map((f) => `<span class="msg-file"><svg><use href="#i-file"/></svg><span>${esc(f.name || "附件")}</span></span>`).join("")}</div>`
+      ? `<div class="msg-doc-chips">${docs.map((f) => `<span class="msg-file"><svg><use href="#i-file"/></svg><span>${esc(f.name || "附件")}</span></span>`).join("")}</div>`
       : "";
     row.innerHTML = `<div class="bubble">${agentHtml}${skillHtml}${webHtml}${fmtHtml}${imagesHtml}${filesHtml}<div class="msg-text">${esc(text)}</div></div>`;
     if (!animate) row.style.animation = "none";
@@ -353,6 +353,17 @@
     box.innerHTML = names.map((x) => `<span>知识库 · ${esc(x)}</span>`).join("");
   }
 
+  function sourceHost(url) {
+    try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; }
+  }
+
+  function sourceLabel(s) {
+    let title = String(s.title || "").replace(/^【[^】]*】/, "").replace(/^[_-\s]+/, "").replace(/[_-\s]+$/, "").trim();
+    const host = sourceHost(s.url || "");
+    const short = title.length > 16 ? `${title.slice(0, 16)}…` : title;
+    return { title: title || s.url || "来源", short: short || host || "来源", host };
+  }
+
   function renderWebTags(row, web) {
     const box = $(".web-tags", row);
     if (!box || !web) return;
@@ -366,12 +377,14 @@
     box.hidden = false;
     const links = sources.map((s, i) => {
       const href = s.url || "";
+      const label = sourceLabel(s);
+      const title = `${label.title}${href ? ` ${href}` : ""}`;
+      const inner = `<span class="web-no">${i + 1}</span><span class="web-title">${esc(label.short)}</span>` +
+        (label.host ? `<span class="web-host">${esc(label.host)}</span>` : "");
       if (!/^(https?:\/\/|\/)/i.test(href)) {
-        const text = `${i + 1}. ${s.title || "来源"}`;
-        return `<span class="web-link" title="${esc(s.title || "")}">${esc(text)}</span>`;
+        return `<span class="web-link" title="${esc(title)}">${inner}</span>`;
       }
-      const short = `${i + 1}. ${s.title || s.url}`;
-      return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" title="${esc(s.url)}">${esc(short)}</a>`;
+      return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" title="${esc(title)}">${inner}</a>`;
     }).join("");
     box.innerHTML = `<span class="web-label"><svg><use href="#i-search"/></svg>来源</span>${links}`;
   }

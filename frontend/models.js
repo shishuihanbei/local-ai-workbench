@@ -78,6 +78,8 @@
     }
     if (current && S.models.some((m) => m.key === current)) {
       select.value = current;
+      const selected = select.options[select.selectedIndex];
+      select.title = selected ? selected.textContent : "";
     }
     if (typeof syncAgentModelLock === "function") syncAgentModelLock();
   }
@@ -290,10 +292,16 @@
       });
     }
 
-    box.classList.toggle("pills", !!tpl);
-    box.hidden = !tpl;
-    const items = tpl ? (tpl.quick || []).slice(0, 8) : [];
+    const genericSuggestions = [
+      { label: "写一份工作总结", desc: "进度、问题和下周计划", text: "帮我写一份本周工作总结，包含进度、问题和下周计划" },
+      { label: "解释一个技术概念", desc: "用简单例子讲清楚", text: "用简单的例子解释一下什么是 RAG，适合新手" },
+      { label: "帮我润色一段文字", desc: "更正式、更简洁", text: "把下面这段话润色得更正式、简洁：" },
+      { label: "写一个 Python 脚本", desc: "批量重命名图片", text: "给我一个 Python 脚本，用来批量重命名文件夹里的图片" },
+    ];
+    const items = tpl ? (tpl.quick || []).slice(0, 8) : genericSuggestions;
     const formatName = { docx: "Word", xlsx: "Excel", pptx: "PPT" };
+    box.classList.toggle("pills", !!tpl);
+    box.hidden = false;
     box.innerHTML = items.map((x) => {
       const fmt = formatName[x.format] || "";
       if (tpl) {
@@ -301,11 +309,8 @@
           + `<span class="suggest-pill-dot" aria-hidden="true"></span>${esc(x.label)}`
           + (fmt ? `<em>${fmt}</em>` : "") + `</button>`;
       }
-      return `<button type="button" class="quick-card q-${esc(x.tone || "blue")}" data-suggest="${esc(x.text)}" data-suggest-format="${esc(x.format || "")}">`
-        + `<span class="q-icon"><svg><use href="#i-${esc(x.icon || "spark")}"/></svg></span>`
-        + `<b>${esc(x.label)}</b><small>${esc(x.desc || "")}</small>`
-        + `<span class="arrow"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></span>`
-        + `</button>`;
+      return `<button type="button" data-suggest="${esc(x.text)}">`
+        + `<b>${esc(x.label)}</b><small>${esc(x.desc || "")}</small></button>`;
     }).join("");
   }
 
