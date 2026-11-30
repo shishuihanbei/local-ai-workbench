@@ -82,6 +82,7 @@ def _run(key: str, packages: list[str]) -> None:
         code = proc.wait()
         import importlib
         importlib.invalidate_caches()
+        engines.invalidate_which()
         st = engines.status()
         installed = bool(st.get("installed", {}).get(key))
         if code == 0 and installed:

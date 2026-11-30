@@ -9,11 +9,30 @@ from __future__ import annotations
 import importlib.util
 import re
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
 from ..config import load_config
 from . import hardware
+
+_WHICH_CACHE: dict[str, tuple[float, str | None]] = {}
+_WHICH_TTL = 30.0
+
+
+def _which(name: str) -> str | None:
+    """PATH 扫描在 Windows 上很贵，状态接口会被轮询，这里缓存 30 秒。"""
+    now = time.monotonic()
+    hit = _WHICH_CACHE.get(name)
+    if hit and now - hit[0] <= _WHICH_TTL:
+        return hit[1]
+    path = shutil.which(name)
+    _WHICH_CACHE[name] = (now, path)
+    return path
+
+
+def invalidate_which() -> None:
+    _WHICH_CACHE.clear()
 
 # 引擎名 -> 需要在当前 Python 环境里能 import 的包（任意一个满足即可）
 _ENGINE_PACKAGES: dict[str, tuple[str, ...]] = {
@@ -217,7 +236,7 @@ def status(prof: dict[str, Any] | None = None) -> dict[str, Any]:
     comfy_dir = Path(load_config()["platforms_dir"]) / "ComfyUI"
     installed = {
         "transformers": packages.get("transformers", False) and torch,
-        "vllm": packages.get("vllm", False) or bool(shutil.which("vllm")),
+        "vllm": packages.get("vllm", False) or bool(_which("vllm")),
         "pytorch": torch,
         "diffusers": packages.get("diffusers", False) and torch,
         "paddleocr": packages.get("paddleocr", False) or packages.get("paddle", False),
@@ -230,8 +249,8 @@ def status(prof: dict[str, Any] | None = None) -> dict[str, Any]:
         "mineru": packages.get("mineru", False),
         "surya": packages.get("surya", False),
         "kokoro": packages.get("kokoro", False) or packages.get("kokoro_onnx", False),
-        "comfyui": bool(shutil.which("comfyui") or shutil.which("comfy") or comfy_dir.exists()),
-        "ollama": bool(shutil.which("ollama")),
+        "comfyui": bool(_which("comfyui") or _which("comfy") or comfy_dir.exists()),
+        "ollama": bool(_which("ollama")),
     }
     prof = prof or hardware.profile()
     gpus = prof.get("gpus") or []
