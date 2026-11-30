@@ -324,10 +324,19 @@
           <option value="manual">manual（手动指定）</option>
         </select>
         <select id="rtProvider"><option value="local">本地部署（Ollama / llama.cpp）</option></select>
-        <div class="rt-map-field">
-          <input id="rtMap" placeholder='模型映射 JSON，如 {"7b":"deepseek-chat"}'>
-          <button class="btn small" id="rtAutoMap" type="button">自动匹配</button>
+        <div class="route-model-field" id="rtModelField" hidden>
+          <div class="route-model-head">
+            <b>云端模型</b>
+            <span class="hint" id="rtModelCount">已选 0 个</span>
+            <span class="route-model-actions">
+              <button class="btn small" id="rtModelAll" type="button">全选</button>
+              <button class="btn small" id="rtModelNone" type="button">清空</button>
+            </span>
+          </div>
+          <div class="model-grid" id="rtModelChecks"></div>
+          <div class="hint">从供应商已保存的模型里勾选；列表里第一个勾选项用于自动转发。</div>
         </div>
+        <input id="rtMap" type="hidden" value="{}">
         <div class="hint form-note" id="rtMapHint">正在读取可用模型和供应商…</div>
         <button class="btn primary" id="addRoute">添 加</button>
       </div>
@@ -338,7 +347,7 @@
       <ol class="migrate-steps">
         <li><b>给路由起名</b><span>用能看懂的名字，例如“日常本地优先”或“长文走云端”。</span></li>
         <li><b>选策略</b><span>本地模型够用就 local_first；云端更稳就 cloud_first；指定模型用 manual。</span></li>
-        <li><b>绑定供应商和映射</b><span>下拉框分「本地部署」和「云端供应商」；需要云端时选供应商，点“自动匹配”，系统会按模型家族填映射。</span></li>
+        <li><b>绑定供应商和模型</b><span>下拉框分「本地部署」和「云端供应商」；选中供应商后，直接勾选它在供应商页保存的云端模型，第一个勾选项用于自动转发。</span></li>
         <li><b>回前端验证</b><span>切换模型发一条消息，再到「调用记录」确认来源是 local 还是 cloud。</span></li>
       </ol>
     </section>

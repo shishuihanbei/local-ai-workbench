@@ -357,22 +357,21 @@ document.addEventListener("click", async (ev) => {
       await api("/api/admin/providers/" + t.dataset.pdel, { method: "DELETE" });
       await loadProviders();
     }
-    else if (t.id === "rtAutoMap") {
-      try { autoRouteMap(); } catch (e) {
-        $("rtMapHint").className = "hint form-note warn";
-        $("rtMapHint").textContent = "自动匹配失败：" + e.message;
-      }
-    }
     else if (t.id === "addRoute") {
       const providerValue = $("rtProvider").value;
+      const isCloud = providerValue && providerValue !== "local";
+      let modelMap = {};
+      try { modelMap = JSON.parse($("rtMap").value || "{}") || {}; } catch (e) { modelMap = {}; }
+      if (isCloud && !Object.keys(modelMap).length) throw new Error("请至少勾选一个云端模型");
       const body = {
         name: $("rtName").value.trim(), strategy: $("rtStrategy").value,
-        provider_id: providerValue && providerValue !== "local" ? Number(providerValue) : null,
-        model_map: $("rtMap").value.trim() || "{}",
+        provider_id: isCloud ? Number(providerValue) : null,
+        model_map: JSON.stringify(modelMap),
       };
       if (!body.name) throw new Error("路由名称必填");
       await api("/api/admin/routes", { method: "POST", body: JSON.stringify(body) });
-      $("rtName").value = ""; $("rtMap").value = "";
+      $("rtName").value = "";
+      renderRouteModelPicker();
       await loadRoutes();
     }
     else if (t.dataset.rtdel) {
@@ -407,7 +406,7 @@ document.addEventListener("keydown", (ev) => {
   const actions = {
     pvName: "addProvider", pvBase: "addProvider", pvKey: "addProvider",
     pvIn: "addProvider", pvOut: "addProvider",
-    rtName: "addRoute", rtMap: "addRoute",
+    rtName: "addRoute",
     apiKeyName: "createApiKeyBtn",
     frontendUrl: "saveFrontendBtn",
     kbTitle: "kbSave",
@@ -487,17 +486,8 @@ document.addEventListener("change", (ev) => {
     return;
   }
   if (ev.target.id === "rtProvider") {
-    $("rtMap").value = "";
-    const value = ev.target.value;
-    if (!value || value === "local") {
-      $("rtMapHint").className = "hint form-note";
-      $("rtMapHint").textContent = "已选择本地部署，模型映射可以留空；需要云端时再选供应商。";
-    } else {
-      const p = (S.routeProviders || []).find((x) => String(x.id) === String(value));
-      const models = routeCloudModels(p);
-      $("rtMapHint").className = "hint form-note";
-      $("rtMapHint").textContent = `已选择 ${p ? p.name : "云端供应商"}（${models.length} 个模型）。点“自动匹配”或手动填 JSON。`;
-    }
+    $("rtMap").value = "{}";
+    renderRouteModelPicker();
     return;
   }
   if (ev.target.id === "rtStrategy" && ev.target.value === "cloud_first") {

@@ -449,7 +449,6 @@ async function saveAssist() {
 }
 
 /* ---------------------------------------------------------------- 路由 */
-const ROUTE_FAMILIES = ["deepseek", "qwen", "llama", "mistral", "mixtral", "gemma", "phi", "glm", "yi", "command", "gpt"];
 
 function routeProviderName(providerId, strategy) {
   if (!providerId) return strategy === "cloud_first" ? "云端自动（未绑定）" : "本地 / 不绑定";
@@ -493,53 +492,88 @@ async function loadRouteOptions() {
     const items = models.items || [];
     S.routeModels = items.filter((m) => m.installable && ["text", "code"].includes(m.category || "text"));
     S.routeLocalEnabled = models.local_enabled !== false;
+    S.routeDefaultModel = String(models.default_model || "").trim();
     S.routeProviders = providers.items || [];
     renderRouteProviderOptions();
-    const localNote = `${S.routeModels.length} 个文字/代码模型${S.routeLocalEnabled ? "" : "（本地部署当前关闭）"}`;
-    const cloudNote = S.routeProviders.length ? `${S.routeProviders.length} 个云端供应商` : "还没有云端供应商";
-    $("rtMapHint").className = "hint form-note";
-    $("rtMapHint").textContent = `可用：本地 ${localNote} · 云端 ${cloudNote}。选云端供应商后点“自动匹配”，也可以手动填 JSON。`;
+    renderRouteModelPicker();
   } catch (e) {
     $("rtMapHint").className = "hint form-note warn";
     $("rtMapHint").textContent = "读取供应商失败：" + e.message;
   }
 }
 
-function autoRouteMap() {
-  const pid = Number($("rtProvider").value || 0);
-  if (!pid) throw new Error("先选择一个云端供应商；本地部署不需要模型映射");
-  const provider = (S.routeProviders || []).find((p) => Number(p.id) === pid);
-  if (!provider) throw new Error("供应商不存在，请刷新路由页");
-  const cloudModels = routeCloudModels(provider);
-  if (!cloudModels.length) throw new Error("这个供应商还没有填模型列表，请先到供应商页补齐");
+function routeMapChips(raw) {
+  let map = {};
+  try { map = JSON.parse(raw || "{}") || {}; } catch (e) { map = {}; }
+  const parts = Object.entries(map).map(([key, value]) => {
+    const label = String(key) === String(value) ? String(value) : `${key} → ${value}`;
+    return `<span class="model-pill" title="${esc(key)}">${esc(label)}</span>`;
+  });
+  return parts.length ? parts.join("") : `<span class="sub">未设置</span>`;
+}
 
+let routeModelBound = false;
+
+function bindRouteModelPicker() {
+  if (routeModelBound) return;
+  routeModelBound = true;
+  const box = $("rtModelChecks");
+  if (!box) return;
+  box.addEventListener("change", (ev) => {
+    if (ev.target.matches('input[type="checkbox"]')) syncRouteModelValue();
+  });
+  $("rtModelAll").addEventListener("click", () => {
+    box.querySelectorAll('input[type="checkbox"]').forEach((x) => { x.checked = true; });
+    syncRouteModelValue();
+  });
+  $("rtModelNone").addEventListener("click", () => {
+    box.querySelectorAll('input[type="checkbox"]').forEach((x) => { x.checked = false; });
+    syncRouteModelValue();
+  });
+}
+
+function syncRouteModelValue() {
+  const picked = Array.from(document.querySelectorAll("#rtModelChecks input[type=checkbox]:checked"))
+    .map((x) => x.value);
   const mapping = {};
-  const unmatched = [];
-  for (const m of S.routeModels || []) {
-    const key = String(m.key || "").trim();
-    if (!key) continue;
-    const identity = `${m.label || ""} ${m.family || ""} ${m.key || ""} ${m.alias || ""}`.toLowerCase();
-    let target = cloudModels.find((cm) => cm.toLowerCase() === key.toLowerCase());
-    if (!target) {
-      const family = ROUTE_FAMILIES.find((f) => identity.includes(f));
-      if (family) target = cloudModels.find((cm) => cm.toLowerCase().includes(family));
-    }
-    // 供应商只有一个模型时，用它兜底最稳，避免映射空着无法切换。
-    if (!target && cloudModels.length === 1) target = cloudModels[0];
-    if (target) mapping[key] = target;
-    else unmatched.push(m.label || key);
+  if (picked.length) {
+    const primary = picked[0];
+    if (S.routeDefaultModel) mapping[S.routeDefaultModel] = primary;
+    picked.forEach((m) => { mapping[m] = m; });
   }
-
-  const count = Object.keys(mapping).length;
-  $("rtMap").value = count ? JSON.stringify(mapping) : "";
-  $("rtMapHint").className = "hint form-note " + (count ? "ok" : "warn");
-  if (!count) {
-    $("rtMapHint").textContent = `没有找到与 ${provider.name} 同族的模型。请手动填，例如 {"7b":"${esc(cloudModels[0])}"}。`;
+  if ($("rtMap")) $("rtMap").value = JSON.stringify(mapping);
+  if ($("rtModelCount")) $("rtModelCount").textContent = `已选 ${picked.length} 个`;
+  const provider = (S.routeProviders || []).find((p) => String(p.id) === String($("rtProvider").value));
+  if (!provider) return;
+  $("rtMapHint").className = "hint form-note " + (picked.length ? "ok" : "warn");
+  if (!picked.length) {
+    $("rtMapHint").textContent = `请至少勾选一个 ${provider.name} 的云端模型。`;
     return;
   }
-  const tail = unmatched.length ? `；${unmatched.length} 个没有同族云端模型，可手动补` : "";
-  const names = unmatched.slice(0, 3).join("、");
-  $("rtMapHint").textContent = `已匹配 ${count} 个本地模型 → ${provider.name}${tail}${names ? `（${names}）` : ""}。`;
+  $("rtMapHint").textContent = `已选 ${picked.length} 个模型；自动转发默认用 ${picked[0]}。`;
+}
+
+function renderRouteModelPicker() {
+  const field = $("rtModelField");
+  const select = $("rtProvider");
+  if (!field || !select) return;
+  bindRouteModelPicker();
+  const pid = String(select.value || "local");
+  const provider = (S.routeProviders || []).find((p) => String(p.id) === pid);
+  if (!provider) {
+    field.hidden = true;
+    if ($("rtMap")) $("rtMap").value = "{}";
+    $("rtMapHint").className = "hint form-note";
+    $("rtMapHint").textContent = "已选择本地部署，不需要选择云端模型；需要云端时再选供应商。";
+    return;
+  }
+  const models = routeCloudModels(provider);
+  field.hidden = false;
+  $("rtModelChecks").innerHTML = models.length ? models.map((m, i) => `
+    <label title="${esc(m)}"><input type="checkbox" value="${esc(m)}" ${i === 0 ? "checked" : ""}>
+      <span>${esc(m)}</span></label>`).join("")
+    : `<div class="empty">${esc(provider.name)} 还没有保存模型，请先到“供应商”页勾选模型并保存。</div>`;
+  syncRouteModelValue();
 }
 
 async function loadRoutes() {
@@ -550,7 +584,7 @@ async function loadRoutes() {
       <td><div class="name">${esc(r.name)}</div><div class="sub">${esc(r.note || "")}</div></td>
       <td><span class="badge ok">${esc(r.strategy)}</span></td>
       <td><span class="badge ${r.provider_id ? "good" : "off"}">${esc(routeProviderName(r.provider_id, r.strategy))}</span></td>
-      <td class="mono" style="font-size:12px">${esc(r.model_map || "{}")}</td>
+      <td>${routeMapChips(r.model_map)}</td>
       <td>${r.enabled ? `<span class="badge good">启用</span>` : `<span class="badge off">停用</span>`}</td>
       <td class="right"><button class="btn small" data-rtdel="${r.id}">删除</button></td></tr>`).join("")
     : `<tr><td colspan="6" style="color:var(--muted)">还没有路由策略，当前默认 local_first</td></tr>`;

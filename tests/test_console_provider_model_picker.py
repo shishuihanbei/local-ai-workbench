@@ -33,3 +33,17 @@ def test_route_delete_does_not_reuse_role_delete_handler():
     assert 'data-rtdel="${r.id}"' in observe
     assert "t.dataset.rtdel" in data
     assert 'api("/api/admin/routes/" + t.dataset.rtdel, { method: "DELETE" })' in data
+
+
+def test_route_model_picker_uses_provider_models():
+    html = (CONSOLE / "index.html").read_text(encoding="utf-8")
+    observe = (CONSOLE / "panels" / "observe.js").read_text(encoding="utf-8")
+    data = (CONSOLE / "panels" / "data.js").read_text(encoding="utf-8")
+    assert 'id="rtModelChecks"' in html
+    assert 'id="rtModelField"' in html
+    assert 'id="rtMap" type="hidden"' in html
+    assert 'id="rtAutoMap"' not in html
+    assert "function renderRouteModelPicker(" in observe
+    assert "function syncRouteModelValue(" in observe
+    assert "routeCloudModels(provider)" in observe
+    assert "renderRouteModelPicker();" in data

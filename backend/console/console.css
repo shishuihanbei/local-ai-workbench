@@ -1213,6 +1213,13 @@ body.guide-open { overflow: hidden; }
 .rt-map-field { display: flex; gap: 6px; grid-column: span 2; min-width: 0; }
 .rt-map-field input { flex: 1; min-width: 0; }
 .rt-map-field .btn { white-space: nowrap; }
+.route-model-field { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fafbff; }
+.route-model-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.route-model-head b { font-size: 13px; }
+.route-model-head .hint { margin: 0; }
+.route-model-actions { display: flex; gap: 6px; margin-left: auto; }
+#rtModelChecks { max-height: 180px; overflow-y: auto; padding-right: 2px; }
+.route-model-field > .hint { margin-top: 8px; }
 #rtMapHint.ok { color: #16794a; }
 #rtMapHint.warn { color: #9a6700; }
 @media (max-width: 720px) {
