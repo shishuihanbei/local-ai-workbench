@@ -49,6 +49,7 @@
           <pre></pre>
           <div class="reasoning-steps" hidden></div>
           <div class="reasoning-notes" hidden></div>
+          <div class="reasoning-sources" hidden></div>
         </details>
         <div class="msg-text ${opts.streaming ? "streaming" : ""}"></div>
         <div class="kb-tags" hidden></div>
@@ -304,6 +305,7 @@
     if (!body) {
       box.hidden = true;
       box.removeAttribute("open");
+      placeWebSources(row);
       return;
     }
     if (!reasoning && !stepText && pre && toolText) pre.textContent = toolText;
@@ -316,6 +318,7 @@
       : Math.max(1, Math.round((Date.now() - (row._thinkingStarted || Date.now())) / 1000));
     $(".reasoning-time", box).textContent = sec > 0 ? `${sec} 秒` : "";
     $(".reasoning-brief", box).textContent = thinkingWebBrief(row._agentActions || []);
+    placeWebSources(row);
   }
 
   function setAssistantReasoning(row, text) {
@@ -324,6 +327,8 @@
 
   function collapseAssistantThinking(row) {
     const box = $(".reasoning", row);
+    row._answerStarted = true;
+    placeWebSources(row);
     if (!box || box.hidden) return;
     box.open = false;
     box.dataset.state = "done";
@@ -364,18 +369,8 @@
     return { title: title || s.url || "来源", short: short || host || "来源", host };
   }
 
-  function renderWebTags(row, web) {
-    const box = $(".web-tags", row);
-    if (!box || !web) return;
-    if (web.skipped) {
-      renderWebNote(row, web);
-      return;
-    }
-    const sources = Array.isArray(web.sources) ? web.sources : [];
-    if (web.error) renderWebNote(row, web);
-    if (!sources.length) return;
-    box.hidden = false;
-    const links = sources.map((s, i) => {
+  function webTagsHtml(sources) {
+    return `<span class="web-label"><svg><use href="#i-search"/></svg>来源</span>` + sources.map((s, i) => {
       const href = s.url || "";
       const label = sourceLabel(s);
       const title = `${label.title}${href ? ` ${href}` : ""}`;
@@ -386,7 +381,55 @@
       }
       return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" title="${esc(title)}">${inner}</a>`;
     }).join("");
-    box.innerHTML = `<span class="web-label"><svg><use href="#i-search"/></svg>来源</span>${links}`;
+  }
+
+  function thinkingLive(row) {
+    return !!row && !!row._thinkingStarted && !row._thinkingFinished && !row._answerStarted;
+  }
+
+  /* 思考未结束时，来源留在思考区里；回答开始或结束后再挪到正文下方。 */
+  function placeWebSources(row) {
+    const live = $(".reasoning-sources", row);
+    const body = $(".web-tags", row);
+    if (!live || !body) return;
+    if (thinkingLive(row)) {
+      if (!body.innerHTML) return;
+      live.innerHTML = body.innerHTML;
+      live.hidden = false;
+      body.innerHTML = "";
+      body.hidden = true;
+      const box = $(".reasoning", row);
+      if (box) {
+        box.hidden = false;
+        box.open = true;
+        const label = $(".reasoning-label", box);
+        if (label) label.textContent = "正在检索";
+      }
+      return;
+    }
+    if (live.innerHTML) {
+      body.innerHTML = live.innerHTML;
+      live.innerHTML = "";
+      live.hidden = true;
+    }
+    body.hidden = !body.innerHTML;
+  }
+
+  function renderWebTags(row, web) {
+    const box = $(".web-tags", row);
+    if (!box || !web) return;
+    if (web.skipped) {
+      renderWebNote(row, web);
+      return;
+    }
+    const sources = Array.isArray(web.sources) ? web.sources : [];
+    if (web.error) renderWebNote(row, web);
+    if (!sources.length) {
+      placeWebSources(row);
+      return;
+    }
+    box.innerHTML = webTagsHtml(sources);
+    placeWebSources(row);
   }
 
   function renderAgentAction(row, action = {}) {

@@ -48,3 +48,14 @@ def test_reasoning_is_collapsible_and_tool_steps_stay_hidden():
     assert 'data-state="thinking"' in styles
     assert ".reasoning-step" in styles
     assert ".reasoning-note" in styles
+
+
+def test_web_sources_stay_inside_thinking_while_streaming():
+    """检索来源在思考阶段留在思考面板里，回答开始后才回到正文下方。"""
+    messages = (FRONTEND / "messages.js").read_text(encoding="utf-8")
+    styles = (FRONTEND / "app.css").read_text(encoding="utf-8")
+
+    assert 'class="reasoning-sources"' in messages
+    assert "placeWebSources" in messages
+    assert "_answerStarted" in messages
+    assert ".reasoning-sources" in styles
