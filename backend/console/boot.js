@@ -29,5 +29,6 @@
       S.localClient = !!la.local;
     } catch { S.localClient = true; }
     await switchTab(initialTab());
+    if (window.initHeaderUpdate) window.initHeaderUpdate();
   } catch { S.cookieSession = false; showLogin(); }
 })();

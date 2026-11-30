@@ -88,11 +88,11 @@ def run_script(root: Path, name: str, args: list[str], log_path: Path) -> None:
     # 改成写临时文件，父进程退出即可返回。
     out_path = log_path.with_name(log_path.name + f".{name}.out")
     err_path = log_path.with_name(log_path.name + f".{name}.err")
-    with open(out_path, "w", encoding="utf-8") as out, open(err_path, "w", encoding="utf-8") as err:
+    with open(out_path, "wb") as out, open(err_path, "wb") as err:
         proc = subprocess.run(cmd, cwd=str(root), stdout=out, stderr=err, timeout=300)
     for path, label in ((out_path, ""), (err_path, "错误输出：")):
         try:
-            text = path.read_text(encoding="utf-8", errors="replace").strip()
+            text = read_script_output(path).strip()
         except Exception:
             text = ""
         if text:
@@ -103,6 +103,23 @@ def run_script(root: Path, name: str, args: list[str], log_path: Path) -> None:
             pass
     if proc.returncode != 0:
         raise RuntimeError(f"{name} 退出码 {proc.returncode}")
+
+
+def read_script_output(path: Path) -> str:
+    """读取启动脚本输出，兼容 Windows PowerShell 的 GBK 与 Linux/macOS 的 UTF-8。
+
+    Windows PowerShell 5.1 把输出写进文件时按系统 ANSI 编码写，直接当 UTF-8
+    读会整段乱码，更新失败时用户看不懂日志。
+    """
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "gbk"):
+        try:
+            text = raw.decode(enc)
+        except Exception:
+            continue
+        if "\ufffd" not in text:
+            return text
+    return raw.decode("utf-8", errors="replace")
 
 
 def wait_port_closed(port: int, seconds: int = 25) -> bool:
@@ -208,7 +225,9 @@ def main() -> int:
         version = wait_health(port, args.target)
         if version.lstrip("vV") != args.target.lstrip("vV"):
             raise RuntimeError(f"新服务没有按要求启动，健康检查版本：{version or '无响应'}")
-        write_status(status, "done", f"已更新到 {args.target}，页面即将自动刷新", 100, extra)
+        write_status(status, "done", f"已更新到 {args.target}，页面即将自动刷新", 100,
+                     {**extra, "error": "", "restored": False,
+                      "current": args.target.lstrip("vV")})
         log(log_path, f"更新完成：{version}")
         shutil.rmtree(stage, ignore_errors=True)
         zip_path.unlink(missing_ok=True)

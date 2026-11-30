@@ -46,7 +46,19 @@ h1 { margin: 0; font-size: 17px; white-space: nowrap; }
 .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
 .api-tag {
   padding: 4px 9px; border-radius: 999px; background: #eef2ff;
-  color: var(--brand-dark); font-size: 12px;
+  color: var(--brand-dark); font-size: 12px; white-space: nowrap;
+}
+.head-update {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 10px; font-size: 12px; white-space: nowrap;
+}
+.head-update.warn { border-color: #efc36a; background: #fff8e8; color: #8a5a00; }
+.head-update.bad { border-color: #f0b6b6; background: #fff5f5; color: #a32323; }
+.head-update.busy { border-color: #b9c6f7; background: #f3f6ff; color: var(--brand-dark); }
+.head-update:disabled { opacity: .82; cursor: default; }
+.head-update-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, .14);
 }
 .btn {
   border: 1px solid var(--line-strong); background: #fff; color: var(--text);

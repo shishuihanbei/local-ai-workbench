@@ -9,6 +9,55 @@
     badge.className = "badge" + (kind ? " " + kind : "");
   }
 
+  function runtimeBlocked(info) {
+    return !!(info && info.runtime && info.runtime.supported === false);
+  }
+
+  function renderHeader(info, status) {
+    const btn = $("headerUpdateBtn");
+    const text = $("headerUpdateText");
+    const dot = $("headerUpdateDot");
+    const tag = $("apiTag");
+    if (!btn || !text) return;
+    const cur = (info && info.current) || (status && status.current) || "";
+    if (tag && cur) tag.textContent = `API ${cur}`;
+    const state = status && status.state;
+    const busy = !!(status && (status.busy || UPDATE_BUSY_STATES.has(state)));
+    btn.classList.remove("warn", "bad", "busy");
+    dot && (dot.hidden = true);
+    if (busy) {
+      const pct = Math.max(0, Math.min(100, Number(status.progress) || 0));
+      text.textContent = `更新中 ${pct}%`;
+      btn.classList.add("busy");
+      btn.disabled = true;
+      btn.title = "更新正在进行，服务会自动重启";
+      return;
+    }
+    btn.disabled = false;
+    if (state === "error") {
+      text.textContent = "更新失败 · 重试";
+      btn.classList.add("bad");
+      btn.title = (status && (status.error || status.message)) || "上次更新失败，点一下重试";
+      return;
+    }
+    if (runtimeBlocked(info)) {
+      text.textContent = "容器部署";
+      btn.title = info.runtime.reason || "容器部署请在宿主机更新镜像";
+      return;
+    }
+    if (info && info.has_update && info.latest) {
+      text.textContent = `更新到 ${info.latest.tag}`;
+      btn.classList.add("warn");
+      if (dot) dot.hidden = false;
+      btn.title = `发现新版本 ${info.latest.tag}，点一下立即更新`;
+    } else if (info) {
+      text.textContent = "已是最新";
+      btn.title = "已经是最新版本，点一下重新检查";
+    } else {
+      text.textContent = "检查更新";
+    }
+  }
+
   function setProgress(status) {
     const progress = $("updateProgress");
     const bar = $("updateBar");
@@ -43,13 +92,20 @@
       notes.textContent = body;
       notes.hidden = !body;
     }
+    const runtimeNote = $("updateRuntimeNote");
+    if (runtimeNote) {
+      const reason = runtimeBlocked(info) ? info.runtime.reason : "";
+      runtimeNote.textContent = reason;
+      runtimeNote.hidden = !reason;
+    }
     if (applyBtn) {
-      applyBtn.hidden = !(info && info.has_update);
+      applyBtn.hidden = !(info && info.has_update && !runtimeBlocked(info));
       applyBtn.textContent = info && info.latest ? `立即更新到 ${info.latest.tag}` : "立即更新";
     }
     if (!info) return;
     if (info.has_update) setBadge("有新版本", "warn");
     else setBadge("已是最新", "good");
+    renderHeader(info, S.updateStatus);
   }
 
   function renderStatus(status) {
@@ -91,6 +147,8 @@
     } else if (busy) {
       setBadge(`更新中 ${Math.max(0, Math.min(100, Number(status.progress) || 0))}%`, "warn");
     }
+    S.updateBusy = busy;
+    renderHeader(S.update, status);
   }
 
   function stopUpdatePoll() {
@@ -182,7 +240,7 @@
     const now = Date.now();
     if (!force && S.update && now - (S.updateLoadedAt || 0) < 60000) {
       renderInfo(S.update);
-      return;
+      return true;
     }
     const checkBtn = $("updateCheckBtn");
     const old = checkBtn ? checkBtn.textContent : "";
@@ -197,9 +255,11 @@
       renderInfo(info);
       setError("");
       await loadUpdateStatus();
+      return true;
     } catch (e) {
       setBadge("检查失败", "bad");
       setError(e.message || "检查更新失败，请检查网络或 GitHub 加速设置");
+      return false;
     } finally {
       if (checkBtn) {
         checkBtn.disabled = false;
@@ -211,6 +271,7 @@
   async function applyUpdate() {
     const info = S.update;
     if (!info || !info.latest) { uiToast("请先检查更新", "bad"); return; }
+    if (runtimeBlocked(info)) { uiToast(info.runtime.reason, "warn"); return; }
     const tag = info.latest.tag;
     const ok = await confirmInline(
       `更新到 ${tag}？更新过程中服务会停止约 10–30 秒，完成后自动重启。模型、平台、账号数据都会保留。`,
@@ -235,9 +296,57 @@
     }
   }
 
+  let headerTimer = null;
+  async function initHeaderUpdate() {
+    const btn = $("headerUpdateBtn");
+    if (!btn) return;
+    btn.hidden = false;
+    renderHeader(S.update, S.updateStatus);
+    try {
+      await loadUpdatePanel(false);
+    } catch (e) { /* 网络异常时仍保留顶栏手动检查 */ }
+    if (!headerTimer) {
+      headerTimer = setInterval(() => {
+        if (S.updateBusy) return;
+        loadUpdatePanel(true).catch(() => {});
+      }, 10 * 60 * 1000);
+    }
+  }
+
+  function headerUpdateClick() {
+    const btn = $("headerUpdateBtn");
+    const label = $("headerUpdateText");
+    if (S.updateBusy) { uiToast("更新正在进行，请稍候", "warn"); return; }
+    if (runtimeBlocked(S.update)) { uiToast(S.update.runtime.reason, "warn"); return; }
+    if (S.update && S.update.has_update) {
+      applyUpdate();
+      return;
+    }
+    if (btn) btn.disabled = true;
+    if (label) label.textContent = "检查中…";
+    loadUpdatePanel(true).then((ok) => {
+      if (!ok) {
+        uiToast("检查更新失败，请检查网络或 GitHub 连接", "bad");
+        return;
+      }
+      if (S.update && S.update.has_update) {
+        applyUpdate();
+      } else {
+        uiToast("当前已经是最新版本", "good");
+      }
+    }).finally(() => {
+      if (btn) btn.disabled = false;
+      renderHeader(S.update, S.updateStatus);
+    });
+  }
+
   document.addEventListener("click", (ev) => {
     const t = ev.target.closest("button");
     if (!t) return;
+    if (t.id === "headerUpdateBtn") {
+      headerUpdateClick();
+      return;
+    }
     if (t.id === "updateCheckBtn") {
       loadUpdatePanel(true);
       return;
@@ -255,4 +364,5 @@
 
   window.loadUpdatePanel = loadUpdatePanel;
   window.pollUpdateStatus = pollUpdateStatus;
+  window.initHeaderUpdate = initHeaderUpdate;
 })();

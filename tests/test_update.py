@@ -179,13 +179,87 @@ def test_run_script_avoids_inherited_pipe(tmp_path, monkeypatch):
 
     def fake_run(cmd, **kwargs):
         captured.update(kwargs)
-        kwargs["stdout"].write("ok")
+        kwargs["stdout"].write(b"ok")
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(update_runner.subprocess, "run", fake_run)
     update_runner.run_script(root, "stop.ps1", [], tmp_path / "apply.log")
     assert "stdout" in captured
     assert captured["stdout"].name.endswith(".out")
+
+
+def test_run_script_uses_bash_on_macos_and_linux(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "stop.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured.update(cmd=cmd, **kwargs)
+        kwargs["stdout"].write(b"stopped")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(update_runner.os, "name", "posix")
+    monkeypatch.setattr(update_runner.subprocess, "run", fake_run)
+    update_runner.run_script(root, "stop.sh", [], tmp_path / "apply.log")
+    assert captured["cmd"][:2] == ["bash", str(root / "stop.sh")]
+
+
+def test_read_script_output_handles_windows_gbk_and_posix_utf8(tmp_path):
+    gbk = tmp_path / "gbk.txt"
+    gbk.write_bytes("启动成功 (PID 123)".encode("gbk"))
+    assert "启动成功" in update_runner.read_script_output(gbk)
+    utf8 = tmp_path / "utf8.txt"
+    utf8.write_text("启动成功 (PID 456)", encoding="utf-8")
+    assert "启动成功" in update_runner.read_script_output(utf8)
+
+
+def test_headless_posix_runner_detaches_from_service(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    updates = tmp_path / "updates"
+    updates.mkdir()
+
+    def fake_popen(args, **kwargs):
+        captured = kwargs
+        assert captured["start_new_session"] is True
+        assert captured["creationflags"] == 0
+        assert str(updates / "apply_update.py") in args
+        return SimpleNamespace(pid=98765)
+
+    monkeypatch.setattr(updater, "UPDATES_DIR", updates)
+    monkeypatch.setattr(updater, "IS_WINDOWS", False)
+    monkeypatch.setattr(updater, "CREATE_NO_WINDOW", 0)
+    monkeypatch.setattr(updater.subprocess, "Popen", fake_popen)
+    tag, backup, zip_path = "v0.10.1.9", tmp_path / "backup.zip", tmp_path / "update.zip"
+    pid = updater._spawn_runner(tmp_path, tag, backup, zip_path)
+    assert pid == 98765
+    assert (updates / "apply_update.py").exists()
+
+
+def test_index_exposes_header_update_and_dynamic_version():
+    from backend.main import render_page
+    from backend.version import VERSION
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "backend" / "console" / "index.html").read_text(encoding="utf-8")
+    assert 'id="headerUpdateBtn"' in html
+    assert 'API __VERSION__' in html
+    rendered = render_page(root / "backend" / "console" / "index.html").body.decode("utf-8")
+    assert "__VERSION__" not in rendered
+    assert f"API {VERSION}" in rendered
+    js = (root / "backend" / "console" / "update.js").read_text(encoding="utf-8")
+    assert "initHeaderUpdate" in js
+    assert "headerUpdateClick" in js
+
+
+def test_container_deployment_rejects_in_place_update(monkeypatch):
+    monkeypatch.setattr(updater, "_in_container", lambda: True)
+    runtime = updater.runtime_support()
+    assert runtime["supported"] is False
+    assert "宿主机" in runtime["reason"]
+    ok, msg = updater.start_update("v0.10.1.9")
+    assert ok is False
+    assert "宿主机" in msg
 
 
 def test_windows_stop_protects_update_runner():

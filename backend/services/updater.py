@@ -61,6 +61,36 @@ def _version_label(version: str) -> str:
     return f"v{version}" if not str(version).startswith("v") else str(version)
 
 
+def _in_container() -> bool:
+    if os.environ.get("WORKBENCH_IN_CONTAINER") == "1":
+        return True
+    try:
+        if Path("/.dockerenv").exists():
+            return True
+        cgroup = Path("/proc/1/cgroup")
+        if cgroup.exists():
+            text = cgroup.read_text(encoding="utf-8", errors="ignore")
+            return "docker" in text or "containerd" in text or "kubepods" in text
+    except Exception:
+        pass
+    return False
+
+
+def runtime_support() -> dict:
+    """更新执行器的运行条件。容器里不能自己换代码再重启，否则执行器会随容器一起退出。"""
+    if _in_container():
+        return {
+            "supported": False,
+            "platform": "docker",
+            "reason": "当前是容器部署。请在宿主机拉取新镜像并重建容器，工作台内部不会替换容器代码；数据卷里的账号、模型和数据库会保留。",
+        }
+    if IS_WINDOWS:
+        return {"supported": True, "platform": "windows", "reason": ""}
+    if sys.platform == "darwin":
+        return {"supported": True, "platform": "macos", "reason": ""}
+    return {"supported": True, "platform": "linux", "reason": ""}
+
+
 def _pick_latest(releases: list[dict]) -> dict | None:
     usable = []
     for rel in releases:
@@ -116,6 +146,7 @@ async def check_for_update(force: bool = False) -> dict:
         "has_update": has_update,
         "checked_at": time.time(),
         "repo": REPO,
+        "runtime": runtime_support(),
     }
 
 
@@ -388,6 +419,9 @@ def _do_update(tag: str) -> None:
 
 def start_update(tag: str) -> tuple[bool, str]:
     global _APPLYING
+    runtime = runtime_support()
+    if not runtime["supported"]:
+        return False, runtime["reason"]
     with LOCK:
         if _APPLYING:
             return False, "更新正在进行，请稍候"

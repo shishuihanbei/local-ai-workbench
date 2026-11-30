@@ -22,7 +22,11 @@
     <span>导航</span>
   </button>
   <div class="top-actions">
-    <span class="api-tag" id="apiTag">API 0.10.0</span>
+    <span class="api-tag" id="apiTag">API __VERSION__</span>
+    <button class="btn ghost head-update" id="headerUpdateBtn" type="button" title="检查新版本并一键更新" hidden>
+      <span class="head-update-dot" id="headerUpdateDot" hidden></span>
+      <span id="headerUpdateText">检查更新</span>
+    </button>
     <button class="btn ghost obw-status" id="obWizardChip" type="button" title="部署进度，点开查看" hidden>
       <span class="obw-chip-dot"></span><span id="obWizardChipText">部署中</span>
     </button>
@@ -1420,7 +1424,8 @@
       <div class="autostart-body update-body">
         <div class="autostart-copy update-copy">
           <p class="autostart-lead">当前版本 <b id="updateCurrent">—</b><span id="updateLatestWrap" hidden> · 最新版本 <b id="updateLatest">—</b></span></p>
-          <p class="hint">从 GitHub Release 检查更新，点一次自动下载、备份、替换代码并重启。模型、平台、账号数据和数据库都保留。</p>
+          <p class="hint">从 GitHub Release 检查更新，点一次自动下载、备份、替换代码并重启。Windows / macOS / Linux 都支持；模型、平台、账号数据和数据库都保留。</p>
+          <p class="hint update-runtime-note" id="updateRuntimeNote" hidden></p>
           <div class="update-notes" id="updateNotes" hidden></div>
           <div class="update-progress" id="updateProgress" hidden>
             <div class="update-bar"><i id="updateBar"></i></div>

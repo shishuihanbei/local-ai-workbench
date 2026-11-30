@@ -315,7 +315,9 @@ def render_page(path: Path) -> HTMLResponse:
     这样前端不用手写版本号，升级只改 `backend/version.py`，也不会出现
     HTML 与 JS/CSS 版本错位导致的缓存旧代码问题。
     """
-    html = path.read_text(encoding="utf-8").replace("__ASSET_VERSION__", ASSET_VERSION)
+    html = (path.read_text(encoding="utf-8")
+            .replace("__ASSET_VERSION__", ASSET_VERSION)
+            .replace("__VERSION__", VERSION))
     return HTMLResponse(html, headers={"Cache-Control": "no-store, max-age=0"})
 
 
