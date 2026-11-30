@@ -7,7 +7,8 @@ import time
 from typing import Any
 
 from ..db import execute, fetch_all, fetch_one
-from . import access
+from .. import ollama_tags
+from . import access, hf_models, platform_deploy, platform_models
 
 PREFIX = "sk-wb-"
 MAX_ACTIVE = 20
@@ -93,23 +94,82 @@ async def authenticate(raw: str, ip: str = "", scope: str = "") -> dict[str, Any
             "key_id": row["key_id"], "key_name": row["key_name"]}
 
 
-async def models_for(user: dict) -> list[dict[str, Any]]:
-    """API 可用的本地与第三方模型，按用户权限过滤。"""
+def _local_ready(row: dict[str, Any], cfg: dict[str, Any], tags: set[str] | None = None) -> bool:
+    """本地清单行是否真的已有可用副本。
+
+    API Key 只暴露“当前真的能调用”的本地模型：没下载的 GGUF、没拉取的
+    Ollama tag、没下载完的仓库都不出现在 /v1/models 里，也不会因为客户端
+    读列表就触发任何下载。
+    """
+    from ..config import model_file_path
+    if int(row.get("installable", 1)):
+        path = model_file_path(cfg, row.get("filename") or "")
+        expected = int(row.get("total_bytes") or 0)
+        return bool(path.is_file() and (not expected or path.stat().st_size + 1024 >= expected))
+    tag = str(row.get("ollama_tag") or ollama_tags.tag_for(
+        row.get("key") or "", row.get("alias") or ""))
+    if str(row.get("engine") or "").strip().lower() == "ollama" or tag:
+        if not tag:
+            return False
+        if tags is None:
+            tags = ollama_tags.local_tags(platform_deploy.ollama_models_dir(cfg))
+        return ollama_tags.tag_in(tag, tags)
+    return hf_models.downloaded(cfg, row["key"])
+
+
+async def local_state(key: str) -> bool | None:
+    """返回本地模型的就绪状态；不是本地清单里的模型返回 None。"""
     from ..config import load_config
-    local_enabled = bool(load_config().get("local_enabled", True))
+    key = (key or "").strip()
+    if not key:
+        return None
+    row = await fetch_one("SELECT * FROM models WHERE key=? OR alias=?", (key, key))
+    if not row:
+        return None
+    return _local_ready(row, load_config())
+
+
+async def local_unready(key: str) -> bool:
+    """这个 key 是否是“本地清单里有、但还没下载完”的模型。"""
+    return (await local_state(key)) is False
+
+
+async def models_for(user: dict) -> list[dict[str, Any]]:
+    """API 可用的本地与第三方模型，按用户权限过滤。
+
+    本地模型必须已经下载/拉取完成；云端供应商模型本来就通过 API Key 远程调用，
+    只标记为 api，不参与本地下载，也不显示“已下载”。
+    """
+    from ..config import load_config
+    cfg = load_config()
+    local_enabled = bool(cfg.get("local_enabled", True))
     allowed = await access.allowed_for(user)
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
     if local_enabled:
-        for row in await fetch_all("SELECT key,alias,label,filename FROM models ORDER BY sort,key"):
+        tags = ollama_tags.local_tags(platform_deploy.ollama_models_dir(cfg))
+        for row in await fetch_all("SELECT * FROM models ORDER BY sort,key"):
             names = {row["key"]} | ({row["alias"]} if row.get("alias") else set())
             if allowed is not None and not (names & allowed):
                 continue
-            if row["key"] in seen:
+            if row["key"] in seen or not _local_ready(row, cfg, tags):
                 continue
             seen.add(row["key"])
             items.append({"id": row["key"], "label": row.get("label") or row["key"],
-                          "owned_by": "local", "kind": "local"})
+                          "owned_by": "local", "kind": "local", "downloadable": False})
+        # 已启动平台里真实可调用的模型（Ollama tag、LM Studio、自定义 API）也要出现在
+        # /v1/models；否则 API 客户端看不到默认模型，或看不到刚拉完的平台模型。
+        for pm in await platform_models.reachable(cfg):
+            mid = str(pm.get("key") or "")
+            if not mid or mid in seen:
+                continue
+            seen.add(mid)
+            items.append({
+                "id": mid, "label": pm.get("label") or mid,
+                "owned_by": pm.get("source_platform") or "platform",
+                "kind": "api" if pm.get("api_direct") else "local",
+                "downloadable": False,
+            })
     for pool in await fetch_all("SELECT name,note FROM cluster_pools WHERE enabled=1 ORDER BY id"):
         name = str(pool.get("name") or "").strip()
         if not name or name in seen:
@@ -117,7 +177,8 @@ async def models_for(user: dict) -> list[dict[str, Any]]:
         if allowed is not None and name not in allowed:
             continue
         seen.add(name)
-        items.append({"id": name, "label": name, "owned_by": "cluster", "kind": "cluster"})
+        items.append({"id": name, "label": name, "owned_by": "cluster", "kind": "cluster",
+                      "downloadable": False})
     for p in await fetch_all("SELECT name,models FROM providers WHERE enabled=1 ORDER BY id"):
         for name in [x.strip() for x in (p["models"] or "").split(",") if x.strip()]:
             if name in seen:
@@ -125,5 +186,6 @@ async def models_for(user: dict) -> list[dict[str, Any]]:
             if allowed is not None and name not in allowed:
                 continue
             seen.add(name)
-            items.append({"id": name, "label": name, "owned_by": p["name"], "kind": "cloud"})
+            items.append({"id": name, "label": name, "owned_by": p["name"], "kind": "api",
+                          "downloadable": False})
     return items

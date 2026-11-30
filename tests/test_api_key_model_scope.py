@@ -1,0 +1,112 @@
+"""API Key 只暴露已就绪的本地模型；API 直连模型不当作已下载副本。"""
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from pathlib import Path
+
+from backend.config import DB_PATH, load_config
+from backend.services import platform_models
+from tests.conftest import auth
+
+
+def _db():
+    return sqlite3.connect(str(DB_PATH))
+
+
+def _insert_model(key: str, total: int = 100000, complete: bool = False):
+    path = Path(load_config()["models_dir"]) / f"{key}.gguf"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * (total if complete else 10))
+    with _db() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO models(key,label,family,note,filename,total_bytes,repo,fit,"
+            "sort,category,engine,homepage,installable) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (key, key, "测试", "API Key 测试", path.name, total, "", "unknown", 999,
+             "text", "llama.cpp", "", 1),
+        )
+    return path
+
+
+def _cleanup(key: str):
+    with _db() as db:
+        db.execute("DELETE FROM models WHERE key=?", (key,))
+    path = Path(load_config()["models_dir"]) / f"{key}.gguf"
+    path.unlink(missing_ok=True)
+    path.with_name(path.name + ".part").unlink(missing_ok=True)
+
+
+def _api_key(client, admin_token) -> str:
+    return client.post("/api/api-keys", headers=auth(admin_token),
+                       json={"name": "pytest-model-scope"}).json()["key"]
+
+
+def test_v1_models_lists_only_downloaded_local_and_cloud_api(client, admin_token):
+    key = "pytest-api-ready"
+    path = _insert_model(key, complete=True)
+    missing = "pytest-api-missing"
+    _insert_model(missing, complete=False)
+    provider_name = "pytest-cloud"
+    try:
+        client.post("/api/admin/providers", headers=auth(admin_token), json={
+            "name": provider_name, "kind": "openai",
+            "base_url": "https://api.example.com/v1", "api_key": "sk-test",
+            "models": "cloud-chat", "enabled": True,
+        })
+        token = _api_key(client, admin_token)
+        r = client.get("/v1/models", headers={"Authorization": "Bearer " + token})
+        assert r.status_code == 200, r.text
+        rows = {m["id"]: m["owned_by"] for m in r.json()["data"]}
+        assert key in rows, "完整下载的本地模型应可用"
+        assert missing not in rows, "没下完的本地模型不能冒充可用模型"
+        assert rows["cloud-chat"] == provider_name, "API Key 直连模型仍应可用"
+    finally:
+        with _db() as db:
+            db.execute("DELETE FROM providers WHERE name=?", (provider_name,))
+        _cleanup(key)
+        _cleanup(missing)
+
+
+def test_chat_with_undownloaded_local_model_refuses_without_pulling(client, admin_token):
+    key = "pytest-api-no-pull"
+    _insert_model(key, complete=False)
+    try:
+        token = _api_key(client, admin_token)
+        r = client.post("/v1/chat/completions",
+                        headers={"Authorization": "Bearer " + token},
+                        json={"model": key, "messages": [{"role": "user", "content": "你好"}]})
+        assert r.status_code == 400, r.text
+        body = r.json()
+        assert body["error"]["code"] == "model_not_downloaded"
+        assert "不会自动拉取" in body["error"]["message"]
+    finally:
+        _cleanup(key)
+
+
+def test_custom_openai_platform_is_api_direct(monkeypatch):
+    async def fake_status(cfg, selected, **kwargs):
+        return [{
+            "key": "custom", "name": "自定义 OpenAI 兼容", "healthy": True,
+            "base_url": "https://api.example.com", "models": ["remote-chat"],
+            "homepage": "", "multimodal": "多模态看服务",
+        }]
+
+    monkeypatch.setattr(platform_models.platforms, "status", fake_status)
+    platform_models.invalidate()
+    try:
+        items = asyncio.run(platform_models.reachable(ttl=0))
+        item = next(m for m in items if m["key"] == "remote-chat")
+        assert item["download_method"] == "api"
+        assert item["api_direct"] is True
+        assert "不下载到本机" in item["note"]
+        assert item["engine_text"] == "API Key 直连，不需要下载模型"
+    finally:
+        platform_models.invalidate()
+
+
+def test_model_page_hides_download_for_api_direct_models():
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "backend" / "console" / "models.js").read_text(encoding="utf-8")
+    assert 'm.download_method === "api" || m.api_direct' in js
+    assert "API 直连" in js
+    assert 'm.download_method !== "api"' in js

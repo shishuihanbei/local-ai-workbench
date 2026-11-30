@@ -229,6 +229,9 @@ async function pollEngineInstall(key) {
 function statusBadge(m) {
   const d = m.download || {};
   const st = m.ollama_state || {};
+  if (m.download_method === "api" || m.api_direct) {
+    return `<span class="badge ok">API 直连</span><div class="sub">Key 直连远程模型，不下载到本机</div>`;
+  }
   if (m.engine === "Ollama") {
     if (m.ollama_pulled) {
       return `<span class="badge good">已拉取</span>${m.available === false ? `<div class="sub warn-text">本地部署已关闭，去聊天前先在顶栏「部署」开启</div>` : ""}`;
@@ -299,7 +302,8 @@ function ollamaAction(m) {
 }
 
 function modelReady(m) {
-  return !!(m.downloaded || m.ollama_pulled);
+  // API Key 直连的远程模型不算“我的模型/已下载”，它不占本地模型盘，也没有下载入口
+  return m.download_method !== "api" && !!(m.downloaded || m.ollama_pulled);
 }
 
 function humanBytes(n) {
@@ -503,7 +507,12 @@ function renderModelRows() {
       const running = dl.state === "running";
       const failed = dl.state === "error";
       const isDefault = !!(data.default_model && data.default_model === m.key);
-      if (m.installable === false) {
+      if (m.download_method === "api" || m.api_direct) {
+        act.push(`<span class="badge ok" title="远程 API 模型：只传请求，不下载模型文件">API 直连</span>`);
+        if (m.available !== false) {
+          act.push(`<a class="btn small ghost" href="/?model=${encodeURIComponent(m.key)}" target="_blank" rel="noreferrer" title="打开聊天页并选中这个远程模型">去聊天</a>`);
+        }
+      } else if (m.installable === false) {
         if (m.engine_repo) {
           const tip = m.engine_ready
             ? `用 ${m.engine_recommend || "独立引擎"} 下载整仓库到模型目录`

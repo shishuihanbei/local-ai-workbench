@@ -55,11 +55,20 @@ async def _select_model(user: dict, requested: str | None) -> tuple[str | None, 
         if not await access.can_use(user, requested):
             return None, _error("该模型未对当前用户开放", 403, "permission_error",
                                 "model_not_allowed")
+        api_ids = {m["id"] for m in await apikeys.models_for(user)}
+        if requested not in api_ids and await apikeys.local_unready(requested):
+            return None, _error(
+                "这个本地模型还没下载，API Key 不会自动拉取；先到控制台「模型」页下载或拉取后再调用",
+                400, "invalid_request_error", "model_not_downloaded")
         return requested, None
     first = await access.first_model(user)
     if first == "":
         return None, _error("管理员尚未给该用户分配可用模型", 403, "permission_error")
     if first:
+        if await apikeys.local_unready(first):
+            return None, _error(
+                "默认模型还没下载，API Key 不会自动拉取；先到控制台「模型」页下载或拉取后再调用",
+                400, "invalid_request_error", "model_not_downloaded")
         return first, None
     cfg = load_config()
     if cfg.get("local_enabled", True) is False:
@@ -70,7 +79,12 @@ async def _select_model(user: dict, requested: str | None) -> tuple[str | None, 
                 return names[0], None
         return None, _error("本地部署已关闭，且没有可用的第三方模型", 503, "server_error",
                             "local_disabled")
-    return str(cfg.get("model") or ""), None
+    default = str(cfg.get("model") or "")
+    if default and await apikeys.local_unready(default):
+        return None, _error(
+            "默认模型还没下载，API Key 不会自动拉取；先到控制台「模型」页下载或拉取后再调用",
+            400, "invalid_request_error", "model_not_downloaded")
+    return default, None
 
 
 def _messages_text(messages: list[dict]) -> str:

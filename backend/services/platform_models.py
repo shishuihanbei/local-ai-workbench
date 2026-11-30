@@ -116,12 +116,18 @@ async def reachable(cfg: dict[str, Any] | None = None, ttl: float = _TTL_SECONDS
                 category, label, kind = "vision", "多模态 / 视觉", "vision"
             else:
                 category, label, kind = "text", "文字 / 对话", "chat"
+            # 自定义 OpenAI 兼容服务通常就是“填一个 API Key 直接调用”的远程模型：
+            # 它由对方提供推理，工作台只转发请求，不应该被当成“已下载的本地模型”，
+            # 也不能出现下载/拉取/删除副本入口。
+            api_direct = str(item.get("key") or "") == "custom"
             out.append({
                 "key": mid,
                 "alias": "",
                 "label": mid,
                 "family": platform_name,
-                "note": f"来自本地部署平台 {platform_name} 的 OpenAI 兼容服务",
+                "note": (f"通过 API Key 直连 {platform_name} 的 OpenAI 兼容服务，不下载到本机"
+                         if api_direct else
+                         f"来自本地部署平台 {platform_name} 的 OpenAI 兼容服务"),
                 "filename": "",
                 "total_bytes": 0,
                 "repo": "",
@@ -141,7 +147,10 @@ async def reachable(cfg: dict[str, Any] | None = None, ttl: float = _TTL_SECONDS
                 "engine_recommend_key": str(item.get("key") or ""),
                 "engine_package": "",
                 "engine_gpu": bool(item.get("multimodal")),
-                "engine_text": "平台服务已启动，模型可直接在前端切换",
+                "engine_text": ("API Key 直连，不需要下载模型" if api_direct
+                                else "平台服务已启动，模型可直接在前端切换"),
+                "download_method": "api" if api_direct else "platform",
+                "api_direct": api_direct,
                 "downloaded": True,
                 "partial": False,
                 "bytes": 0,
@@ -152,8 +161,9 @@ async def reachable(cfg: dict[str, Any] | None = None, ttl: float = _TTL_SECONDS
                 "source_platform": platform_name,
                 "platform_key": str(item.get("key") or ""),
                 "base_url": base,
-                "advice": {"level": "good", "label": platform_name,
-                           "text": "已在本地平台服务中检测到该模型"},
+                "advice": {"level": "good", "label": ("API Key 直连" if api_direct else platform_name),
+                           "text": ("远程 API 已连通，不占用本地模型盘" if api_direct
+                                    else "已在本地平台服务中检测到该模型")},
             })
 
     _CACHE["at"] = now
