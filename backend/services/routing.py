@@ -8,6 +8,7 @@ import json
 
 from ..config import load_config
 from ..db import fetch_all, fetch_one
+from .. import ollama_tags
 from . import platform_models
 from .secrets_store import decrypt
 
@@ -57,9 +58,19 @@ async def resolve(body, cfg: dict | None = None) -> dict:
     }
 
     selected_model = body.model or str(cfg.get("model") or "")
+    wanted = {selected_model}
+    if selected_model:
+        row = await fetch_one("SELECT key,alias,engine FROM models WHERE key=? OR alias=?",
+                              (selected_model, selected_model))
+        if row and str(row.get("engine") or "").strip().lower() == "ollama":
+            tag = ollama_tags.tag_for(row["key"], row.get("alias") or "")
+            if tag:
+                wanted.add(tag)
     if local_enabled and selected_model:
         for platform_model in await platform_models.reachable(cfg):
-            if platform_model["key"] == selected_model:
+            pm_key = str(platform_model["key"] or "")
+            if pm_key == selected_model or any(
+                    ollama_tags.tag_in(w, [pm_key]) for w in wanted if w):
                 reason = (f"请求模型 {selected_model} 命中本地平台 {platform_model['source_platform']}"
                           if body.model else
                           f"默认模型 {selected_model} 命中本地平台 {platform_model['source_platform']}")
@@ -68,7 +79,7 @@ async def resolve(body, cfg: dict | None = None) -> dict:
                     "provider_id": None,
                     "base": platform_model["base_url"],
                     "key": "",
-                    "model": platform_model["key"],
+                    "model": pm_key,
                     "strategy": "platform",
                     "reason": reason,
                     "route_id": None,

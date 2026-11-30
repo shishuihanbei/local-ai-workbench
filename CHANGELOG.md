@@ -1,5 +1,14 @@
 # 更新日志
 
+## 0.10.1.18 — 2026-11-30
+
+### 新增
+- 支持 **OpenAI Responses API**：`POST /v1/responses`，兼容 Cherry Studio 等把协议选成“OpenAI Responses”的客户端；支持非流式与流式（`response.output_text.delta` / `response.completed`），文本对话可用。
+
+### 修复
+- Ollama 目录里的模型键（如 `ollama-phi4-mini`）会映射到真实平台 tag（如 `phi4-mini:latest`）再调用，不再落到未启动的 llama.cpp 端口返回 502。
+- `/v1/models` 兼容 POST；直连本地上游无 Key 时不再发送空 `Authorization` 头。
+
 ## 0.10.1.17 — 2026-11-30
 
 ### 修复

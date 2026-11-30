@@ -655,3 +655,241 @@ async def chat_completions(request: Request):
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ---------------------------------------------------------------- Responses API
+# Cherry Studio 等客户端可把协议选成「OpenAI Responses」。它们调用
+# POST /v1/responses，而不是 /v1/chat/completions；这里把请求翻成聊天补全，
+# 再把结果包装回 Responses 对象/事件，避免客户端看到 404/405。
+
+def _resp_text(value) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        parts = []
+        for part in value:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict):
+                text = part.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts)
+    return ""
+
+
+def _responses_messages(body: dict) -> list[dict]:
+    messages: list[dict] = []
+    instructions = body.get("instructions")
+    if isinstance(instructions, str) and instructions.strip():
+        messages.append({"role": "system", "content": instructions.strip()})
+    raw = body.get("input")
+    if isinstance(raw, str):
+        if raw.strip():
+            messages.append({"role": "user", "content": raw})
+    elif isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str):
+                messages.append({"role": "user", "content": item})
+                continue
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role") or "user")
+            if item.get("type") in ("function_call_output",):
+                output = item.get("output")
+                text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
+                messages.append({"role": "tool", "content": text})
+                continue
+            content = item.get("content")
+            if isinstance(content, list):
+                text_parts = []
+                extra = []
+                for part in content:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") in ("input_text", "output_text", "text"):
+                        text_parts.append(str(part.get("text") or ""))
+                    elif part.get("type") == "input_image" and part.get("image_url"):
+                        url = part.get("image_url")
+                        extra.append({"type": "image_url",
+                                      "image_url": {"url": url if isinstance(url, str) else url.get("url", "")}})
+                if extra:
+                    merged = ([{"type": "text", "text": "".join(text_parts)}] if text_parts else []) + extra
+                    messages.append({"role": role, "content": merged})
+                elif text_parts:
+                    messages.append({"role": role, "content": "".join(text_parts)})
+            elif isinstance(content, str) and content:
+                messages.append({"role": role, "content": content})
+    if not messages and isinstance(body.get("messages"), list):
+        messages = body["messages"]
+    return messages
+
+
+def _resp_usage(usage: dict) -> dict:
+    prompt = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+    completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+    return {
+        "input_tokens": prompt,
+        "input_tokens_details": {"cached_tokens": 0},
+        "output_tokens": completion,
+        "output_tokens_details": {"reasoning_tokens": 0},
+        "total_tokens": int(usage.get("total_tokens") or prompt + completion),
+    }
+
+
+def _resp_object(model: str, text: str, usage: dict, response_id: str,
+                 item_id: str, created_at: int, status: str = "completed") -> dict:
+    output = []
+    if status == "completed":
+        output.append({
+            "id": item_id,
+            "type": "message",
+            "status": "completed",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": text, "annotations": []}],
+        })
+    return {
+        "id": response_id,
+        "object": "response",
+        "created_at": created_at,
+        "status": status,
+        "error": None,
+        "incomplete_details": None,
+        "instructions": None,
+        "max_output_tokens": None,
+        "model": model,
+        "output": output,
+        "parallel_tool_calls": True,
+        "tool_choice": "auto",
+        "tools": [],
+        "usage": _resp_usage(usage),
+        "metadata": {},
+    }
+
+
+def _sse_event(name: str, data: dict) -> bytes:
+    return (f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n").encode("utf-8")
+
+
+async def _responses_chat_request(request: Request, body: dict, messages: list[dict]) -> Request:
+    stream = bool(body.get("stream", False))
+    try:
+        max_tokens = int(body.get("max_output_tokens") or body.get("max_tokens") or 2048)
+    except (TypeError, ValueError):
+        max_tokens = 2048
+    chat_body = {
+        "model": body.get("model"),
+        "messages": messages,
+        "stream": stream,
+        "temperature": body.get("temperature", 0.7),
+        "max_tokens": max(1, min(max_tokens, 8192)),
+    }
+    for key in ("top_p", "stop", "presence_penalty", "frequency_penalty", "seed"):
+        if key in body:
+            chat_body[key] = body[key]
+    raw = json.dumps(chat_body, ensure_ascii=False).encode("utf-8")
+
+    async def receive():
+        return {"type": "http.request", "body": raw, "more_body": False}
+
+    return Request(scope=request.scope, receive=receive)
+
+
+@router.post("/v1/responses")
+async def responses(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return _error("请求体必须是 JSON")
+    if not isinstance(body, dict):
+        return _error("请求体必须是 JSON 对象")
+    messages = _responses_messages(body)
+    if not messages:
+        return _error("input 不能为空")
+    result = await chat_completions(await _responses_chat_request(request, body, messages))
+    model = str(body.get("model") or "local")
+    response_id = "resp_" + uuid.uuid4().hex[:20]
+    item_id = "msg_" + uuid.uuid4().hex[:20]
+    created_at = int(time.time())
+
+    if not isinstance(result, StreamingResponse):
+        if result.status_code != 200:
+            return JSONResponse(json.loads(result.body), status_code=result.status_code)
+        data = json.loads(result.body)
+        choice = (data.get("choices") or [{}])[0] or {}
+        msg = choice.get("message") or {}
+        text = msg.get("content") if isinstance(msg.get("content"), str) else ""
+        return JSONResponse(_resp_object(model, text or "", data.get("usage") or {},
+                                         response_id, item_id, created_at))
+
+    async def events():
+        seq = 0
+        content: list[str] = []
+        usage: dict = {}
+
+        def event(name: str, data: dict):
+            nonlocal seq
+            data.setdefault("sequence_number", seq)
+            seq += 1
+            return _sse_event(name, data)
+
+        in_progress = _resp_object(model, "", {}, response_id, item_id, created_at,
+                                   status="in_progress")
+        yield event("response.created", {"type": "response.created", "response": in_progress})
+        yield event("response.in_progress", {"type": "response.in_progress", "response": in_progress})
+        yield event("response.output_item.added", {
+            "type": "response.output_item.added", "output_index": 0,
+            "item": {"id": item_id, "type": "message", "status": "in_progress",
+                     "role": "assistant", "content": []},
+        })
+        yield event("response.content_part.added", {
+            "type": "response.content_part.added", "item_id": item_id,
+            "output_index": 0, "content_index": 0,
+            "part": {"type": "output_text", "text": "", "annotations": []},
+        })
+        async for raw_chunk in result.body_iterator:
+            text_chunk = raw_chunk.decode("utf-8", "replace") if isinstance(raw_chunk, bytes) else str(raw_chunk)
+            for line in text_chunk.splitlines():
+                if not line.startswith("data:"):
+                    continue
+                raw = line[5:].strip()
+                if not raw or raw == "[DONE]":
+                    continue
+                try:
+                    obj = json.loads(raw)
+                except Exception:
+                    continue
+                if obj.get("error"):
+                    err = obj["error"]
+                    yield event("error", {"type": "error", "error": err})
+                    continue
+                if obj.get("usage"):
+                    usage = obj["usage"]
+                for choice in obj.get("choices") or []:
+                    piece = (choice.get("delta") or {}).get("content")
+                    if isinstance(piece, str) and piece:
+                        content.append(piece)
+                        yield event("response.output_text.delta", {
+                            "type": "response.output_text.delta", "item_id": item_id,
+                            "output_index": 0, "content_index": 0, "delta": piece,
+                        })
+        full = "".join(content)
+        yield event("response.output_text.done", {
+            "type": "response.output_text.done", "item_id": item_id,
+            "output_index": 0, "content_index": 0, "text": full,
+        })
+        yield event("response.content_part.done", {
+            "type": "response.content_part.done", "item_id": item_id,
+            "output_index": 0, "content_index": 0,
+            "part": {"type": "output_text", "text": full, "annotations": []},
+        })
+        final = _resp_object(model, full, usage, response_id, item_id, created_at)
+        yield event("response.output_item.done", {
+            "type": "response.output_item.done", "output_index": 0,
+            "item": final["output"][0],
+        })
+        yield event("response.completed", {"type": "response.completed", "response": final})
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+

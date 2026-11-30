@@ -7,10 +7,11 @@ import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 from backend.config import DB_PATH, load_config
 from backend.routers import openai_api
-from backend.services import platform_models
+from backend.services import platform_models, routing
 from tests.conftest import auth
 
 
@@ -101,8 +102,22 @@ class _NoAuthUpstream(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("content-length") or 0)
-        self.rfile.read(length)
+        payload = json.loads(self.rfile.read(length) or b"{}")
         type(self).seen_auth.append(self.headers.get("Authorization"))
+        if payload.get("stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            for text in ("收", "到"):
+                chunk = {"id": "chatcmpl-noauth", "object": "chat.completion.chunk",
+                         "model": "fake-local",
+                         "choices": [{"index": 0, "delta": {"content": text}}]}
+                self.wfile.write(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode())
+                self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+            return
         raw = json.dumps({
             "id": "chatcmpl-noauth", "object": "chat.completion", "model": "fake-local",
             "choices": [{"index": 0, "message": {"role": "assistant", "content": "收到"},
@@ -137,6 +152,62 @@ def test_direct_upstream_without_key_omits_authorization(client, admin_token, mo
         assert r.status_code == 200, r.text
         assert r.json()["choices"][0]["message"]["content"] == "收到"
         assert _NoAuthUpstream.seen_auth[-1] is None
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_ollama_db_key_routes_to_real_platform_tag(monkeypatch):
+    key = "pytest-ollama-route"
+    _insert_model(key)
+    with _db() as db:
+        db.execute("UPDATE models SET engine='Ollama', alias='phi4-mini' WHERE key=?", (key,))
+
+    async def fake_reachable(cfg=None):
+        return [{"key": "phi4-mini:latest", "source_platform": "Ollama",
+                 "base_url": "http://127.0.0.1:11434/v1"}]
+
+    monkeypatch.setattr(platform_models, "reachable", fake_reachable)
+    monkeypatch.setattr(routing.ollama_tags, "tag_for", lambda key, alias="": "phi4-mini")
+    try:
+        decision = asyncio.run(routing.resolve(SimpleNamespace(model=key), load_config()))
+        assert decision["model"] == "phi4-mini:latest"
+        assert decision["base"] == "http://127.0.0.1:11434/v1"
+        assert decision["strategy"] == "platform"
+    finally:
+        _cleanup(key)
+
+
+def test_responses_api_nonstream_and_stream(client, admin_token, monkeypatch):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _NoAuthUpstream)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    async def fake_resolve(body, cfg=None):
+        return {"base": f"http://127.0.0.1:{port}/v1", "key": "", "model": body.model,
+                "provider": "local", "reason": "pytest"}
+
+    monkeypatch.setattr(openai_api.routing, "resolve", fake_resolve)
+    try:
+        token = _api_key(client, admin_token)
+        headers = {"Authorization": "Bearer " + token}
+        r = client.post("/v1/responses", headers=headers, json={
+            "model": "pytest-direct-upstream", "input": "你好", "stream": False,
+        })
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["object"] == "response"
+        assert data["status"] == "completed"
+        assert data["output"][0]["content"][0]["text"] == "收到"
+
+        with client.stream("POST", "/v1/responses", headers=headers, json={
+            "model": "pytest-direct-upstream", "input": "你好", "stream": True,
+        }) as response:
+            assert response.status_code == 200
+            body = "\n".join(response.iter_lines())
+        assert "response.output_text.delta" in body
+        assert "收到" in body
+        assert "response.completed" in body
     finally:
         server.shutdown()
         server.server_close()
