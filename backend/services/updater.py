@@ -199,16 +199,48 @@ def _runner_path() -> Path:
     return Path(__file__).with_name("update_runner.py")
 
 
+def _spawn_windows_detached(args: list[str], cwd: Path, log_path: Path) -> None:
+    """用 WMI 创建更新进程，让它脱离当前服务的进程树。
+
+    直接用 Popen 时，更新进程仍是服务的子进程；stop.ps1 清理服务进程树时
+    会把它一起结束（Windows 的 venv 启动器还会再套一层）。WMI 创建出来的
+    进程挂在 WmiPrvSE 下，停服务不会连带杀掉它。
+    """
+    import base64
+
+    cmdline = subprocess.list2cmdline([str(a) for a in args])
+    script = (
+        "$cmd = '" + cmdline.replace("'", "''") + "'\n"
+        "$cwd = '" + str(cwd).replace("'", "''") + "'\n"
+        "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+        "-Arguments @{CommandLine=$cmd; CurrentDirectory=$cwd}\n"
+        "if ($r.ReturnValue -ne 0) { Write-Output ('WMI_ERROR=' + $r.ReturnValue); exit 1 }\n"
+        "Write-Output ('PID=' + $r.ProcessId)\n"
+    )
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    proc = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=25, creationflags=CREATE_NO_WINDOW,
+    )
+    output = (proc.stdout or "").strip()
+    if proc.returncode != 0 or "PID=" not in output:
+        raise RuntimeError(f"WMI 启动更新进程失败：{output or proc.stderr.strip() or proc.returncode}")
+    with open(log_path, "a", encoding="utf-8") as log:
+        log.write(f"WMI 更新进程：{output}\n")
+
+
 def _spawn_runner(src: Path, tag: str, backup: Path, zip_path: Path) -> None:
-    if not IS_WINDOWS:
-        # Linux/macOS 也能更新，但当前主战场是 Windows；脚本用同一份 runner。
-        pass
     UPDATES_DIR.mkdir(parents=True, exist_ok=True)
     runner = UPDATES_DIR / "apply_update.py"
     shutil.copy2(_runner_path(), runner)
     log_path = UPDATES_DIR / "apply.log"
+    # Windows 的 venv python.exe 只是启动器，会再拉起一个基础解释器子进程。
+    # 更新执行器必须直接跑基础解释器，否则 stop.ps1 跳过执行器 PID 时仍可能把启动器结束，
+    # 导致真正的执行器被连带终止。执行器只用标准库，基础解释器完全够用。
+    runner_python = getattr(sys, "_base_executable", None) or sys.executable
     args = [
-        sys.executable, str(runner),
+        runner_python, str(runner),
         "--root", str(BASE_DIR),
         "--stage", str(src),
         "--target", tag,
@@ -220,6 +252,14 @@ def _spawn_runner(src: Path, tag: str, backup: Path, zip_path: Path) -> None:
     with open(log_path, "a", encoding="utf-8") as log:
         log.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] 启动更新进程：{tag}\n")
         log.flush()
+    if IS_WINDOWS:
+        try:
+            _spawn_windows_detached(args, BASE_DIR, log_path)
+            return
+        except Exception as exc:
+            with open(log_path, "a", encoding="utf-8") as log:
+                log.write(f"WMI 方式失败，退回普通子进程：{exc}\n")
+    with open(log_path, "a", encoding="utf-8") as log:
         subprocess.Popen(
             args,
             cwd=str(BASE_DIR),
