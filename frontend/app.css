@@ -717,6 +717,8 @@ html[data-theme="dark"] .avatar { background: linear-gradient(145deg, #253157, #
 .msg-actions button { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 7px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 10.5px; }
 .msg-actions button:hover { background: var(--panel-soft); color: var(--text-2); }
 .msg-actions svg { width: 13px; height: 13px; }
+.msg-actions button.active { background: var(--brand-soft); color: var(--brand-ink); font-weight: 600; }
+.msg-meta { margin: 5px 0 0; color: var(--muted); font-size: 10px; opacity: .85; }
 @media (hover: none) { .msg-actions { opacity: .55; } }
 .kb-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .kb-tags span { padding: 2px 7px; border-radius: 6px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10px; }

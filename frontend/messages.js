@@ -84,7 +84,7 @@
     if (opts.tool_images && opts.tool_images.length) appendToolImages(row, opts.tool_images);
     if (opts.web) renderWebTags(row, opts.web);
     if (opts.files && opts.files.length) renderFiles(row, opts.files);
-    if (opts.actions) renderActions(row, opts.content || "");
+    if (opts.actions) renderActions(row, opts.content || "", opts);
     if (!opts.streaming) finishAssistantThinking(row, { seconds: 0 });
     $("#messages").appendChild(row);
     scrollBottom(true);
@@ -710,14 +710,84 @@
     if (ev.key === "Escape") closeFilePreview();
   }
 
-  function renderActions(row, content) {
+  function renderActions(row, content, opts = {}) {
     const box = $(".msg-actions", row);
     if (!box) return;
+    const fb = opts.feedback && (opts.feedback.score === 1 || opts.feedback.score === -1)
+      ? opts.feedback.score : 0;
     box.innerHTML = `
+      <button type="button" data-like class="${fb === 1 ? "active" : ""}" title="有帮助">${'<svg><use href="#i-like"/></svg>'}赞</button>
+      <button type="button" data-dislike class="${fb === -1 ? "active" : ""}" title="没帮助">${'<svg><use href="#i-dislike"/></svg>'}踩</button>
       <button type="button" data-copy-text>${'<svg><use href="#i-copy"/></svg>'}复制</button>
       <button type="button" data-tts>${'<svg><use href="#i-voice"/></svg>'}朗读</button>
+      <button type="button" data-md-export title="导出 Markdown">${'<svg><use href="#i-download"/></svg>'}导出</button>
       <button type="button" data-regen>${'<svg><use href="#i-refresh"/></svg>'}重新生成</button>`;
     box.dataset.content = content;
+    if (opts.messageId) box.dataset.messageId = String(opts.messageId);
+    box.dataset.feedback = String(fb);
+    renderMetaLine(row, opts);
+  }
+
+  function renderMetaLine(row, opts = {}) {
+    const body = $(".body", row);
+    if (!body) return;
+    const old = $(".msg-meta", row);
+    if (old) old.remove();
+    const parts = [];
+    if (opts.model) parts.push(String(opts.model));
+    const ms = Number(opts.total_ms || opts.ttft_ms || 0);
+    if (ms > 0) parts.push(`${(ms / 1000).toFixed(1)}s`);
+    const tok = Number(opts.tokens_in || 0) + Number(opts.tokens_out || 0) || Number(opts.tokens || 0);
+    if (tok > 0) parts.push(`${tok} tokens`);
+    if (Number(opts.tool_rounds || 0) > 0) parts.push(`工具 ${opts.tool_rounds} 轮`);
+    if (!parts.length) return;
+    const line = document.createElement("div");
+    line.className = "msg-meta";
+    line.textContent = parts.join(" · ");
+    const box = $(".msg-actions", row);
+    body.insertBefore(line, box ? box.nextSibling : null);
+  }
+
+  function setFeedbackState(row, score) {
+    const box = $(".msg-actions", row);
+    if (!box) return;
+    const like = $("[data-like]", box);
+    const dislike = $("[data-dislike]", box);
+    if (like) like.classList.toggle("active", score === 1);
+    if (dislike) dislike.classList.toggle("active", score === -1);
+    box.dataset.feedback = String(score);
+  }
+
+  async function submitFeedback(btn, score) {
+    const row = btn.closest(".msg");
+    const box = $(".msg-actions", row);
+    const mid = box && box.dataset.messageId;
+    if (!mid) { toast("回答还没落库，稍候再反馈"); return; }
+    const current = Number(box.dataset.feedback || 0);
+    const next = current === score ? 0 : score;
+    try {
+      const data = await api(`/api/chat/messages/${mid}/feedback`, {
+        method: "POST", body: { score: next },
+      });
+      setFeedbackState(row, Number(data.score ?? next));
+    } catch (e) { toast(e.message); }
+  }
+
+  function exportMessageMd(btn) {
+    const row = btn.closest(".msg");
+    const box = $(".msg-actions", row);
+    const text = (box && box.dataset.content) || ($(".msg-text", row)?.textContent) || "";
+    if (!text.trim()) { toast("没有可导出的内容"); return; }
+    const title = ($("#currentTitle")?.textContent || "回答")
+      .replace(/[\\/:*?"<>|]/g, "").trim().slice(0, 40) || "回答";
+    const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${title}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   function scrollBottom(force = false) {

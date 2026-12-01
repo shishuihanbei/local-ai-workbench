@@ -61,9 +61,31 @@ async function loadRequests() {
     : `<tr><td colspan="11" style="color:var(--muted)">没有匹配的记录</td></tr>`;
 }
 
+async function loadFeedback() {
+  const body = $("feedbackRows");
+  if (!body) return;
+  try {
+    const d = await api("/api/admin/feedback?limit=20");
+    const items = d.items || [];
+    const hint = $("feedbackHint");
+    if (hint) hint.textContent = `用户对回答的 👍/👎 与备注，最近 ${items.length} 条`;
+    body.innerHTML = items.length ? items.map((r) => `
+      <tr>
+        <td class="mono" style="font-size:12px">${esc(fmtTime(r.created_at))}</td>
+        <td>${esc(r.username || "已删除用户")}</td>
+        <td class="req-conv">${r.conv_id ? `<div class="req-conv-title" title="${esc(r.conv_title || "未命名对话")}">${esc(r.conv_title || "未命名对话")}</div><div class="sub mono">#${esc(r.conv_id)}</div>` : "—"}</td>
+        <td>${r.score === 1 ? '<span class="badge good">👍 赞</span>' : '<span class="badge warn">👎 踩</span>'}</td>
+        <td class="req-conv" title="${esc(r.content || "")}">${esc((r.content || "").slice(0, 60)) || "—"}</td>
+        <td>${esc(r.comment || "") || "—"}</td>
+      </tr>`).join("")
+      : `<tr><td colspan="6" style="color:var(--muted)">暂无反馈</td></tr>`;
+  } catch (e) {
+    body.innerHTML = `<tr><td colspan="6" style="color:var(--muted)">${esc(e.message)}</td></tr>`;
+  }
+}
+
 /* 列表里标出这条回答走的是通用助手工具闭环，还是半自主兜底检索 */
-function agentCell(r) {
-  let attrs = {};
+function agentCell(r) {  let attrs = {};
   try {
     attrs = typeof r.llm_attrs === "string" ? JSON.parse(r.llm_attrs) : (r.llm_attrs || {});
   } catch {

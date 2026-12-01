@@ -1409,6 +1409,24 @@ async def _migration_028_custom_tools(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_029_message_feedback(db: aiosqlite.Connection) -> None:
+    """消息反馈：👍/👎 落库，供后续评测与提示词迭代。"""
+    await db.execute(
+        "CREATE TABLE IF NOT EXISTS message_feedback("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "message_id INTEGER NOT NULL,"
+        "user_id INTEGER NOT NULL,"
+        "score INTEGER NOT NULL DEFAULT 0,"
+        "comment TEXT NOT NULL DEFAULT '',"
+        "created_at REAL NOT NULL DEFAULT 0,"
+        "updated_at REAL NOT NULL DEFAULT 0,"
+        "UNIQUE(message_id,user_id))"
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_feedback_message ON message_feedback(message_id)")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1438,6 +1456,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (26, "hybrid_assist", _migration_026_hybrid_assist),
     (27, "model_presets", _migration_027_model_presets),
     (28, "custom_tools", _migration_028_custom_tools),
+    (29, "message_feedback", _migration_029_message_feedback),
 ]
 
 

@@ -161,6 +161,22 @@ async def list_requests(page: int = 1, size: int = 20, status: str = "", model: 
     return {"items": rows, "total": (total or {}).get("c", 0), "page": page, "size": size}
 
 
+@router.get("/feedback")
+async def list_feedback(limit: int = Query(20, ge=1, le=200),
+                        user: dict = Depends(admin_user)):
+    """消息反馈汇总：供后台检索 👍/👎 与备注。"""
+    rows = await fetch_all(
+        "SELECT f.id,f.message_id,f.user_id,f.score,f.comment,f.created_at,"
+        "c.title AS conv_title,c.id AS conv_id,"
+        "SUBSTR(m.content,1,160) AS content,"
+        "(SELECT u.username FROM users u WHERE u.id=f.user_id) username "
+        "FROM message_feedback f "
+        "LEFT JOIN messages m ON m.id=f.message_id "
+        "LEFT JOIN conversations c ON c.id=m.conversation_id "
+        "ORDER BY f.id DESC LIMIT ?", (limit,))
+    return {"items": rows}
+
+
 @router.get("/requests/{rid}")
 async def request_detail(rid: int, user: dict = Depends(admin_user)):
     row = await fetch_one(

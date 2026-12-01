@@ -259,23 +259,33 @@
             done = true;
             stopped = !!evt.stopped;
             if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
+            const actionOpts = {
+              messageId: evt.message_id,
+              model: currentModel(),
+              ttft_ms: evt.ttft_ms || 0,
+              total_ms: evt.total_ms || 0,
+              tokens_in: evt.tokens_in || 0,
+              tokens_out: evt.tokens_out || 0,
+              tokens: evt.tokens || 0,
+              tool_rounds: evt.tool_rounds || 0,
+            };
             const files = Array.isArray(evt.files) ? evt.files : [];
             if (files.length) {
               fileDone = true;
               content = evt.summary || `已生成${files[0].label || "文件"}，点击下方卡片下载。`;
               setAssistantText(assistant, content, false);
               renderFiles(assistant, files);
-              renderActions(assistant, content);
+              renderActions(assistant, content, actionOpts);
             } else if (fileMode && evt.file_error) {
               setAssistantText(assistant, content || "（没有返回内容）", false);
               const note = document.createElement("div");
               note.className = "file-note";
               note.textContent = `${evt.file_error}。以上正文可直接复制。`;
               $(".body", assistant).appendChild(note);
-              renderActions(assistant, content);
+              renderActions(assistant, content, actionOpts);
             } else {
               setAssistantText(assistant, content, false);
-              renderActions(assistant, content);
+              renderActions(assistant, content, actionOpts);
             }
             if (evt.ttft_ms) $("#currentMeta").textContent = `首字 ${(evt.ttft_ms / 1000).toFixed(1)}s · ${evt.tokens || 0} tokens`;
             finishAssistantThinking(assistant);

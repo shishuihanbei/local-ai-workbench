@@ -17,7 +17,7 @@ def test_migration_creates_task_tables(client, admin_token):
         assert {"scheduled_tasks", "task_runs", "workbench_active"} <= names
         row = await fetch_one(
             "SELECT version,name FROM schema_migrations ORDER BY version DESC LIMIT 1")
-        assert row["version"] == 28 and row["name"] == "custom_tools"
+        assert row["version"] == 29 and row["name"] == "message_feedback"
 
     asyncio.run(check())
 
@@ -216,5 +216,6 @@ def test_workbench_active_is_saved_per_user(client, admin_token):
         assert client.get("/api/workbench/active", headers=auth(admin_token)).json()["key"] == ""
     finally:
         client.put("/api/workbench/active", json={"key": original}, headers=auth(admin_token))
+
 
 

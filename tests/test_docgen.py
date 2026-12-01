@@ -184,7 +184,7 @@ def test_generated_table_and_list(client, admin_token):
     from backend.db import fetch_all, fetch_one
     row = asyncio.run(fetch_one(
         "SELECT version,name FROM schema_migrations ORDER BY version DESC LIMIT 1"))
-    assert row["version"] == 28 and row["name"] == "custom_tools"
+    assert row["version"] == 29 and row["name"] == "message_feedback"
     columns = {r["name"] for r in asyncio.run(fetch_all("PRAGMA table_info(generated_files)"))}
     assert {"expires_at", "deleted_at"} <= columns
     res = client.get("/api/files/generated", headers=auth(admin_token))
@@ -271,5 +271,6 @@ def test_retention_settings_and_cleanup(client, admin_token):
     asyncio.run(docgen.enrich_file_list(items, 1))
     assert items[0]["cleaned"] is True and items[0]["expired"] is True
     assert items[0]["deleted_text"]
+
 
 

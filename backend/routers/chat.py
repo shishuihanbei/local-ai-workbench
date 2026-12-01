@@ -70,6 +70,11 @@ class TruncateBody(BaseModel):
     message_id: int = Field(ge=1)
 
 
+class FeedbackBody(BaseModel):
+    score: int = Field(ge=-1, le=1)
+    comment: str | None = ""
+
+
 class ChatBody(BaseModel):
     conversation_id: int | None = None
     message: str
@@ -170,6 +175,10 @@ async def messages(cid: int, user: dict = Depends(current_user)):
     rows = await fetch_all(
         "SELECT id,role,content,reasoning,tokens,meta,created_at FROM messages "
         "WHERE conversation_id=? ORDER BY id", (cid,))
+    feedback_rows = await fetch_all(
+        "SELECT message_id,score,comment FROM message_feedback WHERE user_id=?",
+        (user["id"],))
+    feedback = {r["message_id"]: r for r in feedback_rows}
     for r in rows:
         r["meta"] = parse_meta(r.get("meta"))
         meta = r["meta"] if isinstance(r["meta"], dict) else {}
@@ -179,6 +188,9 @@ async def messages(cid: int, user: dict = Depends(current_user)):
                 await docgen.enrich_file_list(files, user["id"])
             except Exception:
                 pass
+        fb = feedback.get(r["id"])
+        if fb:
+            meta["feedback"] = {"score": int(fb["score"]), "comment": fb["comment"] or ""}
     return {"conversation": row, "items": rows}
 
 
@@ -205,6 +217,34 @@ async def truncate_messages(cid: int, body: TruncateBody, user: dict = Depends(c
         raise HTTPException(400, "只能从用户消息处重发")
     await execute("DELETE FROM messages WHERE conversation_id=? AND id>=?", (cid, body.message_id))
     return {"ok": True, "deleted_from": body.message_id}
+
+
+@router.post("/chat/messages/{message_id}/feedback")
+async def feedback_message(message_id: int, body: FeedbackBody,
+                           user: dict = Depends(current_user)):
+    """👍/👎 反馈；score=0 表示取消。只允许反馈自己会话里的助手消息。"""
+    hit = await fetch_one(
+        "SELECT m.id,m.role,c.user_id FROM messages m "
+        "JOIN conversations c ON c.id=m.conversation_id "
+        "WHERE m.id=?", (message_id,))
+    if not hit or int(hit["user_id"]) != int(user["id"]):
+        raise HTTPException(404, "消息不存在")
+    if hit["role"] != "assistant":
+        raise HTTPException(400, "只能对助手消息反馈")
+    now = time.time()
+    score = int(body.score)
+    if score == 0:
+        await execute("DELETE FROM message_feedback WHERE message_id=? AND user_id=?",
+                      (message_id, user["id"]))
+        return {"ok": True, "score": 0}
+    await execute(
+        "INSERT INTO message_feedback(message_id,user_id,score,comment,created_at,updated_at) "
+        "VALUES(?,?,?,?,?,?) "
+        "ON CONFLICT(message_id,user_id) DO UPDATE SET score=excluded.score,"
+        "comment=excluded.comment,updated_at=excluded.updated_at",
+        (message_id, user["id"], score, str(body.comment or "")[:500], now, now))
+    await audit(user, "chat.feedback", f"message {message_id} {score:+d}")
+    return {"ok": True, "score": score}
 
 
 # ------------------------------------------------------------------ 生成
@@ -1166,6 +1206,14 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                     action=mod_cfg["output_action"] if mod_cfg["enabled"] else "warn",
                     words=hit_words, text=full or reason, model=model_name, conversation_id=cid)
             if full or reason:
+                ptok = int(usage.get("prompt_tokens") or 0)
+                ctok = int(usage.get("completion_tokens") or 0)
+                if not ptok:
+                    ptok = pipeline.estimate_tokens(prompt_text)
+                if not ctok:
+                    ctok = pipeline.estimate_tokens(full + reason)
+                elapsed_ms = int((time.monotonic() - upstream_started) * 1000)
+                tool_rounds = sum(1 for a in agent_trace if a.get("tool"))
                 meta = {"model": model_name, "stopped": status == "stopped",
                         "kb": extra.get("kb", []), "trace_id": ctx["trace_id"],
                         "provider": decision["provider"], "web": extra.get("web") or None,
@@ -1179,11 +1227,14 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                         "file_error": file_error or None,
                         "model_switch": extra.get("model_switch") or None,
                         "auto": auto_info,
+                        "ttft_ms": ttft_ms, "total_ms": elapsed_ms,
+                        "tokens_in": ptok, "tokens_out": ctok,
+                        "tool_rounds": tool_rounds,
                         "tool_images": [u for a in agent_trace for u in (a.get("images") or [])][:8]}
                 msg_id = await execute(
                     "INSERT INTO messages(conversation_id,role,content,reasoning,tokens,meta,created_at) "
                     "VALUES(?,?,?,?,?,?,?)",
-                    (cid, "assistant", display, reason, _tokens(full),
+                    (cid, "assistant", display, reason, ptok + ctok,
                      json.dumps(meta, ensure_ascii=False), time.time()))
                 for f in files:
                     try:
@@ -1273,7 +1324,7 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                 ],
             }
             await logbus.put(event)
-            yield f"data: {json.dumps({'type':'done','message_id':msg_id,'stopped':status=='stopped','chars':len(full),'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'tokens':ptok+ctok,'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
+            yield f"data: {json.dumps({'type':'done','message_id':msg_id,'stopped':status=='stopped','chars':len(full),'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':total_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':sum(1 for a in agent_trace if a.get('tool')),'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

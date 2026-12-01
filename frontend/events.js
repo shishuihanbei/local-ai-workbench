@@ -262,6 +262,12 @@
         playAssistantSpeech(ttsBtn.closest(".msg"), ttsBtn);
         return;
       }
+      const likeBtn = ev.target.closest("[data-like]");
+      if (likeBtn) { submitFeedback(likeBtn, 1); return; }
+      const dislikeBtn = ev.target.closest("[data-dislike]");
+      if (dislikeBtn) { submitFeedback(dislikeBtn, -1); return; }
+      const mdBtn = ev.target.closest("[data-md-export]");
+      if (mdBtn) { exportMessageMd(mdBtn); return; }
       if (ev.target.closest("[data-web-retry]")) {
         setWeb(true);
         S.lastWeb = true;

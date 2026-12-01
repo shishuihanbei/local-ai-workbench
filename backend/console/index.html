@@ -195,6 +195,18 @@
       </div>
       <div class="pager"><button class="btn small" id="prevPage">上一页</button><span id="pageInfo"></span><button class="btn small" id="nextPage">下一页</button></div>
     </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>消息反馈</h2>
+        <span class="hint" id="feedbackHint">用户对回答的 👍/👎 与备注，最近 20 条</span>
+      </div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>时间</th><th>用户</th><th>会话</th><th>反馈</th><th>回答摘录</th><th>备注</th></tr></thead>
+          <tbody id="feedbackRows"></tbody>
+        </table>
+      </div>
+    </section>
     <section class="panel" id="reqDetail" hidden>
       <div class="panel-head"><h2>明细</h2><span class="hint" id="detailHint"></span></div>
       <div class="detail" id="detailBody"></div>

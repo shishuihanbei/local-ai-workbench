@@ -117,6 +117,14 @@
             files: meta.files || [],
             model_switch: meta.model_switch || null,
             auto: meta.auto || null,
+            feedback: meta.feedback || null,
+            messageId: m.id,
+            ttft_ms: meta.ttft_ms || 0,
+            total_ms: meta.total_ms || 0,
+            tokens_in: meta.tokens_in || 0,
+            tokens_out: meta.tokens_out || 0,
+            tool_rounds: meta.tool_rounds || 0,
+            tokens: m.tokens || 0,
             actions: true,
           });
         }
