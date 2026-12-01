@@ -181,7 +181,7 @@ def test_frontend_has_vision_switch_and_preview():
     att_js = (root / "attachments.js").read_text(encoding="utf-8")
     msg_js = (root / "messages.js").read_text(encoding="utf-8")
     assert '"text", "code", "vision"' in models_js.replace("'", '"')
-    assert "vision: !!model.vision" in gen_js
+    assert "vision: (autoMode ? imageCount > 0 : !!model.vision) && !!model.vision" in gen_js
     assert "preferVisionModel" in att_js
     assert "attachVisionHint" in att_js
     assert "msg-images" in msg_js

@@ -59,6 +59,7 @@
       </div>`;
     const textEl = $(".msg-text", row);
     if (opts.reasoning) renderAssistantReasoning(row, opts.reasoning, { done: true });
+    if (opts.auto) renderAutoModel(row, opts.auto);
     if (opts.model_switch) renderModelSwitch(row, opts.model_switch);
     if (opts.streaming) startAssistantThinking(row);
     if (opts.content && !opts.streaming) {
@@ -336,6 +337,27 @@
     const sec = Math.max(1, Math.round((Date.now() - (row._thinkingStarted || Date.now())) / 1000));
     $(".reasoning-time", box).textContent = `${sec} 秒`;
     $(".reasoning-brief", box).textContent = thinkingWebBrief(row._agentActions || []);
+  }
+
+  /* 自动模式下实际用了哪个模型：只在作者行尾加个小字，不弹横幅、不改选择器 */
+  function renderAutoModel(row, info) {
+    if (!row || !info) return;
+    const author = $(".msg-author", row);
+    if (!author) return;
+    let tag = $(".msg-author-model", author);
+    if (!tag) {
+      tag = document.createElement("span");
+      tag.className = "msg-author-model";
+      author.appendChild(tag);
+    }
+    const name = String(info.model || "").trim();
+    if (!name) {
+      tag.hidden = true;
+      return;
+    }
+    tag.hidden = false;
+    tag.textContent = `自动 · ${name}`;
+    tag.title = info.reason || "自动按任务挑的模型";
   }
 
   function renderModelSwitch(row, sw) {

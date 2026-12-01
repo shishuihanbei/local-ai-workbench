@@ -58,28 +58,46 @@
     updateWelcome();
   }
 
+  /* 选择器最上面的一项：用户显式选「自动」才会按任务换模型 */
+  const AUTO_MODEL = "auto";
+  const AUTO_LABEL = "自动 · 按任务";
+
   function renderModelOptions() {
     const select = $("#modelSelect");
+    const autoOpt = `<option value="${AUTO_MODEL}">${AUTO_LABEL}</option>`;
     const modelOpts = S.models.map((m) => `<option value="${esc(m.key)}">${esc(modelLabel(m))}</option>`).join("");
-    select.innerHTML = modelOpts || `<option value="">暂无可用模型</option>`;
+    select.innerHTML = modelOpts ? autoOpt + modelOpts : autoOpt + `<option value="">暂无可用模型</option>`;
     let current = (S.prefs && S.prefs.model) || "";
-    /* 用户存的模型只要还在列表里就照用，不再因为「它是轻量模型」就悄悄改选别的。 */
-    if (!current || !S.models.some((m) => m.key === current)) {
-      const fallback = S.models.find((m) => modelRunnable(m) && !m.light)
-        || S.models.find((m) => modelRunnable(m))
-        || S.models.find((m) => m.downloaded !== false && !m.light)
-        || S.models.find((m) => m.downloaded !== false)
-        || S.models[0];
-      current = (fallback && fallback.key) || S.serverModel || "";
-    }
-    if (current && S.models.some((m) => m.key === current)) {
-      select.value = current;
+    if (current === AUTO_MODEL) {
+      select.value = AUTO_MODEL;
+    } else {
+      /* 用户存的模型只要还在列表里就照用，不再因为「它是轻量模型」就悄悄改选别的。 */
+      if (!current || !S.models.some((m) => m.key === current)) {
+        const fallback = S.models.find((m) => modelRunnable(m) && !m.light)
+          || S.models.find((m) => modelRunnable(m))
+          || S.models.find((m) => m.downloaded !== false && !m.light)
+          || S.models.find((m) => m.downloaded !== false)
+          || S.models[0];
+        current = (fallback && fallback.key) || S.serverModel || "";
+      }
+      if (current && S.models.some((m) => m.key === current)) {
+        select.value = current;
+      }
     }
     const selected = select.options[select.selectedIndex];
     select.title = selected ? selected.textContent : "";
     renderPresetOptions();
     if (typeof syncAgentModelLock === "function") syncAgentModelLock();
   }
+
+  /* 自动模式这一轮用哪个模型“代表”去检查就绪状态、能不能看图 */
+  function autoPickModel(withVision) {
+    const all = (S.models || []).filter((m) => (!withVision || m.vision));
+    const ready = all.filter((m) => modelRunnable(m));
+    const pool = ready.length ? ready : all;
+    return pool.find((m) => !m.light) || pool[0] || null;
+  }
+
 
   /* 助手和模型是两个并列的下拉：助手只加提示词，真正跑的还是模型那个 */
   function renderPresetOptions() {
@@ -112,7 +130,9 @@
     if (!el) return;
     const minB = Number(row && row.min_b) || 0;
     const picked = selectedModel();
-    if (!row || minB <= 0 || !picked || !picked.light) {
+    /* 自动模式自己会按任务挑模型，别在这里再劝他换 */
+    const auto = (S.prefs && S.prefs.model) === AUTO_MODEL;
+    if (!row || auto || minB <= 0 || !picked || !picked.light) {
       el.hidden = true;
       el.textContent = "";
       return;
@@ -122,6 +142,15 @@
   }
 
   function setModel(key, persist = true) {
+    if (key === AUTO_MODEL) {
+      $("#modelSelect").value = AUTO_MODEL;
+      if (persist) savePrefs({ model: AUTO_MODEL });
+      $("#modelSelect").title = `自动 · 按任务：轻活沿用默认模型，重活挑你能用的最大模型`;
+      updatePresetHint((S.presets || []).find((p) => p.slug === (S.prefs && S.prefs.preset)));
+      if (typeof syncAgentModelLock === "function") syncAgentModelLock();
+      updateWelcome();
+      return;
+    }
     if (!S.models.some((m) => m.key === key)) return;
     $("#modelSelect").value = key;
     if (persist) savePrefs({ model: key });
@@ -283,7 +312,12 @@
 
   function selectedModel() {
     const key = (S.prefs && S.prefs.model) || $("#modelSelect").value || "";
+    if (key === AUTO_MODEL) return null;   /* 自动不是某个具体模型 */
     return S.models.find((m) => m.key === key) || null;
+  }
+
+  function modelIsAuto() {
+    return ((S.prefs && S.prefs.model) || $("#modelSelect").value || "") === AUTO_MODEL;
   }
 
   function renderWelcomeDate() {
@@ -384,7 +418,7 @@
     const note = $("#welcomeNote");
     if (!note) return;
     const m = selectedModel();
-    if (m) {
+    if (m || modelIsAuto()) {
       note.textContent = "";
       note.hidden = true;
       return;

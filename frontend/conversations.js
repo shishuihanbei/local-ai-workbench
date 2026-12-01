@@ -115,6 +115,7 @@
             agent_trace: Array.isArray(meta.agent_trace) ? meta.agent_trace : [],
             files: meta.files || [],
             model_switch: meta.model_switch || null,
+            auto: meta.auto || null,
             actions: true,
           });
         }

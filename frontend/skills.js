@@ -121,7 +121,9 @@
   }
 
   function modelSupportsAgentTools() {
-    const m = selectedModel();
+    /* 自动模式没有固定模型，用“这一轮大概会用到的那个”来判断工具能力 */
+    const m = (typeof modelIsAuto === "function" && modelIsAuto())
+      ? autoPickModel(false) : selectedModel();
     return !!m && m.owned_by !== "cluster" && m.engine !== "cluster";
   }
 

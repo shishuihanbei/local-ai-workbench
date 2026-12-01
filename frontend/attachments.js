@@ -22,6 +22,15 @@
       return;
     }
     hint.hidden = false;
+    const auto = (typeof modelIsAuto === "function" && modelIsAuto());
+    const vision0 = (S.models || []).find((m) => m.vision && modelRunnable(m));
+    if (auto) {
+      hint.classList.toggle("is-warn", !vision0);
+      hint.textContent = vision0
+        ? `自动模式：带图这条会用 ${modelLabel(vision0)} 看图。`
+        : "自动模式下没有能看图的模型：先到「模型」页拉取 Qwen2.5-VL 3B 等，或仅用 OCR 文字。";
+      return;
+    }
     const model = selectedModel();
     if (model && model.vision) {
       hint.classList.remove("is-warn");
@@ -37,6 +46,12 @@
 
   function preferVisionModel() {
     if (!hasImageAttachments()) return false;
+    /* 自动模式本来就会按任务挑，别把用户从「自动」悄悄改选成某个视觉模型 */
+    if (typeof modelIsAuto === "function" && modelIsAuto()) {
+      const vision0 = (S.models || []).find((m) => m.vision && modelRunnable(m));
+      renderVisionHint();
+      return !!vision0;
+    }
     const model = selectedModel();
     if (model && model.vision) {
       renderVisionHint();

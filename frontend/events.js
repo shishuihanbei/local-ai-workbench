@@ -258,6 +258,7 @@
       const key = $("#modelSelect").value || "";
       if (!key) return;
       setModel(key);
+      if (key === AUTO_MODEL) return;   /* 自动不是具体模型，不用预加载 */
       ensureModelLoaded(key).catch((e) => toast(e.message || "模型加载失败"));
     });
 

@@ -14,6 +14,7 @@
   }
 
   function currentModel() {
+    if (typeof modelIsAuto === "function" && modelIsAuto()) return AUTO_MODEL;
     const m = selectedModel();
     if (m && m.key) return m.key;
     const v = $("#modelSelect").value || "";
@@ -30,9 +31,14 @@
     }
     if (!S.user) return showAuth();
     if (!S.models.length) return toast("当前账号没有可用模型，请联系管理员分配");
-    let model = selectedModel();
+    const autoMode = (S.prefs && S.prefs.model) === AUTO_MODEL;
+    const imageCount = (opts.regenerate ? [] : S.attachments).filter((f) => f.kind === "image").length;
+    let model = autoMode ? autoPickModel(imageCount > 0) : selectedModel();
+    if (autoMode && !model) {
+      return toast(imageCount > 0 ? "自动模式下没有能看图的模型，请手动选一个" : "自动模式下没有可用模型");
+    }
     if (!model) return toast("请先选择模型");
-    if (!modelRunnable(model)) {
+    if (!autoMode && !modelRunnable(model)) {
       await ensureModelLoaded(model.key);
       model = selectedModel();
       if (!modelRunnable(model)) return toast("模型尚未就绪，请重新选择");
@@ -48,7 +54,6 @@
     const agent = S.agentId ? (S.agents.find((a) => Number(a.id) === Number(S.agentId)) || null) : null;
     if (!message && attachments.length) message = "请阅读这些附件并总结要点。";
     if (!message) return;
-    const imageCount = attachments.filter((f) => f.kind === "image").length;
     if (imageCount && !model.vision) {
       toast("当前模型不能直接看图：本轮只带 OCR 文字，换视觉模型后可看原图");
     }
@@ -97,7 +102,7 @@
       library_docs: [...S.librarySelected],
       regenerate: regen,
       attachments: attachments.map((f) => f.id),
-      vision: !!model.vision,
+      vision: (autoMode ? imageCount > 0 : !!model.vision) && !!model.vision,
       skill: skill ? skill.id : null,
       preset: (S.prefs && S.prefs.preset) || null,
       web: !!web,
@@ -183,6 +188,7 @@
               }
             }
             if (evt.kb && evt.kb.length) renderKbTags(assistant, evt.kb);
+            if (evt.auto) renderAutoModel(assistant, evt.auto);
             if (evt.model_switch) {
               renderModelSwitch(assistant, evt.model_switch);
               /* 真被换过就把选择器同步成实际用的模型，别让上面写着 0.5B、回答却来自 9B。 */

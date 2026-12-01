@@ -1,6 +1,7 @@
 """模型适配：避免用 0.5B 这类玩具模型去接写报告、做 PPT 的真实任务。"""
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 
@@ -10,6 +11,12 @@ _TASK_RE = re.compile(
     r"ppt|幻灯片|演示文稿|word|excel|表格|pdf|代码|脚本|计划|大纲|论文|简历"
 )
 LIGHT_MAX_B = 1.5
+# 选择器里的“自动 · 按任务”：用户显式勾选后才允许按任务换模型
+AUTO_MODEL = "auto"
+
+
+def wants_auto(raw: str | None) -> bool:
+    return str(raw or "").strip().lower() in (AUTO_MODEL, "__auto__")
 
 
 def params_b(*texts: str) -> float | None:
@@ -95,3 +102,77 @@ async def maybe_escalate(body, cfg: dict[str, Any], fmt: str = "") -> dict[str, 
     if not target:
         return None
     return {"from": current, **target}
+
+
+async def auto_target(cfg: dict[str, Any], user: dict | None,
+                      message: str, fmt: str = "") -> dict[str, Any] | None:
+    """“自动 · 按任务”专用：用户显式勾了自动，才按任务挑模型。
+
+    轻任务沿用默认模型，重任务挑用户真能用的模型里参数最大的那个。
+    返回 None 表示没有可挑的候选，调用方按原默认路由走。
+    """
+    from . import access
+
+    strong = needs_strong(message, fmt)
+
+    async def usable(items: list[tuple[float, str, str]]) -> list[tuple[float, str, str]]:
+        keep: list[tuple[float, str, str]] = []
+        for score, key, source in items:
+            if not key or any(key == k for _, k, _ in keep):
+                continue
+            if await access.can_use(user, key):
+                keep.append((score, key, source))
+        return keep
+
+    local: list[tuple[float, str, str]] = []
+    default = str(cfg.get("model") or "").strip()
+    if default:
+        local.append((params_b(default) or 0, default, "默认模型"))
+    try:
+        from ..db import fetch_all
+        for row in await fetch_all("SELECT name FROM cluster_pools WHERE enabled=1 ORDER BY id"):
+            name = str(row["name"] or "").strip()
+            if name and all(name != k for _, k, _ in local):
+                local.append((params_b(name) or 0, name, "算力池"))
+    except Exception:
+        pass
+    local_ok = await usable(local)
+
+    if strong:
+        strong_local = [x for x in local_ok if not is_light(x[1])]
+        if strong_local:
+            score, key, source = sorted(strong_local, reverse=True)[0]
+            return {"model": key, "task": "strong", "score": score,
+                    "reason": f"重任务，用{source}里参数最大的"}
+    else:
+        if local_ok:
+            hit = next((x for x in local_ok if x[1] == default), None)
+            score, key, source = hit or sorted(local_ok, reverse=True)[0]
+            return {"model": key, "task": "light", "score": score,
+                    "reason": f"轻任务，沿用{source}"}
+
+    # 本地候选都太小（或没有本地候选）时才去探平台模型，别把网络探测放在首包路径上；
+    # 探测本身也可能卡在不可达的平台，给个上限，超时就按本地候选处理。
+    try:
+        from . import platform_models
+        platforms = await asyncio.wait_for(platform_models.reachable(cfg), timeout=4)
+    except Exception:
+        platforms = []
+    cands: list[tuple[float, str, str]] = []
+    for item in platforms:
+        key = str(item.get("key") or "").strip()
+        if not key or any(key == k for _, k, _ in local_ok) or any(key == k for _, k, _ in cands):
+            continue
+        score = params_b(key, str(item.get("label") or "")) or 0
+        cands.append((score, key, str(item.get("source_platform") or "本地平台")))
+    remote_ok = await usable(cands)
+    if remote_ok:
+        score, key, source = sorted(remote_ok, reverse=True)[0]
+        return {"model": key, "task": "strong" if strong else "light", "score": score,
+                "reason": f"重任务，用{source}的模型" if strong else f"沿用{source}的模型"}
+    if local_ok:
+        score, key, source = sorted(local_ok, reverse=True)[0]
+        return {"model": key, "task": "light", "score": score,
+                "reason": f"没有更大的可用模型，沿用{source}"}
+    return None
+

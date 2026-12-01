@@ -463,6 +463,10 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
         raise APIError(429, reason, QUOTA_EXCEEDED)
     cfg = load_config()
     body.model = (body.model or "").strip() or None
+    # 「自动 · 按任务」是用户显式选的：只有他把选择器切到这个选项，才允许按任务换模型
+    auto_mode = model_fit.wants_auto(body.model)
+    if auto_mode:
+        body.model = None
     agent: dict[str, Any] | None = None
     if body.agent_id:
         agent = await collab.agent_for_chat(int(body.agent_id), user)
@@ -470,6 +474,7 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
             raise HTTPException(404, "智能体不存在或无权使用")
         if agent.get("model"):
             body.model = str(agent["model"]).strip() or body.model
+            auto_mode = False  # 智能体自带模型，不再按任务挑
         if agent.get("system_prompt"):
             base = (body.system_prompt or cfg.get("system_prompt") or "").strip()
             body.system_prompt = (agent["system_prompt"].strip()
@@ -481,7 +486,7 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
             raise HTTPException(403, "该模型未对当前用户开放")
     if body.assist_reason and assist.sensitivity(body.message, cfg):
         raise HTTPException(403, "请求包含敏感信息，不能使用云端补强")
-    if not body.model:
+    if not body.model and not auto_mode:
         # 受限用户未指定模型时，自动落到名单里的第一个模型；管理员仍走默认路由
         first = await access.first_model(user)
         if first == "":
@@ -489,6 +494,25 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
         if first:
             body.model = first
     fmt_pre = docgen.resolve_format(body.output_format, body.message)
+    auto_info: dict[str, Any] | None = None
+    if auto_mode:
+        if body.vision:
+            # 图片请求要能真看图的模型，不按任务随机挑
+            fallback = await access.first_model(user)
+            body.model = body.model or (fallback or None)
+            auto_info = {"model": body.model or "", "task": "vision",
+                         "reason": "图片请求沿用当前模型，自动模式不改视觉模型"}
+        else:
+            pick = await model_fit.auto_target(cfg, user, body.message, fmt_pre or "")
+            if pick:
+                body.model = pick["model"]
+                auto_info = {"model": pick["model"], "task": pick["task"],
+                             "reason": pick["reason"], "score": pick.get("score") or 0}
+            else:
+                fallback = await access.first_model(user)
+                body.model = body.model or (fallback or None)
+                auto_info = {"model": body.model or "", "task": "none",
+                             "reason": "没有可自动挑选的候选，沿用默认模型"}
     # 视觉模型在会话里时不要再按“任务复杂”切到纯文本大模型，否则图片会被丢掉。
     if body.vision:
         model_switch = None
@@ -892,7 +916,7 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
             model_usage.begin(usage_model, str(user.get("username") or ""))
 
         try:
-            yield f"data: {json.dumps({'type':'meta','conversation_id':cid,'kb':extra.get('kb',[]),'web':extra.get('web') or None,'memory':extra.get('memory') or None,'model':model_name,'provider':decision['provider'],'trace_id':ctx['trace_id'],'route':decision['strategy'],'file_mode':bool(extra.get('file_mode')),'output_format':extra.get('output_format') or None,'model_switch':extra.get('model_switch') or None,'agent_mode':bool(use_agent),'agent_plan':extra.get('agent_plan') or None,'agent_tools':extra.get('agent_tools') or [],'assist':assist_info}, ensure_ascii=False)}\n\n".encode()
+            yield f"data: {json.dumps({'type':'meta','conversation_id':cid,'kb':extra.get('kb',[]),'web':extra.get('web') or None,'memory':extra.get('memory') or None,'model':model_name,'provider':decision['provider'],'trace_id':ctx['trace_id'],'route':decision['strategy'],'file_mode':bool(extra.get('file_mode')),'output_format':extra.get('output_format') or None,'model_switch':extra.get('model_switch') or None,'auto':auto_info,'agent_mode':bool(use_agent),'agent_plan':extra.get('agent_plan') or None,'agent_tools':extra.get('agent_tools') or [],'assist':assist_info}, ensure_ascii=False)}\n\n".encode()
             if extra.get("web_fallback"):
                 note = "原文档链接需要登录，无法直接读取；以下是按文档标题检索到的公开资料概要，并非原文档内容。\n\n"
                 content_buf.append(note)
@@ -1119,7 +1143,8 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                         "agent_plan": extra.get("agent_plan") or None,
                         "agent_trace": agent_trace,
                         "file_error": file_error or None,
-                        "model_switch": extra.get("model_switch") or None}
+                        "model_switch": extra.get("model_switch") or None,
+                        "auto": auto_info}
                 msg_id = await execute(
                     "INSERT INTO messages(conversation_id,role,content,reasoning,tokens,meta,created_at) "
                     "VALUES(?,?,?,?,?,?,?)",

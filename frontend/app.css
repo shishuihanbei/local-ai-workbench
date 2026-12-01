@@ -544,6 +544,7 @@ html[data-theme="dark"] .avatar { background: linear-gradient(145deg, #253157, #
   color: var(--brand-ink); font-size: 9.5px; font-weight: 650;
 }
 .msg-author b { color: var(--text-2); font-size: 11.5px; }
+.msg-author-model { color: var(--muted); font-size: 10px; opacity: .9; }
 .reasoning { margin: 0 0 9px; overflow: visible; }
 .reasoning summary {
   display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%;
