@@ -21,7 +21,7 @@ from ..db import audit, execute, fetch_all, fetch_one, parse_meta
 from ..security import current_user, user_from_any_token
 from ..services import (access, admission, attachments, cluster, collab, docgen, kb,
                         library, llama, memory, model_fit, model_usage, moderation,
-                        prompts, quota, routing, skills, tts, websearch)
+                        presets, prompts, quota, routing, skills, tts, websearch)
 from ..services import agent as agent_runtime
 from ..services import agent_semi, assist
 
@@ -78,6 +78,7 @@ class ChatBody(BaseModel):
     attachments: list[int] = Field(default_factory=list)
     vision: bool = False          # 当前模型是视觉模型，图片以 image_url 直接送入
     skill: str | None = None
+    preset: str | None = Field(default=None, max_length=32)  # 预设助手（只加提示词，不换模型）
     web: bool = False
     agent_id: int | None = None
     agent_mode: bool | None = None
@@ -93,6 +94,12 @@ class TTSBody(BaseModel):
 
 
 # ------------------------------------------------------------------ 会话
+@router.get("/chat/presets")
+async def list_presets():
+    """预设助手清单：只改提示词，不改用户选的模型。"""
+    return {"items": presets.list_public()}
+
+
 @router.get("/chat/skills")
 async def list_skills(user: dict = Depends(current_user)):
     return {"items": skills.list_public()}
@@ -210,6 +217,11 @@ async def _build_context(user: dict, body: ChatBody, cfg: dict,
         "core.system", cfg.get("system_prompt") or "")
     use_kb = cfg.get("kb_enabled", False) if body.use_kb is None else body.use_kb
     meta: dict[str, Any] = {}
+    # 预设助手：只补一段用途约束，模型仍然是用户在下拉里选的那个，不换模型
+    preset_row = presets.get(body.preset)
+    if preset_row:
+        system_prompt = (system_prompt + "\n\n" + preset_row["prompt"]).strip()
+        meta["preset"] = {"slug": preset_row["slug"], "name": preset_row["name"]}
     msgs: list[dict] = []
     if skill is None:
         skill = skills.get(body.skill)

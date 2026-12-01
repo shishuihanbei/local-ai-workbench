@@ -34,9 +34,16 @@
         && ["text", "code", "vision"].includes(m.category || "text")
         && modelSelectable(m, d));
       S.serverModel = S.localEnabled ? ((d.server && d.server.model) || "") : "";
-      // 控制台“去聊天”带 ?model=key 打开前台时，直接选中这个模型并清掉 query，
-      // 避免用户之后手动换模型、刷新页面又被强行切回来。
-      try {
+    } catch {
+      S.models = [];
+    }
+    try {
+      const p = await api("/api/chat/presets");
+      S.presets = p.items || [];
+    } catch {
+      S.presets = [];
+    }
+    try {
         const wanted = new URLSearchParams(location.search).get("model");
         const normTag = (v) => String(v || "").trim().toLowerCase().replace(/:latest$/, "");
         const picked = wanted ? S.models.find((m) => m.key === wanted || normTag(m.key) === normTag(wanted)) : null;
@@ -47,17 +54,20 @@
           history.replaceState({}, "", url.pathname + url.search + url.hash);
         }
       } catch (e) { /* 忽略 */ }
-    } catch {
-      S.models = [];
-    }
     renderModelOptions();
     updateWelcome();
   }
 
   function renderModelOptions() {
     const select = $("#modelSelect");
-    const opts = S.models.map((m) => `<option value="${esc(m.key)}">${esc(modelLabel(m))}</option>`).join("");
-    select.innerHTML = opts || `<option value="">暂无可用模型</option>`;
+    const modelOpts = S.models.map((m) => `<option value="${esc(m.key)}">${esc(modelLabel(m))}</option>`).join("");
+    /* 助手（预设）排在最上面：选它只加一段用途提示，模型仍然是下面选的那个 */
+    const presetOpts = (S.presets || [])
+      .map((p) => `<option value="preset:${esc(p.slug)}">${esc(p.name)} · 助手</option>`)
+      .join("");
+    const body = modelOpts || `<option value="">暂无可用模型</option>`;
+    select.innerHTML = (presetOpts ? `<optgroup label="助手">${presetOpts}</optgroup>` : "")
+      + `<optgroup label="模型">${body}</optgroup>`;
     let current = (S.prefs && S.prefs.model) || "";
     /* 用户存的模型只要还在列表里就照用，不再因为「它是轻量模型」就悄悄改选别的。 */
     if (!current || !S.models.some((m) => m.key === current)) {
@@ -68,21 +78,35 @@
         || S.models[0];
       current = (fallback && fallback.key) || S.serverModel || "";
     }
-    if (current && S.models.some((m) => m.key === current)) {
+    const preset = S.prefs && S.prefs.preset;
+    const presetOn = preset && (S.presets || []).some((p) => p.slug === preset);
+    const pick = presetOn ? `preset:${preset}` : current;
+    if (pick && [...select.options].some((o) => o.value === pick)) {
+      select.value = pick;
+    } else if (current && [...select.options].some((o) => o.value === current)) {
       select.value = current;
-      const selected = select.options[select.selectedIndex];
-      select.title = selected ? selected.textContent : "";
     }
+    const selected = select.options[select.selectedIndex];
+    select.title = selected ? selected.textContent : "";
     if (typeof syncAgentModelLock === "function") syncAgentModelLock();
   }
 
   function setModel(key, persist = true) {
     if (!S.models.some((m) => m.key === key)) return;
     $("#modelSelect").value = key;
-    if (persist) savePrefs({ model: key });
+    if (persist) savePrefs({ model: key, preset: null });
     const picked = S.models.find((m) => m.key === key);
     if (picked && picked.light) toast("轻量测试模型只适合短问答，复杂任务建议换更大的模型");
     if (typeof syncAgentModelLock === "function") syncAgentModelLock();
+    updateWelcome();
+  }
+
+  /* 下拉里选中「助手」：只记用途，不动模型；再选模型会自动取消助手。 */
+  function setPreset(slug, persist = true) {
+    const row = (S.presets || []).find((p) => p.slug === slug);
+    if (!row) return;
+    $("#modelSelect").value = `preset:${slug}`;
+    if (persist) savePrefs({ preset: slug });
     updateWelcome();
   }
 

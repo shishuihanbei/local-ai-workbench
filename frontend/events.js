@@ -249,7 +249,12 @@
     });
 
     $("#modelSelect").addEventListener("change", () => {
-      const key = $("#modelSelect").value;
+      const raw = $("#modelSelect").value || "";
+      if (raw.startsWith("preset:")) {
+        setPreset(raw.slice("preset:".length));
+        return;
+      }
+      const key = raw;
       setModel(key);
       ensureModelLoaded(key).catch((e) => toast(e.message || "模型加载失败"));
     });

@@ -15,7 +15,9 @@
 
   function currentModel() {
     const m = selectedModel();
-    return (m && m.key) || $("#modelSelect").value || "";
+    if (m && m.key) return m.key;
+    const v = $("#modelSelect").value || "";
+    return v.startsWith("preset:") ? "" : v;   /* 助手不是模型，别把它当模型名发出去 */
   }
 
   async function sendMessage(text, opts = {}) {
@@ -97,6 +99,7 @@
       attachments: attachments.map((f) => f.id),
       vision: !!model.vision,
       skill: skill ? skill.id : null,
+      preset: (S.prefs && S.prefs.preset) || null,
       web: !!web,
       agent_mode: !!agentMode,
       agent_id: S.agentId || null,

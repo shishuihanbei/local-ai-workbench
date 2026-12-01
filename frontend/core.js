@@ -156,6 +156,7 @@
     providers: [],
     user: null,
     models: [],
+    presets: [],
     localEnabled: true,
     conversations: [],
     cid: null,
@@ -213,6 +214,7 @@
 
   const PREF_DEFAULT = {
     model: "",
+    preset: null,
     temperature: 0.7,
     maxTokens: 2048,
     useKb: true,
