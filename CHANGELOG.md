@@ -1,5 +1,20 @@
 # 更新日志
 
+## 0.10.14.0 — 2026-12-01
+
+### 新增
+- MCP 客户端（3.2.2）：控制台登记 MCP 服务器，支持 stdio（本机起子进程）与 streamable HTTP（POST JSON-RPC + SSE 响应）；「探测工具」拉到 tools/list，「试跑」直接 tools/call 看返回。
+- MCP 工具接入通用助手：探测到的工具自动加 `mcp<服务器 id>_<工具名>` 前缀进模型工具清单，与内置工具、自定义 HTTP 工具同名也不会撞；服务器可设「所有账号 / 仅管理员 / 仅普通用户」。
+- 生图接口归一（3.4）：OpenAI Images 兼容、ComfyUI、SD WebUI 三种后端统一到一个入口，控制台一处配置地址、模型、尺寸、步数、ckpt 与超时，试跑生成的图片先落到本机再回填。
+- 运行看板（3.5）：概览页新增今日对话与活跃用户、窗口内调用与错误率、工具成功率、知识库篇数与字数、定时任务成功/失败、生成文件数，附按天趋势表与「需留意」清单（错误率、整台供应商全失败、失败工具、定时任务失败）。
+
+### 说明
+- MCP 只做工具（tools/list、tools/call），不做资源与提示模板；stdio 每次调用新起子进程，冷启动会慢一点，但不会在后台常驻占资源。
+- HTTP 传输目前支持 streamable HTTP（POST + SSE 响应）；老式 GET `/sse` + endpoint 事件的服务端暂不支持，会明确报错。
+- MCP 工具清单缓存 10 分钟；改配置、启停、删除会清对应缓存，新建/改完下一轮对话生效。
+- ComfyUI 走默认 KSampler 工作流（CheckpointLoader → CLIPTextEncode → EmptyLatentImage → KSampler → VAEDecode → SaveImage），需要填对 ckpt 文件名。
+- 运行看板按本机时区自然日聚合；「今日」从零点算起，不跟随 24 小时滚动窗口。
+
 ## 0.10.13.0 — 2026-12-01
 
 ### 新增

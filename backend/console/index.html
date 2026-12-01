@@ -144,6 +144,28 @@
     </section>
 
     <section class="cards" id="statCards"></section>
+    <section class="panel" id="dashPanel">
+      <div class="panel-head">
+        <h2>运行看板</h2>
+        <span class="hint" id="dashHint">最近 7 天</span>
+        <div class="row-actions">
+          <select id="dashDays" class="mini-select" aria-label="看板时间范围">
+            <option value="7">最近 7 天</option>
+            <option value="14">最近 14 天</option>
+            <option value="30">最近 30 天</option>
+          </select>
+          <button class="btn small" id="refreshDashboard">刷新</button>
+        </div>
+      </div>
+      <div class="cards dash-cards" id="dashCards"></div>
+      <div class="attention" id="dashAttention"></div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>日期</th><th class="right">对话</th><th class="right">用户</th><th class="right">Token</th><th class="right">工具</th><th class="right">失败</th><th class="right">文件</th></tr></thead>
+          <tbody id="dashSeriesRows"></tbody>
+        </table>
+      </div>
+    </section>
     <section class="panel">
       <div class="panel-head"><h2>逐小时调用</h2><span class="hint" id="seriesHint">最近 24 小时</span></div>
       <div class="chart" id="chart"></div>
@@ -2213,6 +2235,89 @@ ollama pull qwen2.5:7b
           <tbody id="toolRows"></tbody>
         </table>
       </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>MCP 服务器</h2>
+        <span class="hint">接 Model Context Protocol：stdio 起本机进程，http 连远程地址；探测到的工具会自动进模型工具清单</span>
+        <div class="row-actions">
+          <button class="btn small" id="refreshMcp">刷新</button>
+          <button class="btn small primary" id="newMcp">新建服务器</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>服务器</th><th>传输</th><th>地址或命令</th><th>可见账号</th><th>状态</th><th class="right">操作</th></tr></thead>
+          <tbody id="mcpRows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2 id="mcpEditorTitle">新建 MCP 服务器</h2>
+        <span class="hint">stdio 填启动命令与参数；http 填地址，需要鉴权就加请求头</span>
+      </div>
+      <div class="form-grid">
+        <input id="mcpName" placeholder="服务器名，例如 filesystem" maxlength="40">
+        <select id="mcpTransport" aria-label="MCP 传输方式">
+          <option value="stdio">stdio（本机子进程）</option>
+          <option value="http">http（远程 / 本地端口）</option>
+        </select>
+        <input id="mcpCommand" placeholder="启动命令，例如 npx 或 python" maxlength="300">
+        <input id="mcpArgs" placeholder='参数 JSON 数组，例如 ["-y","@modelcontextprotocol/server-filesystem","D:\\"]' maxlength="2000">
+        <input id="mcpUrl" placeholder="http 地址，例如 http://127.0.0.1:3001/mcp" maxlength="600">
+        <input id="mcpTimeout" type="number" min="5" max="120" step="1" placeholder="超时秒数，默认 30">
+        <select id="mcpRoles" aria-label="这个 MCP 服务器对哪些账号可见">
+          <option value="">所有账号可见</option>
+          <option value="user">仅普通用户</option>
+          <option value="admin">仅管理员</option>
+        </select>
+        <label class="checkline"><input type="checkbox" id="mcpEnabled"> 启用（工具进模型清单）</label>
+        <textarea id="mcpHeaders" rows="2" placeholder='请求头 JSON，例如 {"Authorization":"Bearer xxx"}'></textarea>
+        <button class="btn primary" id="saveMcp">保存</button>
+        <button class="btn" id="probeMcp">探测工具</button>
+        <button class="btn" id="deleteMcp" disabled>删除</button>
+      </div>
+      <span class="hint" id="mcpEditorHint">当前没有选中服务器</span>
+      <div class="panel" id="mcpProbePanel" hidden>
+        <div class="panel-head"><h2>探测结果</h2><span class="hint">这些工具会以 mcp&lt;编号&gt;_ 前缀进模型工具清单</span></div>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr><th>工具</th><th>说明</th><th>参数</th><th class="right">试跑</th></tr></thead>
+            <tbody id="mcpToolRows"></tbody>
+          </table>
+        </div>
+        <div class="form-grid">
+          <input id="mcpCallArgs" placeholder='试跑参数 JSON，例如 {"path":"D:\\"}'>
+        </div>
+        <pre class="tool-test-out" id="mcpCallOut">还没有试跑</pre>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>生图接口</h2>
+        <span class="hint">OpenAI Images / ComfyUI / SD WebUI 统一到一处；保存后试跑，图片落到本机再回填</span>
+        <div class="row-actions"><button class="btn small" id="refreshImage">刷新</button></div>
+      </div>
+      <div class="form-grid">
+        <select id="imgProvider" aria-label="生图引擎">
+          <option value="openai">OpenAI Images 兼容</option>
+          <option value="comfyui">ComfyUI</option>
+          <option value="sdwebui">Stable Diffusion WebUI</option>
+        </select>
+        <input id="imgBase" placeholder="接口地址，例如 http://127.0.0.1:3080" maxlength="600">
+        <input id="imgModel" placeholder="模型名（OpenAI 兼容用，可空）" maxlength="120">
+        <input id="imgSize" placeholder="尺寸，例如 1024x1024" maxlength="20">
+        <input id="imgSteps" type="number" min="1" max="150" step="1" placeholder="步数，默认 20">
+        <input id="imgCkpt" placeholder="ComfyUI 的 ckpt 文件名" maxlength="200">
+        <input id="imgTimeout" type="number" min="10" max="300" step="1" placeholder="超时秒数，默认 90">
+        <button class="btn primary" id="saveImage">保存配置</button>
+        <textarea id="imgPrompt" rows="3" placeholder="试跑用的画面描述，例如：一只橘猫趴在窗台上，午后阳光"></textarea>
+        <textarea id="imgNegative" rows="2" placeholder="反向提示词（ComfyUI / SD WebUI 用，可空）"></textarea>
+        <button class="btn" id="generateImage">试跑生成</button>
+      </div>
+      <span class="hint" id="imageHint">当前没有保存过生图配置</span>
+      <div class="img-preview" id="imagePreview"></div>
     </section>
     <section class="panel">
       <div class="panel-head">

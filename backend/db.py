@@ -1436,6 +1436,27 @@ async def _migration_030_tool_roles(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_031_mcp_servers(db: aiosqlite.Connection) -> None:
+    """MCP 服务器：stdio 起子进程，http 走 JSON-RPC/SSE；roles 与工具同一套规则。"""
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS mcp_servers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            transport TEXT NOT NULL DEFAULT 'stdio',
+            command TEXT NOT NULL DEFAULT '',
+            args TEXT NOT NULL DEFAULT '[]',
+            url TEXT NOT NULL DEFAULT '',
+            headers TEXT NOT NULL DEFAULT '{}',
+            timeout INTEGER NOT NULL DEFAULT 30,
+            roles TEXT NOT NULL DEFAULT '',
+            enabled INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        )
+    """)
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1467,6 +1488,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (28, "custom_tools", _migration_028_custom_tools),
     (29, "message_feedback", _migration_029_message_feedback),
     (30, "tool_roles", _migration_030_tool_roles),
+    (31, "mcp_servers", _migration_031_mcp_servers),
 ]
 
 

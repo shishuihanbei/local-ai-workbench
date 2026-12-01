@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from ..db import audit, fetch_one
-from . import attachments, custom_tools, kb, library, websearch
+from . import attachments, custom_tools, kb, library, mcp_client, websearch
 
 log = logging.getLogger(__name__)
 
@@ -214,7 +214,39 @@ def build_tools(ctx: dict[str, Any]) -> list[dict[str, Any]]:
             tools.append(custom_tools.tool_def(row))
         except Exception:
             log.warning("自定义工具 %s 的 schema 不合法，已跳过", row.get("name"))
+    # MCP 服务器上的工具：调用方探测后放进 ctx，名字已带 mcp<id>_ 前缀
+    for item in ctx.get("mcp_tools") or []:
+        if isinstance(item.get("function"), dict):
+            tools.append({"type": "function", "function": item["function"], "mcp": item.get("mcp") or {}})
     return tools
+
+
+async def _execute_mcp(name: str, args: dict[str, Any], mcp_def: dict[str, Any],
+                       ctx: dict[str, Any]) -> dict[str, Any]:
+    """执行 MCP 工具：每次现查服务器配置，防止控制台停用后仍被老旧 schema 调用。"""
+    meta = mcp_def.get("mcp") or {}
+    sid = int(meta.get("server_id") or 0)
+    tool = str(meta.get("tool") or "")
+    row = await mcp_client.server_of(sid) if sid else None
+    if not row:
+        return {"ok": False, "error": "MCP 服务器不存在", "text": "MCP 服务器不存在，可能已被删除"}
+    if not int(row.get("enabled") or 0):
+        return {"ok": False, "error": "MCP 服务器已停用", "text": "该 MCP 服务器已停用"}
+    role = str((ctx.get("user") or {}).get("role") or "user")
+    if not custom_tools.role_allowed(row, role):
+        return {"ok": False, "error": "当前账号无权调用", "text": "当前账号无权调用该 MCP 工具"}
+    result = await mcp_client.call_tool(row, tool, args)
+    result["text"] = _truncate(str(result.get("text") or ""))
+    result.setdefault("images", [])
+    try:
+        user = ctx.get("user") or {}
+        if user.get("id"):
+            await audit(user, "tool.call", name,
+                        f"mcp={row.get('name')}/{tool} ok={bool(result.get('ok'))} "
+                        f"dur={int(result.get('dur_ms') or 0)}ms")
+    except Exception as exc:
+        log.debug("MCP 工具审计写入失败：%s", exc)
+    return result
 
 
 async def _execute_tool(name: str, args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
@@ -237,6 +269,10 @@ async def _execute_tool(name: str, args: dict[str, Any], ctx: dict[str, Any]) ->
 
     custom = next((r for r in ctx.get("custom_tools") or [] if r.get("name") == name), None)
     if not custom:
+        mcp_def = next((m for m in ctx.get("mcp_tools") or []
+                        if (m.get("function") or {}).get("name") == name), None)
+        if mcp_def:
+            return await _execute_mcp(name, args, mcp_def, ctx)
         return {"ok": False, "error": f"未知工具：{name}", "text": f"未知工具：{name}"}
     try:
         result = await custom_tools.call(custom, args)

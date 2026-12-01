@@ -2670,3 +2670,23 @@ html[data-theme="dark"] .model-spec span {
 /* 0.10.12.0：工具表新增「可见账号」列，避免窄屏把短词折行 */
 .tbl td.nowrap, .tbl th.nowrap { white-space: nowrap; }
 .tbl td.right { white-space: nowrap; }
+
+/* 0.10.14.0：运行看板 / MCP / 生图接口 */
+.cards.dash-cards { margin-bottom: 14px; }
+.dash-cards .card .v { letter-spacing: 0; }
+.attention { display: grid; gap: 8px; margin: 0 0 14px; }
+.attention-item {
+  display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card-2);
+  font-size: 13px; color: var(--text);
+}
+.attention-item.warn { border-color: rgba(240, 112, 102, .38); background: rgba(240, 112, 102, .08); }
+.select.mini-select, .mini-select {
+  height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--text); font-size: 12px;
+}
+.img-preview { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.img-preview img { max-width: 260px; max-height: 260px; border-radius: 10px; border: 1px solid var(--line); }
+html[data-theme="dark"] .attention-item { background: rgba(255, 255, 255, .04); }
+html[data-theme="dark"] .attention-item.warn { background: rgba(240, 112, 102, .14); }
+

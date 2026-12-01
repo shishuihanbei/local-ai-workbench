@@ -34,6 +34,39 @@ async function loadOverview() {
       <td>${esc(m.model || "—")}</td><td>${fmtInt(m.c)}</td><td>${fmtInt(m.tk)}</td>
       <td>${fmtCost(m.cost)}</td><td>${fmtMs(m.ttft)}</td></tr>`).join("")
     : `<tr><td colspan="5" style="color:var(--muted)">暂无数据</td></tr>`;
+  if (typeof loadDashboard === "function") {
+    try { await loadDashboard(); } catch (e) { /* 看板失败不影响 24 小时概览 */ }
+  }
+}
+
+/* 运行看板：今天在用吗 / 哪里在出错，一屏说完 */
+async function loadDashboard() {
+  if (!$("dashCards")) return;
+  const days = Number(($("dashDays") || {}).value) || 7;
+  const d = await api(`/api/admin/dashboard?days=${days}`);
+  const today = d.today || {}, win = d.window || {}, kb = d.kb || {}, tasks = d.tasks || {};
+  const cards = [
+    ["今日对话", fmtInt(today.conversations), `${fmtInt(today.users)} 位用户 · ${fmtInt(today.tokens)} token`],
+    [days + " 天调用", fmtInt(win.requests), `${fmtInt(win.users)} 位用户 · 错误率 ${win.error_rate || 0}%`],
+    ["工具成功率", (win.tool_rate == null ? 100 : win.tool_rate) + "%", `${fmtInt(win.tool_calls)} 次调用 · ${fmtInt(win.tool_fail)} 次失败`],
+    ["知识库", fmtInt(kb.docs) + " 篇", `${fmtInt(kb.chars)} 字 · 公共库 ${fmtInt(kb.global_docs)} 篇`],
+    ["定时任务", fmtInt(tasks.enabled) + " 个启用", `${days} 天跑了 ${fmtInt(tasks.runs)} 次 · 成功 ${fmtInt(tasks.ok)}`],
+    ["生成文件", fmtInt(win.files), `${days} 天内落盘`],
+  ];
+  $("dashHint").textContent = `最近 ${days} 天 · 今天 ${fmtInt(today.conversations)} 次对话`;
+  $("dashCards").innerHTML = cards.map(([k, v, s]) =>
+    `<div class="card"><div class="k">${esc(k)}</div><div class="v" style="font-size:20px">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join("");
+  const att = d.attention || [];
+  $("dashAttention").innerHTML = att.length
+    ? att.map((a) => `<div class="attention-item ${esc(a.level || "info")}"><span class="badge ${a.level === "warn" ? "bad" : ""}">${a.level === "warn" ? "要留意" : "提示"}</span> ${esc(a.text)}</div>`).join("")
+    : '<div class="attention-item info"><span class="badge good">正常</span> 没有发现需要处理的异常</div>';
+  const rows = d.series || [];
+  $("dashSeriesRows").innerHTML = rows.length ? rows.map((r) => `<tr>
+      <td class="nowrap">${esc(r.date)}</td><td class="right">${fmtInt(r.requests)}</td>
+      <td class="right">${fmtInt(r.users)}</td><td class="right">${fmtInt(r.tokens)}</td>
+      <td class="right">${fmtInt(r.tools)}</td><td class="right">${fmtInt(r.tool_fail)}</td>
+      <td class="right">${fmtInt(r.files)}</td></tr>`).join("")
+    : `<tr><td colspan="7" style="color:var(--muted)">这段时间没有数据</td></tr>`;
 }
 
 /* ---------------------------------------------------------------- 调用记录 */
@@ -779,3 +812,9 @@ async function runSmartPreview() {
 }
 
 
+
+/* 运行看板：时间范围切换与手动刷新 */
+const dashDaysSel = $("dashDays");
+if (dashDaysSel) dashDaysSel.addEventListener("change", () => loadDashboard().catch((e) => uiToast(e.message, "bad")));
+const dashRefreshBtn = $("refreshDashboard");
+if (dashRefreshBtn) dashRefreshBtn.addEventListener("click", () => loadDashboard().catch((e) => uiToast(e.message, "bad")));

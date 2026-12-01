@@ -15,8 +15,9 @@ from pydantic import BaseModel, Field
 from ..db import MIGRATIONS, audit, execute, fetch_all, fetch_one
 from ..config import load_config, save_config
 from ..security import admin_user
-from ..services import (assist, branding, custom_tools, moderation, presets,
-                        secrets_store, skills, smart_routing)
+from ..services import (assist, branding, custom_tools, image_gen, mcp_client,
+                        mcp_store, moderation, presets, secrets_store, skills,
+                        smart_routing)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -114,6 +115,118 @@ async def overview(days: int = Query(1, ge=1, le=30), user: dict = Depends(admin
         "p50_total": _pct(totals, 50), "p95_total": _pct(totals, 95),
         "series": [{**s, "t": int(since + ((s.get("h") or 0) + 1) * 3600 - 1)} for s in series],
         "models": models,
+    }
+
+
+# ------------------------------------------------------------------ 运行看板
+@router.get("/dashboard")
+async def dashboard(days: int = Query(7, ge=1, le=30), user: dict = Depends(admin_user)):
+    """一屏看清「今天在用吗、哪里在出错」：对话、用户、知识库、工具、定时任务、文件。"""
+    days = max(1, min(30, int(days or 7)))
+    since = time.time() - days * 86400
+    today0 = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    reqs = await fetch_all(
+        "SELECT created_at,user_id,status,provider,total_tokens,cost FROM requests "
+        "WHERE created_at>=?", (since,)) or []
+    today_reqs = [r for r in reqs if float(r.get("created_at") or 0) >= today0]
+    today_users = {int(r.get("user_id") or 0) for r in today_reqs if r.get("user_id")}
+    seen_users = {int(r.get("user_id") or 0) for r in reqs if r.get("user_id")}
+    errors = [r for r in reqs if str(r.get("status") or "ok") != "ok"]
+    by_day: dict[str, dict[str, Any]] = {}
+    for i in range(days - 1, -1, -1):
+        key = datetime.fromtimestamp(today0 - i * 86400).strftime("%Y-%m-%d")
+        by_day[key] = {"date": key, "requests": 0, "tokens": 0, "errors": 0,
+                       "users": set(), "tools": 0, "tool_fail": 0, "files": 0}
+    for r in reqs:
+        key = datetime.fromtimestamp(float(r.get("created_at") or 0)).strftime("%Y-%m-%d")
+        bucket = by_day.get(key)
+        if not bucket:
+            continue
+        bucket["requests"] += 1
+        bucket["tokens"] += int(r.get("total_tokens") or 0)
+        if str(r.get("status") or "ok") != "ok":
+            bucket["errors"] += 1
+        if r.get("user_id"):
+            bucket["users"].add(int(r["user_id"]))
+    tool_rows = await fetch_all(
+        "SELECT name,attrs_json,created_at FROM spans WHERE kind='tool' AND created_at>=?",
+        (since,)) or []
+    tool_fail_rows: list[dict[str, Any]] = []
+    for row in tool_rows:
+        try:
+            attrs = json.loads(row.get("attrs_json") or "{}")
+        except (TypeError, ValueError):
+            attrs = {}
+        bad = str((attrs or {}).get("status") or "ok") != "ok"
+        key = datetime.fromtimestamp(float(row.get("created_at") or 0)).strftime("%Y-%m-%d")
+        bucket = by_day.get(key)
+        if bucket:
+            bucket["tools"] += 1
+            if bad:
+                bucket["tool_fail"] += 1
+        if bad:
+            tool_fail_rows.append({"name": row.get("name") or "", "created_at": float(row.get("created_at") or 0),
+                                   "error": str((attrs or {}).get("error") or "")[:120]})
+    kb = await fetch_one("SELECT COUNT(*) c, SUM(chars) ch FROM kb_docs") or {}
+    kb_global = await fetch_one("SELECT COUNT(*) c FROM kb_docs WHERE scope='global'") or {}
+    files_window = await fetch_all(
+        "SELECT created_at FROM generated_files WHERE created_at>=?", (since,)) or []
+    for f in files_window:
+        key = datetime.fromtimestamp(float(f.get("created_at") or 0)).strftime("%Y-%m-%d")
+        if key in by_day:
+            by_day[key]["files"] += 1
+    runs = await fetch_all(
+        "SELECT status FROM task_runs WHERE started_at>=?", (since,)) or []
+    run_ok = sum(1 for r in runs if str(r.get("status") or "") == "ok")
+    run_bad = len(runs) - run_ok
+    tasks_on = await fetch_one("SELECT COUNT(*) c FROM scheduled_tasks WHERE enabled=1") or {}
+    providers: dict[str, list[int]] = {}
+    for r in reqs:
+        prov = str(r.get("provider") or "unknown")
+        stat = providers.setdefault(prov, [0, 0])
+        stat[0] += 1
+        if str(r.get("status") or "ok") != "ok":
+            stat[1] += 1
+    attention: list[dict[str, Any]] = []
+    if not today_reqs:
+        attention.append({"level": "info", "text": "今天还没有对话记录"})
+    if reqs:
+        rate = len(errors) * 100 / len(reqs)
+        if rate >= 5:
+            attention.append({"level": "warn",
+                              "text": f"近 {days} 天错误率 {rate:.1f}%，共 {len(errors)} 次失败"})
+    for prov, (cnt, bad) in providers.items():
+        if cnt >= 3 and bad == cnt:
+            attention.append({"level": "warn", "text": f"供应商 {prov} 近 {days} 天 {cnt} 次调用全部失败"})
+    if tool_fail_rows:
+        counter: dict[str, int] = {}
+        for row in tool_fail_rows:
+            counter[row["name"]] = counter.get(row["name"], 0) + 1
+        top = sorted(counter.items(), key=lambda x: -x[1])[:3]
+        attention.append({"level": "warn", "text": "失败工具：" + "、".join(f"{n} {c} 次" for n, c in top)})
+    if run_bad:
+        attention.append({"level": "warn", "text": f"定时任务近 {days} 天有 {run_bad} 次未成功"})
+    series = []
+    for key, bucket in by_day.items():
+        series.append({**{k: v for k, v in bucket.items() if k != "users"},
+                       "users": len(bucket["users"])})
+    return {
+        "days": days,
+        "today": {"conversations": len(today_reqs), "users": len(today_users),
+                  "tokens": sum(int(r.get("total_tokens") or 0) for r in today_reqs)},
+        "window": {"requests": len(reqs), "users": len(seen_users),
+                   "errors": len(errors),
+                   "error_rate": round(len(errors) * 100 / len(reqs), 2) if reqs else 0,
+                   "tool_calls": len(tool_rows), "tool_fail": len(tool_fail_rows),
+                   "tool_rate": round((len(tool_rows) - len(tool_fail_rows)) * 100 / len(tool_rows), 1) if tool_rows else 100,
+                   "files": len(files_window)},
+        "kb": {"docs": int(kb.get("c") or 0), "chars": int(kb.get("ch") or 0),
+               "global_docs": int(kb_global.get("c") or 0)},
+        "tasks": {"enabled": int(tasks_on.get("c") or 0), "runs": len(runs),
+                  "ok": run_ok, "failed": run_bad},
+        "series": series,
+        "attention": attention,
+        "generated_at": time.time(),
     }
 
 
@@ -1241,3 +1354,153 @@ async def delete_tool(tid: int, user: dict = Depends(admin_user)):
 async def test_tool(body: ToolTest, user: dict = Depends(admin_user)):
     """试跑：用页面上的配置真发一次请求，不落库。"""
     return await custom_tools.test_run(body.spec, body.args)
+
+
+# ------------------------------------------------------------------ MCP
+class McpBody(BaseModel):
+    name: str = Field(default="", max_length=40)
+    transport: str = Field(default="stdio", max_length=10)
+    command: str = Field(default="", max_length=300)
+    args: str = Field(default="[]", max_length=2000)
+    url: str = Field(default="", max_length=600)
+    headers: str = Field(default="{}", max_length=2000)
+    timeout: int = Field(default=30, ge=5, le=120)
+    roles: str = Field(default="", max_length=40)
+    enabled: bool = False
+
+
+class McpPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=40)
+    transport: str | None = Field(default=None, max_length=10)
+    command: str | None = Field(default=None, max_length=300)
+    args: str | None = Field(default=None, max_length=2000)
+    url: str | None = Field(default=None, max_length=600)
+    headers: str | None = Field(default=None, max_length=2000)
+    timeout: int | None = Field(default=None, ge=5, le=120)
+    roles: str | None = Field(default=None, max_length=40)
+    enabled: bool | None = None
+
+
+class McpCall(BaseModel):
+    tool: str = Field(min_length=1, max_length=80)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/mcp")
+async def list_mcp(user: dict = Depends(admin_user)):
+    return {"items": await mcp_store.list_rows()}
+
+
+@router.post("/mcp")
+async def create_mcp(body: McpBody, user: dict = Depends(admin_user)):
+    try:
+        row = await mcp_store.save_new(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    await audit(user, "mcp.create", row["name"], f"{row['transport']} enabled={row['enabled']}")
+    return {"ok": True, "item": row}
+
+
+@router.patch("/mcp/{sid}")
+async def patch_mcp(sid: int, body: McpPatch, user: dict = Depends(admin_user)):
+    patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    try:
+        row = await mcp_store.update(sid, patch)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if not row:
+        raise HTTPException(404, "MCP 服务器不存在")
+    await audit(user, "mcp.update", row["name"], "fields=" + ",".join(patch))
+    return {"ok": True, "item": row}
+
+
+@router.delete("/mcp/{sid}")
+async def delete_mcp(sid: int, user: dict = Depends(admin_user)):
+    row = await mcp_store.get_row(sid)
+    if not row:
+        raise HTTPException(404, "MCP 服务器不存在")
+    await mcp_store.remove(sid)
+    await audit(user, "mcp.delete", row["name"])
+    return {"ok": True}
+
+
+@router.post("/mcp/{sid}/probe")
+async def probe_mcp(sid: int, user: dict = Depends(admin_user)):
+    row = await mcp_store.get_row(sid)
+    if not row:
+        raise HTTPException(404, "MCP 服务器不存在")
+    started = time.monotonic()
+    try:
+        tools = await mcp_client.probe(row)
+    except Exception as exc:
+        await audit(user, "mcp.probe", row["name"], f"error={str(exc)[:120]}")
+        raise HTTPException(400, f"连接失败：{str(exc)[:240]}")
+    dur = int((time.monotonic() - started) * 1000)
+    await audit(user, "mcp.probe", row["name"], f"tools={len(tools)} dur={dur}ms")
+    return {"ok": True, "tools": tools, "dur_ms": dur}
+
+
+@router.post("/mcp/{sid}/call")
+async def call_mcp(sid: int, body: McpCall, user: dict = Depends(admin_user)):
+    row = await mcp_store.get_row(sid)
+    if not row:
+        raise HTTPException(404, "MCP 服务器不存在")
+    result = await mcp_client.call_tool(row, body.tool, body.arguments)
+    await audit(user, "mcp.call", f"{row['name']}/{body.tool}",
+                f"ok={result.get('ok')} dur={result.get('dur_ms')}ms")
+    return result
+
+
+# ------------------------------------------------------------------ 生图接口
+class ImageConfig(BaseModel):
+    provider: str | None = Field(default=None, max_length=20)
+    base_url: str | None = Field(default=None, max_length=600)
+    model: str | None = Field(default=None, max_length=120)
+    size: str | None = Field(default=None, max_length=20)
+    steps: int | None = Field(default=None, ge=1, le=150)
+    negative: str | None = Field(default=None, max_length=800)
+    ckpt: str | None = Field(default=None, max_length=200)
+    timeout: int | None = Field(default=None, ge=10, le=300)
+
+
+class ImageRun(BaseModel):
+    prompt: str = Field(min_length=1, max_length=1200)
+    negative: str = Field(default="", max_length=800)
+    size: str = Field(default="", max_length=20)
+    provider: str = Field(default="", max_length=20)
+    base_url: str = Field(default="", max_length=600)
+    model: str = Field(default="", max_length=120)
+    steps: int = Field(default=0, ge=0, le=150)
+    ckpt: str = Field(default="", max_length=200)
+    timeout: int = Field(default=0, ge=0, le=300)
+
+
+@router.get("/image/config")
+async def get_image_config(user: dict = Depends(admin_user)):
+    return {"config": image_gen.current(load_config()),
+            "providers": [{"id": p, "label": image_gen.PROVIDER_LABEL[p]} for p in image_gen.PROVIDERS]}
+
+
+@router.post("/image/config")
+async def set_image_config(body: ImageConfig, user: dict = Depends(admin_user)):
+    patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    try:
+        cfg = image_gen.save(patch)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    await audit(user, "image.config", cfg["provider"],
+                f"{cfg['base_url']} model={cfg['model']} size={cfg['size']}")
+    return {"ok": True, "config": cfg}
+
+
+@router.post("/image/generate")
+async def run_image(body: ImageRun, user: dict = Depends(admin_user)):
+    """控制台试跑：把当前配置真发一次生图请求，图片落本机后再返回地址。"""
+    result = await image_gen.generate(
+        body.prompt, negative=body.negative, size=body.size, provider=body.provider,
+        base_url=body.base_url, model=body.model, steps=body.steps, ckpt=body.ckpt,
+        timeout=body.timeout)
+    await audit(user, "image.generate", result.get("provider") or "",
+                f"ok={result.get('ok')} images={len(result.get('images') or [])} "
+                f"dur={result.get('dur_ms')}ms")
+    return result

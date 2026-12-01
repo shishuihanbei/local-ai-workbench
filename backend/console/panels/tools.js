@@ -45,6 +45,12 @@ async function loadToolsAdmin() {
   if (typeof loadToolCalls === "function") {
     try { await loadToolCalls(); } catch (e) { /* 调用记录读不到不影响主表 */ }
   }
+  if (typeof loadMcpServers === "function") {
+    try { await loadMcpServers(); } catch (e) { /* MCP 表读不到不影响工具主表 */ }
+  }
+  if (typeof loadImageConfig === "function") {
+    try { await loadImageConfig(); } catch (e) { /* 生图配置读不到不影响主表 */ }
+  }
 }
 
 async function loadToolTemplates() {
@@ -286,3 +292,258 @@ const toolSaveBtn = $("saveTool");
 if (toolSaveBtn) toolSaveBtn.addEventListener("click", () => saveTool().catch((e) => uiToast(e.message, "bad")));
 const toolTestBtn = $("testTool");
 if (toolTestBtn) toolTestBtn.addEventListener("click", () => testTool().catch((e) => uiToast(e.message, "bad")));
+
+/* ---------------- MCP 服务器 ---------------- */
+let MCP_ROWS = [];
+let MCP_SELECTED = 0;
+let MCP_TOOLS = [];
+
+function mcpRowHtml(it) {
+  const where = it.transport === "http"
+    ? esc(it.url || "—")
+    : `${esc(it.command || "—")} ${esc(String(it.args || "[]").slice(0, 90))}`;
+  return `<tr>
+    <td><b>${esc(it.name)}</b><div class="hint">id=${esc(String(it.id))}</div></td>
+    <td><span class="badge">${esc(it.transport)}</span></td>
+    <td class="hint">${where}<div>超时 ${esc(String(Number(it.timeout) || 30))}s</div></td>
+    <td class="nowrap">${esc(roleLabel(it.roles))}</td>
+    <td>${it.enabled ? '<span class="badge good">启用</span>' : '<span class="badge bad">停用</span>'}</td>
+    <td class="right nowrap">
+      <button class="btn small" data-mcp-edit="${esc(String(it.id))}">编辑</button>
+      <button class="btn small" data-mcp-${it.enabled ? "off" : "on"}="${esc(String(it.id))}">${it.enabled ? "停用" : "启用"}</button>
+      <button class="btn small" data-mcp-del="${esc(String(it.id))}">删除</button>
+    </td>
+  </tr>`;
+}
+
+async function loadMcpServers() {
+  const box = $("mcpRows");
+  if (!box) return;
+  const d = await api("/api/admin/mcp");
+  MCP_ROWS = d.items || [];
+  box.innerHTML = MCP_ROWS.length
+    ? MCP_ROWS.map(mcpRowHtml).join("")
+    : '<tr><td colspan="6" class="hint">还没有 MCP 服务器。先填下面的表单，保存后再点「探测工具」。</td></tr>';
+  if (MCP_SELECTED) {
+    const hit = MCP_ROWS.find((it) => it.id === MCP_SELECTED);
+    if (hit) fillMcpForm(hit);
+  }
+  const hint = $("mcpEditorHint");
+  if (hint && !MCP_SELECTED && !MCP_ROWS.length) {
+    hint.textContent = "stdio 服务器需要本机已装好 npx / python 等命令；http 服务器要能直接访问到";
+  }
+}
+
+function fillMcpForm(it) {
+  MCP_SELECTED = it.id;
+  $("mcpName").value = it.name || "";
+  $("mcpTransport").value = it.transport || "stdio";
+  $("mcpCommand").value = it.command || "";
+  $("mcpArgs").value = it.args || "[]";
+  $("mcpUrl").value = it.url || "";
+  $("mcpHeaders").value = it.headers || "{}";
+  $("mcpTimeout").value = String(Number(it.timeout) || 30);
+  $("mcpRoles").value = it.roles || "";
+  $("mcpEnabled").checked = !!it.enabled;
+  $("mcpEditorTitle").textContent = `编辑 MCP 服务器：${it.name}`;
+  $("mcpEditorHint").textContent = `id=${it.id} · 保存后下一轮对话重新探测工具`;
+  $("deleteMcp").disabled = false;
+  $("mcpProbePanel").hidden = true;
+}
+
+function blankMcpForm() {
+  MCP_SELECTED = 0;
+  $("mcpName").value = "";
+  $("mcpTransport").value = "stdio";
+  $("mcpCommand").value = "";
+  $("mcpArgs").value = "[]";
+  $("mcpUrl").value = "";
+  $("mcpHeaders").value = "{}";
+  $("mcpTimeout").value = "30";
+  $("mcpRoles").value = "";
+  $("mcpEnabled").checked = false;
+  $("mcpEditorTitle").textContent = "新建 MCP 服务器";
+  $("mcpEditorHint").textContent = "stdio 例：npx / [\"-y\",\"@modelcontextprotocol/server-filesystem\",\"D:\\\\\"]";
+  $("deleteMcp").disabled = true;
+  $("mcpProbePanel").hidden = true;
+}
+
+function readMcpForm() {
+  return {
+    name: $("mcpName").value.trim(),
+    transport: $("mcpTransport").value,
+    command: $("mcpCommand").value.trim(),
+    args: $("mcpArgs").value.trim() || "[]",
+    url: $("mcpUrl").value.trim(),
+    headers: $("mcpHeaders").value.trim() || "{}",
+    timeout: Number($("mcpTimeout").value) || 30,
+    roles: $("mcpRoles").value,
+    enabled: $("mcpEnabled").checked,
+  };
+}
+
+async function saveMcp() {
+  const body = readMcpForm();
+  if (!body.name) throw new Error("服务器名不能为空");
+  const r = MCP_SELECTED
+    ? await api(`/api/admin/mcp/${MCP_SELECTED}`, { method: "PATCH", body: JSON.stringify(body) })
+    : await api("/api/admin/mcp", { method: "POST", body: JSON.stringify(body) });
+  if (r.item) MCP_SELECTED = r.item.id;
+  uiToast(body.enabled ? "MCP 服务器已保存并启用" : "MCP 服务器已保存（未启用）");
+  await loadMcpServers();
+}
+
+async function probeMcp() {
+  if (!MCP_SELECTED) throw new Error("先保存服务器，再探测");
+  $("mcpProbePanel").hidden = false;
+  $("mcpToolRows").innerHTML = '<tr><td colspan="4" class="hint">连接中…stdio 首次启动可能要几秒</td></tr>';
+  const r = await api(`/api/admin/mcp/${MCP_SELECTED}/probe`, { method: "POST" });
+  MCP_TOOLS = r.tools || [];
+  $("mcpToolRows").innerHTML = MCP_TOOLS.length
+    ? MCP_TOOLS.map((t) => `<tr>
+        <td><b>${esc(t.name)}</b></td>
+        <td>${esc(t.description || "—")}</td>
+        <td class="hint">${esc(Object.keys((t.inputSchema || {}).properties || {}).join("、") || "—")}</td>
+        <td class="right"><button class="btn small" data-mcp-try="${esc(t.name)}">试跑</button></td>
+      </tr>`).join("")
+    : '<tr><td colspan="4" class="hint">连上了，但这个服务器没有声明任何工具</td></tr>';
+  $("mcpEditorHint").textContent = `探测完成：${MCP_TOOLS.length} 个工具 · ${Number(r.dur_ms) || 0} ms`;
+}
+
+async function callMcpTool(tool) {
+  if (!MCP_SELECTED) throw new Error("先选中服务器");
+  let args = {};
+  const raw = ($("mcpCallArgs").value || "").trim();
+  if (raw) {
+    try { args = JSON.parse(raw); } catch (e) { throw new Error("试跑参数不是合法 JSON"); }
+  }
+  $("mcpCallOut").textContent = `调用 ${tool} …`;
+  const r = await api(`/api/admin/mcp/${MCP_SELECTED}/call`, {
+    method: "POST", body: JSON.stringify({ tool, arguments: args }),
+  });
+  $("mcpCallOut").textContent = [
+    r.ok ? "✅ 成功" : "❌ 失败",
+    `${Number(r.dur_ms) || 0} ms`,
+    r.error ? `错误：${r.error}` : "",
+    "",
+    String(r.text || "").slice(0, 3000),
+  ].filter((x) => x !== undefined).join(" ");
+}
+
+async function deleteMcpServer() {
+  if (!MCP_SELECTED || !confirm("删除后这个服务器的工具会从对话里消失，确定删？")) return;
+  await api(`/api/admin/mcp/${MCP_SELECTED}`, { method: "DELETE" });
+  uiToast("已删除");
+  blankMcpForm();
+  await loadMcpServers();
+}
+
+document.addEventListener("click", (ev) => {
+  const edit = ev.target.closest("[data-mcp-edit]");
+  if (edit) {
+    const hit = MCP_ROWS.find((it) => it.id === Number(edit.dataset.mcpEdit));
+    if (hit) fillMcpForm(hit);
+    return;
+  }
+  const on = ev.target.closest("[data-mcp-on]");
+  if (on) {
+    api(`/api/admin/mcp/${on.dataset.mcpOn}`, { method: "PATCH", body: JSON.stringify({ enabled: true }) })
+      .then(() => loadMcpServers()).catch((e) => uiToast(e.message, "bad"));
+    return;
+  }
+  const off = ev.target.closest("[data-mcp-off]");
+  if (off) {
+    api(`/api/admin/mcp/${off.dataset.mcpOff}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) })
+      .then(() => loadMcpServers()).catch((e) => uiToast(e.message, "bad"));
+    return;
+  }
+  const del = ev.target.closest("[data-mcp-del]");
+  if (del) {
+    const id = Number(del.dataset.mcpDel);
+    if (!confirm("删除后这个服务器的工具会从对话里消失，确定删？")) return;
+    api(`/api/admin/mcp/${id}`, { method: "DELETE" })
+      .then(() => { if (MCP_SELECTED === id) blankMcpForm(); return loadMcpServers(); })
+      .catch((e) => uiToast(e.message, "bad"));
+    return;
+  }
+  const tryBtn = ev.target.closest("[data-mcp-try]");
+  if (tryBtn) callMcpTool(tryBtn.dataset.mcpTry).catch((e) => uiToast(e.message, "bad"));
+});
+
+const mcpRefreshBtn = $("refreshMcp");
+if (mcpRefreshBtn) mcpRefreshBtn.addEventListener("click", () => loadMcpServers().catch((e) => uiToast(e.message, "bad")));
+const mcpSaveBtn = $("saveMcp");
+if (mcpSaveBtn) mcpSaveBtn.addEventListener("click", () => saveMcp().catch((e) => uiToast(e.message, "bad")));
+const mcpProbeBtn = $("probeMcp");
+if (mcpProbeBtn) mcpProbeBtn.addEventListener("click", () => probeMcp().catch((e) => uiToast(e.message, "bad")));
+const mcpDeleteBtn = $("deleteMcp");
+if (mcpDeleteBtn) mcpDeleteBtn.addEventListener("click", () => deleteMcpServer().catch((e) => uiToast(e.message, "bad")));
+const mcpNewBtn = $("newMcp");
+if (mcpNewBtn) mcpNewBtn.addEventListener("click", () => blankMcpForm());
+
+/* ---------------- 生图接口 ---------------- */
+let IMG_CONFIG = {};
+
+function fillImageForm(cfg) {
+  IMG_CONFIG = cfg || {};
+  $("imgProvider").value = cfg.provider || "openai";
+  $("imgBase").value = cfg.base_url || "";
+  $("imgModel").value = cfg.model || "";
+  $("imgSize").value = cfg.size || "1024x1024";
+  $("imgSteps").value = String(Number(cfg.steps) || 20);
+  $("imgCkpt").value = cfg.ckpt || "";
+  $("imgTimeout").value = String(Number(cfg.timeout) || 90);
+  $("imgNegative").value = cfg.negative || "";
+  $("imageHint").textContent = `当前：${cfg.provider || "openai"} · ${cfg.base_url || "未填地址"} · ${cfg.size || ""}`;
+}
+
+async function loadImageConfig() {
+  if (!$("imgProvider")) return;
+  const d = await api("/api/admin/image/config");
+  fillImageForm(d.config || {});
+}
+
+async function saveImageConfig() {
+  const body = {
+    provider: $("imgProvider").value,
+    base_url: $("imgBase").value.trim(),
+    model: $("imgModel").value.trim(),
+    size: $("imgSize").value.trim() || "1024x1024",
+    steps: Number($("imgSteps").value) || 20,
+    ckpt: $("imgCkpt").value.trim(),
+    timeout: Number($("imgTimeout").value) || 90,
+    negative: $("imgNegative").value,
+  };
+  const r = await api("/api/admin/image/config", { method: "POST", body: JSON.stringify(body) });
+  fillImageForm(r.config || body);
+  uiToast("生图配置已保存");
+}
+
+async function runImage() {
+  const prompt = ($("imgPrompt").value || "").trim();
+  if (!prompt) throw new Error("先写画面描述");
+  $("imagePreview").innerHTML = '<span class="hint">生成中… ComfyUI / SD 可能要几十秒</span>';
+  const body = {
+    prompt,
+    negative: $("imgNegative").value,
+    size: $("imgSize").value.trim(),
+    provider: $("imgProvider").value,
+    base_url: $("imgBase").value.trim(),
+    model: $("imgModel").value.trim(),
+    steps: Number($("imgSteps").value) || 0,
+    ckpt: $("imgCkpt").value.trim(),
+    timeout: Number($("imgTimeout").value) || 0,
+  };
+  const r = await api("/api/admin/image/generate", { method: "POST", body: JSON.stringify(body) });
+  const head = `<div class="hint">${r.ok ? "✅" : "❌"} ${esc(r.text || r.error || "")}</div>`;
+  const imgs = (r.images || []).slice(0, 4)
+    .map((src) => `<img class="tool-test-img" src="${esc(src)}" alt="生成结果">`).join("");
+  $("imagePreview").innerHTML = head + imgs;
+  if (r.ok) uiToast("生成成功");
+}
+
+document.addEventListener("click", (ev) => {
+  if (ev.target.closest("#saveImage")) saveImageConfig().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#generateImage")) runImage().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#refreshImage")) loadImageConfig().catch((e) => uiToast(e.message, "bad"));
+});

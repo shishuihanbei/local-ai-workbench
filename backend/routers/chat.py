@@ -20,9 +20,9 @@ from ..config import load_config
 from ..db import audit, execute, fetch_all, fetch_one, parse_meta
 from ..security import current_user, user_from_any_token
 from ..services import (access, admission, attachments, cluster, collab, custom_tools,
-                        docgen, kb, library, llama, memory, model_fit, model_usage,
-                        moderation, presets, prompts, quota, routing, skills, tts,
-                        websearch)
+                        docgen, kb, library, llama, mcp_client, memory, model_fit,
+                        model_usage, moderation, presets, prompts, quota, routing,
+                        skills, tts, websearch)
 from ..services import agent as agent_runtime
 from ..services import agent_semi, assist
 
@@ -857,6 +857,13 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
         candidate_agent = False
         agent_tools = []
     if candidate_agent:
+        if cfg.get("agent_mcp_tools", True):
+            try:
+                agent_ctx["mcp_tools"] = await asyncio.wait_for(
+                    mcp_client.tool_defs(str(user.get("role") or "user")), timeout=12)
+            except Exception as exc:
+                log.warning("读取 MCP 工具失败，本轮跳过：%s", exc)
+                agent_ctx["mcp_tools"] = []
         agent_tools = agent_runtime.build_tools(agent_ctx)
         if not agent_tools:
             candidate_agent = False
