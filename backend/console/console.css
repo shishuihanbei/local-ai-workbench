@@ -2658,3 +2658,11 @@ html[data-theme="dark"] .model-spec span {
   background: rgba(109, 134, 255, .14); border-color: rgba(109, 134, 255, .28); color: #b7c4e2;
 }
 html[data-theme="dark"] .kb-result-head span { background: rgba(109, 134, 255, .16); color: #bcc8ff; }
+
+/* 模型优劣行的红绿在深色下需要提亮 */
+html[data-theme="dark"] .model-pro { color: #5fd39a; }
+html[data-theme="dark"] .model-con { color: #ff9b93; }
+html[data-theme="dark"] .model-desc { color: var(--muted); }
+html[data-theme="dark"] .model-spec span {
+  background: rgba(109, 134, 255, .18); border-color: rgba(132, 155, 255, .38); color: #cdd8f2;
+}
