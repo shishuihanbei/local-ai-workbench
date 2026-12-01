@@ -367,7 +367,7 @@ def _comfy_base(url: str) -> str:
 
 
 async def _comfy_images(client: httpx.AsyncClient, url: str, payload: Any,
-                        timeout: float) -> list[str]:
+                        timeout: float, stats: dict[str, Any] | None = None) -> list[str]:
     """轮询 /history/{prompt_id}，把 SaveImage 节点里生成的文件拼成 /view 地址。"""
     if not isinstance(payload, dict):
         return []
@@ -377,6 +377,8 @@ async def _comfy_images(client: httpx.AsyncClient, url: str, payload: Any,
         return []
     deadline = time.monotonic() + max(30, min(COMFY_POLL_LIMIT, float(timeout) + 60))
     while time.monotonic() < deadline:
+        if stats is not None:
+            stats["polls"] = int(stats.get("polls") or 0) + 1
         await asyncio.sleep(COMFY_POLL_INTERVAL)
         try:
             resp = await client.get(f"{base}/history/{prompt_id}", timeout=10)
@@ -416,6 +418,7 @@ async def call(row: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     base_timeout = float(row.get("timeout") or 20)
     timeout = httpx.Timeout(connect=8, read=base_timeout, write=10, pool=10)
     started = time.monotonic()
+    stats: dict[str, Any] = {"polls": 0}
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
             if method in ("GET", "DELETE"):
@@ -434,7 +437,7 @@ async def call(row: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
             images = collect_images(payload if payload is not None else raw_text)
             polled = False
             if not images:
-                images = await _comfy_images(client, url, payload, base_timeout)
+                images = await _comfy_images(client, url, payload, base_timeout, stats)
                 polled = bool(images)
             # 不管图片来自哪，先落本机再给前端：ComfyUI 的 /view 和临时外链都会失效。
             cached = [c for c in [await cache_image(client, u) for u in images[:8]] if c]
@@ -453,23 +456,45 @@ async def call(row: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
         elif images:
             note += f"，返回 {len(images)} 张图片（原地址直接回填，可能过期）"
         return {"ok": ok, "status": resp.status_code, "dur_ms": dur_ms,
-                "images": cached or images, "text": f"{note}\n{body}",
+                "images": cached or images, "text": f"{note}\n{body}", "polls": int(stats.get("polls") or 0),
                 "error": "" if ok else f"HTTP {resp.status_code}: {text[:200]}"}
     except Exception as exc:
         dur_ms = int((time.monotonic() - started) * 1000)
         return {"ok": False, "status": 0, "dur_ms": dur_ms, "images": [],
-                "error": str(exc)[:200], "text": f"请求失败：{str(exc)[:200]}"}
+                "error": str(exc)[:200], "text": f"请求失败：{str(exc)[:200]}", "polls": int(stats.get("polls") or 0)}
+
+
+SECRET_HEAD = ("authorization", "api-key", "x-api-key", "token", "cookie", "secret")
+
+
+def mask_headers(headers: dict[str, Any]) -> dict[str, str]:
+    """试跑展示用：把密钥类请求头打码，避免把 API Key 露在页面上。"""
+    out: dict[str, str] = {}
+    for k, v in (headers or {}).items():
+        text = str(v)
+        if any(s in str(k).lower() for s in SECRET_HEAD):
+            out[str(k)] = "****" + text[-4:] if len(text) > 8 else "****"
+        else:
+            out[str(k)] = text[:120]
+    return out
 
 
 async def test_run(spec: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     """试跑：不落库，直接用页面上的配置发一次请求。"""
     err = validate(spec)
     if err:
-        return {"ok": False, "error": err, "text": err}
+        return {"ok": False, "error": err, "text": err, "polls": 0}
     result = await call(spec, args)
+    try:
+        heads = json.loads(spec.get("headers") or "{}")
+        heads = heads if isinstance(heads, dict) else {}
+    except Exception:
+        heads = {}
     result["request"] = {
         "method": str(spec.get("method") or "POST").upper(),
         "url": str(spec.get("url") or ""),
         "body": _fill(str(spec.get("body_template") or ""), args)[:1200],
+        "headers": mask_headers(heads),
+        "args": {k: str(v)[:120] for k, v in (args or {}).items()},
     }
     return result

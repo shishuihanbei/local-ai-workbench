@@ -211,3 +211,38 @@ def test_frontend_diagnose_panel_wired():
         assert token in panel, token
     tabs = (root / "backend" / "console" / "tabs.js").read_text(encoding="utf-8")
     assert "loadDiagnosePage" in tabs
+
+
+# ------------------------------------------------- 3.2.4 工具试跑面板（P0 小项）
+def test_tool_try_masks_secret_headers():
+    from backend.services.custom_tools import mask_headers
+    masked = mask_headers({
+        "Authorization": "Bearer abcdefghijklmnop",
+        "X-API-Key": "sk-1234567890",
+        "X-Trace": "trace-1",
+    })
+    assert masked["Authorization"].startswith("****")
+    assert masked["Authorization"].endswith("mnop")
+    assert masked["X-API-Key"].startswith("****")
+    assert masked["X-Trace"] == "trace-1"
+    # 空头不能炸
+    assert mask_headers({}) == {}
+
+
+def test_tool_test_run_reports_request_shape(client: TestClient, admin_token):
+    # 缺必填时直接返回校验错误，不发请求（不依赖外网）
+    r = client.post("/api/admin/tools/test", headers=auth(admin_token), json={
+        "spec": {"name": "", "url": ""}, "args": {}})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["ok"] is False
+    assert d["polls"] == 0
+    assert "request" not in d
+
+
+def test_console_tool_try_wired():
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent
+    panel = (root / "backend" / "console" / "panels" / "tools.js").read_text(encoding="utf-8")
+    for token in ["data-tool-try", "轮询", "请求头：", "入参：", "polls"]:
+        assert token in panel, token

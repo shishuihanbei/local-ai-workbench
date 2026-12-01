@@ -14,6 +14,7 @@ function toolRowHtml(it) {
     <td>${it.builtin ? '<span class="badge">内置模板</span>' : "自建"}</td>
     <td>${it.enabled ? '<span class="badge good">启用</span>' : '<span class="badge bad">停用</span>'}</td>
     <td class="right">
+      <button class="btn small" data-tool-try="${esc(String(it.id))}">试跑</button>
       <button class="btn small" data-tool-edit="${esc(String(it.id))}">编辑</button>
       ${it.enabled ? `<button class="btn small" data-tool-off="${esc(String(it.id))}">停用</button>` : `<button class="btn small" data-tool-on="${esc(String(it.id))}">启用</button>`}
       ${it.builtin ? "" : `<button class="btn small" data-tool-del="${esc(String(it.id))}">删除</button>`}
@@ -137,9 +138,19 @@ async function testTool() {
     r.ok ? "✅ 成功" : "❌ 失败",
     r.status ? `HTTP ${r.status}` : "",
     r.dur_ms ? `${r.dur_ms} ms` : "",
+    r.polls ? `轮询 ${r.polls} 次` : "",
     r.error ? `错误：${r.error}` : "",
   ].filter(Boolean).join(" · ");
-  const req = r.request ? `\n请求：${r.request.method} ${r.request.url}\n${r.request.body || ""}` : "";
+  const req = r.request ? [
+    `\n请求：${r.request.method} ${r.request.url}`,
+    Object.keys(r.request.headers || {}).length
+      ? `请求头：${Object.entries(r.request.headers).map(([k, v]) => `${k}: ${v}`).join(" · ")}`
+      : "",
+    Object.keys(r.request.args || {}).length
+      ? `入参：${JSON.stringify(r.request.args, null, 0)}`
+      : "",
+    r.request.body ? `请求体：${r.request.body}` : "",
+  ].filter(Boolean).join("\n") : "";
   const text = (r.text || "").slice(0, 2000);
   $("toolTestOut").textContent = `${head}${req}\n\n${text}`;
   (r.images || []).slice(0, 4).forEach((src) => {
@@ -154,6 +165,16 @@ async function testTool() {
 }
 
 document.addEventListener("click", (ev) => {
+  const tryBtn = ev.target.closest("[data-tool-try]");
+  if (tryBtn) {
+    const hit = TOOL_ROWS.find((it) => it.id === Number(tryBtn.dataset.toolTry));
+    if (!hit) return;
+    fillToolForm(hit);
+    if ($("toolTestArgs")) $("toolTestArgs").value = "";
+    if ($("toolTestPanel")) $("toolTestPanel").hidden = false;
+    testTool().catch((e) => uiToast(e.message, "bad"));
+    return;
+  }
   const edit = ev.target.closest("[data-tool-edit]");
   if (edit) {
     const hit = TOOL_ROWS.find((it) => it.id === Number(edit.dataset.toolEdit));
