@@ -286,12 +286,14 @@ async def kb_tuning(user: dict = Depends(admin_user)):
         "top_k": max(1, min(int(cfg.get("kb_top_k") or 3), 10)),
         "enabled": bool(cfg.get("kb_enabled")),
         "vector": bool(cfg.get("kb_vector_rerank")) and bool(embed.get("platform")),
+        "parent_context": bool(cfg.get("kb_parent_context", True)),
         "embedding": embed,
         "pipeline": [
             "按空行切成段落块，超长段落按字数硬切",
             "FTS5 全文索引 + LIKE 兜底召回，两路用 RRF 融合",
             "同一篇文档只保留最像的一块，避免结果重复",
             "开启向量重排时：候选块余弦相似度 0.65 + 关键词覆盖 0.35",
+            "父子块开启时：命中一块后带上同文档相邻块，最多 900 字",
         ],
     }
 
@@ -299,6 +301,7 @@ async def kb_tuning(user: dict = Depends(admin_user)):
 class TuningBody(BaseModel):
     chunk_size: int | None = None
     top_k: int | None = None
+    parent_context: bool | None = None
 
 
 @router.post("/tuning")
@@ -308,10 +311,14 @@ async def kb_tuning_save(body: TuningBody, user: dict = Depends(admin_user)):
         cfg["kb_chunk_size"] = max(kb.CHUNK_MIN, min(kb.CHUNK_MAX, int(body.chunk_size)))
     if body.top_k is not None:
         cfg["kb_top_k"] = max(1, min(10, int(body.top_k)))
+    if body.parent_context is not None:
+        cfg["kb_parent_context"] = bool(body.parent_context)
     save_config(cfg)
     await audit(user, "kb.tuning",
-                detail=f"chunk_size={kb.chunk_size(cfg)}, top_k={int(cfg.get('kb_top_k') or 3)}")
-    return {"ok": True, "chunk_size": kb.chunk_size(cfg), "top_k": int(cfg.get("kb_top_k") or 3)}
+                detail=(f"chunk_size={kb.chunk_size(cfg)}, top_k={int(cfg.get('kb_top_k') or 3)}, "
+                        f"parent={bool(cfg.get('kb_parent_context', True))}"))
+    return {"ok": True, "chunk_size": kb.chunk_size(cfg), "top_k": int(cfg.get("kb_top_k") or 3),
+            "parent_context": bool(cfg.get("kb_parent_context", True))}
 
 
 class ChunkPreviewBody(BaseModel):

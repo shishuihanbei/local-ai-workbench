@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import BASE_DIR, FRONTEND_DIR, LOG_DIR, load_config
 from .services import platform_store
-from .errors import DEFAULT_CODE_BY_STATUS, error_body
+from .errors import DEFAULT_CODE_BY_STATUS, API_VERSION, catalog, error_body
 from .version import ASSET_VERSION, VERSION
 from . import logbus
 from .db import init_db, close_shared
@@ -218,6 +218,19 @@ app.add_middleware(
 
 
 @app.middleware("http")
+async def api_version_alias(request: Request, call_next):
+    """`/api/v1/...` 与 `/api/...` 等价。
+
+    对外脚本和第三方集成固定写 v1，内部路由不必复制一份；`/v1/...` 是 OpenAI
+    兼容端点，不能动。改写 scope 而不是发重定向，客户端拿到的仍是同一个响应。
+    """
+    path = request.scope.get("path", "")
+    if path == "/api/v1" or path.startswith("/api/v1/"):
+        request.scope["path"] = "/api" + path[len("/api/v1"):]
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def security_headers(request: Request, call_next):
     start = time.time()
     response = await call_next(request)
@@ -303,11 +316,20 @@ async def meta():
         "version": VERSION,
         "asset_version": ASSET_VERSION,
         "mode": "single-process" if cfg.get("serve_frontend") else "api-only",
+        "api_version": API_VERSION,
+        "api_prefixes": ["/api", f"/api/{API_VERSION}"],
+        "error_codes": f"/api/{API_VERSION}/errors/codes",
         "features": ["chat", "models", "kb", "memory", "tts", "tunnel", "users", "audit",
                      "api_keys", "openai_api", "cluster", "workbench", "scheduled_tasks",
                      "generated_files"],
         "token_auth": True,
     }
+
+
+@app.get("/api/errors/codes")
+async def error_codes():
+    """错误码清单：前端按 code 分支、排障对照文案时查这里。"""
+    return {"api_version": API_VERSION, "items": catalog()}
 
 
 def render_page(path: Path) -> HTMLResponse:

@@ -2543,6 +2543,7 @@ html[data-theme="dark"] {
   background: var(--card); color: var(--text); font: inherit;
 }
 .rag-input.wide { flex: 1 1 200px; width: auto; }
+.rag-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .rag-spacer { flex: 1 1 auto; }
 .rag-pipe { margin: 0; padding: 10px 12px; list-style: none; display: grid; gap: 7px;
   background: rgba(79, 110, 247, .05); border: 1px solid var(--line-soft); border-radius: 12px; }

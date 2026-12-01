@@ -61,7 +61,7 @@ def _hit_lines(hits: list[dict[str, Any]]) -> list[str]:
     lines: list[str] = []
     for i, hit in enumerate(hits, 1):
         title = str(hit.get("title") or "未命名").strip()
-        snippet = str(hit.get("snippet") or hit.get("content") or "").strip()
+        snippet = str(hit.get("parent") or hit.get("snippet") or hit.get("content") or "").strip()
         scope = str(hit.get("scope") or "")
         folder = str(hit.get("folder") or "")
         meta = " · ".join(x for x in (scope, folder) if x)

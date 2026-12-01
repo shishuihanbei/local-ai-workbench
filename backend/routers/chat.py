@@ -437,7 +437,8 @@ async def _build_context(user: dict, body: ChatBody, cfg: dict,
                                    include_global=include_global,
                                    include_personal=include_personal)
             if hits:
-                ctx = "\n\n".join(f"【{h['title']}】{h['snippet']}" for h in hits)
+                ctx = "\n\n".join(
+                    f"【{h['title']}】{h.get('parent') or h['snippet']}" for h in hits)
                 system_prompt += ("\n\n" + prompts.get(
                     "function.kb_hint", "以下是本机知识库中的相关资料，回答时优先参考：")
                     + "\n" + ctx[:3000])

@@ -204,6 +204,35 @@ async function loadRequestDetail(rid) {
     + `<div class="kv" style="grid-column:1/-1"><b>Span</b><span>${spans || "—"}</span></div>`
     + `<details class="raw-detail"><summary>原始 Prompt</summary><pre>${esc(r.prompt_rendered || "（未记录 prompt）")}</pre></details>`;
   $("reqDetail").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  if (r.trace_id) loadTraceTimeline(r.trace_id).catch(() => {});
+}
+
+/* 轻量编排视图：一条 trace 的请求 → 检索/工具 → 审计，按时间排成一条链路 */
+async function loadTraceTimeline(traceId) {
+  const d = await api("/api/admin/trace/" + encodeURIComponent(traceId));
+  const box = $("detailBody");
+  if (!box) return;
+  const events = d.events || [];
+  const counts = d.counts || {};
+  const rows = events.map((e) => {
+    const kindLabel = { request: "请求", llm: "模型", retrieval: "检索", tool: "工具", audit: "审计" }[e.kind] || e.kind;
+    const taste = e.status === "error" || e.status === "fail" ? "bad"
+      : (e.status === "skip" ? "off" : (e.kind === "request" ? "ok" : "good"));
+    return `<div class="trace-call">
+      <span class="trace-index">${e.offset_ms ? "+" + e.offset_ms + "ms" : "起点"}</span>
+      <div class="trace-main">
+        <div class="trace-title"><b>${esc(e.title)}</b><span class="badge ${taste}">${esc(kindLabel)}</span><span class="hint">${esc(fmtTime(e.at))}</span></div>
+        ${e.detail ? `<div class="trace-summary">${esc(e.detail)}</div>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+  const block = `<div class="trace-card" id="traceTimeline">
+    <div class="trace-head"><b>全链路时间线</b><span>trace ${esc(d.trace_id)} · ${fmtInt(counts.spans || 0)} 个 span · ${fmtInt(counts.tools || 0)} 次工具 · ${fmtInt(counts.audits || 0)} 条审计</span></div>
+    ${events.length ? `<div class="trace-list">${rows}</div>` : `<div class="reason-empty">这条 trace 还没有 span 或审计记录。</div>`}
+  </div>`;
+  const old = $("traceTimeline");
+  if (old) old.remove();
+  box.insertAdjacentHTML("beforeend", block);
 }
 
 function parseSpanAttrs(span) {

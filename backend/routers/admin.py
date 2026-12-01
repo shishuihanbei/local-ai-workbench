@@ -473,6 +473,102 @@ async def request_detail(rid: int, user: dict = Depends(admin_user)):
     return {"request": row, "spans": spans}
 
 
+@router.get("/trace/{trace_id}")
+async def trace_timeline(trace_id: str, user: dict = Depends(admin_user)):
+    """把一条 trace 的请求、span、审计串成时间线（轻量编排视图）。"""
+    tid = (trace_id or "").strip()[:64]
+    if not tid:
+        raise HTTPException(400, "缺少 trace_id")
+    req = await fetch_one(
+        "SELECT id,trace_id,user_id,conversation_id,provider,model,status,error,"
+        "ttft_ms,total_ms,prompt_tokens,completion_tokens,total_tokens,created_at,"
+        "(SELECT u.username FROM users u WHERE u.id=requests.user_id) username,"
+        "(SELECT c.title FROM conversations c WHERE c.id=requests.conversation_id) conversation_title "
+        "FROM requests WHERE trace_id=? ORDER BY id DESC LIMIT 1", (tid,))
+    spans = await fetch_all(
+        "SELECT id,kind,name,start_ms,dur_ms,attrs_json FROM spans WHERE trace_id=? ORDER BY start_ms,id",
+        (tid,))
+    audits = await fetch_all(
+        "SELECT id,ts,username,action,target,detail,status FROM audit_logs WHERE trace_id=? ORDER BY id",
+        (tid,))
+    if not req and not spans and not audits:
+        raise HTTPException(404, "这条 trace 没有记录，可能已被清理或还没有落到本机")
+    t0 = float((req or {}).get("created_at") or (audits[0]["ts"] if audits else 0) or 0)
+    events: list[dict[str, Any]] = []
+    if req:
+        events.append({
+            "at": round(float(req.get("created_at") or 0), 3),
+            "offset_ms": 0, "kind": "request",
+            "title": f"{req.get('provider') or '-'} · {req.get('model') or '-'}",
+            "detail": f"状态 {req.get('status')} · 首字 {req.get('ttft_ms') or 0}ms · "
+                      f"总耗时 {req.get('total_ms') or 0}ms · "
+                      f"{req.get('prompt_tokens') or 0}+{req.get('completion_tokens') or 0} tokens",
+            "status": str(req.get("status") or "ok"),
+        })
+    for s in spans:
+        events.append({
+            "at": round(t0 + (s.get("start_ms") or 0) / 1000.0, 3),
+            "offset_ms": int(s.get("start_ms") or 0),
+            "kind": str(s.get("kind") or "span"),
+            "title": str(s.get("name") or s.get("kind") or "span"),
+            "detail": _span_digest(s),
+            "status": _span_status(s),
+            "dur_ms": int(s.get("dur_ms") or 0),
+        })
+    for a in audits:
+        events.append({
+            "at": round(float(a.get("ts") or 0), 3),
+            "offset_ms": int(max(0, (float(a.get("ts") or 0) - t0) * 1000)) if t0 else 0,
+            "kind": "audit",
+            "title": str(a.get("action") or ""),
+            "detail": " · ".join(x for x in [str(a.get("target") or ""), str(a.get("detail") or "")] if x),
+            "status": str(a.get("status") or "ok"),
+            "actor": str(a.get("username") or ""),
+        })
+    events.sort(key=lambda e: (e["at"], e["kind"] != "request"))
+    return {
+        "trace_id": tid,
+        "request": req,
+        "conversation": {"id": (req or {}).get("conversation_id"),
+                         "title": (req or {}).get("conversation_title")},
+        "counts": {"spans": len(spans), "tools": sum(1 for s in spans if s.get("kind") == "tool"),
+                   "audits": len(audits)},
+        "events": events,
+    }
+
+
+def _span_status(span: dict[str, Any]) -> str:
+    try:
+        attrs = json.loads(span.get("attrs_json") or "{}")
+    except Exception:
+        attrs = {}
+    return str(attrs.get("status") or ("ok" if span.get("kind") != "tool" else "ok"))
+
+
+def _span_digest(span: dict[str, Any]) -> str:
+    """span 的一行摘要：工具看参数与结果，其余看耗时。"""
+    try:
+        attrs = json.loads(span.get("attrs_json") or "{}")
+    except Exception:
+        attrs = {}
+    if span.get("kind") == "tool":
+        parts = [f"耗时 {int(span.get('dur_ms') or 0)}ms"]
+        if attrs.get("count"):
+            parts.append(f"{attrs['count']} 条结果")
+        if attrs.get("error"):
+            parts.append(f"错误 {str(attrs['error'])[:80]}")
+        if attrs.get("summary"):
+            parts.append(str(attrs["summary"])[:120])
+        return " · ".join(parts)
+    if span.get("kind") == "llm":
+        bits = [f"耗时 {int(span.get('dur_ms') or 0)}ms"]
+        for key in ("ttft_ms", "tokens_in", "tokens_out"):
+            if attrs.get(key):
+                bits.append(f"{key} {attrs[key]}")
+        return " · ".join(bits)
+    return f"耗时 {int(span.get('dur_ms') or 0)}ms"
+
+
 @router.delete("/requests")
 async def clear_requests(before_days: int = Query(7, ge=0, le=365), user: dict = Depends(admin_user)):
     cutoff = time.time() - before_days * 86400

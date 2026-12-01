@@ -43,7 +43,7 @@ def test_kb_tuning_clamps_and_persists(client, admin_token):
         r = client.post("/api/kb/tuning", headers=auth(admin_token), json={"chunk_size": 10})
         assert r.json()["chunk_size"] == 160
         r = client.post("/api/kb/tuning", headers=auth(admin_token), json={"chunk_size": 360, "top_k": 5})
-        assert r.json() == {"ok": True, "chunk_size": 360, "top_k": 5}
+        assert r.json() == {"ok": True, "chunk_size": 360, "top_k": 5, "parent_context": True}
         assert client.get("/api/kb/tuning", headers=auth(admin_token)).json()["chunk_size"] == 360
     finally:
         client.post("/api/kb/tuning", headers=auth(admin_token), json={"chunk_size": old})

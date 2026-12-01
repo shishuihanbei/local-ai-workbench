@@ -410,6 +410,47 @@ def _scope_filter(user_id: int | None, include_global: bool,
     return " AND (" + " OR ".join(parts) + ")", tuple(params)
 
 
+PARENT_WINDOW = 1        # 命中块前后各带 1 段
+PARENT_MAX_CHARS = 900   # 父上下文上限，避免一次检索把上下文吃掉
+
+
+async def _attach_parent_context(items: list[dict[str, Any]],
+                                 positions: dict[int, dict[str, Any]]) -> None:
+    """父子块检索：命中子块后，把同文档相邻块一起带出来。
+
+    小块负责“找得到”（切得细，命中准），父上下文负责“答得全”（前后段落一起给
+    模型，避免半句话被切断）。这里只补文本，不改排序和 snippet。
+    """
+    cache: dict[int, dict[int, str]] = {}
+    for item in items:
+        try:
+            doc_id = int(item.get("doc_id") or 0)
+            idx = int(item.get("chunk_index") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not doc_id or idx <= 0 or int(item.get("chunk_total") or 0) <= 1:
+            continue
+        ids = (positions.get(doc_id) or {}).get("ids") or []
+        if len(ids) <= 1:
+            continue
+        pos = idx - 1
+        start, end = max(0, pos - PARENT_WINDOW), min(len(ids), pos + PARENT_WINDOW + 1)
+        if start == 0 and end >= len(ids):
+            continue  # 只有一段，没有可补的邻居
+        if doc_id not in cache:
+            try:
+                rows = await fetch_all(
+                    "SELECT rowid,content FROM kb_fts WHERE doc_id=? ORDER BY rowid", (doc_id,))
+            except Exception:
+                rows = []
+            cache[doc_id] = {int(r["rowid"]): str(r.get("content") or "") for r in rows or []}
+        text = "\n".join(cache[doc_id].get(int(ids[i]), "") for i in range(start, end)).strip()
+        if text and text != str(item.get("snippet") or ""):
+            item["parent"] = text[:PARENT_MAX_CHARS]
+            item["parent_from"] = start + 1
+            item["parent_to"] = end
+
+
 async def search(query: str, top_k: int = 3, user_id: int | None = None,
                  include_global: bool = True, include_personal: bool = False,
                  module: str = "kb") -> list[dict[str, Any]]:
@@ -460,6 +501,11 @@ async def search(query: str, top_k: int = 3, user_id: int | None = None,
         except (TypeError, ValueError):
             item["chunk_index"] = 0
         item["chunk_total"] = int(info["total"]) or 0
+    if bool(cfg.get("kb_parent_context", True)):
+        try:
+            await _attach_parent_context(chosen, positions)
+        except Exception:
+            pass  # 补上下文失败不影响检索本身
     return chosen
 
 

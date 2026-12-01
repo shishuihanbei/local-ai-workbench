@@ -5,7 +5,9 @@ async function loadRagPanel() {
   if (!t) return;
   $("ragSize").value = t.chunk_size;
   $("ragTopK").value = t.top_k;
-  $("ragHint").textContent = `切 ${t.chunk_size} 字 · 返回 ${t.top_k} 段 · ${t.vector ? "向量重排已开" : "关键词召回"}`;
+  if ($("ragParent")) $("ragParent").checked = t.parent_context !== false;
+  $("ragHint").textContent = `切 ${t.chunk_size} 字 · 返回 ${t.top_k} 段 · ${t.vector ? "向量重排已开" : "关键词召回"}`
+    + `${t.parent_context === false ? " · 父子块已关" : " · 父子块已开"}`;
   $("ragPipe").innerHTML = (t.pipeline || []).map((s, i) => `
     <li><span class="rag-step">${i + 1}</span><span>${esc(s)}</span></li>`).join("");
   S.rag = t;
@@ -14,8 +16,9 @@ async function loadRagPanel() {
 async function saveRagParam() {
   const size = Math.max(160, Math.min(1200, Number($("ragSize").value) || 420));
   const topK = Math.max(1, Math.min(10, Number($("ragTopK").value) || 3));
-  await api("/api/kb/tuning", { method: "POST", body: { chunk_size: size, top_k: topK } });
-  uiToast(`已保存：切 ${size} 字、返回 ${topK} 段`);
+  const parent = $("ragParent") ? $("ragParent").checked : undefined;
+  await api("/api/kb/tuning", { method: "POST", body: { chunk_size: size, top_k: topK, parent_context: parent } });
+  uiToast(`已保存：切 ${size} 字、返回 ${topK} 段${parent === undefined ? "" : (parent ? "、父子块开" : "、父子块关")}`);
   await loadKbPage();
 }
 

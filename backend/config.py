@@ -76,6 +76,7 @@ DEFAULTS: dict[str, Any] = {
     "kb_top_k": 3,
     "kb_chunk_size": 420,               # 切块目标字数：小一点命中更准，大一点上下文更完整
     "kb_vector_rerank": False,          # 知识库向量语义重排；默认关闭，退回关键词
+    "kb_parent_context": True,          # 父子块检索：命中子块时补同文档相邻段，默认开
     "kb_embedding_platform": "",        # 向量模型来源平台：ollama / lmstudio ...
     "kb_embedding_model": "",           # 平台上的 embedding 模型 id
     "library_enabled": False,          # 总资料库默认关闭
