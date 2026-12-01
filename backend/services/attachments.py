@@ -14,6 +14,7 @@ from typing import Any
 
 from ..config import UPLOAD_DIR
 from ..db import execute, fetch_all, fetch_one
+from . import executor
 
 log = logging.getLogger(__name__)
 
@@ -441,7 +442,7 @@ async def save(user_id: int, filename: str, mime: str, raw: bytes) -> dict[str, 
     if len(raw) > MAX_BYTES:
         raise ValueError("文件过大，单文件上限 20MB")
     started = time.time()
-    text = await asyncio.to_thread(extract_text, name, suffix, raw)
+    text = await executor.run_blocking(extract_text, name, suffix, raw)
     parse_ms = int((time.time() - started) * 1000)
     parse_error = "" if (text or "").strip() else "未提取到正文，可检查文件是否扫描版或图片是否清晰"
     stored = f"{user_id}-{uuid.uuid4().hex}.{suffix}"
@@ -472,7 +473,7 @@ async def reparse(row: dict[str, Any]) -> dict[str, Any]:
     fatal = False
     try:
         raw = await asyncio.to_thread(path.read_bytes)
-        text = await asyncio.to_thread(extract_text, name, suffix, raw)
+        text = await executor.run_blocking(extract_text, name, suffix, raw)
         error = "" if (text or "").strip() else "未提取到正文，可检查是否扫描件或图片是否清晰"
     except Exception as e:
         text = ""

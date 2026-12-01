@@ -1,13 +1,11 @@
 """独立引擎清单与一键安装接口。"""
 from __future__ import annotations
 
-import asyncio
-
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..db import audit
 from ..security import admin_user, current_user
-from ..services import engine_install, engines
+from ..services import engine_install, engines, executor
 
 router = APIRouter(prefix="/api/engines", tags=["engines"])
 
@@ -32,7 +30,7 @@ async def install(key: str, user: dict = Depends(admin_user)):
     if key not in engines.ENGINE_CATALOG:
         raise HTTPException(404, "未知的独立引擎")
     try:
-        res = await asyncio.to_thread(engine_install.start, key)
+        res = await executor.run_blocking(engine_install.start, key)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     await audit(user, "engine.install", key, engines.ENGINE_CATALOG[key]["label"])

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from ..db import audit
 from ..security import admin_user
-from ..services import database_admin as dba
+from ..services import database_admin as dba, executor
 
 router = APIRouter(prefix="/api/admin/database", tags=["database-admin"])
 
@@ -91,7 +91,7 @@ def _public_table(t: dict[str, Any]) -> dict[str, Any]:
 @router.get("/overview")
 async def overview(connection: str = "local", user: dict = Depends(admin_user)):
     try:
-        return await asyncio.to_thread(dba.overview, connection)
+        return await executor.run_blocking(dba.overview, connection)
     except Exception as exc:
         _raise(exc)
 
@@ -99,7 +99,7 @@ async def overview(connection: str = "local", user: dict = Depends(admin_user)):
 @router.get("/tables")
 async def tables(connection: str = "local", user: dict = Depends(admin_user)):
     try:
-        return {"connection": connection, "tables": await asyncio.to_thread(dba.list_tables, connection)}
+        return {"connection": connection, "tables": await executor.run_blocking(dba.list_tables, connection)}
     except Exception as exc:
         _raise(exc)
 
@@ -107,7 +107,7 @@ async def tables(connection: str = "local", user: dict = Depends(admin_user)):
 @router.get("/table/{table}/schema")
 async def table_schema(table: str, connection: str = "local", user: dict = Depends(admin_user)):
     try:
-        return await asyncio.to_thread(dba.table_schema, connection, table)
+        return await executor.run_blocking(dba.table_schema, connection, table)
     except Exception as exc:
         _raise(exc)
 
@@ -117,7 +117,7 @@ async def table_rows(table: str, connection: str = "local", limit: int = Query(5
                      offset: int = Query(0, ge=0), search: str = "", sort: str = "",
                      order: str = "desc", user: dict = Depends(admin_user)):
     try:
-        return await asyncio.to_thread(
+        return await executor.run_blocking(
             dba.table_rows, connection, table, limit, offset, search[:120], sort, order)
     except Exception as exc:
         _raise(exc)
@@ -126,7 +126,7 @@ async def table_rows(table: str, connection: str = "local", limit: int = Query(5
 @router.get("/table/{table}/row")
 async def get_row(table: str, key: str, connection: str = "local", user: dict = Depends(admin_user)):
     try:
-        return await asyncio.to_thread(dba.get_row, connection, table, key)
+        return await executor.run_blocking(dba.get_row, connection, table, key)
     except Exception as exc:
         _raise(exc)
 
@@ -135,7 +135,7 @@ async def get_row(table: str, key: str, connection: str = "local", user: dict = 
 async def create_row(table: str, body: RowBody, connection: str = "local",
                      user: dict = Depends(admin_user)):
     try:
-        result = await asyncio.to_thread(dba.create_row, connection, table, body.values)
+        result = await executor.run_blocking(dba.create_row, connection, table, body.values)
         await audit(user, "database.row.create", target=f"{connection}:{table}",
                     detail=f"fields={len(body.values)}")
         return result
@@ -147,7 +147,7 @@ async def create_row(table: str, body: RowBody, connection: str = "local",
 async def update_row(table: str, body: RowBody, connection: str = "local",
                      user: dict = Depends(admin_user)):
     try:
-        result = await asyncio.to_thread(dba.update_row, connection, table, body.key, body.values)
+        result = await executor.run_blocking(dba.update_row, connection, table, body.key, body.values)
         await audit(user, "database.row.update", target=f"{connection}:{table}",
                     detail=f"fields={','.join(body.values.keys())[:300]}")
         return result
@@ -159,7 +159,7 @@ async def update_row(table: str, body: RowBody, connection: str = "local",
 async def delete_row(table: str, body: RowBody, connection: str = "local",
                      user: dict = Depends(admin_user)):
     try:
-        result = await asyncio.to_thread(dba.delete_row, connection, table, body.key)
+        result = await executor.run_blocking(dba.delete_row, connection, table, body.key)
         await audit(user, "database.row.delete", target=f"{connection}:{table}", detail="delete by primary key")
         return result
     except Exception as exc:
@@ -169,7 +169,7 @@ async def delete_row(table: str, body: RowBody, connection: str = "local",
 @router.post("/table")
 async def create_table(body: CreateTableBody, user: dict = Depends(admin_user)):
     try:
-        result = await asyncio.to_thread(
+        result = await executor.run_blocking(
             dba.create_table, body.connection, body.table,
             [c.model_dump() for c in body.columns])
         await audit(user, "database.table.create", target=f"{body.connection}:{result['table']}",
@@ -183,7 +183,7 @@ async def create_table(body: CreateTableBody, user: dict = Depends(admin_user)):
 async def rename_table(table: str, body: RenameTableBody, connection: str = "local",
                        user: dict = Depends(admin_user)):
     try:
-        result = await asyncio.to_thread(dba.rename_table, connection, table, body.new_name)
+        result = await executor.run_blocking(dba.rename_table, connection, table, body.new_name)
         await audit(user, "database.table.rename", target=f"{connection}:{table}",
                     detail=f"to={result.get('to')}")
         return result
@@ -195,7 +195,7 @@ async def rename_table(table: str, body: RenameTableBody, connection: str = "loc
 async def truncate_table(table: str, body: ConfirmTableBody, connection: str = "local",
                          user: dict = Depends(admin_user)):
     try:
-        result = await asyncio.to_thread(dba.truncate_table, connection, table, body.confirm)
+        result = await executor.run_blocking(dba.truncate_table, connection, table, body.confirm)
         await audit(user, "database.table.truncate", target=f"{connection}:{table}",
                     detail=f"affected={result.get('affected')}")
         return result
@@ -207,7 +207,7 @@ async def truncate_table(table: str, body: ConfirmTableBody, connection: str = "
 async def drop_table(table: str, body: ConfirmTableBody, connection: str = "local",
                      user: dict = Depends(admin_user)):
     try:
-        result = await asyncio.to_thread(dba.drop_table, connection, table, body.confirm)
+        result = await executor.run_blocking(dba.drop_table, connection, table, body.confirm)
         await audit(user, "database.table.drop", target=f"{connection}:{table}")
         return result
     except Exception as exc:
@@ -217,7 +217,7 @@ async def drop_table(table: str, body: ConfirmTableBody, connection: str = "loca
 @router.post("/query")
 async def run_query(body: QueryBody, user: dict = Depends(admin_user)):
     try:
-        result = await asyncio.to_thread(
+        result = await executor.run_blocking(
             dba.run_query, body.connection, body.sql, body.allow_write, body.limit)
         if body.allow_write:
             await audit(user, "database.query.write", target=body.connection,
@@ -230,7 +230,7 @@ async def run_query(body: QueryBody, user: dict = Depends(admin_user)):
 @router.get("/health")
 async def health(connection: str = "local", user: dict = Depends(admin_user)):
     try:
-        return await asyncio.to_thread(dba.health, connection)
+        return await executor.run_blocking(dba.health, connection)
     except Exception as exc:
         _raise(exc)
 
@@ -238,7 +238,7 @@ async def health(connection: str = "local", user: dict = Depends(admin_user)):
 @router.post("/vacuum")
 async def vacuum(connection: str = "local", user: dict = Depends(admin_user)):
     try:
-        result = await asyncio.to_thread(dba.vacuum, connection)
+        result = await executor.run_blocking(dba.vacuum, connection)
         await audit(user, "database.vacuum", target=connection, detail=f"saved={result.get('saved')}")
         return result
     except Exception as exc:
@@ -248,7 +248,7 @@ async def vacuum(connection: str = "local", user: dict = Depends(admin_user)):
 @router.post("/repair-foreign-keys")
 async def repair_foreign_keys(connection: str = "local", user: dict = Depends(admin_user)):
     try:
-        result = await asyncio.to_thread(dba.repair_foreign_keys, connection)
+        result = await executor.run_blocking(dba.repair_foreign_keys, connection)
     except Exception as exc:
         _raise(exc)
     await audit(user, "database.repair_fk", target=connection,
@@ -259,7 +259,7 @@ async def repair_foreign_keys(connection: str = "local", user: dict = Depends(ad
 @router.post("/backup")
 async def backup(connection: str = "local", user: dict = Depends(admin_user)):
     try:
-        path = await asyncio.to_thread(dba.create_database_backup, connection)
+        path = await executor.run_blocking(dba.create_database_backup, connection)
     except Exception as exc:
         _raise(exc)
     await audit(user, "database.backup", target=connection, detail=path.name)
@@ -272,7 +272,7 @@ async def export_sql(connection: str = "local", target_engine: str = "mysql",
     if connection != "local":
         raise HTTPException(400, "SQL 脚本用于把当前工作台数据导出，暂不从外部连接反向导出")
     try:
-        path = await asyncio.to_thread(dba.export_sql_script, connection, target_engine)
+        path = await executor.run_blocking(dba.export_sql_script, connection, target_engine)
     except Exception as exc:
         _raise(exc)
     await audit(user, "database.export.sql", target=target_engine, detail=path.name)
@@ -282,7 +282,7 @@ async def export_sql(connection: str = "local", target_engine: str = "mysql",
 @router.get("/table/{table}/export.csv")
 async def export_csv(table: str, connection: str = "local", user: dict = Depends(admin_user)):
     try:
-        name, data = await asyncio.to_thread(dba.export_table_csv, connection, table)
+        name, data = await executor.run_blocking(dba.export_table_csv, connection, table)
     except Exception as exc:
         _raise(exc)
     await audit(user, "database.export.csv", target=f"{connection}:{table}", detail=name)
@@ -330,7 +330,7 @@ async def remove_connection(connection_id: str, user: dict = Depends(admin_user)
 @router.post("/connections/{connection_id}/test")
 async def test_connection(connection_id: str, user: dict = Depends(admin_user)):
     try:
-        result = await asyncio.to_thread(dba.test_connection, connection_id)
+        result = await executor.run_blocking(dba.test_connection, connection_id)
         await audit(user, "database.connection.test", target=connection_id,
                     detail=str(result.get("version") or "")[:200])
         return result
@@ -364,7 +364,7 @@ async def _run_migration_job(job_id: str, body: MigrateBody) -> None:
     global _ACTIVE_JOB
     job = _JOBS[job_id]
     try:
-        result = await asyncio.to_thread(
+        result = await executor.run_blocking(
             dba.migrate_to, body.connection_id, body.create_database, body.overwrite,
             lambda pct, msg, detail=None: _job_update(job, pct, msg, detail))
         job["result"] = result
@@ -384,7 +384,7 @@ async def _run_migration_job(job_id: str, body: MigrateBody) -> None:
 @router.post("/migrate/preflight")
 async def migration_preflight(body: MigrateBody, user: dict = Depends(admin_user)):
     try:
-        return await asyncio.to_thread(
+        return await executor.run_blocking(
             dba.preflight_migration, body.connection_id, body.create_database, body.overwrite)
     except Exception as exc:
         _raise(exc)
@@ -396,7 +396,7 @@ async def start_migration(body: MigrateBody, user: dict = Depends(admin_user)):
     if _ACTIVE_JOB and _ACTIVE_JOB in _JOBS and _JOBS[_ACTIVE_JOB].get("status") == "running":
         raise HTTPException(409, "已有迁移任务在运行，请等它完成或失败后再试")
     try:
-        pre = await asyncio.to_thread(
+        pre = await executor.run_blocking(
             dba.preflight_migration, body.connection_id, body.create_database, body.overwrite)
         if not pre.get("ok"):
             raise HTTPException(400, pre.get("error") or "迁移检查未通过")

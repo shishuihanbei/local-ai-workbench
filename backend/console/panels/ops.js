@@ -21,18 +21,23 @@ async function loadAuditPage() {
   const rows = d.items || [];
   const box = $("auditRows");
   if (!rows.length) {
-    box.innerHTML = `<tr><td colspan="7" class="hint">没有匹配的操作记录</td></tr>`;
+    box.innerHTML = `<tr><td colspan="8" class="hint">没有匹配的操作记录</td></tr>`;
     return;
   }
   box.innerHTML = rows.map((r) => {
     const ok = r.status === "ok";
     const detail = String(r.detail || "");
+    const trace = String(r.trace_id || "");
+    const traceCell = trace
+      ? `<span class="mono" title="${esc(trace)}">${esc(trace.slice(0, 8))}</span>`
+      : "—";
     return `<tr>
       <td>${esc(fmtTime(r.ts))}</td>
       <td>${esc(r.username || "—")}<div class="hint">#${esc(r.user_id ?? "—")}</div></td>
       <td><b>${esc(r.action)}</b></td>
       <td>${esc(r.target || "—")}</td>
       <td title="${esc(detail)}">${esc(detail.length > 80 ? detail.slice(0, 80) + "…" : detail || "—")}</td>
+      <td>${traceCell}</td>
       <td>${esc(r.ip || "—")}</td>
       <td>${ok ? `<span class="badge good">成功</span>` : `<span class="badge bad">${esc(r.status || "失败")}</span>`}</td>
     </tr>`;

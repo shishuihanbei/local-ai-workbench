@@ -838,7 +838,7 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
 
     agent_ctx: dict[str, Any] = {
         "user": user, "cfg": cfg, "body": body,
-        "attachments": att_rows, "extra": {},
+        "attachments": att_rows, "extra": {}, "trace_id": ctx.get("trace_id", ""),
     }
     # 通用助手才加载自定义 HTTP 工具，普通对话不去查这张表
     if use_agent and cfg.get("agent_custom_tools", True):

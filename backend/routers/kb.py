@@ -1,7 +1,6 @@
 """知识库接口：管理员公共库 + 用户个人库。"""
 from __future__ import annotations
 
-import asyncio
 import json
 import time
 
@@ -12,7 +11,7 @@ from pydantic import BaseModel
 from ..config import load_config, save_config
 from ..db import audit, execute, fetch_all, fetch_one
 from ..security import admin_user, current_user
-from ..services import attachments, kb, kb_embed, kb_ingest
+from ..services import attachments, executor, kb, kb_embed, kb_ingest
 
 router = APIRouter(prefix="/api/kb", tags=["kb"])
 my_router = APIRouter(prefix="/api/my/kb", tags=["my-kb"])
@@ -49,7 +48,7 @@ async def _read_upload(file: UploadFile) -> tuple[str, str]:
     if len(raw) > attachments.MAX_BYTES:
         raise HTTPException(400, "文件过大（上限 20MB）")
     if suffix in DOC_SUFFIX or suffix in IMAGE_SUFFIX:
-        text = await asyncio.to_thread(attachments.extract_text, name, suffix, raw)
+        text = await executor.run_blocking(attachments.extract_text, name, suffix, raw)
     else:
         text = None
         for enc in ("utf-8", "gb18030", "utf-16"):

@@ -17,7 +17,7 @@ def test_migration_creates_task_tables(client, admin_token):
         assert {"scheduled_tasks", "task_runs", "workbench_active"} <= names
         row = await fetch_one(
             "SELECT version,name FROM schema_migrations ORDER BY version DESC LIMIT 1")
-        assert row["version"] == 31 and row["name"] == "mcp_servers"
+        assert row["version"] == 32 and row["name"] == "audit_trace"
 
     asyncio.run(check())
 

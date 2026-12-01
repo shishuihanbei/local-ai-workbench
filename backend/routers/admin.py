@@ -840,12 +840,12 @@ async def audit_logs(
         args.append(status)
     if q:
         like = f"%{q}%"
-        where.append("(username LIKE ? OR action LIKE ? OR target LIKE ? OR detail LIKE ? OR ip LIKE ?)")
-        args.extend([like, like, like, like, like])
+        where.append("(username LIKE ? OR action LIKE ? OR target LIKE ? OR detail LIKE ? OR ip LIKE ? OR trace_id LIKE ?)")
+        args.extend([like, like, like, like, like, like])
     clause = (" WHERE " + " AND ".join(where)) if where else ""
     total = await fetch_one(f"SELECT COUNT(*) c FROM audit_logs{clause}", tuple(args))
     rows = await fetch_all(
-        f"SELECT id,ts,user_id,username,action,target,detail,status,ip "
+        f"SELECT id,ts,user_id,username,action,target,detail,status,ip,trace_id "
         f"FROM audit_logs{clause} ORDER BY id DESC LIMIT ? OFFSET ?",
         tuple(args) + (limit, offset))
     return {"items": rows, "total": (total or {}).get("c", 0), "limit": limit, "offset": offset}

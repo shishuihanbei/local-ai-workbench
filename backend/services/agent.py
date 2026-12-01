@@ -243,7 +243,8 @@ async def _execute_mcp(name: str, args: dict[str, Any], mcp_def: dict[str, Any],
         if user.get("id"):
             await audit(user, "tool.call", name,
                         f"mcp={row.get('name')}/{tool} ok={bool(result.get('ok'))} "
-                        f"dur={int(result.get('dur_ms') or 0)}ms")
+                        f"dur={int(result.get('dur_ms') or 0)}ms",
+                        trace_id=ctx.get("trace_id") or "")
     except Exception as exc:
         log.debug("MCP 工具审计写入失败：%s", exc)
     return result
@@ -287,7 +288,8 @@ async def _execute_tool(name: str, args: dict[str, Any], ctx: dict[str, Any]) ->
         if user.get("id"):
             await audit(user, "tool.call", name,
                         f"ok={bool(result.get('ok'))}, status={result.get('status') or 0}, "
-                        f"dur={int(result.get('dur_ms') or 0)}ms")
+                        f"dur={int(result.get('dur_ms') or 0)}ms",
+                        trace_id=ctx.get("trace_id") or "")
     except Exception as exc:
         log.debug("工具调用审计写入失败：%s", exc)
     return result

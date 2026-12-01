@@ -4,7 +4,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import html
 import re
 import time
@@ -15,7 +14,7 @@ from typing import Any
 
 from ..config import EXPORT_DIR
 from ..db import execute, fetch_all
-from . import retention
+from . import executor, retention
 
 FORMATS: dict[str, dict[str, str]] = {
     "docx": {"label": "Word 文档", "ext": "docx", "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "short": "W"},
@@ -295,7 +294,7 @@ async def build(user_id: int, conversation_id: int | None, markdown: str,
     fname = _filename(title, FORMATS[fmt]["ext"])
     stored = f"{uuid.uuid4().hex}.{FORMATS[fmt]['ext']}"
     path = EXPORT_DIR / stored
-    await asyncio.to_thread(_render_file, fmt, path, title, markdown)
+    await executor.run_blocking(_render_file, fmt, path, title, markdown)
     size = path.stat().st_size if path.exists() else 0
     created = time.time()
     expires = retention.expires_at(created)

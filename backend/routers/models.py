@@ -17,7 +17,7 @@ from ..config import load_config, model_file_path, save_config
 from ..db import (MODEL_CATALOG_EXTRAS, MODEL_SEED, OLLAMA_MODEL_CATALOG, audit, execute, executemany,
                   fetch_all, fetch_one, model_repo, model_url)
 from ..security import admin_user, current_user
-from ..services import (access, engine_install, engines, hardware, hf_models, llama,
+from ..services import (access, engine_install, engines, executor, hardware, hf_models, llama,
                         model_fit, model_usage, platform_deploy, platform_models, platforms)
 
 router = APIRouter(prefix="/api/models", tags=["models"])
@@ -415,13 +415,13 @@ async def catalog(user: dict = Depends(current_user)):
     ollama_ep = platforms.endpoints(cfg).get("ollama", "")
     status, prof, reach, ollama_probe, ollama_info = await asyncio.gather(
         llama.server.status(probe_external=local_enabled),
-        asyncio.to_thread(hardware.profile),
+        executor.run_blocking(hardware.profile),
         platform_models.reachable(cfg, llama_status={"running": False, "healthy": False}),
         platforms._probe_external(ollama_ep, "/api/tags", timeout=2.5),
-        asyncio.to_thread(platform_deploy.detect, "ollama"),
+        executor.run_blocking(platform_deploy.detect, "ollama"),
     )
     # 复用同一份硬件画像，别再采一次 0.5 秒 CPU。
-    engine_state = await asyncio.to_thread(engines.status, prof)
+    engine_state = await executor.run_blocking(engines.status, prof)
     # Ollama 是另一套模型体系（registry tag + blobs），这里只把“同名模型在 Ollama 里叫什么”
     # 和“Ollama 现在能不能用”带给前端，真正的下载仍然走各自的引擎。
     disk_tags = ollama_tags.local_tags(platform_deploy.ollama_models_dir(cfg))

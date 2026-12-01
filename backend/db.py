@@ -1457,6 +1457,12 @@ async def _migration_031_mcp_servers(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_032_audit_trace(db: aiosqlite.Connection) -> None:
+    """审计日志挂 trace_id，和 requests/spans 串成一条链路。"""
+    await _add_column(db, "audit_logs", "trace_id", "trace_id TEXT NOT NULL DEFAULT ''")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1489,6 +1495,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (29, "message_feedback", _migration_029_message_feedback),
     (30, "tool_roles", _migration_030_tool_roles),
     (31, "mcp_servers", _migration_031_mcp_servers),
+    (32, "audit_trace", _migration_032_audit_trace),
 ]
 
 
@@ -1626,12 +1633,12 @@ async def set_setting(key: str, value: str) -> None:
 
 
 async def audit(user: dict | None, action: str, target: str = "", detail: str = "",
-                status: str = "ok", ip: str = "") -> None:
+                status: str = "ok", ip: str = "", trace_id: str = "") -> None:
     await execute(
-        "INSERT INTO audit_logs(ts,user_id,username,action,target,detail,status,ip) "
-        "VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO audit_logs(ts,user_id,username,action,target,detail,status,ip,trace_id) "
+        "VALUES(?,?,?,?,?,?,?,?,?)",
         (time.time(), (user or {}).get("id"), (user or {}).get("username", "anonymous"),
-         action, target, detail[:2000], status, ip),
+         action, target, detail[:2000], status, ip, (trace_id or "")[:64]),
     )
 
 
