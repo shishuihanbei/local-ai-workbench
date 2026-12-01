@@ -136,7 +136,10 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 async def rerank(query: str, rows: list[dict[str, Any]],
                  cfg: dict[str, Any] | None = None) -> dict[int, float]:
-    """返回 doc_id -> 最高余弦相似度；失败返回空字典，调用方继续用关键词排序。"""
+    """返回 key -> 余弦相似度；行里有块号（chunk_id/rowid）就按块，否则按 doc_id。
+
+    失败返回空字典，调用方继续用关键词排序。
+    """
     if not query or not rows:
         return {}
     cfg = cfg or load_config()
@@ -158,9 +161,17 @@ async def rerank(query: str, rows: list[dict[str, Any]],
     qv, dvs = vectors[0], vectors[1:]
     sims: dict[int, float] = {}
     for row, vec in zip(picked, dvs):
-        try:
-            doc_id = int(row.get("doc_id"))
-        except Exception:
+        key = 0
+        for field in ("chunk_id", "rowid", "doc_id"):
+            value = row.get(field)
+            if value in (None, ""):
+                continue
+            try:
+                key = int(value)
+                break
+            except (TypeError, ValueError):
+                continue
+        if not key:
             continue
-        sims[doc_id] = max(sims.get(doc_id, 0.0), cosine(qv, vec))
+        sims[key] = max(sims.get(key, 0.0), cosine(qv, vec))
     return sims

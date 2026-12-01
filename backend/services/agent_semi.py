@@ -84,9 +84,16 @@ async def _run_kb(message: str, user: dict, cfg: dict[str, Any], body: Any,
     block = (prompts.get("function.kb_hint", "以下是本机知识库中的相关资料，回答时优先参考：")
              + "\n" + ctx[:MAX_BLOCK_CHARS])
     titles = [h["title"] for h in hits]
+    items = [{"doc_id": h.get("doc_id"), "chunk_id": h.get("chunk_id"),
+              "title": h["title"], "snippet": (h.get("snippet") or "")[:160],
+              "scope": h.get("scope") or "global",
+              "chunk_index": h.get("chunk_index") or 0,
+              "chunk_total": h.get("chunk_total") or 0,
+              "terms": h.get("terms") or []} for h in hits]
+    sources = [{"title": i["title"], "url": "", "chunk_id": i["chunk_id"]} for i in items]
     return (_step("search_knowledge_base", "ok", query=message, turn=turn, dur_ms=dur,
                   count=len(hits), summary="命中 " + "、".join(titles[:3]),
-                  sources=[{"title": t, "url": ""} for t in titles]), block, titles)
+                  sources=sources), block, items)
 
 
 async def _run_library(message: str, user: dict, cfg: dict[str, Any], body: Any,

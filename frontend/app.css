@@ -524,6 +524,38 @@ html[data-theme="dark"] .avatar { background: linear-gradient(145deg, #253157, #
   background: rgba(255,255,255,.14); color: #fff; font-size: 20px; line-height: 1; cursor: pointer;
 }
 .img-viewer-close:hover { background: rgba(255,255,255,.26); }
+.kb-cite-viewer {
+  position: fixed; inset: 0; z-index: 2990; display: flex; align-items: center; justify-content: center;
+  padding: 24px; background: rgba(8, 12, 20, .5);
+}
+.kb-cite-card {
+  width: min(680px, 94vw); max-height: 82vh; display: flex; flex-direction: column;
+  background: var(--bg, #fff); border-radius: 14px; box-shadow: 0 24px 70px rgba(0,0,0,.34);
+  overflow: hidden;
+}
+.kb-cite-card header {
+  display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--line, #eee);
+}
+.kb-cite-title { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-cite-close {
+  width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent;
+  color: var(--muted, #888); font-size: 18px; line-height: 1; cursor: pointer;
+}
+.kb-cite-close:hover { background: var(--hover, #f3f4f6); }
+.kb-cite-meta { padding: 8px 16px 0; color: var(--muted, #888); font-size: 11px; }
+.kb-cite-body { flex: 1; overflow: auto; padding: 10px 16px 14px; }
+.kb-cite-body pre {
+  margin: 0; white-space: pre-wrap; word-break: break-word;
+  font: 13px/1.75 var(--font, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif);
+  color: var(--ink, #1f2329);
+}
+.kb-cite-body pre mark { background: #fdf1c7; color: inherit; border-radius: 3px; padding: 0 1px; }
+.kb-cite-loading { color: var(--muted, #888); }
+.kb-cite-card footer {
+  display: flex; gap: 8px; justify-content: flex-end; padding: 10px 16px 14px;
+  border-top: 1px solid var(--line, #eee);
+}
 .msg-file {
   display: inline-flex; align-items: center; gap: 4px; max-width: 240px; padding: 4px 7px;
   border-radius: 7px; background: rgba(255,255,255,.17); color: #fff; font-size: 10.5px;
@@ -688,6 +720,13 @@ html[data-theme="dark"] .avatar { background: linear-gradient(145deg, #253157, #
 @media (hover: none) { .msg-actions { opacity: .55; } }
 .kb-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .kb-tags span { padding: 2px 7px; border-radius: 6px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10px; }
+.kb-tags .kb-cite {
+  display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 7px; border: 0;
+  border-radius: 6px; background: var(--brand-soft); color: var(--brand-ink);
+  font-size: 10px; cursor: pointer; text-align: left;
+}
+.kb-tags .kb-cite:hover { background: var(--brand-soft-2, rgba(99,102,241,.18)); }
+.kb-tags .kb-cite-pos { opacity: .62; font-size: 9px; }
 .web-tags, .reasoning-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 8px; }
 .web-label {
   display: inline-flex; align-items: center; gap: 4px; color: var(--muted);

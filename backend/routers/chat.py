@@ -298,7 +298,13 @@ async def _build_context(user: dict, body: ChatBody, cfg: dict,
                 system_prompt += ("\n\n" + prompts.get(
                     "function.kb_hint", "以下是本机知识库中的相关资料，回答时优先参考：")
                     + "\n" + ctx[:3000])
-                meta["kb"] = [h["title"] for h in hits]
+                meta["kb"] = [{"doc_id": h.get("doc_id"), "chunk_id": h.get("chunk_id"),
+                               "title": h["title"], "snippet": (h.get("snippet") or "")[:160],
+                               "scope": h.get("scope") or "global",
+                               "chunk_index": h.get("chunk_index") or 0,
+                               "chunk_total": h.get("chunk_total") or 0,
+                               "terms": h.get("terms") or []}
+                              for h in hits]
         except Exception:
             pass
     if body.library_docs:

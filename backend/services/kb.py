@@ -190,6 +190,182 @@ def _rank_rows(rows: list[dict[str, Any]], terms: list[str], top_k: int,
     return unique
 
 
+# ---------------------------------------------------------------- 块级混合检索
+RRF_K = 60          # RRF 平滑常数，检索融合的常用取值
+SNIPPET_WIDTH = 200
+
+
+def _chunk_key(row: dict[str, Any]) -> int:
+    """候选的唯一键：优先块 rowid，退回到 doc_id（老调用/测试里没有块号）。"""
+    for key in ("chunk_id", "rowid", "doc_id"):
+        value = row.get(key)
+        if value in (None, ""):
+            continue
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
+def _hit_snippet(content: str, terms: list[str], width: int = SNIPPET_WIDTH) -> str:
+    """以第一个命中词为中心截取原文，避免只给开头一句、看不出为什么命中。"""
+    text = re.sub(r"\s+", " ", str(content or "")).strip()
+    if not text:
+        return ""
+    pos = -1
+    for term in terms:
+        idx = text.find(term)
+        if idx >= 0 and (pos < 0 or idx < pos):
+            pos = idx
+    if pos < 0:
+        return text[:width]
+    start = max(0, pos - width // 3)
+    end = min(len(text), start + width)
+    head = "…" if start > 0 else ""
+    tail = "…" if end < len(text) else ""
+    return head + text[start:end] + tail
+
+
+async def _fts_candidates(fts_query: str, scope_sql: str, scope_params: tuple,
+                          limit: int) -> list[dict[str, Any]]:
+    rows = await fetch_all(
+        "SELECT kb_fts.rowid AS chunk_id, kb_fts.doc_id, kb_fts.title, kb_fts.content, "
+        "bm25(kb_fts) AS score, d.scope, d.user_id, d.folder, d.tags, u.username "
+        "FROM kb_fts JOIN kb_docs d ON d.id=kb_fts.doc_id "
+        "LEFT JOIN users u ON u.id=d.user_id "
+        "WHERE kb_fts MATCH ?" + scope_sql + " ORDER BY score LIMIT ?",
+        (fts_query, *scope_params, limit))
+    return rows or []
+
+
+async def _like_candidates(terms: list[str], scope_sql: str, scope_params: tuple,
+                           limit: int) -> list[dict[str, Any]]:
+    """逐词 LIKE 兜底：中文长句常被 FTS 当成整段 token，MATCH 会一个都不中。"""
+    merged: dict[int, dict[str, Any]] = {}
+    for term in terms:
+        try:
+            rows = await fetch_all(
+                "SELECT kb_fts.rowid AS chunk_id, kb_fts.doc_id, kb_fts.title, kb_fts.content, "
+                "d.scope, d.user_id, d.folder, d.tags, u.username "
+                "FROM kb_fts JOIN kb_docs d ON d.id=kb_fts.doc_id "
+                "LEFT JOIN users u ON u.id=d.user_id "
+                "WHERE (kb_fts.content LIKE ? OR kb_fts.title LIKE ? "
+                "OR d.folder LIKE ? OR d.tags LIKE ?)" + scope_sql +
+                " ORDER BY kb_fts.rowid DESC LIMIT ?",
+                ("%" + term + "%", "%" + term + "%", "%" + term + "%", "%" + term + "%",
+                 *scope_params, limit))
+        except Exception:
+            continue
+        for row in rows or []:
+            key = _chunk_key(row)
+            item = merged.get(key)
+            if item is None:
+                item = dict(row)
+                item["like_hits"] = 0
+                merged[key] = item
+            item["like_hits"] += 1
+    return sorted(merged.values(), key=lambda r: (-int(r.get("like_hits") or 0), r["doc_id"]))
+
+
+def _fuse(fts_rows: list[dict[str, Any]], like_rows: list[dict[str, Any]],
+          terms: list[str]) -> list[dict[str, Any]]:
+    """RRF 融合两路召回：FTS 用 bm25 名次，LIKE 用命中词数名次。"""
+    merged: dict[int, dict[str, Any]] = {}
+    for rank, row in enumerate(fts_rows):
+        key = _chunk_key(row)
+        item = merged.setdefault(key, {"row": row, "fts_rank": None, "like_rank": None,
+                                       "hits": 0})
+        item["fts_rank"] = rank
+    for rank, row in enumerate(like_rows):
+        key = _chunk_key(row)
+        item = merged.setdefault(key, {"row": row, "fts_rank": None, "like_rank": None,
+                                       "hits": 0})
+        item["like_rank"] = rank
+        item["hits"] = int(row.get("like_hits") or 0)
+    out: list[dict[str, Any]] = []
+    for key, item in merged.items():
+        fts_rank, like_rank = item["fts_rank"], item["like_rank"]
+        rrf = 0.0
+        if fts_rank is not None:
+            rrf += 1.0 / (RRF_K + fts_rank)
+        if like_rank is not None:
+            rrf += 1.0 / (RRF_K + like_rank)
+        row = item["row"]
+        out.append({"key": key, "row": row, "rrf": rrf,
+                    "cov": _coverage(row, terms), "fts": fts_rank is not None,
+                    "like": like_rank is not None, "hits": item["hits"]})
+    return out
+
+
+def _pick_chunks(candidates: list[dict[str, Any]], terms: list[str],
+                 top_k: int, sims: dict[int, float] | None = None) -> list[dict[str, Any]]:
+    """同一篇文档只留最像的那一块，避免 3 条结果全是同一篇的开头。"""
+    if not candidates:
+        return []
+    max_cov = max(c["cov"] for c in candidates) or 1.0
+    max_rrf = max(c["rrf"] for c in candidates) or 1.0
+    scored = []
+    for cand in candidates:
+        sim = float((sims or {}).get(cand["key"], 0.0))
+        base = 0.6 * (cand["rrf"] / max_rrf) + 0.4 * (cand["cov"] / max_cov)
+        final = (0.65 * sim + 0.35 * base) if sims else base
+        scored.append((final, sim, cand["cov"], cand["hits"], cand))
+    scored.sort(key=lambda x: (-x[0], -x[1], -x[2], -x[3]))
+    out, seen_docs = [], set()
+    for final, sim, cov, hits, cand in scored:
+        row = cand["row"]
+        doc_id = row.get("doc_id")
+        if doc_id in seen_docs:
+            continue
+        seen_docs.add(doc_id)
+        if sims and sim > 0:
+            match = "语义+关键词" if (cand["fts"] or cand["like"]) else "语义"
+        elif cand["fts"] and cand["like"]:
+            match = "混合命中"
+        elif cand["like"]:
+            match = "字面命中"
+        else:
+            match = "关键词"
+        out.append({
+            "doc_id": doc_id,
+            "chunk_id": cand["key"] if (cand["fts"] or cand["like"]) else None,
+            "title": row.get("title") or "未命名",
+            "snippet": _hit_snippet(str(row.get("content") or ""), terms),
+            "scope": row.get("scope") or "global",
+            "user_id": row.get("user_id"),
+            "username": row.get("username") or "",
+            "folder": row.get("folder") or "",
+            "tags": row.get("tags") or "",
+            "terms": terms[:6],
+            "match": match,
+            "score": round(float(final), 4),
+        })
+        if len(out) >= top_k:
+            break
+    return out
+
+
+async def _chunk_positions(doc_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """算出命中块在某篇文档里是第几段 / 共几段，供前端显示“第 2 段，共 9 段”。"""
+    out: dict[int, dict[str, Any]] = {}
+    for doc_id in {int(x) for x in doc_ids if x}:
+        try:
+            rows = await fetch_all(
+                "SELECT rowid FROM kb_fts WHERE doc_id=? ORDER BY rowid", (doc_id,))
+        except Exception:
+            rows = []
+        ids = []
+        for row in rows or []:
+            try:
+                ids.append(int(row.get("rowid")))
+            except (TypeError, ValueError):
+                continue
+        out[doc_id] = {"ids": ids, "total": len(ids)}
+    return out
+
+
+
 def _scope_filter(user_id: int | None, include_global: bool,
                   include_personal: bool) -> tuple[str, tuple]:
     """生成按库范围过滤的 SQL 片段。
@@ -234,55 +410,39 @@ async def search(query: str, top_k: int = 3, user_id: int | None = None,
     scope_params = (module, *scope_params)
     fts_query = " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
     # 开向量重排时多取一些候选，让语义分有机会把“字面不完全一样但意思接近”的资料提上来。
-    limit = max(top_k * 8, 30) if use_vector else max(top_k * 5, 10)
-    try:
-        rows = await fetch_all(
-            "SELECT kb_fts.doc_id, kb_fts.title, kb_fts.content, "
-            "snippet(kb_fts, 2, '', '', '…', 40) AS snippet, bm25(kb_fts) AS score, "
-            "d.scope, d.user_id, d.folder, d.tags, u.username "
-            "FROM kb_fts JOIN kb_docs d ON d.id=kb_fts.doc_id "
-            "LEFT JOIN users u ON u.id=d.user_id "
-            "WHERE kb_fts MATCH ?" + scope_sql + " ORDER BY score LIMIT ?",
-            (fts_query, *scope_params, limit))
-        if rows:
-            picked = _pre_rank(rows, terms, kb_embed.MAX_CANDIDATES if use_vector else len(rows))
-            sims = await kb_embed.rerank(query, picked, cfg) if use_vector else None
-            ranked = _rank_rows(picked, terms, top_k, sims)
-            if ranked:
-                return ranked
-    except Exception:
-        pass
+    limit = max(top_k * 8, 30) if use_vector else max(top_k * 6, 18)
 
-    # 中文连续文本常被 FTS 当成整段 token，MATCH 可能一个都命中不了；
-    # 逐词 LIKE 取候选后统一算覆盖度，保证“退款几天到账”能找到同时含退款和到账的文档。
-    candidates: list[dict[str, Any]] = []
-    seen: set[tuple[Any, str]] = set()
-    limit = max(top_k * 10, 20)
-    for term in terms:
-        try:
-            rows = await fetch_all(
-                "SELECT kb_fts.doc_id, kb_fts.title, kb_fts.content, "
-                "substr(kb_fts.content,1,160) AS snippet, d.scope, d.user_id, d.folder, d.tags, u.username "
-                "FROM kb_fts JOIN kb_docs d ON d.id=kb_fts.doc_id "
-                "LEFT JOIN users u ON u.id=d.user_id "
-                "WHERE (kb_fts.content LIKE ? OR kb_fts.title LIKE ? "
-                "OR d.folder LIKE ? OR d.tags LIKE ?)" + scope_sql +
-                " ORDER BY kb_fts.doc_id DESC LIMIT ?",
-                ("%" + term + "%", "%" + term + "%", "%" + term + "%", "%" + term + "%",
-                 *scope_params, limit))
-        except Exception:
-            continue
-        for row in rows:
-            key = (row.get("doc_id"), str(row.get("content") or ""))
-            if key in seen:
-                continue
-            seen.add(key)
-            candidates.append(row)
-    if not candidates:
+    # 两路召回同时跑再融合：FTS 负责精确词，LIKE 兜住中文长句被当成整段 token 的情况。
+    # 之前只要 FTS 命中一条就直接返回，中文问题经常因此漏掉更好的块。
+    fts_rows: list[dict[str, Any]] = []
+    like_rows: list[dict[str, Any]] = []
+    try:
+        fts_rows = await _fts_candidates(fts_query, scope_sql, scope_params, limit)
+    except Exception:
+        fts_rows = []
+    like_rows = await _like_candidates(terms, scope_sql, scope_params, max(top_k * 10, 20))
+    fused = _fuse(fts_rows, like_rows, terms)
+    if not fused:
         return []
-    picked = _pre_rank(candidates, terms, kb_embed.MAX_CANDIDATES if use_vector else len(candidates))
-    sims = await kb_embed.rerank(query, picked, cfg) if use_vector else None
-    return _rank_rows(picked, terms, top_k, sims)
+    max_rrf = max(c["rrf"] for c in fused) or 1.0
+    max_cov = max(c["cov"] for c in fused) or 1.0
+    picked = sorted(fused, key=lambda c: -(3 * (c["rrf"] / max_rrf) + (c["cov"] / max_cov)))
+    picked = picked[:kb_embed.MAX_CANDIDATES if use_vector else len(picked)]
+    sims = await kb_embed.rerank(query, [c["row"] for c in picked], cfg) if use_vector else None
+    chosen = _pick_chunks(picked, terms, top_k, sims)
+    if not chosen:
+        return []
+    positions = await _chunk_positions([c["doc_id"] for c in chosen])
+    for item in chosen:
+        info = positions.get(int(item["doc_id"])) or {"ids": [], "total": 0}
+        chunk_id = item.get("chunk_id")
+        try:
+            item["chunk_index"] = info["ids"].index(int(chunk_id)) + 1 if chunk_id else 0
+        except (TypeError, ValueError):
+            item["chunk_index"] = 0
+        item["chunk_total"] = int(info["total"]) or 0
+    return chosen
+
 
 
 
@@ -367,6 +527,53 @@ async def get_document(doc_id: int, module: str = "kb") -> dict[str, Any] | None
     doc = dict(row)
     doc["content"] = "".join(str(p.get("content") or "") for p in parts)
     return doc
+
+
+async def chunk_view(chunk_id: int, user_id: int | None = None,
+                     allow_all: bool = False, module: str = "kb") -> dict[str, Any] | None:
+    """回答里点“引用”看到的那一段：原文 + 文档信息 + 前后段跳转。"""
+    module = "library" if module == "library" else "kb"
+    hit = await fetch_one(
+        "SELECT rowid AS chunk_id, doc_id, content FROM kb_fts WHERE rowid=?", (chunk_id,))
+    if not hit:
+        return None
+    doc = await fetch_one(
+        "SELECT d.id,d.user_id,d.scope,d.module,d.title,d.source,d.folder,d.tags,d.created_at,"
+        "u.username "
+        "FROM kb_docs d LEFT JOIN users u ON u.id=d.user_id WHERE d.id=?", (hit["doc_id"],))
+    if not doc or (doc.get("module") or module) != module:
+        return None
+    # 个人库只给本人看；管理员看管理面时 allow_all=True
+    if not allow_all:
+        if doc.get("scope") != "global" and int(doc.get("user_id") or 0) != int(user_id or 0):
+            return None
+    try:
+        rows = await fetch_all(
+            "SELECT rowid, content FROM kb_fts WHERE doc_id=? ORDER BY rowid", (doc["id"],))
+    except Exception:
+        rows = []
+    ids = [int(r["rowid"]) for r in rows or []]
+    try:
+        pos = ids.index(int(chunk_id))
+    except ValueError:
+        pos = -1
+    return {
+        "chunk_id": int(chunk_id),
+        "doc_id": int(doc["id"]),
+        "title": doc.get("title") or "未命名",
+        "source": doc.get("source") or "",
+        "scope": doc.get("scope") or "global",
+        "module": doc.get("module") or module,
+        "folder": doc.get("folder") or "",
+        "tags": doc.get("tags") or "",
+        "username": doc.get("username") or "",
+        "created_at": float(doc.get("created_at") or 0),
+        "content": str(hit.get("content") or ""),
+        "index": pos + 1 if pos >= 0 else 0,
+        "total": len(ids),
+        "prev_chunk_id": ids[pos - 1] if pos > 0 else None,
+        "next_chunk_id": ids[pos + 1] if 0 <= pos < len(ids) - 1 else None,
+    }
 
 
 async def mark_used(doc_ids: list[int]) -> None:

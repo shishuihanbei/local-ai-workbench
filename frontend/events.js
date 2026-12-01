@@ -5,9 +5,15 @@
     document.addEventListener("click", (ev) => {
       const img = ev.target.closest("[data-img-preview]");
       if (img) openImagePreview(img.dataset.imgPreview, img.dataset.imgName);
+      const cite = ev.target.closest("[data-kb-cite]");
+      if (cite) {
+        let terms = [];
+        try { terms = JSON.parse(cite.dataset.terms || "[]"); } catch { terms = []; }
+        openKbCitation(cite.dataset.kbCite, cite.dataset.kbTitle, terms);
+      }
     });
     document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape") closeImagePreview();
+      if (ev.key === "Escape") { closeImagePreview(); closeKbCitation(); }
     });
     $("#authForm").addEventListener("submit", submitAuth);
     $("#otpForm").addEventListener("submit", submitOtp);

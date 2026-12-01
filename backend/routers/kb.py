@@ -212,6 +212,15 @@ async def search(q: str, user: dict = Depends(admin_user)):
     return {"items": await kb.search(q, top_k, include_global=True, include_personal=True)}
 
 
+@router.get("/chunk/{chunk_id}")
+async def chunk_detail(chunk_id: int, user: dict = Depends(admin_user)):
+    """回答里的引用点进来：管理员可看全部库的原文段落。"""
+    data = await kb.chunk_view(chunk_id, user_id=user["id"], allow_all=True)
+    if not data:
+        raise HTTPException(404, "原文段落不存在")
+    return data
+
+
 @router.get("/embeddings")
 async def embedding_options(user: dict = Depends(admin_user)):
     """知识库可选的向量模型；只返回当前平台健康、能调用的 embedding 模型。"""
@@ -329,6 +338,15 @@ async def my_search(q: str, user: dict = Depends(current_user)):
     top_k = int(load_config().get("kb_top_k") or 3)
     return {"items": await kb.search(q, top_k, user_id=user["id"],
                                      include_global=False, include_personal=True)}
+
+
+@my_router.get("/chunk/{chunk_id}")
+async def my_chunk_detail(chunk_id: int, user: dict = Depends(current_user)):
+    """个人库引用原文。公共库段落也允许看，别家个人库一律 404。"""
+    data = await kb.chunk_view(chunk_id, user_id=user["id"], allow_all=False)
+    if not data:
+        raise HTTPException(404, "原文段落不存在")
+    return data
 
 
 @my_router.patch("/{doc_id}")

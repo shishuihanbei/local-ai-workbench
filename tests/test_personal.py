@@ -80,7 +80,9 @@ def test_chat_uses_personal_kb_only_after_user_enables_it(client, admin_token):
         assert client.post("/api/my/kb/settings", headers=auth(tok),
                            json={"personal_enabled": True}).status_code == 200
         _, _, meta = asyncio.run(_build_context({"id": uid}, body, chat_cfg, att_rows=[]))
-        assert "退款时效" in (meta.get("kb") or [])
+        # 引用信息已从标题字符串升级为对象（标题 + 块定位），断言跟到新结构
+        cite = [x for x in (meta.get("kb") or []) if x.get("title") == "退款时效"]
+        assert cite and cite[0].get("chunk_id") and cite[0].get("chunk_index") >= 1
     finally:
         cfg["kb_enabled"] = bool(old)
         save_config(cfg)

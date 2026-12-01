@@ -382,11 +382,32 @@
     el.innerHTML = `<svg><use href="#i-refresh"/></svg><span>${esc(sw.reason || "已自动切换到更适合任务的模型")}：<b>${esc(sw.to)}</b></span>`;
   }
 
-  function renderKbTags(row, names) {
+  function kbChipHtml(x) {
+    if (typeof x === "string") return `<span>知识库 · ${esc(x)}</span>`;
+    const title = x.title || "资料";
+    const label = `知识库 · ${esc(title)}`;
+    const chunkId = Number(x.chunk_id || 0);
+    if (!chunkId) return `<span>${label}</span>`;
+    const pos = x.chunk_index ? `第 ${x.chunk_index}/${x.chunk_total || "?"} 段` : "命中片段";
+    const terms = JSON.stringify(Array.isArray(x.terms) ? x.terms : []);
+    return `<button type="button" class="kb-cite" data-kb-cite="${chunkId}" data-kb-title="${esc(title)}"` +
+      ` data-terms="${esc(terms)}" title="${esc(pos + (x.snippet ? " · " + x.snippet : ""))}">` +
+      `${label}<span class="kb-cite-pos">${esc(pos)}</span></button>`;
+  }
+
+  /* meta.kb 与 Agent 轨迹里的知识库来源合并渲染，同一段落只出现一次。 */
+  function renderKbTags(row, items) {
     const box = $(".kb-tags", row);
-    if (!box || !names || !names.length) return;
+    if (!box || !items || !items.length) return;
+    const store = row._kbCites || (row._kbCites = []);
+    items.forEach((item) => {
+      const x = typeof item === "string" ? { title: item } : item;
+      if (!x || !x.title) return;
+      const key = x.chunk_id ? `c${x.chunk_id}` : `t${x.title}`;
+      if (!store.some((y) => (y.chunk_id ? `c${y.chunk_id}` : `t${y.title}`) === key)) store.push(x);
+    });
     box.hidden = false;
-    box.innerHTML = names.map((x) => `<span>知识库 · ${esc(x)}</span>`).join("");
+    box.innerHTML = store.map(kbChipHtml).join("");
   }
 
   function sourceHost(url) {
@@ -468,6 +489,12 @@
     noteAssistantAction(row, action);
     renderThinkingSteps(row);
     if (action.images && action.images.length) appendToolImages(row, action.images);
+    if (action.status !== "skip" && Array.isArray(action.sources) && action.sources.length) {
+      const kbItems = action.sources
+        .filter((s) => s && s.chunk_id)
+        .map((s) => ({ title: s.title, chunk_id: s.chunk_id }));
+      if (kbItems.length) renderKbTags(row, kbItems);
+    }
     const box = $(".reasoning", row);
     if (box && action.status !== "skip" && !$(".reasoning pre", box).textContent.trim()) {
       box.hidden = false;
@@ -812,6 +839,98 @@
     closeList();
     const html = out.join("").replace(/\u0000BLOCK(\d+)\u0000/g, (_, i) => blocks[Number(i)] || "");
     return `<div class="md">${html}${opts.streaming ? '<span class="md-caret" aria-hidden="true"></span>' : ""}</div>`;
+  }
+
+  function kbHighlight(text, terms) {
+    const list = (Array.isArray(terms) ? terms : [])
+      .filter((t) => t && String(t).trim().length > 1)
+      .sort((a, b) => String(b).length - String(a).length)
+      .slice(0, 6);
+    if (!list.length) return esc(text);
+    let out = "", i = 0;
+    while (i < text.length) {
+      let hit = null;
+      for (const raw of list) {
+        const term = String(raw);
+        const idx = text.indexOf(term, i);
+        if (idx >= 0 && (!hit || idx < hit.idx)) hit = { idx, term };
+      }
+      if (!hit) { out += esc(text.slice(i)); break; }
+      out += esc(text.slice(i, hit.idx)) + `<mark>${esc(hit.term)}</mark>`;
+      i = hit.idx + hit.term.length;
+    }
+    return out;
+  }
+
+  function closeKbCitation() {
+    document.querySelector(".kb-cite-viewer")?.remove();
+  }
+
+  function kbCiteRender(box, data, terms) {
+    const title = $(".kb-cite-title", box);
+    const meta = $(".kb-cite-meta", box);
+    const body = $(".kb-cite-body", box);
+    const prev = $("[data-kb-prev]", box);
+    const next = $("[data-kb-next]", box);
+    title.textContent = data.title || "引用原文";
+    const bits = [];
+    if (data.scope === "personal") bits.push(`个人库${data.username ? " · " + data.username : ""}`);
+    else bits.push("公共库");
+    bits.push(data.index ? `第 ${data.index} 段，共 ${data.total} 段` : `共 ${data.total} 段`);
+    if (data.folder) bits.push(`文件夹 ${data.folder}`);
+    if (data.tags) bits.push(`标签 ${data.tags}`);
+    meta.textContent = bits.join(" · ");
+    body.innerHTML = `<pre>${kbHighlight(String(data.content || ""), terms)}</pre>`;
+    prev.disabled = !data.prev_chunk_id;
+    next.disabled = !data.next_chunk_id;
+    prev.dataset.to = data.prev_chunk_id || "";
+    next.dataset.to = data.next_chunk_id || "";
+    box._kbTerms = terms || box._kbTerms || [];
+    box._kbCopy = data.content || "";
+  }
+
+  async function loadKbCitation(box, chunkId) {
+    const body = $(".kb-cite-body", box);
+    body.innerHTML = `<pre class="kb-cite-loading">加载中…</pre>`;
+    try {
+      const data = await api(`/api/my/kb/chunk/${encodeURIComponent(chunkId)}`);
+      kbCiteRender(box, data, box._kbTerms);
+    } catch (err) {
+      body.innerHTML = `<pre>读取失败：${esc(err.message || "该段落已不存在")}</pre>`;
+    }
+  }
+
+  async function openKbCitation(chunkId, title, terms) {
+    closeKbCitation();
+    const box = document.createElement("div");
+    box.className = "kb-cite-viewer";
+    box.innerHTML = `<div class="kb-cite-card" role="dialog" aria-modal="true" aria-label="引用原文">
+      <header><div class="kb-cite-title">${esc(title || "引用原文")}</div>
+        <button type="button" class="kb-cite-close" aria-label="关闭">×</button></header>
+      <div class="kb-cite-meta"></div>
+      <div class="kb-cite-body"><pre class="kb-cite-loading">加载中…</pre></div>
+      <footer>
+        <button type="button" class="btn sm" data-kb-prev disabled>上一段</button>
+        <button type="button" class="btn sm" data-kb-next disabled>下一段</button>
+        <button type="button" class="btn sm" data-kb-copy>复制原文</button>
+      </footer>
+    </div>`;
+    box._kbTerms = Array.isArray(terms) ? terms : [];
+    box.addEventListener("click", (ev) => {
+      if (ev.target === box || ev.target.closest(".kb-cite-close")) { closeKbCitation(); return; }
+      const nav = ev.target.closest("[data-kb-prev],[data-kb-next]");
+      if (nav && nav.dataset.to) { loadKbCitation(box, nav.dataset.to); return; }
+      if (ev.target.closest("[data-kb-copy]")) {
+        const text = box._kbCopy || "";
+        navigator.clipboard?.writeText(text).then(() => {
+          const btn = ev.target.closest("[data-kb-copy]");
+          btn.textContent = "已复制";
+          setTimeout(() => { btn.textContent = "复制原文"; }, 1500);
+        }).catch(() => { const btn = ev.target.closest("[data-kb-copy]"); btn.textContent = "复制失败"; });
+      }
+    });
+    document.body.appendChild(box);
+    await loadKbCitation(box, chunkId);
   }
 
   function closeImagePreview() {
