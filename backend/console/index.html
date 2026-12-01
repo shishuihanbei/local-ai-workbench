@@ -2209,8 +2209,21 @@ ollama pull qwen2.5:7b
       </div>
       <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>工具名</th><th>用途</th><th>请求</th><th>超时</th><th>来源</th><th>状态</th><th class="right">操作</th></tr></thead>
+          <thead><tr><th>工具名</th><th>用途</th><th>请求</th><th>超时</th><th>可见账号</th><th>来源</th><th>状态</th><th class="right">操作</th></tr></thead>
           <tbody id="toolRows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>最近调用</h2>
+        <span class="hint">对话里真正执行过的工具，含参数摘要、耗时与成败</span>
+        <div class="row-actions"><button class="btn small" id="refreshToolCalls">刷新</button></div>
+      </div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>时间</th><th>工具</th><th>账号</th><th>模型</th><th>状态</th><th>耗时</th><th>参数</th></tr></thead>
+          <tbody id="toolCallRows"></tbody>
         </table>
       </div>
     </section>
@@ -2220,6 +2233,7 @@ ollama pull qwen2.5:7b
         <span class="hint">参数 schema 决定模型怎么填参；body 模板里用 {{参数名}} 取参数</span>
       </div>
       <div class="form-grid">
+        <select id="toolTemplate"><option value="">从内置模板填入…</option></select>
         <input id="toolName" placeholder="工具名，英文，例如 generate_image" maxlength="32">
         <input id="toolTitle" placeholder="显示名，例如 文生图" maxlength="40">
         <select id="toolMethod">
@@ -2234,6 +2248,11 @@ ollama pull qwen2.5:7b
         <input id="toolAllowHosts" placeholder="允许的主机，逗号分隔；留空=不限制" maxlength="400">
         <label class="checkline"><input type="checkbox" id="toolEnabled" checked> 启用（进模型工具清单）</label>
         <input id="toolSort" type="number" min="0" max="999" placeholder="排序，数字小的排前面">
+        <select id="toolRoles" aria-label="这个工具对哪些账号可见">
+          <option value="">所有账号可见</option>
+          <option value="user">仅普通用户</option>
+          <option value="admin">仅管理员</option>
+        </select>
         <textarea id="toolDesc" rows="3" placeholder="用途说明，模型靠它判断什么时候调用"></textarea>
         <textarea id="toolSchema" rows="4" placeholder='参数 schema（JSON），例如 {"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]}'></textarea>
         <textarea id="toolHeaders" rows="2" placeholder='请求头 JSON，例如 {"Content-Type":"application/json"}'></textarea>
@@ -2358,6 +2377,23 @@ ollama pull qwen2.5:7b
             <div class="rag-hits" id="ragHits"></div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>从网址或压缩包导入</h2>
+        <span class="hint">网页只取正文；ZIP 只收 txt / md / csv / json / log / py / html，同名跳过</span>
+      </div>
+      <div class="rag-row">
+        <input class="rag-input wide" id="kbImportUrl" placeholder="网页地址，例如 https://example.com/help/refund" maxlength="600">
+        <input class="rag-input" id="kbImportTitle" placeholder="标题（留空用网页标题）" maxlength="200">
+        <button class="btn small primary" id="kbImportUrlBtn">抓取入库</button>
+      </div>
+      <div class="rag-row">
+        <button class="btn small" id="kbImportZipBtn">选择 ZIP 压缩包</button>
+        <input type="file" id="kbImportZip" accept=".zip,application/zip" hidden>
+        <span class="hint" id="kbImportSum">还没有导入过网址或压缩包</span>
       </div>
     </section>
 

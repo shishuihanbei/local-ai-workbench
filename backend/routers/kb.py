@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from ..config import load_config, save_config
 from ..db import audit, execute, fetch_all, fetch_one
 from ..security import admin_user, current_user
-from ..services import attachments, kb, kb_embed
+from ..services import attachments, kb, kb_embed, kb_ingest
 
 router = APIRouter(prefix="/api/kb", tags=["kb"])
 my_router = APIRouter(prefix="/api/my/kb", tags=["my-kb"])
@@ -100,6 +100,75 @@ async def upload(file: UploadFile = File(...), user: dict = Depends(admin_user))
     name, text = await _read_upload(file)
     res = await kb.add_document(user["id"], name, name, text, scope="global")
     await audit(user, "kb.upload", name, f"{res['chunks']} 段")
+    return res
+
+
+class UrlBody(BaseModel):
+    url: str = ""
+    title: str = ""
+
+
+async def _import_url(url: str, title: str, owner_id: int, scope: str) -> dict:
+    try:
+        got = await kb_ingest.fetch_url_text(url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    name = (title or "").strip()[:200] or got["title"]
+    res = await kb.add_document(owner_id, name, got["final_url"], got["text"], scope=scope)
+    return {**res, "url": got["final_url"]}
+
+
+async def _import_zip(raw: bytes, owner_id: int, scope: str,
+                      room_left: int | None = None) -> dict:
+    try:
+        items = kb_ingest.extract_zip(raw)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    added = skipped = failed = 0
+    docs: list[dict] = []
+    errors: list[str] = []
+    for item in items:
+        if room_left is not None and added >= room_left:
+            errors.append("已达到个人知识库上限，后面的文件没有导入")
+            break
+        dup = await fetch_one(
+            "SELECT id FROM kb_docs WHERE module='kb' AND scope=? AND title=? "
+            + ("AND user_id=?" if scope == "personal" else ""),
+            ((scope, item["title"], owner_id) if scope == "personal" else (scope, item["title"])))
+        if dup:
+            skipped += 1
+            continue
+        try:
+            res = await kb.add_document(owner_id, item["title"], item["title"],
+                                        item["text"], scope=scope)
+            added += 1
+            docs.append({"title": res.get("title") or item["title"], "chunks": res.get("chunks", 0)})
+        except Exception as exc:
+            failed += 1
+            if len(errors) < 5:
+                errors.append(f"{item['title']}：{str(exc)[:80]}")
+    return {"ok": True, "added": added, "skipped": skipped, "failed": failed,
+            "docs": docs, "errors": errors}
+
+
+@router.post("/import/url")
+async def import_url(body: UrlBody, user: dict = Depends(admin_user)):
+    """从网址导入：抓网页正文，按网页标题入库。"""
+    res = await _import_url(body.url, body.title, user["id"], "global")
+    await audit(user, "kb.import.url", res.get("title", ""),
+                f"url={res.get('url', '')[:200]}, {res.get('chunks', 0)} 段")
+    return res
+
+
+@router.post("/import/zip")
+async def import_zip(file: UploadFile = File(...), user: dict = Depends(admin_user)):
+    """从 ZIP 导入：把压缩包里的文本文件逐篇入库，同名跳过。"""
+    raw = await file.read()
+    if len(raw) > kb_ingest.MAX_ZIP_BYTES:
+        raise HTTPException(400, "压缩包过大（上限 40MB）")
+    res = await _import_zip(raw, user["id"], "global")
+    await audit(user, "kb.import.zip", file.filename or "zip",
+                f"新增 {res['added']} / 跳过 {res['skipped']} / 失败 {res['failed']}")
     return res
 
 
@@ -445,6 +514,31 @@ async def my_upload(file: UploadFile = File(...), user: dict = Depends(current_u
     name, text = await _read_upload(file)
     res = await kb.add_document(user["id"], name, name, text, scope="personal")
     await audit(user, "kb.my.upload", name, f"{res['chunks']} 段")
+    return res
+
+
+@my_router.post("/import/url")
+async def my_import_url(body: UrlBody, user: dict = Depends(current_user)):
+    """个人库从网址导入，只进当前账号的个人库。"""
+    await _ensure_personal_room(user["id"])
+    res = await _import_url(body.url, body.title, user["id"], "personal")
+    await audit(user, "kb.my.import.url", res.get("title", ""),
+                f"url={res.get('url', '')[:200]}, {res.get('chunks', 0)} 段")
+    return res
+
+
+@my_router.post("/import/zip")
+async def my_import_zip(file: UploadFile = File(...), user: dict = Depends(current_user)):
+    raw = await file.read()
+    if len(raw) > kb_ingest.MAX_ZIP_BYTES:
+        raise HTTPException(400, "压缩包过大（上限 40MB）")
+    total = await fetch_one(
+        "SELECT COUNT(*) c FROM kb_docs WHERE module='kb' AND scope='personal' AND user_id=?",
+        (user["id"],))
+    room = max(0, MAX_PERSONAL_DOCS - int((total or {}).get("c", 0)))
+    res = await _import_zip(raw, user["id"], "personal", room)
+    await audit(user, "kb.my.import.zip", file.filename or "zip",
+                f"新增 {res['added']} / 跳过 {res['skipped']} / 失败 {res['failed']}")
     return res
 
 

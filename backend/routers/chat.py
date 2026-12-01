@@ -778,7 +778,8 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
     # 通用助手才加载自定义 HTTP 工具，普通对话不去查这张表
     if use_agent and cfg.get("agent_custom_tools", True):
         try:
-            agent_ctx["custom_tools"] = await custom_tools.list_rows(only_enabled=True)
+            agent_ctx["custom_tools"] = await custom_tools.list_rows(
+                only_enabled=True, role=str(user.get("role") or "user"))
         except Exception as exc:
             log.warning("读取自定义工具失败，本轮按内置工具处理：%s", exc)
             agent_ctx["custom_tools"] = []

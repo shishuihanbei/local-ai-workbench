@@ -859,6 +859,35 @@ async function uploadKbFile(file) {
   kbUploadNotice(`上传完成：《${res.title}》，${fmtInt(res.chars)} 字，切成 ${res.chunks} 段。`);
 }
 
+async function importKbUrl() {
+  const url = ($("kbImportUrl").value || "").trim();
+  const title = ($("kbImportTitle").value || "").trim();
+  if (!url) throw new Error("先填一个网页地址");
+  $("kbImportSum").textContent = "正在抓取网页正文…";
+  const res = await api("/api/kb/import/url", {
+    method: "POST",
+    body: JSON.stringify({ url, title }),
+  });
+  $("kbImportUrl").value = "";
+  $("kbImportTitle").value = "";
+  await loadKbPage();
+  $("kbImportSum").textContent = `已入库《${res.title}》：${fmtInt(res.chars)} 字，切成 ${res.chunks} 段。`;
+  kbUploadNotice(`网址导入完成：《${res.title}》，${fmtInt(res.chars)} 字。`);
+}
+
+async function importKbZip(file) {
+  if (!file) return;
+  if (file.size > 40 * 1024 * 1024) throw new Error("压缩包超过 40MB");
+  $("kbImportSum").textContent = `正在导入《${file.name}》…`;
+  const fd = new FormData();
+  fd.append("file", file, file.name);
+  const res = await api("/api/kb/import/zip", { method: "POST", body: fd });
+  await loadKbPage();
+  const extra = (res.errors || []).length ? `（${res.errors.join("；")}）` : "";
+  $("kbImportSum").textContent = `导入完成：新增 ${res.added} 篇，跳过同名 ${res.skipped} 篇，失败 ${res.failed} 篇${extra}`;
+  kbUploadNotice(`压缩包导入：新增 ${res.added} 篇，跳过 ${res.skipped} 篇。`, !res.added);
+}
+
 function renderKbSearch(items, query) {
   if (!items.length) {
     $("kbResults").innerHTML = `<div class="kb-empty">没有命中。换一个更短、更具体的关键词，或先补一份资料。</div>`;

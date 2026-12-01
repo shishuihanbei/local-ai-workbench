@@ -2666,3 +2666,7 @@ html[data-theme="dark"] .model-desc { color: var(--muted); }
 html[data-theme="dark"] .model-spec span {
   background: rgba(109, 134, 255, .18); border-color: rgba(132, 155, 255, .38); color: #cdd8f2;
 }
+
+/* 0.10.12.0：工具表新增「可见账号」列，避免窄屏把短词折行 */
+.tbl td.nowrap, .tbl th.nowrap { white-space: nowrap; }
+.tbl td.right { white-space: nowrap; }

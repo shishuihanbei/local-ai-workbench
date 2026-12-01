@@ -40,8 +40,8 @@ async def _seed_message(uid: int, role: str = "assistant") -> tuple[int, int]:
 
 def test_migration_29_message_feedback(client: TestClient):
     row = asyncio.run(fetch_one(
-        "SELECT version,name FROM schema_migrations ORDER BY version DESC LIMIT 1"))
-    assert row["version"] == 29 and row["name"] == "message_feedback"
+        "SELECT name FROM schema_migrations WHERE version=29"))
+    assert row["name"] == "message_feedback"
 
 
 def test_like_toggle_and_clear(client: TestClient, admin_token):

@@ -4,6 +4,12 @@ let TOOL_SELECTED = 0;
 let TOOL_IS_BUILTIN = false;
 
 const DEFAULT_TOOL_SCHEMA = '{"type":"object","properties":{},"required":[]}';
+let TOOL_TEMPLATES = [];
+
+function roleLabel(roles) {
+  if (!roles) return "所有账号";
+  return roles.split(",").map((r) => (r === "admin" ? "管理员" : "普通用户")).join(" + ");
+}
 
 function toolRowHtml(it) {
   return `<tr>
@@ -11,6 +17,7 @@ function toolRowHtml(it) {
     <td>${esc(it.description || "—")}</td>
     <td><span class="badge">${esc(it.method)}</span><div class="hint">${esc(it.url)}</div></td>
     <td>${esc(String(Number(it.timeout) || 20))}s</td>
+    <td class="nowrap">${esc(roleLabel(it.roles))}</td>
     <td>${it.builtin ? '<span class="badge">内置模板</span>' : "自建"}</td>
     <td>${it.enabled ? '<span class="badge good">启用</span>' : '<span class="badge bad">停用</span>'}</td>
     <td class="right">
@@ -29,12 +36,84 @@ async function loadToolsAdmin() {
   if (rows) {
     rows.innerHTML = TOOL_ROWS.length
       ? TOOL_ROWS.map(toolRowHtml).join("")
-      : '<tr><td colspan="7" class="hint">还没有工具，点右上角「新建工具」</td></tr>';
+      : '<tr><td colspan="8" class="hint">还没有工具，点右上角「新建工具」</td></tr>';
   }
   if (TOOL_SELECTED) {
     const hit = TOOL_ROWS.find((it) => it.id === TOOL_SELECTED);
     if (hit) fillToolForm(hit);
   }
+  if (typeof loadToolCalls === "function") {
+    try { await loadToolCalls(); } catch (e) { /* 调用记录读不到不影响主表 */ }
+  }
+}
+
+async function loadToolTemplates() {
+  const sel = $("toolTemplate");
+  if (!sel) return;
+  if (!TOOL_TEMPLATES.length) {
+    try {
+      const d = await api("/api/admin/tools/templates");
+      TOOL_TEMPLATES = d.items || [];
+    } catch (e) { TOOL_TEMPLATES = []; }
+  }
+  sel.innerHTML = '<option value="">从内置模板填入…</option>' + TOOL_TEMPLATES
+    .map((t, i) => `<option value="${esc(String(i))}">${esc(t.title || t.name)}</option>`).join("");
+}
+
+function uniqueToolName(base) {
+  const used = new Set(TOOL_ROWS.map((t) => t.name));
+  let name = base, i = 2;
+  while (used.has(name)) name = `${base}_${i++}`;
+  return name.slice(0, 32);
+}
+
+function applyToolTemplate() {
+  const sel = $("toolTemplate");
+  if (!sel || sel.value === "") return;
+  const tpl = TOOL_TEMPLATES[Number(sel.value)];
+  if (!tpl) return;
+  blankToolForm();
+  $("toolName").value = uniqueToolName(tpl.name || "tool");
+  $("toolTitle").value = (tpl.title || "").slice(0, 40);
+  $("toolMethod").value = tpl.method || "POST";
+  $("toolUrl").value = tpl.url || "";
+  $("toolTimeout").value = String(Number(tpl.timeout) || 20);
+  $("toolAllowHosts").value = tpl.allow_hosts || "";
+  $("toolSort").value = String(Number(tpl.sort) || 0);
+  $("toolEnabled").checked = false;
+  $("toolDesc").value = tpl.description || "";
+  $("toolSchema").value = tpl.params_schema || DEFAULT_TOOL_SCHEMA;
+  $("toolHeaders").value = tpl.headers || "{}";
+  $("toolBody").value = tpl.body_template || "";
+  $("toolRoles").value = tpl.roles || "";
+  $("toolEditorHint").textContent = "已从内置模板填入：改好地址/模型名后勾「启用」再保存";
+  sel.value = "";
+}
+
+async function loadToolCalls() {
+  const box = $("toolCallRows");
+  if (!box) return;
+  const d = await api("/api/admin/tools/calls?limit=30");
+  const items = d.items || [];
+  if (!items.length) {
+    box.innerHTML = '<tr><td colspan="7" class="hint">还没有工具调用。用户开启通用助手后，模型调用这里启用的工具就会记一条。</td></tr>';
+    return;
+  }
+  box.innerHTML = items.map((it) => {
+    const ok = String(it.status || "").toLowerCase() === "ok";
+    const args = Object.keys(it.arguments || {}).length
+      ? JSON.stringify(it.arguments).slice(0, 160) : "—";
+    const when = it.created_at ? fmtTime(it.created_at) : "—";
+    return `<tr>
+      <td class="hint nowrap">${esc(when)}</td>
+      <td><b>${esc(it.name)}</b>${it.summary ? `<div class="hint">${esc(it.summary)}</div>` : ""}</td>
+      <td>${esc(it.username || "—")}</td>
+      <td>${esc(it.model || "—")}</td>
+      <td><span class="badge ${ok ? "good" : "bad"}">${ok ? "成功" : esc(it.status || "失败")}</span>${it.error ? `<div class="hint">${esc(it.error)}</div>` : ""}</td>
+      <td>${esc(String(Number(it.dur_ms) || 0))} ms</td>
+      <td class="hint">${esc(args)}</td>
+    </tr>`;
+  }).join("");
 }
 
 function fillToolForm(it) {
@@ -46,6 +125,7 @@ function fillToolForm(it) {
   $("toolUrl").value = it.url || "";
   $("toolTimeout").value = String(Number(it.timeout) || 20);
   $("toolAllowHosts").value = it.allow_hosts || "";
+  $("toolRoles").value = it.roles || "";
   $("toolSort").value = String(it.sort || 0);
   $("toolEnabled").checked = !!it.enabled;
   $("toolDesc").value = it.description || "";
@@ -68,6 +148,7 @@ function blankToolForm() {
   $("toolUrl").value = "";
   $("toolTimeout").value = "20";
   $("toolAllowHosts").value = "";
+  $("toolRoles").value = "";
   $("toolSort").value = "0";
   $("toolEnabled").checked = true;
   $("toolDesc").value = "";
@@ -92,6 +173,7 @@ function readToolForm() {
     body_template: $("toolBody").value,
     timeout: Number($("toolTimeout").value) || 20,
     allow_hosts: $("toolAllowHosts").value.trim(),
+    roles: $("toolRoles").value,
     enabled: $("toolEnabled").checked,
     sort: Number($("toolSort").value) || 0,
   };
@@ -191,8 +273,15 @@ document.addEventListener("click", (ev) => {
 
 const toolRefreshBtn = $("refreshTools");
 if (toolRefreshBtn) toolRefreshBtn.addEventListener("click", () => loadToolsAdmin().catch((e) => uiToast(e.message, "bad")));
+const toolCallsRefreshBtn = $("refreshToolCalls");
+if (toolCallsRefreshBtn) toolCallsRefreshBtn.addEventListener("click", () => loadToolCalls().catch((e) => uiToast(e.message, "bad")));
+const toolTemplateSel = $("toolTemplate");
+if (toolTemplateSel) {
+  toolTemplateSel.addEventListener("change", () => applyToolTemplate());
+  loadToolTemplates().catch(() => {});
+}
 const toolNewBtn = $("newTool");
-if (toolNewBtn) toolNewBtn.addEventListener("click", () => blankToolForm());
+if (toolNewBtn) toolNewBtn.addEventListener("click", () => { blankToolForm(); $("toolTemplate").value = ""; });
 const toolSaveBtn = $("saveTool");
 if (toolSaveBtn) toolSaveBtn.addEventListener("click", () => saveTool().catch((e) => uiToast(e.message, "bad")));
 const toolTestBtn = $("testTool");

@@ -563,9 +563,14 @@
           <label class="field"><span>标题</span><input id="myKbTitle" maxlength="200" placeholder="例如：产品退款规则"></label>
           <label class="field"><span>正文</span><textarea id="myKbContent" rows="4" placeholder="粘贴要长期参考的规则、说明、产品资料…"></textarea></label>
           <div class="row-end">
-            <label class="btn ghost sm file-btn">上传文件<input type="file" id="myKbFile" multiple accept=".txt,.md,.markdown,.csv,.json,.log,.py,.html,.htm,.pdf,.docx,.xlsx,.xlsm,.xls,.pptx,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff" hidden></label>
+            <label class="btn ghost sm file-btn">上传文件<input type="file" id="myKbFile" multiple accept=".txt,.md,.markdown,.csv,.json,.log,.py,.html,.htm,.pdf,.docx,.xlsx,.xlsm,.xls,.pptx,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.zip" hidden></label>
             <button class="btn primary sm" id="myKbAdd">添加到我的知识库</button>
           </div>
+          <div class="row-end">
+            <input id="myKbUrl" maxlength="600" placeholder="或从网址导入：https://example.com/help">
+            <button class="btn ghost sm" id="myKbUrlAdd">抓取入库</button>
+          </div>
+          <div class="hint">压缩包只收 txt / md / csv / json / log / py / html；网页抓不到需要登录或脚本渲染的内容。</div>
           <div class="inline-error" id="myKbError" hidden></div>
           <div class="inline-notice" id="myKbNotice" hidden></div>
         </div>

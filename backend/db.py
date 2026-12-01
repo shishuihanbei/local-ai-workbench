@@ -1427,6 +1427,15 @@ async def _migration_029_message_feedback(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_030_tool_roles(db: aiosqlite.Connection) -> None:
+    """自定义工具按角色可见：roles 为空=所有账号，否则逗号分隔 admin / user。"""
+    cur = await db.execute("PRAGMA table_info(custom_tools)")
+    cols = {str(r["name"]) for r in await cur.fetchall()}
+    if "roles" not in cols:
+        await db.execute("ALTER TABLE custom_tools ADD COLUMN roles TEXT NOT NULL DEFAULT ''")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1457,6 +1466,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (27, "model_presets", _migration_027_model_presets),
     (28, "custom_tools", _migration_028_custom_tools),
     (29, "message_feedback", _migration_029_message_feedback),
+    (30, "tool_roles", _migration_030_tool_roles),
 ]
 
 

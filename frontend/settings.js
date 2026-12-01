@@ -127,8 +127,14 @@
         const fd = new FormData();
         fd.append("file", file, file.name);
         try {
-          await formApi("/api/my/kb/upload", fd);
-          added += 1;
+          if (file.name.toLowerCase().endsWith(".zip")) {
+            const res = await formApi("/api/my/kb/import/zip", fd);
+            added += Number(res.added || 0);
+            if (res.skipped) failed.push(`${file.name}：${res.skipped} 篇同名已跳过`);
+          } else {
+            await formApi("/api/my/kb/upload", fd);
+            added += 1;
+          }
         } catch (e) {
           failed.push(`${file.name}：${e.message}`);
         }
@@ -141,6 +147,25 @@
         ? `上传完成：成功 ${added} 个，失败 ${failed.length} 个（${failed.join("；")}）`
         : `上传完成：${added} 个文件已加入我的知识库。`);
     } finally { $("#myKbFile").value = ""; }
+  }
+
+  async function importMyKbUrl() {
+    const url = ($("#myKbUrl").value || "").trim();
+    myKbError("");
+    myKbNotice("");
+    if (!url) return myKbError("先填一个网页地址");
+    myKbNotice("正在抓取网页正文…");
+    try {
+      const res = await api("/api/my/kb/import/url", {
+        method: "POST",
+        body: JSON.stringify({ url, title: $("#myKbTitle").value.trim() }),
+      });
+      $("#myKbUrl").value = "";
+      $("#myKbTitle").value = "";
+      myKbNotice(`已入库《${res.title}》：${Number(res.chars || 0).toLocaleString()} 字，切成 ${res.chunks || 1} 段。`);
+      toast("已从网址加入我的知识库");
+      await loadMyKb();
+    } catch (e) { myKbNotice(""); myKbError(e.message); }
   }
 
   async function searchMyKb() {

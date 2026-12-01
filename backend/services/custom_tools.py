@@ -97,18 +97,39 @@ BUILTIN = [
 ]
 
 FIELDS = ("name", "title", "description", "method", "url", "headers",
-          "params_schema", "body_template", "timeout", "allow_hosts",
+          "params_schema", "body_template", "timeout", "allow_hosts", "roles",
           "enabled", "sort")
+ROLE_VALUES = ("admin", "user")
+
+
+def normalize_roles(raw: Any) -> str:
+    """把角色白名单收敛成逗号串；空串表示所有账号可见。"""
+    text = str(raw or "").strip()
+    if not text or text == "all":
+        return ""
+    parts = [p.strip().lower() for p in text.split(",") if p.strip()]
+    unknown = [p for p in parts if p not in ROLE_VALUES]
+    if unknown:
+        raise ValueError("角色只能填 admin / user，或留空表示所有账号")
+    return ",".join(sorted(set(parts)))
+
+
+def role_allowed(row: dict[str, Any], role: str) -> bool:
+    rules = [x.strip() for x in str(row.get("roles") or "").split(",") if x.strip()]
+    if not rules:
+        return True
+    return str(role or "user") in rules
 
 
 def _row_out(row: dict[str, Any]) -> dict[str, Any]:
     item = {k: row[k] for k in ("id", "name", "title", "description", "method", "url",
                                 "headers", "params_schema", "body_template", "timeout",
-                                "allow_hosts", "enabled", "builtin", "sort")}
+                                "allow_hosts", "roles", "enabled", "builtin", "sort")}
     item["enabled"] = bool(item["enabled"])
     item["builtin"] = bool(item["builtin"])
     item["timeout"] = float(item["timeout"])
     item["sort"] = int(item["sort"])
+    item["roles"] = str(item.get("roles") or "")
     return item
 
 
@@ -116,13 +137,16 @@ def builtin_rows() -> list[dict[str, Any]]:
     return [dict(x) for x in BUILTIN]
 
 
-async def list_rows(only_enabled: bool = False) -> list[dict[str, Any]]:
+async def list_rows(only_enabled: bool = False, role: str = "") -> list[dict[str, Any]]:
     sql = "SELECT * FROM custom_tools"
     if only_enabled:
         sql += " WHERE enabled=1"
     sql += " ORDER BY sort,id"
     rows = await fetch_all(sql)
-    return [_row_out(r) for r in rows or []]
+    items = [_row_out(r) for r in rows or []]
+    if role:
+        items = [it for it in items if role_allowed(it, role)]
+    return items
 
 
 async def get_row(tid: int) -> dict[str, Any] | None:
@@ -185,6 +209,10 @@ def validate(data: dict[str, Any]) -> str:
         assert 1 <= timeout <= 120
     except Exception:
         return "超时时间要在 1–120 秒之间"
+    try:
+        normalize_roles(data.get("roles"))
+    except ValueError as exc:
+        return str(exc)
     return ""
 
 
@@ -197,14 +225,15 @@ async def save_new(data: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("已有同名工具，换个名字")
     await execute(
         "INSERT INTO custom_tools(name,title,description,method,url,headers,params_schema,"
-        "body_template,timeout,allow_hosts,enabled,builtin,sort,created_at,updated_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)",
+        "body_template,timeout,allow_hosts,roles,enabled,builtin,sort,created_at,updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)",
         (data["name"].strip(), str(data.get("title") or data["name"]).strip(),
          str(data.get("description") or "").strip(), str(data.get("method") or "POST").upper(),
          str(data["url"]).strip(), str(data.get("headers") or "{}"),
          str(data.get("params_schema") or '{"type":"object","properties":{}}'),
          str(data.get("body_template") or ""), float(data.get("timeout") or 20),
-         str(data.get("allow_hosts") or ""), 1 if data.get("enabled") else 0,
+         str(data.get("allow_hosts") or ""), normalize_roles(data.get("roles")),
+         1 if data.get("enabled") else 0,
          int(data.get("sort") or 0), now, now))
     row = await fetch_one("SELECT id FROM custom_tools WHERE name=?", (data["name"].strip(),))
     return _row_out(await fetch_one("SELECT * FROM custom_tools WHERE id=?", (row["id"],))) if row else {}
@@ -223,11 +252,11 @@ async def update(tid: int, data: dict[str, Any]) -> dict[str, Any] | None:
         raise ValueError("已有同名工具，换个名字")
     await execute(
         "UPDATE custom_tools SET name=?,title=?,description=?,method=?,url=?,headers=?,"
-        "params_schema=?,body_template=?,timeout=?,allow_hosts=?,enabled=?,sort=?,updated_at=? "
+        "params_schema=?,body_template=?,timeout=?,allow_hosts=?,roles=?,enabled=?,sort=?,updated_at=? "
         "WHERE id=?",
         (merged["name"], merged["title"], merged["description"], merged["method"], merged["url"],
          merged["headers"], merged["params_schema"], merged["body_template"],
-         float(merged["timeout"]), merged["allow_hosts"],
+         float(merged["timeout"]), merged["allow_hosts"], normalize_roles(merged.get("roles")),
          1 if merged["enabled"] else 0, int(merged["sort"]), time.time(), tid))
     return await get_row(tid)
 

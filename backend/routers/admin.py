@@ -1131,6 +1131,7 @@ class ToolBody(BaseModel):
     body_template: str = Field(default="", max_length=6000)
     timeout: float = Field(default=20, ge=1, le=120)
     allow_hosts: str = Field(default="", max_length=400)
+    roles: str = Field(default="", max_length=40)
     enabled: bool = True
     sort: int = Field(default=0, ge=0, le=999)
 
@@ -1146,6 +1147,7 @@ class ToolPatch(BaseModel):
     body_template: str | None = Field(default=None, max_length=6000)
     timeout: float | None = Field(default=None, ge=1, le=120)
     allow_hosts: str | None = Field(default=None, max_length=400)
+    roles: str | None = Field(default=None, max_length=40)
     enabled: bool | None = None
     sort: int | None = Field(default=None, ge=0, le=999)
 
@@ -1158,6 +1160,46 @@ class ToolTest(BaseModel):
 @router.get("/tools")
 async def list_tools_admin(user: dict = Depends(admin_user)):
     return {"items": await custom_tools.list_rows()}
+
+
+@router.get("/tools/templates")
+async def tool_templates(user: dict = Depends(admin_user)):
+    """内置模板：控制台「从模板填入」用，不改库里的任何工具。"""
+    return {"items": custom_tools.builtin_rows()}
+
+
+@router.get("/tools/calls")
+async def tool_calls(limit: int = 30, user: dict = Depends(admin_user)):
+    """最近的工具调用：来自对话请求的 tool span，带上账号、模型与成败。"""
+    limit = max(1, min(200, int(limit or 30)))
+    rows = await fetch_all(
+        "SELECT s.id, s.name, s.dur_ms, s.attrs_json, s.created_at, r.model, r.user_id, "
+        "(SELECT username FROM users u WHERE u.id=r.user_id) username, "
+        "(SELECT title FROM conversations c WHERE c.id=r.conversation_id) conversation "
+        "FROM spans s JOIN requests r ON r.id=s.request_id "
+        "WHERE s.kind='tool' ORDER BY s.id DESC LIMIT ?", (limit,))
+    items: list[dict[str, Any]] = []
+    for row in rows or []:
+        try:
+            attrs = json.loads(row.get("attrs_json") or "{}")
+        except Exception:
+            attrs = {}
+        if not isinstance(attrs, dict):
+            attrs = {}
+        items.append({
+            "id": row["id"],
+            "name": row["name"] or "",
+            "status": str(attrs.get("status") or "ok"),
+            "summary": str(attrs.get("summary") or "")[:220],
+            "error": str(attrs.get("error") or "")[:200],
+            "arguments": attrs.get("arguments") or {},
+            "dur_ms": int(row["dur_ms"] or 0),
+            "model": row["model"] or "",
+            "username": row["username"] or "",
+            "conversation": row["conversation"] or "",
+            "created_at": float(row["created_at"] or 0),
+        })
+    return {"items": items}
 
 
 @router.post("/tools")

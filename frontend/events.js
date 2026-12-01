@@ -384,6 +384,7 @@
 
     $$("#drawerTabs button").forEach((b) => b.addEventListener("click", () => selectDrawerTab(b.dataset.dtab)));
     $("#myKbAdd").addEventListener("click", addMyKbText);
+    $("#myKbUrlAdd").addEventListener("click", importMyKbUrl);
     $("#myKbFile").addEventListener("change", () => uploadMyKb($("#myKbFile").files));
     $("#myKbSearchBtn").addEventListener("click", searchMyKb);
     $("#myKbSearch").addEventListener("keydown", (ev) => {

@@ -139,6 +139,10 @@ document.addEventListener("click", async (ev) => {
       try { await saveKbDocument(); } catch (e) { $("kbEditorHint").textContent = "保存失败：" + e.message; }
     }
     else if (t.id === "kbUploadBtn") $("kbFile").click();
+    else if (t.id === "kbImportUrlBtn") {
+      try { await importKbUrl(); } catch (e) { $("kbImportSum").textContent = "导入失败：" + e.message; }
+    }
+    else if (t.id === "kbImportZipBtn") $("kbImportZip").click();
     else if (t.id === "kbSearch") {
       try { await searchKb(); } catch (e) { $("kbResults").innerHTML = `<div class="kb-empty">检索失败：${esc(e.message)}</div>`; }
     }
@@ -564,6 +568,14 @@ document.addEventListener("change", (ev) => {
     uploadKbFile(file).catch((e) => {
       $("kbDocHint").textContent = "上传失败：" + e.message;
       kbUploadNotice("上传失败：" + e.message, true);
+    });
+  }
+  if (ev.target.id === "kbImportZip" && ev.target.files && ev.target.files[0]) {
+    const file = ev.target.files[0];
+    ev.target.value = "";
+    importKbZip(file).catch((e) => {
+      $("kbImportSum").textContent = "导入失败：" + e.message;
+      kbUploadNotice("导入失败：" + e.message, true);
     });
   }
   if (ev.target.id === "kbRestoreFile" && ev.target.files && ev.target.files[0]) {

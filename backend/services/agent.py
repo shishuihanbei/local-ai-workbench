@@ -13,7 +13,7 @@ from typing import Any, Awaitable, Callable
 
 import httpx
 
-from ..db import fetch_one
+from ..db import audit, fetch_one
 from . import attachments, custom_tools, kb, library, websearch
 
 log = logging.getLogger(__name__)
@@ -246,6 +246,14 @@ async def _execute_tool(name: str, args: dict[str, Any], ctx: dict[str, Any]) ->
     result["text"] = _truncate(str(result.get("text") or ""))
     # 图片地址单独带出来，前端据此把图内嵌到气泡里
     result["images"] = [u for u in (result.get("images") or []) if isinstance(u, str) and u][:8]
+    try:
+        user = ctx.get("user") or {}
+        if user.get("id"):
+            await audit(user, "tool.call", name,
+                        f"ok={bool(result.get('ok'))}, status={result.get('status') or 0}, "
+                        f"dur={int(result.get('dur_ms') or 0)}ms")
+    except Exception as exc:
+        log.debug("工具调用审计写入失败：%s", exc)
     return result
 
 

@@ -184,7 +184,7 @@ def test_generated_table_and_list(client, admin_token):
     from backend.db import fetch_all, fetch_one
     row = asyncio.run(fetch_one(
         "SELECT version,name FROM schema_migrations ORDER BY version DESC LIMIT 1"))
-    assert row["version"] == 29 and row["name"] == "message_feedback"
+    assert row["version"] == 30 and row["name"] == "tool_roles"
     columns = {r["name"] for r in asyncio.run(fetch_all("PRAGMA table_info(generated_files)"))}
     assert {"expires_at", "deleted_at"} <= columns
     res = client.get("/api/files/generated", headers=auth(admin_token))
