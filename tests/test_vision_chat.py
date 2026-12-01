@@ -75,7 +75,7 @@ def test_context_block_skips_only_converted_images():
 
 
 def test_build_context_sends_current_image_parts(monkeypatch):
-    from backend.routers import chat
+    from backend.application import chat_run as chat
 
     called = {}
 
@@ -111,7 +111,7 @@ def test_build_context_sends_current_image_parts(monkeypatch):
 
 
 def test_build_context_text_model_keeps_ocr(monkeypatch):
-    from backend.routers import chat
+    from backend.application import chat_run as chat
 
     called = {}
 
@@ -137,7 +137,7 @@ def test_build_context_text_model_keeps_ocr(monkeypatch):
 
 
 def test_history_replays_limited_images(monkeypatch):
-    from backend.routers import chat
+    from backend.application import chat_run as chat
 
     async def fake_fetch_all(sql, params=()):
         return [
@@ -186,3 +186,4 @@ def test_frontend_has_vision_switch_and_preview():
     assert "attachVisionHint" in att_js
     assert "msg-images" in msg_js
     assert "openImagePreview" in msg_js
+

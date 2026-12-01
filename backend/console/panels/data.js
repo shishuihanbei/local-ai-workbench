@@ -1,5 +1,9 @@
 /* 控制台 · 数据库中心、表管理、SQL 控制台、连接、备份与迁移 | 原 console.js 第 5137–6902 行 */
 /* ---------------------------------------------------------------- 事件（管理页） */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api, token, TOKEN_KEY } from "../shared/api.js";
+import { esc, uiToast, confirmInline, $ } from "../shared/dom.js";
+
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && document.body.classList.contains("nav-open")) {
     closeNav();
@@ -44,7 +48,8 @@ window.addEventListener("resize", () => {
 });
 
 if ($("pageGuideBtn")) {
-  $("pageGuideBtn").addEventListener("click", openPageGuide);
+  // 教程函数已迁到 tabs.js 模块，模块在经典脚本之后执行，这里必须懒引用
+  $("pageGuideBtn").addEventListener("click", () => openPageGuide());
 }
 if ($("guideModalClose")) {
   $("guideModalClose").addEventListener("click", () => closePageGuide());
@@ -1830,4 +1835,7 @@ document.addEventListener("submit", async (ev) => {
   await dbSaveConn(false);
 });
 
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { dbFmtBytes, loadDatabasePage });
 
+export { dbBackup, dbCellPreview, dbCloseCreateTable, dbCloseRowModal, dbCloseTableAction, dbCollectConnForm, dbColumnsOf, dbDeleteConn, dbDeleteRow, dbDownload, dbEditConn, dbEngineChange, dbExportCsv, dbExportSql, dbFieldValue, dbFillConnSelects, dbFillMigrateTargets, dbFmtBytes, dbFmtTime, dbLoadBrowse, dbLoadConnections, dbLoadHealth, dbLoadMigrationHistory, dbLoadOverview, dbLoadRows, dbLoadSchema, dbNewColumnRow, dbNum, dbOpenCreateTable, dbOpenRowModal, dbOpenTableAction, dbParseConnUrl, dbPreflight, dbRenderActiveTable, dbRenderConnList, dbRenderEmptyTable, dbRenderGrid, dbRenderJob, dbRenderPreflight, dbRenderSchema, dbRenderStats, dbRenderTableList, dbRepairForeignKey, dbResetConnForm, dbRunSql, dbSaveConn, dbSaveRow, dbSelectTable, dbSetStatus, dbStartMigrate, dbState, dbSubmitCreateTable, dbSubmitTableAction, dbSwitchView, dbSyncColumnRow, dbTargetText, dbTestConn, dbVacuum, dbWatchJob, loadDatabasePage };

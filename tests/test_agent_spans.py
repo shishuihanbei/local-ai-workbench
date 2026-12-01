@@ -41,7 +41,7 @@ def _meta_of(body: str) -> dict:
 
 def test_chat_writes_tool_spans_and_lists_them(client, admin_token, monkeypatch):
     from backend import config as cfgmod
-    from backend.routers import chat as chat_mod
+    from backend.application import chat_run as chat_mod
 
     cfg = cfgmod.load_config()
     old = {k: cfg.get(k) for k in ("kb_enabled", "agent_mode_enabled", "agent_max_turns")}

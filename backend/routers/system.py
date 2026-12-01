@@ -60,6 +60,7 @@ SETTING_KEYS = [
     "agent_mode_enabled", "agent_max_turns",
     "agent_tool_kb", "agent_tool_library", "agent_tool_web", "agent_tool_attachments",
     "agent_semi_enabled",
+    "code_sandbox_enabled", "code_sandbox_timeout", "code_sandbox_memory_mb", "code_sandbox_admin_only",
     "frontend_url", "allow_register",
     "org_name", "org_short_name", "org_domain", "org_industry", "org_size",
     "org_contact_name", "org_contact_email",

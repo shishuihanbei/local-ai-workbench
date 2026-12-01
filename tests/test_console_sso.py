@@ -51,9 +51,14 @@ def test_console_boot_accepts_cookie_session():
 
 def test_console_api_sends_csrf_with_cookie_session():
     core = _read(CONSOLE / "core.js")
-    assert 'cookieValue("wb_csrf")' in core
-    assert '"X-CSRF-Token"' in core
+    api_mod = _read(CONSOLE / "shared" / "api.js")
     assert "function signedIn()" in core
+    # 请求实现已抽到 shared/api.js，CSRF 头与 cookie 读取应在模块里
+    assert 'cookieValue("wb_csrf")' in api_mod
+    assert '"X-CSRF-Token"' in api_mod
+    # core.js 现在是 ES Module：直接用 import 拿请求层，不再保留 window.WBShared 转发
+    assert 'import { token } from "./shared/api.js"' in core
+    assert "window.WBShared" not in core
 
 
 def test_console_tab_switch_uses_signed_in():

@@ -52,7 +52,7 @@ def test_chat_accepts_auto_model():
 
 def test_chat_stream_honours_auto_only_when_selected():
     """auto 只在用户显式选择时生效，且换模型的结果要回传给前端。"""
-    src = (ROOT / "backend/routers/chat.py").read_text("utf-8")
+    src = (ROOT / "backend/application/chat_run.py").read_text("utf-8")
     assert "auto_mode = model_fit.wants_auto(body.model)" in src
     assert "await model_fit.auto_target(" in src
     assert "'auto':auto_info" in src
@@ -77,3 +77,4 @@ def test_frontend_auto_option_and_payload():
     # 自动模式不能被「上传图片自动切视觉模型」打断
     att = (ROOT / "frontend/attachments.js").read_text("utf-8")
     assert "modelIsAuto()" in att
+

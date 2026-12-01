@@ -90,7 +90,7 @@ def test_web_sources_keep_visible_above_composer():
 def test_stalled_upstream_breaks_the_wait():
     """上游卡住时不能一直「正在思考」：前端有 200 秒空转兜底，后端有读超时。"""
     generation = (FRONTEND / "generation.js").read_text(encoding="utf-8")
-    chat = (BACKEND / "routers" / "chat.py").read_text(encoding="utf-8")
+    chat = (BACKEND / "application" / "chat_run.py").read_text(encoding="utf-8")
 
     assert "IDLE_LIMIT_MS" in generation
     assert "idleKilled" in generation
@@ -98,3 +98,4 @@ def test_stalled_upstream_breaks_the_wait():
     assert "read=None" not in chat
     assert "STREAM_IDLE_SECONDS" in chat
     assert "没有任何返回" in chat
+

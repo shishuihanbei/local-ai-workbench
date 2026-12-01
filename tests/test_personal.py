@@ -58,7 +58,8 @@ def test_my_kb_switch_and_sources_default_off(client, admin_token):
 def test_chat_uses_personal_kb_only_after_user_enables_it(client, admin_token):
     import asyncio
     from backend.config import load_config, save_config
-    from backend.routers.chat import ChatBody, _build_context
+    from backend.application.chat_run import _build_context
+    from backend.application.schemas import ChatBody
 
     suffix = str(int(time.time()))[-6:]
     tok = _make_user(client, admin_token, f"kbchat{suffix}")

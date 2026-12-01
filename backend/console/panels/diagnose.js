@@ -1,4 +1,8 @@
 /* 控制台 · 一键诊断：把 /api/admin/diagnose 的结果按分组渲染成红黄绿清单 */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api } from "../shared/api.js";
+import { esc, uiToast, $ } from "../shared/dom.js";
+
 "use strict";
 
 const DIAG_ICON = { ok: "✓", warn: "!", fail: "×" };
@@ -74,3 +78,8 @@ function renderDiagnose(d) {
     </div>`;
   }).join("");
 }
+
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { loadDiagnosePage });
+
+export { DIAG_ICON, loadDiagnosePage, renderDiagnose, runDiagnose };

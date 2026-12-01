@@ -3,6 +3,10 @@
    - 管理员第一次进控制台自动弹一次；之后靠顶栏「部署向导」按钮打开
    - 平台已装好时按钮显示「平台已部署」，模型没下好可以单独点「下载所选模型」
    - 部署中关掉弹窗也没关系：顶栏出现进度胶囊，点它回来看状态 */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api } from "./shared/api.js";
+import { esc, uiToast, $ } from "./shared/dom.js";
+
 const WOB = { data: null, platform: "", tag: "", poll: 0, chipTimer: 0, running: false, done: false, deploying: "", last: null };
 
 const WOB_FIT = { good: "合适", ok: "能用", warn: "勉强", bad: "不建议" };
@@ -358,3 +362,7 @@ function wobMaybeFirstRun() {
   };
   tick();
 }
+
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+
+export { WOB, WOB_FIT, wobApplyJob, wobButtons, wobChipFromJob, wobCloseModal, wobDeploy, wobDeployedPlatforms, wobDeployedText, wobDismiss, wobEl, wobFmtSize, wobHardwareRows, wobLoad, wobMarkDone, wobMaybeFirstRun, wobModel, wobModelChip, wobOpen, wobOpenModal, wobPlatform, wobPlatformCard, wobPoll, wobProgress, wobRender, wobShowChip };

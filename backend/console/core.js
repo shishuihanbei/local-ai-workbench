@@ -1,7 +1,11 @@
-/* 控制台 · 全局状态、api/esc/toast、登录与外壳、品牌水印、导航与权限 | 原 console.js 第 1–265 行 */
+/* 控制台 · 全局状态、登录与外壳、品牌水印、导航与权限 | 原 console.js 第 1–265 行
+ * 已迁到 ES Module：请求层与 DOM 工具直接 import shared，不再保留同名转发；
+ * 本文件的状态与函数在末尾挂回 window，供迁移期其它模块按老名字调用。
+ */
+import { token } from "./shared/api.js";
+import { $ } from "./shared/dom.js";
+
 /* 管理控制台（后端自带）：硬件探测、平台部署、模型清单与建议 */
-const $ = (id) => document.getElementById(id);
-const TOKEN_KEY = "wb_token";
 const REMEMBER_USER_KEY = "wb_console_username";
 const REMEMBER_FLAG_KEY = "wb_console_remember";
 
@@ -28,126 +32,10 @@ const MODEL_CATEGORY_ORDER = [
   ["audio", "语音 / 音频"], ["embedding", "向量 / 检索"], ["rerank", "重排序"],
 ];
 
-function token() { return localStorage.getItem(TOKEN_KEY) || ""; }
+/* 请求层、DOM 小工具已经搬到 shared/ 的 ES Module 里，本文件按名 import 使用；
+ * 其它模块也直接 import，window 上的同名兼容由 shared/bridge.js 负责。 */
 
-/** 读 cookie（用户端登录后浏览器自带 wb_session / wb_csrf，控制台复用同一个会话，不再要求二次登录） */
-function cookieValue(name) {
-  try {
-    const hit = document.cookie.split(";").map((s) => s.trim())
-      .find((s) => s.startsWith(name + "="));
-    return hit ? decodeURIComponent(hit.slice(name.length + 1)) : "";
-  } catch (e) { return ""; }
-}
-
-/** 是否已登录：Bearer 令牌（旧版登录态）或同源 cookie 会话（用户端登录后直接进控制台） */
 function signedIn() { return !!(token() || S.cookieSession); }
-
-
-/** 把后端错误体转成一句可读文案：字符串、校验数组、结构化 detail 都支持。 */
-function errorMessage(d, fallback = "请求失败") {
-  if (!d) return fallback;
-  if (typeof d === "string") return d;
-  if (Array.isArray(d.detail)) return d.detail.map((x) => x.msg || String(x)).join("；");
-  if (d.detail && typeof d.detail === "object") return String(d.detail.message || d.detail.code || fallback);
-  if (d.detail) return String(d.detail);
-  if (d.message) return String(d.message);
-  return fallback;
-}
-
-async function api(path, opts = {}) {
-  const o = { ...opts, headers: { ...(opts.headers || {}) }, credentials: "same-origin" };
-  if (o.body && typeof o.body === "string") {
-    o.headers["Content-Type"] = "application/json";
-  } else if (o.body && typeof o.body === "object"
-             && !(o.body instanceof FormData) && !(o.body instanceof Blob)
-             && !(o.body instanceof URLSearchParams)) {
-    // fetch 不会自动序列化普通对象，直接传对象会变成 "[object Object]"，
-    // 后端因此报 “Input should be a valid dictionary...”。
-    o.body = JSON.stringify(o.body);
-    o.headers["Content-Type"] = "application/json";
-  }
-  const tk = token();
-  if (tk) o.headers["Authorization"] = "Bearer " + tk;
-  else {
-    const csrf = cookieValue("wb_csrf");
-    if (csrf && (o.method || "GET").toUpperCase() !== "GET") o.headers["X-CSRF-Token"] = csrf;
-  }
-  const r = await fetch(path, o);
-  if (r.status === 401) {
-    localStorage.removeItem(TOKEN_KEY);
-    S.cookieSession = false;
-    showLogin();
-    throw new Error("未登录");
-  }
-  const ct = r.headers.get("content-type") || "";
-  const d = ct.includes("json") ? await r.json() : await r.text();
-  if (!r.ok) {
-    const e = new Error(errorMessage(d));
-    e.status = r.status;
-    e.code = (d && d.code) || "";
-    e.data = d;
-    throw e;
-  }
-  return d;
-}
-
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
-
-let _toastTimer = null;
-function uiToast(text, kind = "info") {
-  let el = $("uiToast");
-  if (!el) {
-    el = document.createElement("div");
-    el.id = "uiToast";
-    el.setAttribute("role", "status");
-    document.body.appendChild(el);
-  }
-  el.textContent = text;
-  el.className = `ui-toast ${kind}`;
-  el.hidden = false;
-  clearTimeout(_toastTimer);
-  _toastTimer = setTimeout(() => { el.hidden = true; }, kind === "bad" ? 4200 : 2600);
-}
-
-function confirmInline(message, okText = "确认") {
-  return new Promise((resolve) => {
-    const old = $("inlineConfirm");
-    if (old) old.remove();
-    const bar = document.createElement("div");
-    bar.id = "inlineConfirm";
-    bar.className = "inline-confirm";
-    const text = document.createElement("span");
-    text.textContent = message;
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "btn";
-    cancel.textContent = "取消";
-    const ok = document.createElement("button");
-    ok.type = "button";
-    ok.className = "btn danger";
-    ok.textContent = okText;
-    const close = (value) => {
-      document.removeEventListener("keydown", onKey, true);
-      bar.remove();
-      resolve(value);
-    };
-    const onKey = (ev) => {
-      if (ev.key === "Escape") { ev.preventDefault(); close(false); }
-      if (ev.key === "Enter") { ev.preventDefault(); close(true); }
-    };
-    cancel.addEventListener("click", () => close(false));
-    ok.addEventListener("click", () => close(true));
-    bar.append(text, cancel, ok);
-    document.body.appendChild(bar);
-    document.addEventListener("keydown", onKey, true);
-    ok.focus();
-  });
-}
-
-function gb(n) { return (Number(n || 0)).toFixed(1) + " GB"; }
-function mb(n) { return (Number(n || 0) / 2 ** 20).toFixed(0) + " MB"; }
 
 function showLogin(setup = false) {
   S.setupMode = !!setup;
@@ -325,4 +213,7 @@ function firstAllowedTab() {
   const btn = [...document.querySelectorAll("#tabs .tab")].find((b) => !b.hidden);
   return btn ? btn.dataset.tab : "";
 }
+/* ---- ESM 兼容桥：其它模块仍按老名字调用这些状态与函数 ---- */
+Object.assign(window, { S, MODEL_CATEGORY_ORDER, TAB_MODULES, signedIn, showLogin, showMain, applyBranding, renderWatermark, applyAdminPermissions, updateNavGroups, filterNav, closeNav, openNav, tabAllowed, firstAllowedTab, rememberedConsoleUser, saveConsoleUser });
 
+export { S, MODEL_CATEGORY_ORDER, TAB_MODULES, signedIn, showLogin, showMain, applyBranding, renderWatermark, applyAdminPermissions, updateNavGroups, filterNav, closeNav, openNav, tabAllowed, firstAllowedTab, rememberedConsoleUser, saveConsoleUser };

@@ -1,5 +1,9 @@
 /* 控制台 · 审计日志、协作套件、联网检索、附件解析 | 原 console.js 第 7737–8453 行 */
 /* ---------------------------------------------------------------- 审计日志 */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api, token } from "../shared/api.js";
+import { esc, uiToast, confirmInline, $ } from "../shared/dom.js";
+
 S.auditPage = 0;
 S.auditLimit = 50;
 
@@ -107,11 +111,19 @@ async function loadAgentConfig() {
   $("agentToolAttach").checked = c.agent_tool_attachments !== false;
   $("agentMaxTurns").value = String(c.agent_max_turns ?? 4);
   if ($("agentSemiOn")) $("agentSemiOn").checked = c.agent_semi_enabled !== false;
+  if ($("codeSandboxOn")) $("codeSandboxOn").checked = c.code_sandbox_enabled === true;
+  if ($("codeSandboxAdminOnly")) $("codeSandboxAdminOnly").checked = c.code_sandbox_admin_only !== false;
+  if ($("codeSandboxTimeout")) $("codeSandboxTimeout").value = String(c.code_sandbox_timeout ?? 8);
+  if ($("codeSandboxMem")) $("codeSandboxMem").value = String(c.code_sandbox_memory_mb ?? 256);
 }
 
 async function saveAgentConfig() {
   const turns = Number($("agentMaxTurns").value);
   if (!Number.isInteger(turns) || turns < 1 || turns > 6) throw new Error("最多工具轮次只支持 1–6");
+  const sandboxTimeout = Number($("codeSandboxTimeout").value || 8);
+  if (!Number.isInteger(sandboxTimeout) || sandboxTimeout < 1 || sandboxTimeout > 30) throw new Error("沙箱超时只支持 1–30 秒");
+  const sandboxMem = Number($("codeSandboxMem").value || 0);
+  if (!Number.isInteger(sandboxMem) || sandboxMem < 0 || sandboxMem > 1024) throw new Error("沙箱内存上限只支持 0–1024 MB");
   const body = {
     agent_mode_enabled: $("agentModeOn").checked,
     agent_semi_enabled: $("agentSemiOn").checked,
@@ -120,6 +132,10 @@ async function saveAgentConfig() {
     agent_tool_web: $("agentToolWeb").checked,
     agent_tool_attachments: $("agentToolAttach").checked,
     agent_max_turns: turns,
+    code_sandbox_enabled: $("codeSandboxOn") ? $("codeSandboxOn").checked : false,
+    code_sandbox_admin_only: $("codeSandboxAdminOnly") ? $("codeSandboxAdminOnly").checked : true,
+    code_sandbox_timeout: sandboxTimeout,
+    code_sandbox_memory_mb: sandboxMem,
   };
   await api("/api/system/settings", { method: "PUT", body: JSON.stringify(body) });
   uiToast("通用助手设置已保存，下一条消息生效");
@@ -755,3 +771,7 @@ document.addEventListener("change", async (ev) => {
   }
 });
 
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { loadAgentsPage, loadAnnouncementsPage, loadAuditPage, loadConvSharesPage, loadParsingPage, loadPartnersPage, loadSquadsPage, loadTicketsPage, loadWebsearch });
+
+export { addSquadAgent, addSquadMember, agentVisibilityText, createAnnouncement, createSquad, deleteAgent, deleteAnnouncement, downloadParseFile, editAgent, loadAgentConfig, loadAgentsPage, loadAnnouncementsPage, loadAuditPage, loadConvSharesPage, loadParsingPage, loadPartnersPage, loadSquadsPage, loadTicketsPage, loadWebsearch, openSquad, openTicket, parseStatusBadge, parseTypeLabel, pollParseJob, renderParseEngine, renderParseRows, renderParseStats, renderWebsearch, renderWebsearchResults, resetAgentEditor, saveAgent, saveAgentConfig, saveTicket, saveWebsearch, setParseBusy, showParsePreview, startParseJob, testWebsearch, toggleAnnouncement, updateParseSelection };

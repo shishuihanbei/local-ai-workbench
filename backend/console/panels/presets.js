@@ -1,4 +1,8 @@
 /* 控制台 · 预设助手：列表 + 编辑（提示词、知识库、建议参数下限） */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api } from "../shared/api.js";
+import { esc, uiToast, $ } from "../shared/dom.js";
+
 let PRESET_ROWS = [];
 let PRESET_SELECTED = "";
 
@@ -77,3 +81,8 @@ const presetRefreshBtn = $("refreshPresets");
 if (presetRefreshBtn) presetRefreshBtn.addEventListener("click", () => loadPresetsAdmin().catch((e) => uiToast(e.message, "bad")));
 const presetSaveBtn = $("savePreset");
 if (presetSaveBtn) presetSaveBtn.addEventListener("click", () => savePreset().catch((e) => uiToast(e.message, "bad")));
+
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { loadPresetsAdmin });
+
+export { PRESET_ROWS, PRESET_SELECTED, fillPresetForm, loadPresetsAdmin, presetMinText, presetRefreshBtn, presetRowHtml, presetSaveBtn, savePreset };

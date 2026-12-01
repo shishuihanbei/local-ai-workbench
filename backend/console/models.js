@@ -1,5 +1,9 @@
 /* 控制台 · 硬件、平台安装、模型清单与引擎、开机自启、桌面快捷方式 | 原 console.js 第 266–1033 行 */
 /* ---------------------------------------------------------------- 硬件 */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api } from "./shared/api.js";
+import { esc, uiToast, gb, mb, $ } from "./shared/dom.js";
+
 function adviceFit(fit) {
   return ({ good: ["good", "很合适"], ok: ["ok", "可用"], warn: ["warn", "勉强"], bad: ["bad", "不建议"] })[fit]
     || ["unknown", "需确认"];
@@ -1439,3 +1443,7 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refreshLight();
 });
 
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { bindShortcutModeEvents, createShortcuts, loadAll, loadDeployment, loadModelsTab, platformEndpointValues, platformSelection, pollEngineInstall, pollInstall, pollModelDownload, pollOllamaPull, pollOllamaWatch, pollPlatform, removeShortcuts, renderModelFilters, renderModelRows, renderPlatforms, saveShortcutMode, saveStorage, toggleAutostart });
+
+export { adviceBadge, adviceFit, bindShortcutModeEvents, cleanVersion, createShortcuts, engineLines, humanBytes, installPolling, loadAll, loadAutostart, loadDeployment, loadModelsTab, loadShortcuts, loadStorage, modelCategoryLabel, modelHaystack, modelPoints, modelPriority, modelReady, modelSpecChips, ollamaAction, ollamaPlatform, ollamaStatusLine, platformEndpointValues, platformSelection, pollEngineInstall, pollInstall, pollModelDownload, pollOllamaPull, pollOllamaWatch, pollPlatform, prioritizeModels, refreshLight, removeShortcuts, renderAutostart, renderDeployAdvice, renderDeployment, renderEngineHome, renderEngineSummary, renderHardware, renderInstall, renderLocalDeploy, renderLocalStatus, renderModelFilters, renderModelPlatformFilter, renderModelReco, renderModelRows, renderModelStorage, renderModelTasks, renderModels, renderOllamaPull, renderOllamaPullState, renderPlatformProgress, renderPlatforms, renderService, renderShortcutMode, renderShortcuts, renderStorage, saveShortcutMode, saveStorage, shortcutModePayload, statusBadge, syncModelCatalogForPull, toggleAutostart };

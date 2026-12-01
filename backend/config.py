@@ -139,6 +139,10 @@ DEFAULTS: dict[str, Any] = {
     "agent_tool_attachments": True,      # 通用助手里是否暴露读取本轮附件
     "agent_custom_tools": True,          # 通用助手里是否加载后台登记的自定义 HTTP 工具
     "agent_semi_enabled": True,           # 兜底编排：不依赖模型发工具调用，按固定顺序检索并逐级降级
+    "code_sandbox_enabled": False,       # 代码沙箱总开关，默认关闭；打开后模型才拿到 run_code 工具
+    "code_sandbox_timeout": 8,           # 单次执行超时秒数（1–30）
+    "code_sandbox_memory_mb": 256,       # POSIX 下的虚拟内存上限（Windows 无效），0 表示不限
+    "code_sandbox_admin_only": True,     # 只有管理员账号能用 run_code
     "chat_max_active": 4,                # 同时进行的对话生成数，超出排队/拒绝
     "chat_rpm": 30,                      # 每账号每分钟最多发送消息条数
     "websearch_max_pages": 2,            # 最多抓取前几篇网页正文

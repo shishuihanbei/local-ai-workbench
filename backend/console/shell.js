@@ -1,4 +1,7 @@
 /* 控制台外壳：深色模式切换 + Ctrl+K 命令面板。 */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { esc, uiToast, $ } from "./shared/dom.js";
+
 const THEME_KEY = "wb_console_theme";
 
 const ICON_SUN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4.2"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg>`;
@@ -161,3 +164,7 @@ if (document.readyState === "loading") {
 } else {
   initConsoleShell();
 }
+
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+
+export { CMD_STATE, ICON_MOON, ICON_SUN, THEME_KEY, applyTheme, closeCommandPalette, currentTheme, initConsoleShell, movePalette, openCommandPalette, paletteCommands, renderPalette, runPaletteCommand, toggleTheme };

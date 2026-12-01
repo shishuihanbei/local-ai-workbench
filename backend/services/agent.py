@@ -1,7 +1,8 @@
 """本地只读工具 Agent 运行时。
 
-第一版只开放安全的只读工具：知识库检索、资料库检索、联网检索、读取当前附件。
-不开放本地文件写入、代码执行、浏览器或软件操作。模型返回工具调用后，后端执行工具、
+第一版只开放安全的只读工具：知识库检索、资料库检索、联网检索、读取当前附件；
+代码执行默认关闭，管理员在控制台打开「代码沙箱」后才额外暴露 run_code（受限子进程）。
+不开放本地文件写入、浏览器或软件操作。模型返回工具调用后，后端执行工具、
 把结果回灌给模型，再由模型决定是否继续调用，直到给出最终回答或达到最大工具轮次。
 """
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from ..db import audit, fetch_one
-from . import attachments, custom_tools, kb, library, mcp_client, websearch
+from . import attachments, code_sandbox, custom_tools, executor, kb, library, mcp_client, websearch
 
 log = logging.getLogger(__name__)
 
@@ -146,6 +147,32 @@ async def _read_attachments(ctx: dict[str, Any], _args: dict[str, Any]) -> dict[
     return {"ok": True, "count": len(rows), "text": "当前附件内容：\n" + block + note}
 
 
+def _sandbox_allowed(cfg: dict[str, Any], user: dict[str, Any]) -> bool:
+    """沙箱工具的实际授权：默认只给管理员，非管理员即使打开开关也拿不到。"""
+    if not code_sandbox.enabled(cfg):
+        return False
+    if cfg.get("code_sandbox_admin_only", True):
+        return str(user.get("role") or "") == "admin"
+    return True
+
+
+async def _run_code(ctx: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    cfg = ctx.get("cfg") or {}
+    user = ctx.get("user") or {}
+    if not _sandbox_allowed(cfg, user):
+        return {"ok": False, "error": "无权限", "text": "当前账号不能使用代码沙箱。"}
+    result = await executor.run_blocking(lambda: code_sandbox.run(str(args.get("code") or ""), cfg))
+    try:
+        if user.get("id"):
+            await audit(user, "tool.call", "run_code",
+                        f"ok={bool(result.get('ok'))} dur={int(result.get('dur_ms') or 0)}ms "
+                        f"len={len(str(args.get('code') or ''))}",
+                        trace_id=ctx.get("trace_id") or "")
+    except Exception as exc:
+        log.debug("代码沙箱审计写入失败：%s", exc)
+    return result
+
+
 def build_tools(ctx: dict[str, Any]) -> list[dict[str, Any]]:
     """按当前用户权限和开关生成可调用工具清单。"""
     cfg = ctx["cfg"]
@@ -208,6 +235,23 @@ def build_tools(ctx: dict[str, Any]) -> list[dict[str, Any]]:
                 "parameters": {"type": "object", "properties": {}, "required": []},
             },
         })
+    if code_sandbox.enabled(cfg) and _sandbox_allowed(cfg, ctx.get("user") or {}):
+        tools.append({
+            "type": "function",
+            "function": {
+                "name": "run_code",
+                "description": ("在受限本机沙箱子进程里跑一段 Python 并返回输出：适合精确计算、"
+                                "数据整理、正则校验。不能联网、不能调系统命令、只能读写临时目录；"
+                                "默认 8 秒超时，超时会被强杀。"),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "code": {"type": "string", "description": "要执行的 Python 源码，print 输出会回灌"},
+                    },
+                    "required": ["code"],
+                },
+            },
+        })
     # 后台登记的自定义 HTTP 工具（文生图等），由调用方预加载后放进 ctx
     for row in ctx.get("custom_tools") or []:
         try:
@@ -256,6 +300,7 @@ async def _execute_tool(name: str, args: dict[str, Any], ctx: dict[str, Any]) ->
         "search_library": _search_library,
         "search_web": _search_web,
         "read_attachments": _read_attachments,
+        "run_code": _run_code,
     }
     handler = handlers.get(name)
     if handler:

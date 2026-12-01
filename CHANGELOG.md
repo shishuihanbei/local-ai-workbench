@@ -1,5 +1,69 @@
 # 更新日志
 
+## 0.10.20.0 — 2026-12-01
+
+### 前端模块化收尾（E8 完成）
+- 控制台剩下的 16 个经典脚本一次性转成 ES Module：`core.js`、`models.js`、`update.js`、`setup-wizard.js`、`shell.js` 以及 `panels/` 下 11 个面板脚本。`index.html` 里不再有 `<script src="...">` 这种经典加载，全部走 `type="module"`，执行顺序仍按文档顺序，兼容老代码的时序假设。
+- `core.js` 删掉了 9 个同名转发函数，改成直接 `import` shared 层；`update.js` 去掉了最后一层 IIFE 外壳，改成正常模块作用域。
+- 跨文件调用沿用「兼容桥」过渡：每个模块在文件末尾 `export` 自己的全部对外符号，同时把其它脚本仍在按老名字调用的那一批挂回 `window`；`let` 类型的跨文件读写（`AUTH_ITEMS`）用 `Object.defineProperty` 的 get/set 桥接，避免读到旧快照。
+
+### 安全与首屏
+- 控制台头部那段「先套主题再渲染」的内联脚本以前一直被 CSP（`script-src 'self'`）拦着，深色模式用户会先看到一帧白底；现在按文件内容算 sha256 加进 CSP，脚本能正常执行，改内容时 hash 自动跟着变。
+
+### 验收
+- 647 passed / 2 skipped；用真实管理员会话在无头 Chrome 里逐个切完 35 个页签，零 JS 报错，兼容桥 48 个关键符号全部就位。
+
+## 0.10.19.3 — 2026-12-01
+
+### 前端模块化（E8 第四步）
+- 页签路由 `tabs.js` 改成 ES Module：`switchTab`、`refreshCurrent`、`initialTab`、页签标题、页面教程、`fmtTime/fmtInt/fmtCost/fmtMs` 全部改为模块导出，同时挂回 `window` 供还没迁移的经典脚本按老名字调用。
+- 修掉一个迁移期的时序坑：`panels/data.js` 在解析期把 `openPageGuide` 直接当值传给 `addEventListener`，模块晚于经典脚本执行会拿不到；改成懒引用 `() => openPageGuide()`，并在测试里加了防回归断言。
+
+### 验收
+- Chrome DevTools 协议实测：模块加载后 `window.switchTab`、`window.fmtMs`、`window.openPageGuide`、`WBTabs` 都在，错误账号登录仍能正确显示「用户名或密码错误」，说明页签模块与请求层、登录链路一起工作正常。
+
+## 0.10.19.2 — 2026-12-01
+
+### 前端模块化（E8 第三步）
+- 事件入口 `session.js` 改成 ES Module：从 `shared/api.js` 与 `shared/dom.js` 直接 import `api/token/errorMessage` 和 `$/esc/uiToast/confirmInline`，不再依赖全局同名函数。
+- 该文件本身没有定义全局函数，只是注册 input/change/click 等文档级监听，所以改动对其它脚本零影响；入口 HTML 同步换成 `type="module"`。
+
+### 验收
+- 用 Chrome DevTools 协议实测真实页面：模块加载后全局 `showLogin` 可用，填错误账号点「进入」后接口 401 被 `api.js` 解析，登录卡片正确显示「用户名或密码错误」——证明模块化后的登录链路可用，不是只看加载无报错。
+
+## 0.10.19.1 — 2026-12-01
+
+### 前端模块化（E8 第二步）
+- 启动引导 `boot.js` 改成 ES Module：直接 `import { api, token }` 消费请求层，不再靠全局函数；入口 HTML 用 `type="module"` 加载，模块排在所有经典脚本之后，加载顺序与原来一致。
+- 首次登录/未初始化/非管理员/正常进入四种分支的行为保持不变；`showLogin`、`switchTab`、`S` 等仍读取前面脚本的全局绑定。
+
+### 说明
+- 这一步证明"老 IIFE 脚本 + 新 ES Module 混跑"可行：模块能读经典脚本的全局词法绑定，经典脚本也能用兼容桥挂出来的 `window.api`。后续按同样方式逐个迁 `session.js` / `tabs.js` / 面板脚本。
+
+## 0.10.19.0 — 2026-12-01
+
+### 前端模块化（E8 第一步）
+- 控制台请求层从 `core.js` 抽成 ES Module：`backend/console/shared/api.js` 管 token/cookie 鉴权、CSRF 头、错误体解析、401 回登录页；`shared/dom.js` 管 `$`、`esc`、`uiToast`、`confirmInline`、`gb/mb`。
+- 新增兼容桥 `shared/bridge.js`：模块导出的老名字挂回 `window`，现有十几份 IIFE 面板脚本一行未改，视觉与交互零变化；迁移期每把一个页面脚本模块化，就从桥里删一条导出。
+- 入口 HTML 用 `type="module"` 引入兼容桥，仍由后端 `render_page()` 注入 `?v=__ASSET_VERSION__`，无 CDN 依赖，CSP 仍为 `script-src 'self'`。
+
+### 说明
+- 这一步只搬了"请求 + DOM 工具"两层，页面脚本仍是 IIFE；真正的 Vite 构建保留为后续选项，等页面脚本都改成 import 再引入打包器，避免一次性切换导致视觉回退。
+- `core.js` 里保留同名薄转发（`api` / `esc` / `uiToast` 等），调用方式与返回值完全不变。
+
+## 0.10.18.0 — 2026-12-01
+
+### 架构偿还（P2-D）
+- 用例层拆分（E1）：聊天生成整条链路（上下文组装 → 上游调用 → 落库 → SSE 事件）搬到 `backend/application/chat_run.py`，出入参模型搬到 `backend/application/schemas.py`；`routers/chat.py` 只剩鉴权、参数解析与转发，从 1411 行降到 208 行，`/api/chat/stream`、`/api/chat/tts` 的路径、请求体字段与 SSE 事件结构完全不变（OpenAPI 快照比对通过）。
+- 代码沙箱（3.2.5）：新增 `backend/services/code_sandbox.py`，每次运行起独立 `python -I -S` 子进程，工作目录是本次专用临时目录（结束后删除），超时强杀、输出截断；`os`/`subprocess`/`socket`/`ctypes` 等模块在导入层直接拦死，文件读写被限制在临时目录，Linux/macOS 额外限制虚拟内存。通用助手只在管理员打开「代码沙箱」后才拿到 `run_code` 工具，默认只给管理员账号，默认关闭。
+
+### 控制台
+- 「通用助手」面板新增代码沙箱开关、仅管理员开关、超时秒数与内存上限；保存后下一条消息生效，接口仍走同一个 `PUT /api/system/settings`。
+
+### 说明
+- 沙箱不是绝对安全隔离（Windows 无 cgroup / 无内存上限），定位是"防模型误操作、防顺手越界"，只在可信本机按需开启；开启页的说明文字已写明这一点。
+- 沙箱默认关闭时，工具清单与之前完全一致，不改变任何现有对话行为。
+
 ## 0.10.17.0 — 2026-12-01
 
 ### 工程偿还（P2-C）

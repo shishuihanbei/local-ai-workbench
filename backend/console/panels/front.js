@@ -1,5 +1,9 @@
 /* 控制台 · 提示词交互、前台功能与图标库、页面输入事件 | 原 console.js 第 8454–9031 行 */
 /* ---------------- 提示词中心交互 ---------------- */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api } from "../shared/api.js";
+import { esc, uiToast, confirmInline, $ } from "../shared/dom.js";
+
 document.addEventListener("click", (ev) => {
   const jump = ev.target.closest("[data-prompt-jump]");
   if (jump) {
@@ -577,3 +581,8 @@ document.addEventListener("input", (ev) => {
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && !$("frontIconModal").hidden) $("frontIconModal").hidden = true;
 });
+
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { loadFrontPage });
+
+export { FRONT_ICON_PATHS, applyFrontIcon, cloneFrontDraft, deleteFrontIcon, frontDraftChanges, frontDraftItem, frontGroupCount, frontGroupVisibleCount, frontIconData, frontIconLabel, frontIconMarkup, frontIconSvg, frontItemVisible, frontMatchesFilter, frontParentBlocked, frontPreviewLabel, frontRevLabel, loadFrontPage, markFrontDirty, openFrontIconModal, renderFrontCard, renderFrontDirty, renderFrontFilters, renderFrontGroups, renderFrontIconModal, renderFrontPage, renderFrontPreview, renderFrontStats, saveFrontPage, undoFrontDraft, uploadFrontIcon };

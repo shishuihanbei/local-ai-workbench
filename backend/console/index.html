@@ -3459,9 +3459,13 @@ ollama pull qwen2.5:7b
         <label class="checkline"><input type="checkbox" id="agentToolWeb"> 联网检索</label>
         <label class="checkline"><input type="checkbox" id="agentToolAttach"> 读取本轮附件</label>
         <input id="agentMaxTurns" type="number" min="1" max="6" step="1" placeholder="最多工具轮次，1–6">
+        <label class="checkline"><input type="checkbox" id="codeSandboxOn"> 代码沙箱（让模型跑 Python，默认关闭）</label>
+        <label class="checkline"><input type="checkbox" id="codeSandboxAdminOnly"> 仅管理员可用 run_code</label>
+        <input id="codeSandboxTimeout" type="number" min="1" max="30" step="1" placeholder="沙箱超时秒数，1–30">
+        <input id="codeSandboxMem" type="number" min="0" max="1024" step="64" placeholder="内存上限 MB（0 不限，仅 Linux/macOS 生效）">
         <button class="btn primary" id="saveAgentConfig">保存通用助手设置</button>
       </div>
-      <p class="hint" id="agentCfgHint">支持工具调用的模型会按需检索知识库、资料库、网页和附件；首轮不调用工具时，后端自动按「附件 → 知识库 → 资料库 → 联网」逐级检索。工具越多耗时越长，本机 CPU 建议只开知识库与附件；算力池模型不走工具闭环。</p>
+      <p class="hint" id="agentCfgHint">支持工具调用的模型会按需检索知识库、资料库、网页和附件；首轮不调用工具时，后端自动按「附件 → 知识库 → 资料库 → 联网」逐级检索。工具越多耗时越长，本机 CPU 建议只开知识库与附件；算力池模型不走工具闭环。代码沙箱每次起独立子进程，只读临时目录、禁网禁系统命令、超时强杀，能给模型一个 run_code 工具；它不是绝对安全的隔离环境，只在可信本机按需开启。</p>
     </section>
 </div>
 
@@ -3684,24 +3688,25 @@ ollama pull qwen2.5:7b
   </div>
 </div>
 
-<script src="/console/core.js?v=__ASSET_VERSION__"></script>
-<script src="/console/setup-wizard.js?v=__ASSET_VERSION__"></script>
-<script src="/console/models.js?v=__ASSET_VERSION__"></script>
-<script src="/console/update.js?v=__ASSET_VERSION__"></script>
-<script src="/console/session.js?v=__ASSET_VERSION__"></script>
-<script src="/console/tabs.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/observe.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/people.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/content.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/rag.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/data.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/cluster.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/prompts.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/presets.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/tools.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/diagnose.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/ops.js?v=__ASSET_VERSION__"></script>
-<script src="/console/panels/front.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/shared/bridge.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/core.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/setup-wizard.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/models.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/update.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/session.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/tabs.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/observe.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/people.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/content.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/rag.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/data.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/cluster.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/prompts.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/presets.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/tools.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/diagnose.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/ops.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/front.js?v=__ASSET_VERSION__"></script>
 
 <div class="cmd-backdrop" id="cmdBackdrop" hidden>
   <div class="cmd-card" role="dialog" aria-modal="true" aria-label="命令面板">
@@ -3715,8 +3720,8 @@ ollama pull qwen2.5:7b
   </div>
 </div>
 
-<script src="/console/shell.js?v=__ASSET_VERSION__"></script>
-<script src="/console/boot.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/shell.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/boot.js?v=__ASSET_VERSION__"></script>
 </body>
 </html>
 

@@ -1,4 +1,6 @@
-/* 控制台 · loadAll / switchTab、全局事件入口、登录提交 | 原 console.js 第 1034–1404 行 */
+/* 控制台 · loadAll / switchTab、全局事件入口、登录提交 | 已迁到 ES Module，直接从 shared 模块取请求层与 DOM 工具 */
+import { api, cookieValue, errorMessage, token } from "./shared/api.js";
+import { $, confirmInline, esc, uiToast } from "./shared/dom.js";
 /* ---------------------------------------------------------------- 事件 */
 document.addEventListener("input", (ev) => {
   const t = ev.target;

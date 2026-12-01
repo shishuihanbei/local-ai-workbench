@@ -8,7 +8,8 @@ import time
 import pytest
 
 from backend.config import load_config, save_config
-from backend.routers.chat import ChatBody, _build_context
+from backend.application.chat_run import _build_context
+from backend.application.schemas import ChatBody
 from backend.services import attachments
 
 
@@ -386,3 +387,4 @@ def test_library_backup_restore_roundtrip(client, admin_token):
     restored = next(x for x in rows if x["id"] == restored_id)
     assert restored["folder"] == "备份验收" and restored["tags"] == "备份,恢复"
     client.delete(f"/api/library/{restored_id}", headers=auth(admin_token))
+

@@ -1,4 +1,8 @@
 /* 控制台 · 自定义 HTTP 工具：让助手真的能调外部接口（文生图等） */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api } from "../shared/api.js";
+import { esc, uiToast, $ } from "../shared/dom.js";
+
 let TOOL_ROWS = [];
 let TOOL_SELECTED = 0;
 let TOOL_IS_BUILTIN = false;
@@ -547,3 +551,8 @@ document.addEventListener("click", (ev) => {
   if (ev.target.closest("#generateImage")) runImage().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#refreshImage")) loadImageConfig().catch((e) => uiToast(e.message, "bad"));
 });
+
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { loadToolsAdmin });
+
+export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, probeMcp, readMcpForm, readToolForm, roleLabel, runImage, saveImageConfig, saveMcp, saveTool, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName };

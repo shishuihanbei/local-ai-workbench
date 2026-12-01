@@ -34,7 +34,7 @@ def test_my_kb_mention_filters_by_title(client, admin_token):
 
 
 def test_explicit_kb_pulls_chunks_for_owner(client, admin_token):
-    from backend.routers import chat
+    from backend.application import chat_run as chat
 
     doc = _add_personal_doc(client, admin_token, "指定引用：会议室",
                             "三楼会议室要提前一天预约，钥匙在前台领取。")
@@ -47,7 +47,7 @@ def test_explicit_kb_pulls_chunks_for_owner(client, admin_token):
 
 
 def test_explicit_kb_ignores_other_users_docs(client, admin_token):
-    from backend.routers import chat
+    from backend.application import chat_run as chat
 
     doc = _add_personal_doc(client, admin_token, "别人的私密笔记", "这段内容只属于当前账号。")
     meta, text = asyncio.run(chat._explicit_kb(999999, [doc["id"]]))
@@ -55,7 +55,7 @@ def test_explicit_kb_ignores_other_users_docs(client, admin_token):
 
 
 def test_chat_body_accepts_kb_doc_ids():
-    from backend.routers.chat import ChatBody
+    from backend.application.schemas import ChatBody
 
     body = ChatBody(message="这条按引用回答", kb_doc_ids=[3, 5])
     assert body.kb_doc_ids == [3, 5]
@@ -83,3 +83,5 @@ def test_draft_restore_and_switch_hooks():
     assert "saveComposerDraft()" in conv
     events = (ROOT / "frontend" / "events.js").read_text(encoding="utf-8")
     assert "composerPopKeydown(ev)" in events and "initComposerTools()" in events
+
+

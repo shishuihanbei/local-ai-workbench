@@ -50,7 +50,7 @@ def test_chat_body_accepts_preset():
 
 def test_chat_applies_preset_without_touching_model():
     """预设只往系统提示里补一段，model 字段原样保留。"""
-    src = (ROOT / "backend/routers/chat.py").read_text("utf-8")
+    src = (ROOT / "backend/application/chat_run.py").read_text("utf-8")
     assert "preset_row = await presets.get(body.preset)" in src
     assert 'meta["preset"]' in src
     preset_block = src.split("preset_row = await presets.get(body.preset)")[1].split("msgs: list[dict]")[0]
@@ -81,3 +81,4 @@ def test_console_has_preset_page():
     tabs = (ROOT / "backend/console/tabs.js").read_text("utf-8")
     assert "presets: [" in tabs
     assert "loadPresetsAdmin()" in tabs
+

@@ -165,7 +165,7 @@ def _boom(*a, **kw):
 @pytest.mark.asyncio
 async def test_chat_marks_agent_plan_semi(client, admin_token, monkeypatch):
     """半自主跑通后，meta 与调用记录都要能看出走的是半自主。"""
-    from backend.routers import chat as chat_mod
+    from backend.application import chat_run as chat_mod
 
     async def fake_run(message, **kw):
         return {
@@ -196,7 +196,7 @@ async def test_chat_marks_agent_plan_semi(client, admin_token, monkeypatch):
 @pytest.mark.asyncio
 async def test_chat_universal_falls_back_to_semi_plan(client, admin_token, monkeypatch):
     """开启通用助手但模型未调工具时，后端记录兜底检索计划。"""
-    from backend.routers import chat as chat_mod
+    from backend.application import chat_run as chat_mod
 
     semi_dict = {
         "steps": [{"tool": "search_knowledge_base", "status": "ok",
@@ -247,3 +247,4 @@ async def test_chat_universal_falls_back_to_semi_plan(client, admin_token, monke
 
 def _auth(token):
     return {"Authorization": "Bearer " + token}
+

@@ -1,5 +1,9 @@
 /* 控制台 · 多机算力池、自定义技能 | 原 console.js 第 6903–7225 行 */
 /* ---------------------------------------------------------------- 多机算力池 */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api } from "../shared/api.js";
+import { esc, uiToast, $ } from "../shared/dom.js";
+
 function clusterStatusBadge(status) {
   const m = { online: ["good", "在线"], offline: ["bad", "离线"], unknown: ["unknown", "未检查"] };
   const v = m[status] || m.unknown;
@@ -322,3 +326,7 @@ function fillSkillIconSelect() {
   sel.value = S.skillIcons.includes(current) ? current : "spark";
 }
 
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { clusterDefaultMember, clusterFillNodeForm, clusterFillPoolForm, clusterProbe, clusterSaveNode, clusterSavePool, fillSkillIconSelect, loadClusterPage, renderClusterMembers, resetClusterNodeForm, resetClusterPoolForm });
+
+export { SKILL_ICON_LABELS, clusterDefaultMember, clusterFillNodeForm, clusterFillPoolForm, clusterProbe, clusterSaveNode, clusterSavePool, clusterStatusBadge, clusterStrategyLabel, fillSkillIconSelect, loadClusterPage, renderClusterCards, renderClusterDistribution, renderClusterEntry, renderClusterMembers, renderClusterNodes, renderClusterPools, resetClusterNodeForm, resetClusterPoolForm };

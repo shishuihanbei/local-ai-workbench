@@ -1,5 +1,9 @@
 /* 控制台 · 提示词中心 | 原 console.js 第 7226–7736 行 */
 /* ================================================================ 提示词中心 */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api } from "../shared/api.js";
+import { esc, uiToast, confirmInline, $ } from "../shared/dom.js";
+
 const PROMPT_GROUP_ORDER = ["core", "skill", "plugin", "format", "workbench", "agent"];
 const PROMPT_GROUP_LABEL = {
   core: "核心规则", skill: "技能", plugin: "功能与插件",
@@ -510,3 +514,7 @@ async function deleteSkillAdmin(id) {
   await loadSkillsAdmin();
 }
 
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { closeSkillEditor, deleteSkillAdmin, insertPromptQuickRow, loadPromptsPage, loadSkillsAdmin, openSkillEditor, previewPromptDraft, promptAssetByKey, renderPromptList, renderPromptQuick, resetPromptDraft, restorePromptVersion, savePromptDraft, saveSkillAdmin, selectPrompt, setPromptDirty, syncPromptPage, toggleSkillAdmin, updatePromptCounter });
+
+export { PROMPT_FORMAT_LABEL, PROMPT_GROUP_LABEL, PROMPT_GROUP_ORDER, PROMPT_KIND_CLASS, closeSkillEditor, collectPromptWorkbench, deleteSkillAdmin, fillPromptPreviewSkills, insertPromptQuickRow, loadPromptsPage, loadSkillsAdmin, openSkillEditor, previewPromptDraft, promptAssetByKey, promptBadgesFor, promptEditorNoteFor, promptMatches, promptQuickRow, promptStateText, promptTokenCount, renderPromptChain, renderPromptEditor, renderPromptList, renderPromptQuick, renderPromptStats, renderPromptVersions, renderPromptWorkbench, renderSkillAdminRows, resetPromptDraft, restorePromptVersion, savePromptDraft, saveSkillAdmin, selectPrompt, setPromptDirty, showPromptEmpty, syncPromptPage, toggleSkillAdmin, updatePromptCounter };

@@ -70,7 +70,8 @@ def test_memory_admin_toggle_and_crud(client, admin_token):
 
 
 def test_chat_context_includes_memory_when_enabled(monkeypatch):
-    from backend.routers.chat import ChatBody, _build_context
+    from backend.application.chat_run import _build_context
+    from backend.application.schemas import ChatBody
 
     async def fake_context(user_id: int, query: str = ""):
         return {"enabled": True, "items": [{"id": 7, "kind": "fact", "content": "用户叫张三"}],

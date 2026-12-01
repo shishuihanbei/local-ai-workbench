@@ -1,4 +1,6 @@
-/* 控制台 · 管理页签框架（M0–M2）、页标题与使用说明数据 | 原 console.js 第 1425–2681 行 */
+/* 控制台 · 页签路由、页面教程、格式化 | 已迁到 ES Module，并从 shared 模块取请求层 */
+import { api, errorMessage, token } from "./shared/api.js";
+import { $, confirmInline, esc, uiToast } from "./shared/dom.js";
 
 /* ================================================================ 管理页签（M0–M2） */
 S.tab = "overview";
@@ -1268,3 +1270,25 @@ async function refreshCurrent() {
   }
 }
 
+/* 兼容桥：模块内的对外函数挂回 window，还没模块化的经典脚本继续按老名字调用 */
+window.TITLES = TITLES;
+window.tabNameFromHash = tabNameFromHash;
+window.initialTab = initialTab;
+window.rememberTab = rememberTab;
+window.PAGE_TUTORIALS = PAGE_TUTORIALS;
+window.tutorialHtml = tutorialHtml;
+window.guideReturnFocus = guideReturnFocus;
+window.guideSummaryHtml = guideSummaryHtml;
+window.openPageGuide = openPageGuide;
+window.closePageGuide = closePageGuide;
+window.ensureGuideDetails = ensureGuideDetails;
+window.toggleGuideDetail = toggleGuideDetail;
+window.fmtTime = fmtTime;
+window.fmtInt = fmtInt;
+window.fmtCost = fmtCost;
+window.fmtMs = fmtMs;
+window.switchTab = switchTab;
+window.refreshCurrent = refreshCurrent;
+
+export {TITLES, tabNameFromHash, initialTab, rememberTab, PAGE_TUTORIALS, tutorialHtml, guideReturnFocus, guideSummaryHtml, openPageGuide, closePageGuide, ensureGuideDetails, toggleGuideDetail, fmtTime, fmtInt, fmtCost, fmtMs, switchTab, refreshCurrent};
+window.WBTabs = {TITLES, tabNameFromHash, initialTab, rememberTab, PAGE_TUTORIALS, tutorialHtml, guideReturnFocus, guideSummaryHtml, openPageGuide, closePageGuide, ensureGuideDetails, toggleGuideDetail, fmtTime, fmtInt, fmtCost, fmtMs, switchTab, refreshCurrent};

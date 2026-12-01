@@ -1,4 +1,8 @@
 /* 知识库切块与检索可视化：策略说明、切块预览、检索试验、重建分块。 */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api } from "../shared/api.js";
+import { esc, uiToast, $ } from "../shared/dom.js";
+
 async function loadRagPanel() {
   if (!$("ragSize")) return;
   const t = await api("/api/kb/tuning").catch(() => null);
@@ -69,3 +73,8 @@ async function rebuildChunks() {
   uiToast(`已重建 ${r.docs} 篇 / ${r.chunks} 块（${r.size} 字）`);
   await loadKbPage();
 }
+
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { loadRagPanel, previewChunks, rebuildChunks, runRagSearch, saveRagParam });
+
+export { loadRagPanel, previewChunks, rebuildChunks, runRagSearch, saveRagParam };

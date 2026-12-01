@@ -6,8 +6,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import logging
 import os
+import re
 import time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -230,6 +233,27 @@ async def api_version_alias(request: Request, call_next):
     return await call_next(request)
 
 
+def _console_inline_script_hash() -> str:
+    """控制台 HTML 里那段「先套主题再渲染」的内联脚本，用 hash 放行。
+
+    CSP 是 `script-src 'self'`，内联脚本默认会被拦掉——深色模式的用户在首屏
+    就会先看到一帧白底。这里按文件内容算 sha256，内容一改 hash 自动跟着变，
+    不需要人工维护 nonce。
+    """
+    try:
+        html = (BASE_DIR / "backend" / "console" / "index.html").read_text("utf-8")
+        match = re.search(r"<script>(.*?)</script>", html, re.S)
+        if not match:
+            return ""
+        digest = base64.b64encode(hashlib.sha256(match.group(1).encode()).digest()).decode()
+        return f"'sha256-{digest}'"
+    except Exception:  # 文件缺失或读不了时宁可不放行，也不能放行错的东西
+        return ""
+
+
+CONSOLE_INLINE_HASH = _console_inline_script_hash()
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     start = time.time()
@@ -251,7 +275,8 @@ async def security_headers(request: Request, call_next):
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
-            "style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; script-src 'self'"
+            + (" " + CONSOLE_INLINE_HASH if CONSOLE_INLINE_HASH else "") + "; connect-src 'self'; "
             "font-src 'self' data:; frame-ancestors 'none'")
     cost = time.time() - start
     if cost > 2:

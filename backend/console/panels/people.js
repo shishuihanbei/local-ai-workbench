@@ -1,5 +1,9 @@
 /* 控制台 · 用户与模型权限、登录方式、API Key | 原 console.js 第 2957–3835 行 */
 /* ---------------------------------------------------------------- 用户与模型权限 */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api } from "../shared/api.js";
+import { esc, uiToast, confirmInline, $ } from "../shared/dom.js";
+
 function allowedCell(u) {
   const list = Array.isArray(u.allowed_models) ? u.allowed_models : [];
   if (u.role === "admin" || u.allowed_models === "*" || list.includes("*")) {
@@ -888,3 +892,8 @@ async function revokeApiKey(id) {
   await loadApi();
 }
 
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { BRAND_COLOR_RE, BRAND_PREVIEW_IDS, addModerationWord, authCollect, authFillDefaults, brandColorValue, bulkModerationWords, clearModerationHits, createApiKey, deleteModerationWord, loadApi, loadAuthProviders, loadModerationPage, loadOrgPage, loadUsers, openGroupEditor, openRoleEditor, openUserEditor, removeBrandLogo, renderImportGroupOptions, revokeApiKey, saveGroup, saveModeration, saveOrg, saveRole, saveUser, syncAdminRoleSelect, toggleModerationWord, updateBrandPreviewFromForm, uploadBrandLogo });
+Object.defineProperty(window, "AUTH_ITEMS", { get: () => AUTH_ITEMS, set: (v) => { AUTH_ITEMS = v; }, configurable: true });
+
+export { AUTH_ITEMS, BRAND_COLOR_RE, BRAND_PREVIEW_IDS, MOD_ACTION_LABELS, addModerationWord, allowedCell, apiScopeBadge, apiUrlCard, authCard, authCollect, authFieldBlock, authFieldHTML, authFillDefaults, authGuideHTML, brandColorValue, brandFormData, buildModelOptions, bulkModerationWords, clearModerationHits, createApiKey, deleteModerationWord, groupDescendantIds, groupOptionLabel, loadApi, loadAuthProviders, loadModerationPage, loadOrgPage, loadUsers, openGroupEditor, openRoleEditor, openUserEditor, previewLegal, removeBrandLogo, renderApiDocs, renderApiKeys, renderApiUrls, renderBrandLogo, renderBrandPreview, renderGroupEditorOptions, renderGroupOptions, renderGroupRows, renderImportGroupOptions, renderModelPicker, renderModerationHits, renderModerationWords, renderRoleOptions, renderRolePermPicker, renderRoleRows, revokeApiKey, saveGroup, saveModeration, saveOrg, saveRole, saveUser, syncAdminRoleSelect, toggleModerationWord, updateBrandPreviewFromForm, uploadBrandLogo };

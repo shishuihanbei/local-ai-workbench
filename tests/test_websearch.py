@@ -166,7 +166,8 @@ def test_news_prompt_keeps_supplementary_sources_out_of_facts():
 
 
 def test_chat_uses_doc_title_when_link_unreadable(monkeypatch):
-    from backend.routers.chat import ChatBody, _build_context
+    from backend.application.chat_run import _build_context
+    from backend.application.schemas import ChatBody
 
     async def fake_links(text: str):
         return ("【附件链接：https://docs.qq.com/doc/x】\n网页标题：刷机匣GeekFlashTool下载和使用指南\n"
@@ -190,7 +191,8 @@ def test_chat_uses_doc_title_when_link_unreadable(monkeypatch):
 
 
 def test_chat_context_includes_web_sources(monkeypatch):
-    from backend.routers.chat import ChatBody, _build_context
+    from backend.application.chat_run import _build_context
+    from backend.application.schemas import ChatBody
 
     async def fake_research(query: str, limit: int = 5, pages: int = 2,
                             prefer_news: bool = False):
@@ -213,7 +215,8 @@ def test_chat_context_includes_web_sources(monkeypatch):
 
 
 def test_chat_respects_global_web_off(monkeypatch):
-    from backend.routers.chat import ChatBody, _build_context
+    from backend.application.chat_run import _build_context
+    from backend.application.schemas import ChatBody
 
     async def boom(*args, **kwargs):
         raise AssertionError("管理后台关闭联网后不应检索")
@@ -229,7 +232,8 @@ def test_chat_respects_global_web_off(monkeypatch):
 
 
 def test_chat_skips_web_for_attachment_summary(monkeypatch):
-    from backend.routers.chat import ChatBody, _build_context
+    from backend.application.chat_run import _build_context
+    from backend.application.schemas import ChatBody
 
     async def boom(*args, **kwargs):
         raise AssertionError("附件总结不应联网")

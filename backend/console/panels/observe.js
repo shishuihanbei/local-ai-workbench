@@ -1,5 +1,9 @@
 /* 控制台 · 概览、调用记录、供应商、路由 | 原 console.js 第 2682–2956 行 */
 /* ---------------------------------------------------------------- 概览 */
+/* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
+import { api, token } from "../shared/api.js";
+import { esc, uiToast, $ } from "../shared/dom.js";
+
 async function loadOverview() {
   const d = await api("/api/admin/overview?days=1");
   const perCall = d.count ? Math.round(d.tokens / d.count) : 0;
@@ -847,3 +851,8 @@ const dashDaysSel = $("dashDays");
 if (dashDaysSel) dashDaysSel.addEventListener("change", () => loadDashboard().catch((e) => uiToast(e.message, "bad")));
 const dashRefreshBtn = $("refreshDashboard");
 if (dashRefreshBtn) dashRefreshBtn.addEventListener("click", () => loadDashboard().catch((e) => uiToast(e.message, "bad")));
+
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { applyProviderPreset, clearProviderModelPicker, loadAssist, loadFeedback, loadOverview, loadProviders, loadRequestDetail, loadRequests, loadRoutes, loadSmartRoute, probeProviders, renderRouteModelPicker, runSmartPreview, setSmartRouting, testProvider });
+
+export { PROVIDER_PRESETS, addProviderModel, agentCell, applyProviderPreset, assistModels, bindProviderModelPicker, bindRouteModelPicker, clearProviderModelPicker, dashDaysSel, dashRefreshBtn, initProviderModelPicker, loadAssist, loadDashboard, loadFeedback, loadOverview, loadProviders, loadRequestDetail, loadRequests, loadRouteOptions, loadRoutes, loadSmartRoute, loadTraceTimeline, parseSpanAttrs, probeProviders, providerHealthBadge, providerModelOptions, providerModelSelected, renderAssistLogs, renderProviderModelPicker, renderProviderPresets, renderRouteModelPicker, renderRouteProviderOptions, renderSmartCandidates, renderSmartRecent, renderSmartState, routeCloudModels, routeMapChips, routeModelBound, routeProviderName, runSmartPreview, saveAssist, setSmartRouting, smartTagsHtml, splitProviderModels, syncAssistModelOptions, syncProviderModelValue, syncRouteModelValue, testProvider, toolLabel };
