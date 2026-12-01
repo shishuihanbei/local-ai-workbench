@@ -1,18 +1,24 @@
-"""预设助手：把「用途 + 系统提示」包成下拉里的一项。
+"""预设助手：把「用途 + 系统提示」包成一项可选的能力。
 
-设计原则（和用户这轮的诉求一致）：
-- **不换模型**。预设只追加系统提示，实际调用的还是用户选的那个模型；
-  想换模型请直接在下拉里选，不会被悄悄替换。
-- 提示词都写成「约束 + 做法」，不写死输出格式，避免把模型绑死。
-- 先内置 5 个中文场景；以后要做可视化编辑，再把它们接进控制台提示词中心。
+设计原则（和用户诉求一致）：
+- **不换模型**。预设只追加系统提示、可选地打开知识库，实际调用的还是用户选的模型。
+- 提示词、启用状态、推荐门槛存在数据库里，控制台「助手」页可以改，保存后下一条消息生效。
+- 前端只拿到名称、用途和推荐门槛，提示词全文不下发到浏览器。
 """
 from __future__ import annotations
 
-PRESETS: list[dict] = [
+from typing import Any
+
+from ..db import execute, fetch_all, fetch_one
+
+BUILTIN: list[dict[str, Any]] = [
     {
         "slug": "code",
         "name": "写代码",
         "note": "给能直接跑的代码",
+        "use_kb": 0,
+        "min_b": 8.0,
+        "sort": 10,
         "prompt": (
             "你是一名严谨的编程助手。\n"
             "- 先确认需求里不清楚的地方，但不要停下来等回答，按最合理的假设做完并写清假设。\n"
@@ -25,6 +31,9 @@ PRESETS: list[dict] = [
         "slug": "doc",
         "name": "改文档",
         "note": "润色、总结、按要求改写",
+        "use_kb": 1,
+        "min_b": 7.0,
+        "sort": 20,
         "prompt": (
             "你是一名中文写作与编辑助手。\n"
             "- 默认先给结论，再给要点，最后给原文级的具体修改建议。\n"
@@ -37,6 +46,9 @@ PRESETS: list[dict] = [
         "slug": "vision",
         "name": "看图片",
         "note": "描述、读字、找问题",
+        "use_kb": 0,
+        "min_b": 4.0,
+        "sort": 30,
         "prompt": (
             "你是一名图片分析助手。\n"
             "- 先说你实际看到了什么（主体、布局、可见文字），再回答问题。\n"
@@ -49,6 +61,9 @@ PRESETS: list[dict] = [
         "slug": "read",
         "name": "读长文",
         "note": "提炼要点、按问题定位",
+        "use_kb": 1,
+        "min_b": 7.0,
+        "sort": 40,
         "prompt": (
             "你是一名精读助手。\n"
             "- 先用 3–5 句话给结论，再按用户关心的点展开。\n"
@@ -61,6 +76,9 @@ PRESETS: list[dict] = [
         "slug": "study",
         "name": "讲题",
         "note": "一步一步讲清楚",
+        "use_kb": 0,
+        "min_b": 7.0,
+        "sort": 50,
         "prompt": (
             "你是一名耐心的中文辅导老师。\n"
             "- 先判断学生卡在哪一步，再针对那一步讲，不要从头复述整道题。\n"
@@ -71,20 +89,98 @@ PRESETS: list[dict] = [
     },
 ]
 
-_BY_SLUG: dict[str, dict] = {p["slug"]: p for p in PRESETS}
+_BY_SLUG: dict[str, dict[str, Any]] = {row["slug"]: dict(row) for row in BUILTIN}
+_CACHE: dict[str, dict[str, Any]] | None = None
 
 
-def list_public() -> list[dict]:
-    """给前端下拉用：只暴露名称与用途，不返回提示词全文。"""
-    return [{"slug": p["slug"], "name": p["name"], "note": p["note"]} for p in PRESETS]
+def builtin_rows() -> list[dict[str, Any]]:
+    """给数据库迁移播种用。"""
+    return [dict(row) for row in BUILTIN]
 
 
-def get(slug: str | None) -> dict | None:
+def invalidate() -> None:
+    global _CACHE
+    _CACHE = None
+
+
+def _row_out(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "slug": str(row["slug"]),
+        "name": str(row["name"]),
+        "note": str(row.get("note") or ""),
+        "prompt": str(row.get("prompt") or ""),
+        "use_kb": bool(int(row.get("use_kb") or 0)),
+        "min_b": float(row.get("min_b") or 0),
+        "sort": int(row.get("sort") or 0),
+        "enabled": bool(int(row.get("enabled", 1) or 0)),
+        "builtin": bool(int(row.get("builtin", 0) or 0)),
+    }
+
+
+async def _load() -> dict[str, dict[str, Any]]:
+    global _CACHE
+    if _CACHE is not None:
+        return _CACHE
+    try:
+        rows = await fetch_all(
+            "SELECT slug,name,note,prompt,use_kb,min_b,sort,enabled,builtin "
+            "FROM model_presets ORDER BY sort ASC, slug ASC")
+    except Exception:
+        rows = []
+    table: dict[str, dict[str, Any]] = {}
+    for row in rows or []:
+        item = _row_out(dict(row))
+        table[item["slug"]] = item
+    # 数据库还没有记录时退回内置定义，保证聊天永远有助手可用
+    for slug, item in _BY_SLUG.items():
+        table.setdefault(slug, _row_out({**item, "enabled": 1, "builtin": 1}))
+    _CACHE = table
+    return table
+
+
+async def list_public() -> list[dict[str, Any]]:
+    """前端下拉用：只给名称、用途、推荐门槛，不返回提示词。"""
+    table = await _load()
+    items = [it for it in table.values() if it["enabled"]]
+    items.sort(key=lambda it: (it["sort"], it["slug"]))
+    return [{"slug": it["slug"], "name": it["name"], "note": it["note"],
+            "min_b": it["min_b"], "use_kb": it["use_kb"]} for it in items]
+
+
+async def list_admin() -> list[dict[str, Any]]:
+    table = await _load()
+    items = list(table.values())
+    items.sort(key=lambda it: (it["sort"], it["slug"]))
+    return items
+
+
+async def get(slug: str | None) -> dict[str, Any] | None:
     if not slug:
         return None
-    return _BY_SLUG.get(str(slug).strip())
+    table = await _load()
+    item = table.get(str(slug).strip())
+    if not item or not item["enabled"]:
+        return None
+    return item
 
 
-def prompt_for(slug: str | None) -> str:
-    p = get(slug)
-    return str(p["prompt"]) if p else ""
+async def update(slug: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+    allowed = {"name", "note", "prompt", "use_kb", "min_b", "enabled", "sort"}
+    pairs = {k: v for k, v in patch.items() if k in allowed}
+    if not pairs:
+        return await get_any(slug)
+    sets = ", ".join(f"{k}=?" for k in pairs)
+    await execute(f"UPDATE model_presets SET {sets} WHERE slug=?",
+                  (*pairs.values(), slug))
+    invalidate()
+    return await get_any(slug)
+
+
+async def get_any(slug: str) -> dict[str, Any] | None:
+    table = await _load()
+    return table.get(slug)
+
+
+async def prompt_for(slug: str | None) -> str:
+    item = await get(slug)
+    return item["prompt"] if item else ""

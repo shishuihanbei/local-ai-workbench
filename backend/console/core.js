@@ -243,6 +243,7 @@ function renderWatermark(branding, username) {
 const TAB_MODULES = {
   overview: "overview", org: "org", moderation: "moderation", requests: "requests", users: "users", skills: "skills",
   prompts: "prompts",
+  presets: "prompts",
   front: "front",
   agents: "agents", partners: "partners", squads: "squads", announcements: "announcements",
   tickets: "tickets", "conv-shares": "conv_shares",

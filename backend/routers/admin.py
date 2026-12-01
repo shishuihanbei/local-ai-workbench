@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from ..db import audit, execute, fetch_all, fetch_one
 from ..config import load_config, save_config
 from ..security import admin_user
-from ..services import assist, branding, moderation, secrets_store, skills, smart_routing
+from ..services import assist, branding, moderation, presets, secrets_store, skills, smart_routing
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -845,3 +845,46 @@ async def clear_moderation_hits(user: dict = Depends(admin_user)):
     await execute("DELETE FROM moderation_hits")
     await audit(user, "moderation.hits.clear", "", f"deleted={row.get('c', 0)}")
     return {"ok": True, "deleted": int(row.get("c") or 0)}
+
+
+# ------------------------------------------------------------------ 预设助手
+class PresetPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=20)
+    note: str | None = Field(default=None, max_length=60)
+    prompt: str | None = Field(default=None, max_length=2000)
+    use_kb: bool | None = None
+    min_b: float | None = Field(default=None, ge=0, le=100)
+    enabled: bool | None = None
+    sort: int | None = Field(default=None, ge=0, le=999)
+
+
+@router.get("/presets")
+async def list_presets_admin(user: dict = Depends(admin_user)):
+    return {"items": await presets.list_admin()}
+
+
+@router.patch("/presets/{slug}")
+async def patch_preset(slug: str, body: PresetPatch, user: dict = Depends(admin_user)):
+    patch: dict[str, Any] = {}
+    if body.name is not None:
+        patch["name"] = body.name.strip()
+    if body.note is not None:
+        patch["note"] = body.note.strip()
+    if body.prompt is not None:
+        prompt = body.prompt.strip()
+        if not prompt:
+            raise HTTPException(400, "提示词不能留空")
+        patch["prompt"] = prompt
+    if body.use_kb is not None:
+        patch["use_kb"] = 1 if body.use_kb else 0
+    if body.min_b is not None:
+        patch["min_b"] = float(body.min_b)
+    if body.enabled is not None:
+        patch["enabled"] = 1 if body.enabled else 0
+    if body.sort is not None:
+        patch["sort"] = int(body.sort)
+    row = await presets.update(slug, patch)
+    if not row:
+        raise HTTPException(404, "助手不存在")
+    await audit(user, "preset.update", slug, "fields=" + ",".join(patch) if patch else "")
+    return {"ok": True, "item": row}

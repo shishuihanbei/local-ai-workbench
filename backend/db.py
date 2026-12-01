@@ -1348,6 +1348,33 @@ async def _migration_026_hybrid_assist(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_027_model_presets(db: aiosqlite.Connection) -> None:
+    """预设助手：控制台可编辑，只加提示词/知识库，不换模型。"""
+    from .services import presets as preset_defs  # 延迟导入，避免建表时循环依赖
+    await db.execute(
+        "CREATE TABLE IF NOT EXISTS model_presets("
+        "slug TEXT PRIMARY KEY,"
+        "name TEXT NOT NULL,"
+        "note TEXT NOT NULL DEFAULT '',"
+        "prompt TEXT NOT NULL DEFAULT '',"
+        "use_kb INTEGER NOT NULL DEFAULT 0,"
+        "min_b REAL NOT NULL DEFAULT 0,"
+        "sort INTEGER NOT NULL DEFAULT 0,"
+        "enabled INTEGER NOT NULL DEFAULT 1,"
+        "builtin INTEGER NOT NULL DEFAULT 1,"
+        "updated_at REAL NOT NULL DEFAULT 0)"
+    )
+    for row in preset_defs.builtin_rows():
+        await db.execute(
+            "INSERT OR IGNORE INTO model_presets(slug,name,note,prompt,use_kb,min_b,sort,enabled,builtin,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,1,1,?)",
+            (row["slug"], row["name"], row["note"], row["prompt"],
+             int(row.get("use_kb") or 0), float(row.get("min_b") or 0),
+             int(row.get("sort") or 0), time.time()),
+        )
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1375,6 +1402,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (24, "task_agent_fields", _migration_024_task_agent),
     (25, "task_p2_triggers", _migration_025_task_p2),
     (26, "hybrid_assist", _migration_026_hybrid_assist),
+    (27, "model_presets", _migration_027_model_presets),
 ]
 
 

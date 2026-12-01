@@ -96,8 +96,8 @@ class TTSBody(BaseModel):
 # ------------------------------------------------------------------ 会话
 @router.get("/chat/presets")
 async def list_presets():
-    """预设助手清单：只改提示词，不改用户选的模型。"""
-    return {"items": presets.list_public()}
+    """预设助手清单：只改提示词/知识库，不改用户选的模型。"""
+    return {"items": await presets.list_public()}
 
 
 @router.get("/chat/skills")
@@ -215,13 +215,16 @@ async def _build_context(user: dict, body: ChatBody, cfg: dict,
                          semi: dict | None = None) -> tuple[list[dict], int, dict]:
     system_prompt = body.system_prompt or prompts.get(
         "core.system", cfg.get("system_prompt") or "")
-    use_kb = cfg.get("kb_enabled", False) if body.use_kb is None else body.use_kb
+    use_kb_default = cfg.get("kb_enabled", False)
     meta: dict[str, Any] = {}
-    # 预设助手：只补一段用途约束，模型仍然是用户在下拉里选的那个，不换模型
-    preset_row = presets.get(body.preset)
+    # 预设助手：只补一段用途约束（可选打开知识库），模型仍是用户选的那个，不换模型
+    preset_row = await presets.get(body.preset)
     if preset_row:
         system_prompt = (system_prompt + "\n\n" + preset_row["prompt"]).strip()
         meta["preset"] = {"slug": preset_row["slug"], "name": preset_row["name"]}
+    use_kb = body.use_kb
+    if use_kb is None:
+        use_kb = bool(preset_row and preset_row["use_kb"]) or bool(use_kb_default)
     msgs: list[dict] = []
     if skill is None:
         skill = skills.get(body.skill)

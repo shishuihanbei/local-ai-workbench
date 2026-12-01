@@ -398,6 +398,16 @@ html[data-theme="dark"] .avatar { background: linear-gradient(145deg, #253157, #
 .top-model { margin-left: auto; max-width: min(360px, 46vw); }
 .top-model select { max-width: 100%; width: 100%; height: 34px; padding-right: 30px; font-size: 12px; }
 .top-model select:focus { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); }
+.preset-select select {
+  height: 34px; padding: 0 26px 0 11px; font-weight: 600;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--text-2);
+}
+.preset-select select:focus { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); }
+.preset-select select:not(:has(option:checked[value=""])) { color: var(--brand); }
+.preset-hint {
+  flex: 0 0 auto; max-width: 118px; color: var(--muted); font-size: 10.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .only-mobile { display: none; }
 
 .chat-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; scroll-behavior: smooth; scrollbar-width: thin; }
@@ -1121,6 +1131,8 @@ html[data-theme="dark"] .composer { background: var(--panel); }
   .top-model { max-width: min(260px, 44vw); }
   .top-model select { max-width: 100%; width: 100%; }
   .model-select select { max-width: 120px; }
+  .preset-select select { max-width: 104px; }
+  .preset-hint { display: none; }
   .messages, .welcome { width: calc(100% - 24px); }
   .composer-wrap { padding: 0 9px max(10px, env(safe-area-inset-bottom)); }
   .msg-user .bubble { max-width: 88%; }

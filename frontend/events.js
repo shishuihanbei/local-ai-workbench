@@ -248,13 +248,15 @@
       if (ev.target.closest("[data-regen]")) regenerate();
     });
 
+    const presetSelect = $("#presetSelect");
+    if (presetSelect) {
+      presetSelect.addEventListener("change", () => {
+        setPreset(presetSelect.value || "");
+      });
+    }
     $("#modelSelect").addEventListener("change", () => {
-      const raw = $("#modelSelect").value || "";
-      if (raw.startsWith("preset:")) {
-        setPreset(raw.slice("preset:".length));
-        return;
-      }
-      const key = raw;
+      const key = $("#modelSelect").value || "";
+      if (!key) return;
       setModel(key);
       ensureModelLoaded(key).catch((e) => toast(e.message || "模型加载失败"));
     });

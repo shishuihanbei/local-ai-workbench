@@ -61,13 +61,7 @@
   function renderModelOptions() {
     const select = $("#modelSelect");
     const modelOpts = S.models.map((m) => `<option value="${esc(m.key)}">${esc(modelLabel(m))}</option>`).join("");
-    /* 助手（预设）排在最上面：选它只加一段用途提示，模型仍然是下面选的那个 */
-    const presetOpts = (S.presets || [])
-      .map((p) => `<option value="preset:${esc(p.slug)}">${esc(p.name)} · 助手</option>`)
-      .join("");
-    const body = modelOpts || `<option value="">暂无可用模型</option>`;
-    select.innerHTML = (presetOpts ? `<optgroup label="助手">${presetOpts}</optgroup>` : "")
-      + `<optgroup label="模型">${body}</optgroup>`;
+    select.innerHTML = modelOpts || `<option value="">暂无可用模型</option>`;
     let current = (S.prefs && S.prefs.model) || "";
     /* 用户存的模型只要还在列表里就照用，不再因为「它是轻量模型」就悄悄改选别的。 */
     if (!current || !S.models.some((m) => m.key === current)) {
@@ -78,36 +72,79 @@
         || S.models[0];
       current = (fallback && fallback.key) || S.serverModel || "";
     }
-    const preset = S.prefs && S.prefs.preset;
-    const presetOn = preset && (S.presets || []).some((p) => p.slug === preset);
-    const pick = presetOn ? `preset:${preset}` : current;
-    if (pick && [...select.options].some((o) => o.value === pick)) {
-      select.value = pick;
-    } else if (current && [...select.options].some((o) => o.value === current)) {
+    if (current && S.models.some((m) => m.key === current)) {
       select.value = current;
     }
     const selected = select.options[select.selectedIndex];
     select.title = selected ? selected.textContent : "";
+    renderPresetOptions();
     if (typeof syncAgentModelLock === "function") syncAgentModelLock();
+  }
+
+  /* 助手和模型是两个并列的下拉：助手只加提示词，真正跑的还是模型那个 */
+  function renderPresetOptions() {
+    const wrap = $("#presetWrap");
+    const sel = $("#presetSelect");
+    if (!wrap || !sel) return;
+    const items = S.presets || [];
+    if (!items.length) {
+      wrap.hidden = true;
+      sel.innerHTML = "";
+      updatePresetHint(null);
+      return;
+    }
+    wrap.hidden = false;
+    sel.innerHTML = `<option value="">不用助手</option>`
+      + items.map((p) => `<option value="${esc(p.slug)}">${esc(p.name)}</option>`).join("");
+    const cur = (S.prefs && S.prefs.preset) || "";
+    const on = items.some((p) => p.slug === cur);
+    sel.value = on ? cur : "";
+    const row = on ? items.find((p) => p.slug === cur) : null;
+    sel.title = row
+      ? `助手：${row.note || row.name}；只加用途提示词，不换模型`
+      : "助手：只加用途提示词，不换模型";
+    updatePresetHint(row);
+  }
+
+  /* 只在“选了助手 + 当前模型偏小”时提示一句，不弹横幅、不改模型 */
+  function updatePresetHint(row) {
+    const el = $("#presetHint");
+    if (!el) return;
+    const minB = Number(row && row.min_b) || 0;
+    const picked = selectedModel();
+    if (!row || minB <= 0 || !picked || !picked.light) {
+      el.hidden = true;
+      el.textContent = "";
+      return;
+    }
+    el.hidden = false;
+    el.textContent = `建议 ≥${minB}B 的模型`;
   }
 
   function setModel(key, persist = true) {
     if (!S.models.some((m) => m.key === key)) return;
     $("#modelSelect").value = key;
-    if (persist) savePrefs({ model: key, preset: null });
+    if (persist) savePrefs({ model: key });
     const picked = S.models.find((m) => m.key === key);
     if (picked && picked.light) toast("轻量测试模型只适合短问答，复杂任务建议换更大的模型");
+    updatePresetHint((S.presets || []).find((p) => p.slug === (S.prefs && S.prefs.preset)));
     if (typeof syncAgentModelLock === "function") syncAgentModelLock();
     updateWelcome();
   }
 
-  /* 下拉里选中「助手」：只记用途，不动模型；再选模型会自动取消助手。 */
+  /* 选中助手：只记用途，不动模型；选“不用助手”即清空。 */
   function setPreset(slug, persist = true) {
-    const row = (S.presets || []).find((p) => p.slug === slug);
-    if (!row) return;
-    $("#modelSelect").value = `preset:${slug}`;
-    if (persist) savePrefs({ preset: slug });
-    updateWelcome();
+    const row = slug ? (S.presets || []).find((p) => p.slug === slug) : null;
+    if (slug && !row) return;
+    const sel = $("#presetSelect");
+    if (sel) sel.value = row ? row.slug : "";
+    if (persist) savePrefs({ preset: row ? row.slug : null });
+    if (sel) {
+      sel.title = row
+        ? `助手：${row.note || row.name}；只加用途提示词，不换模型`
+        : "助手：只加用途提示词，不换模型";
+    }
+    updatePresetHint(row);
   }
 
   /* 本地 llama.cpp 一次只加载一个模型，切换会重启进程；

@@ -84,6 +84,7 @@ const TITLES = {
   smart: ["规则 + 模型标签 + 失败备用", "智能路由"],
   users: ["账号 · 模型权限 · 会话", "用户"],
   skills: ["自定义技能 · 提示词注入 · 用户端菜单", "技能"],
+  presets: ["预设助手 · 用途提示词 · 建议参数下限", "预设"],
   prompts: ["核心提示词 · 技能 · 功能规则 · 热更新与版本", "提示词"],
   front: ["前台功能 · 显示开关 · 图标自定义 · 保存即生效", "前台功能"],
   auth: ["QQ / 微信 / 手机号 / 邮箱配置与教程", "登录方式"],
@@ -1238,6 +1239,7 @@ async function refreshCurrent() {
     else if (S.tab === "tickets") await loadTicketsPage();
     else if (S.tab === "conv-shares") await loadConvSharesPage();
     else if (S.tab === "skills") await loadSkillsAdmin();
+    else if (S.tab === "presets") await loadPresetsAdmin();
     else if (S.tab === "prompts") await loadPromptsPage();
     else if (S.tab === "front") await loadFrontPage();
     else if (S.tab === "auth") await loadAuthProviders();
