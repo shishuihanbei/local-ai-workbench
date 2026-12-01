@@ -27,6 +27,32 @@ SHARE_DIR = DATA_DIR / "shares"
 KEEP_BACKUPS = 10
 KEEP_MIGRATIONS = 10
 KEEP_SHARES = 10
+KIND_DIRS: dict[str, Path] = {
+    "backup": BACKUP_DIR,
+    "migration": MIGRATION_DIR,
+    "share": SHARE_DIR,
+}
+KIND_LABELS: dict[str, str] = {
+    "backup": "整库备份",
+    "migration": "整机迁移包",
+    "share": "网站分享包",
+}
+KIND_FORMATS: dict[str, str] = {
+    "backup": BACKUP_FORMAT,
+    "migration": MIGRATION_FORMAT,
+    "share": SHARE_FORMAT,
+}
+KIND_KEEP: dict[str, int] = {
+    "backup": KEEP_BACKUPS,
+    "migration": KEEP_MIGRATIONS,
+    "share": KEEP_SHARES,
+}
+# 三类包同一套命名：workbench-<kind>-<北京时间戳>.zip
+KIND_PREFIX: dict[str, str] = {
+    "backup": "workbench-backup",
+    "migration": "workbench-migrate",
+    "share": "workbench-share",
+}
 MAX_RESTORE_BYTES = 1024 * 1024 * 1024
 
 PAYLOAD_FILES = ("workbench.db", "secret.key", "config.json", "auth_providers.json")
@@ -90,51 +116,93 @@ def _cleanup(keep: int = KEEP_BACKUPS) -> None:
     _cleanup_dir(SHARE_DIR, KEEP_SHARES)
 
 
-def create_backup(prefix: str = "workbench-backup") -> Path:
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    zip_path = BACKUP_DIR / f"{prefix}-{stamp}.zip"
-    tmp = Path(tempfile.mkdtemp(prefix="workbench-backup-", dir=str(BACKUP_DIR)))
-    try:
-        _db_snapshot(tmp / "workbench.db")
-        copied: list[str] = ["workbench.db"]
-        for name in ("secret.key", "config.json", "auth_providers.json"):
-            src = DATA_DIR / name
+def _collect_data(dest: Path, include_media: bool = False) -> list[str]:
+    """三类包共用的数据快照：库、密钥、配置，可选媒体目录。"""
+    dest.mkdir(parents=True, exist_ok=True)
+    _db_snapshot(dest / "workbench.db")
+    copied = ["workbench.db"]
+    for name in ("secret.key", "config.json", "auth_providers.json"):
+        src = DATA_DIR / name
+        if src.exists():
+            shutil.copy2(src, dest / name)
+        elif name == "secret.key":
+            (dest / name).write_text(secret_key(), "utf-8")
+        elif name == "config.json":
+            (dest / name).write_text(
+                json.dumps(load_config(), ensure_ascii=False, indent=2), "utf-8")
+        else:
+            (dest / name).write_text("{}", "utf-8")
+        copied.append(name)
+    _strip_legacy_config(dest / "config.json")
+    if include_media:
+        for sub in ("uploads", "audio", "exports"):
+            src = DATA_DIR / sub
             if src.exists():
-                shutil.copy2(src, tmp / name)
-            elif name == "secret.key":
-                (tmp / name).write_text(secret_key(), "utf-8")
-            elif name == "config.json":
-                (tmp / name).write_text(
-                    json.dumps(load_config(), ensure_ascii=False, indent=2), "utf-8")
-            else:
-                (tmp / name).write_text("{}", "utf-8")
-            copied.append(name)
-        _strip_legacy_config(tmp / "config.json")
+                shutil.copytree(src, dest / sub, dirs_exist_ok=True)
+    return copied
 
-        schema_version = 0
+
+def _schema_version(db_file: Path) -> int:
+    try:
+        con = sqlite3.connect(str(db_file))
         try:
-            con = sqlite3.connect(str(tmp / "workbench.db"))
             row = con.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
-            schema_version = int(row[0] or 0)
+            return int(row[0] or 0)
+        finally:
             con.close()
-        except Exception:
-            pass
+    except Exception:
+        return 0
 
+
+def _file_index(folder: Path, skip: str = "") -> dict[str, dict[str, Any]]:
+    """目录内所有文件的体积与 sha256，作为清单里的 files 字段。"""
+    index: dict[str, dict[str, Any]] = {}
+    for path in sorted(folder.rglob("*")):
+        if not path.is_file() or path.name == skip:
+            continue
+        rel = path.relative_to(folder).as_posix()
+        index[rel] = {"size": path.stat().st_size, "sha256": _sha256(path)}
+    return index
+
+
+def _pack(folder: Path, zip_path: Path) -> None:
+    """把临时目录整体压成 zip，路径保持相对位置。"""
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                z.write(path, path.relative_to(folder).as_posix())
+
+
+def _write_manifest(folder: Path, name: str, payload: dict[str, Any]) -> None:
+    (folder / name).write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), "utf-8")
+
+
+def _package_path(kind: str, prefix: str = "") -> Path:
+    folder = KIND_DIRS[kind]
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    return folder / f"{prefix or KIND_PREFIX[kind]}-{stamp}.zip"
+
+
+def create_backup(prefix: str = "") -> Path:
+    """整库备份：数据库快照 + 密钥 + 配置。"""
+    zip_path = _package_path("backup", prefix)
+    tmp = Path(tempfile.mkdtemp(prefix="workbench-backup-", dir=str(zip_path.parent)))
+    try:
+        copied = _collect_data(tmp)
         manifest = {
             "format": BACKUP_FORMAT,
             "format_version": FORMAT_VERSION,
+            "app_version": APP_VERSION,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "created_ts": time.time(),
-            "app_schema": schema_version,
+            "app_schema": _schema_version(tmp / "workbench.db"),
             "files": {name: {"size": (tmp / name).stat().st_size, "sha256": _sha256(tmp / name)}
                       for name in copied},
         }
-        (tmp / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), "utf-8")
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
-            for name in copied:
-                z.write(tmp / name, name)
-            z.write(tmp / "manifest.json", "manifest.json")
+        _write_manifest(tmp, "manifest.json", manifest)
+        _pack(tmp, zip_path)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     _cleanup()
@@ -253,30 +321,10 @@ exec "$root/start.sh"
 
 def create_migration_package() -> Path:
     """生成整机迁移包：程序 + 数据快照，不含模型和虚拟环境。"""
-    MIGRATION_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    zip_path = MIGRATION_DIR / f"workbench-migrate-{stamp}.zip"
-    tmp = Path(tempfile.mkdtemp(prefix="workbench-migrate-", dir=str(MIGRATION_DIR)))
+    zip_path = _package_path("migration")
+    tmp = Path(tempfile.mkdtemp(prefix="workbench-migrate-", dir=str(zip_path.parent)))
     try:
-        data_tmp = tmp / "data"
-        data_tmp.mkdir(parents=True, exist_ok=True)
-        _db_snapshot(data_tmp / "workbench.db")
-        for name in ("secret.key", "config.json", "auth_providers.json"):
-            src = DATA_DIR / name
-            if src.exists():
-                shutil.copy2(src, data_tmp / name)
-            elif name == "secret.key":
-                (data_tmp / name).write_text(secret_key(), "utf-8")
-            elif name == "config.json":
-                (data_tmp / name).write_text(
-                    json.dumps(load_config(), ensure_ascii=False, indent=2), "utf-8")
-            else:
-                (data_tmp / name).write_text("{}", "utf-8")
-        _strip_legacy_config(data_tmp / "config.json")
-        for sub in ("uploads", "audio", "exports"):
-            src = DATA_DIR / sub
-            if src.exists():
-                shutil.copytree(src, data_tmp / sub, dirs_exist_ok=True)
+        _collect_data(tmp / "data", include_media=True)
 
         for rel in _runtime_files():
             src = BASE_DIR / rel
@@ -287,28 +335,19 @@ def create_migration_package() -> Path:
         (tmp / "迁移说明.txt").write_text(_migration_readme(), "utf-8")
         _migration_scripts(tmp)
 
-        files: dict[str, dict[str, Any]] = {}
-        for path in sorted(tmp.rglob("*")):
-            if path.is_file() and path.name != "migration-manifest.json":
-                rel = path.relative_to(tmp).as_posix()
-                files[rel] = {"size": path.stat().st_size, "sha256": _sha256(path)}
         manifest = {
             "format": MIGRATION_FORMAT,
             "format_version": FORMAT_VERSION,
             "app_version": APP_VERSION,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "created_ts": time.time(),
+            "app_schema": _schema_version(tmp / "data" / "workbench.db"),
             "source_platform": platform.platform(),
             "includes_models": False,
-            "files": files,
+            "files": _file_index(tmp, "migration-manifest.json"),
         }
-        (tmp / "migration-manifest.json").write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2), "utf-8")
-
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-            for path in sorted(tmp.rglob("*")):
-                if path.is_file():
-                    z.write(path, path.relative_to(tmp).as_posix())
+        _write_manifest(tmp, "migration-manifest.json", manifest)
+        _pack(tmp, zip_path)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     _cleanup()
@@ -359,10 +398,8 @@ def _share_scripts(tmp: Path) -> None:
 
 def create_share_package() -> Path:
     """生成干净分享包：只含程序，不含数据库、密钥、配置和模型。"""
-    SHARE_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    zip_path = SHARE_DIR / f"workbench-share-{stamp}.zip"
-    tmp = Path(tempfile.mkdtemp(prefix="workbench-share-", dir=str(SHARE_DIR)))
+    zip_path = _package_path("share")
+    tmp = Path(tempfile.mkdtemp(prefix="workbench-share-", dir=str(zip_path.parent)))
     try:
         for rel in _runtime_files():
             src = BASE_DIR / rel
@@ -373,11 +410,6 @@ def create_share_package() -> Path:
         (tmp / "使用说明.txt").write_text(_share_readme(), "utf-8")
         _share_scripts(tmp)
 
-        files: dict[str, dict[str, Any]] = {}
-        for path in sorted(tmp.rglob("*")):
-            if path.is_file() and path.name != "share-manifest.json":
-                rel = path.relative_to(tmp).as_posix()
-                files[rel] = {"size": path.stat().st_size, "sha256": _sha256(path)}
         manifest = {
             "format": SHARE_FORMAT,
             "format_version": FORMAT_VERSION,
@@ -387,81 +419,89 @@ def create_share_package() -> Path:
             "source_platform": platform.platform(),
             "includes_data": False,
             "includes_models": False,
-            "files": files,
+            "files": _file_index(tmp, "share-manifest.json"),
         }
-        (tmp / "share-manifest.json").write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2), "utf-8")
-
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-            for path in sorted(tmp.rglob("*")):
-                if path.is_file():
-                    z.write(path, path.relative_to(tmp).as_posix())
+        _write_manifest(tmp, "share-manifest.json", manifest)
+        _pack(tmp, zip_path)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     _cleanup()
     return zip_path
 
 
-def list_backups() -> list[dict[str, Any]]:
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    MIGRATION_DIR.mkdir(parents=True, exist_ok=True)
-    files: list[Path] = []
-    for folder in (BACKUP_DIR, MIGRATION_DIR):
-        files.extend(folder.glob("*.zip"))
+def _kind_from_manifest(raw: dict[str, Any], fallback: str) -> str:
+    fmt = raw.get("format")
+    for kind, name in KIND_FORMATS.items():
+        if fmt == name:
+            return kind
+    return fallback
+
+
+def packages(kind: str = "") -> list[dict[str, Any]]:
+    """三类包（备份 / 迁移 / 分享）的同一份清单，按时间倒序。"""
+    kinds = [kind] if kind in KIND_DIRS else list(KIND_DIRS)
     items: list[dict[str, Any]] = []
-    for path in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True):
-        item: dict[str, Any] = {
-            "name": path.name,
-            "size": path.stat().st_size,
-            "created_at": path.stat().st_mtime,
-            "kind": "backup",
-            "directory": str(path.parent),
-            "path": str(path),
-        }
-        try:
-            with zipfile.ZipFile(path) as z:
-                names = set(z.namelist())
-                raw = None
-                for candidate in ("manifest.json", "migration-manifest.json"):
-                    if candidate in names:
-                        raw = json.loads(z.read(candidate).decode("utf-8"))
-                        break
-                if raw:
-                    item["kind"] = "migration" if raw.get("format") == MIGRATION_FORMAT else "backup"
-                    item["format"] = raw.get("format")
-                    item["app_version"] = raw.get("app_version") or APP_VERSION
-                    item["app_schema"] = raw.get("app_schema")
-                    item["created_at"] = raw.get("created_ts") or item["created_at"]
-                    item["file_count"] = len(raw.get("files") or {})
-        except Exception:
-            pass
-        items.append(item)
-    return items
+    for key in kinds:
+        folder = KIND_DIRS[key]
+        folder.mkdir(parents=True, exist_ok=True)
+        for path in folder.glob("*.zip"):
+            item: dict[str, Any] = {
+                "name": path.name,
+                "size": path.stat().st_size,
+                "created_at": path.stat().st_mtime,
+                "kind": key,
+                "kind_label": KIND_LABELS[key],
+                "directory": str(path.parent),
+                "path": str(path),
+            }
+            try:
+                with zipfile.ZipFile(path) as z:
+                    names = set(z.namelist())
+                    raw = None
+                    for candidate in ("manifest.json", "migration-manifest.json", "share-manifest.json"):
+                        if candidate in names:
+                            raw = json.loads(z.read(candidate).decode("utf-8"))
+                            break
+                    if raw:
+                        item["kind"] = _kind_from_manifest(raw, key)
+                        item["kind_label"] = KIND_LABELS.get(item["kind"], "")
+                        item["format"] = raw.get("format")
+                        item["app_version"] = raw.get("app_version") or APP_VERSION
+                        item["app_schema"] = raw.get("app_schema")
+                        item["created_at"] = raw.get("created_ts") or item["created_at"]
+                        item["file_count"] = len(raw.get("files") or {})
+                        item["includes_data"] = raw.get("includes_data")
+            except Exception:
+                pass
+            items.append(item)
+    return sorted(items, key=lambda it: it["created_at"], reverse=True)
+
+
+def package_summary() -> dict[str, Any]:
+    """按类型汇总数量、体积与保留上限，供备份页顶部展示。"""
+    items = packages()
+    result: dict[str, Any] = {"total": len(items), "total_size": 0, "kinds": []}
+    for key, label in KIND_LABELS.items():
+        group = [it for it in items if it["kind"] == key]
+        size = sum(it["size"] for it in group)
+        result["total_size"] += size
+        result["kinds"].append({
+            "kind": key,
+            "label": label,
+            "count": len(group),
+            "size": size,
+            "keep": KIND_KEEP[key],
+            "directory": str(KIND_DIRS[key]),
+        })
+    return result
+
+
+def list_backups() -> list[dict[str, Any]]:
+    return [it for it in packages() if it["kind"] in ("backup", "migration")]
 
 
 def list_shares() -> list[dict[str, Any]]:
-    SHARE_DIR.mkdir(parents=True, exist_ok=True)
-    items: list[dict[str, Any]] = []
-    for path in sorted(SHARE_DIR.glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True):
-        item: dict[str, Any] = {
-            "name": path.name,
-            "size": path.stat().st_size,
-            "created_at": path.stat().st_mtime,
-            "kind": "share",
-            "directory": str(path.parent),
-            "path": str(path),
-        }
-        try:
-            with zipfile.ZipFile(path) as z:
-                raw = json.loads(z.read("share-manifest.json").decode("utf-8"))
-            item["app_version"] = raw.get("app_version") or APP_VERSION
-            item["created_at"] = raw.get("created_ts") or item["created_at"]
-            item["file_count"] = len(raw.get("files") or {})
-            item["includes_data"] = bool(raw.get("includes_data"))
-        except Exception:
-            pass
-        items.append(item)
-    return items
+    return [it for it in packages("share")]
 
 
 def share_path(name: str) -> Path:
@@ -505,9 +545,10 @@ def open_share_folder() -> str:
 
 
 def backup_path(name: str) -> Path:
+    """按名字在三类包目录里找唯一的包文件。"""
     if not name.endswith(".zip") or Path(name).name != name:
         raise BackupError("备份文件名不合法")
-    for folder in (BACKUP_DIR, MIGRATION_DIR):
+    for folder in KIND_DIRS.values():
         path = folder / name
         if path.exists():
             return path
@@ -515,6 +556,7 @@ def backup_path(name: str) -> Path:
 
 
 def delete_backup(name: str) -> None:
+    """删除任意一类包（备份 / 迁移 / 分享）。"""
     backup_path(name).unlink()
 
 

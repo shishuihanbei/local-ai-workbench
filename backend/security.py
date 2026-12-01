@@ -218,6 +218,23 @@ PERMISSION_MODULES: dict[str, str] = {
     "conv_shares": "对话分享",
 }
 
+# 权限分组只影响控制台里的勾选顺序，不参与鉴权。
+PERMISSION_GROUPS: dict[str, str] = {
+    "overview": "概览",
+    "providers": "模型与资源", "routes": "模型与资源", "api": "模型与资源",
+    "models": "模型与资源", "kb": "模型与资源", "library": "模型与资源",
+    "memory": "模型与资源", "skills": "模型与资源", "prompts": "模型与资源",
+    "deploy": "模型与资源", "cluster": "模型与资源", "websearch": "模型与资源",
+    "parsing": "模型与资源", "network": "模型与资源",
+    "users": "用户与协作", "org": "用户与协作", "agents": "用户与协作",
+    "partners": "用户与协作", "squads": "用户与协作", "announcements": "用户与协作",
+    "tickets": "用户与协作", "conv_shares": "用户与协作",
+    "auth": "系统与安全", "backup": "系统与安全", "audit": "系统与安全",
+    "database": "系统与安全", "share": "系统与安全", "front": "系统与安全",
+    "moderation": "系统与安全", "requests": "系统与安全",
+}
+PERMISSION_GROUP_ORDER = ("概览", "模型与资源", "用户与协作", "系统与安全", "其他")
+
 # 顺序很重要：先匹配更长的具体前缀。
 ADMIN_PATH_PERMISSIONS: list[tuple[str, str]] = [
     ("/api/admin/overview", "overview"),
@@ -280,6 +297,53 @@ def permission_for_path(path: str) -> str:
         if path == prefix or path.startswith(prefix + "/"):
             return module
     return "overview"
+
+
+def permission_paths(module: str) -> list[str]:
+    """该权限实际管辖的路径前缀，控制台角色页可直接展示。"""
+    return [prefix for prefix, key in ADMIN_PATH_PERMISSIONS if key == module]
+
+
+def permission_catalog() -> list[dict[str, Any]]:
+    """权限模块的唯一目录：角色勾选、接口返回、页面展示都从这里取。"""
+    return [{
+        "key": key,
+        "label": label,
+        "group": _module_group(key),
+        "paths": permission_paths(key),
+    } for key, label in PERMISSION_MODULES.items()]
+
+
+def permission_groups() -> list[dict[str, Any]]:
+    """按业务分组给出的勾选顺序，避免角色页把几十个模块平铺。"""
+    result: list[dict[str, Any]] = []
+    for name in PERMISSION_GROUP_ORDER:
+        keys = [k for k, g in PERMISSION_GROUPS.items() if g == name and k in PERMISSION_MODULES]
+        if keys:
+            result.append({"name": name,
+                           "modules": [{"key": k, "label": PERMISSION_MODULES[k]} for k in keys]})
+    other = [k for k in PERMISSION_MODULES if k not in PERMISSION_GROUPS]
+    if other:
+        result.append({"name": "其他",
+                       "modules": [{"key": k, "label": PERMISSION_MODULES[k]} for k in other]})
+    return result
+
+
+def _module_group(key: str) -> str:
+    return PERMISSION_GROUPS.get(key, "其他")
+
+
+def validate_permissions() -> None:
+    """导入时自检：路径表里的模块必须存在于目录，目录里的模块不能没人管路径。"""
+    unknown = sorted({m for _, m in ADMIN_PATH_PERMISSIONS if m not in PERMISSION_MODULES})
+    if unknown:
+        raise RuntimeError(f"权限路径表里有未登记模块：{', '.join(unknown)}")
+    orphans = sorted(k for k in PERMISSION_MODULES if not permission_paths(k))
+    if orphans:
+        raise RuntimeError(f"这些权限没有对应路径：{', '.join(orphans)}")
+
+
+validate_permissions()
 
 
 async def admin_permissions(user: dict[str, Any]) -> list[str]:

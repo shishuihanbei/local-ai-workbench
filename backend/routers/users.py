@@ -12,7 +12,8 @@ from pydantic import BaseModel, Field
 
 from ..db import audit, execute, fetch_all, fetch_one
 from ..security import (PERMISSION_MODULES, admin_user, client_ip, hash_password,
-                        password_problem, revoke_user_sessions, verify_password)
+                        password_problem, permission_catalog, permission_groups,
+                        revoke_user_sessions, verify_password)
 from ..services import access, auth_identity
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -337,7 +338,8 @@ async def list_roles(admin: dict = Depends(admin_user)):
         "FROM admin_roles r LEFT JOIN users u ON u.admin_role_id=r.id "
         "GROUP BY r.id ORDER BY r.id")
     return {"items": [_role_out(r) | {"members": r["members"]} for r in rows],
-            "modules": [{"key": k, "label": v} for k, v in PERMISSION_MODULES.items()]}
+            "modules": permission_catalog(),
+            "groups": permission_groups()}
 
 
 @router.post("/roles")

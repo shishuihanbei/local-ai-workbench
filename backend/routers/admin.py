@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from ..db import MIGRATIONS, audit, execute, fetch_all, fetch_one
 from ..config import load_config, save_config
+from ..repo import observability
 from ..security import admin_user
 from ..services import (assist, branding, custom_tools, image_gen, mcp_client,
                         mcp_store, moderation, presets, secrets_store, skills,
@@ -235,60 +236,15 @@ async def dashboard(days: int = Query(7, ge=1, le=30), user: dict = Depends(admi
 async def list_requests(page: int = 1, size: int = 20, status: str = "", model: str = "",
                         provider: str = "", q: str = "", user: dict = Depends(admin_user)):
     size = max(1, min(size, 200))
-    where, params = ["1=1"], []
-    if status:
-        where.append("status=?")
-        params.append(status)
-    if model:
-        where.append("model LIKE ?")
-        params.append(f"%{model}%")
-    if provider:
-        where.append("provider=?")
-        params.append(provider)
-    if q:
-        q = q.strip()
-        only_conv = q[1:] if q.startswith("#") and q[1:].isdigit() else (q if q.isdigit() else "")
-        if only_conv:
-            where.append("CAST(conversation_id AS TEXT) = ?")
-            params += [only_conv]
-        else:
-            where.append("(prompt_rendered LIKE ? OR error LIKE ? OR trace_id LIKE ? "
-                         "OR CAST(conversation_id AS TEXT) LIKE ? "
-                         "OR EXISTS(SELECT 1 FROM conversations c WHERE c.id=requests.conversation_id "
-                         "AND c.title LIKE ?) "
-                         "OR EXISTS(SELECT 1 FROM users u WHERE u.id=requests.user_id "
-                         "AND u.username LIKE ?))")
-            params += [f"%{q}%"] * 6
-    sql = " AND ".join(where)
-    total = await fetch_one(f"SELECT COUNT(*) c FROM requests WHERE {sql}", params)
-    rows = await fetch_all(
-        f"SELECT id,trace_id,user_id,conversation_id,provider,model,status,error,"
-        f"(SELECT u.username FROM users u WHERE u.id=requests.user_id) username,"
-        f"(SELECT c.title FROM conversations c WHERE c.id=requests.conversation_id) conversation_title,"
-        f"prompt_tokens,completion_tokens,total_tokens,tokens_estimated,cost,"
-        f"ttft_ms,total_ms,queue_ms,cache_hit,tokens_estimated,created_at,"
-        f"(SELECT attrs_json FROM spans s WHERE s.request_id=requests.id AND s.kind='llm' "
-        f"ORDER BY s.id LIMIT 1) llm_attrs,"
-        f"(SELECT COUNT(*) FROM spans s WHERE s.request_id=requests.id AND s.kind='tool') tool_count "
-        f"FROM requests WHERE {sql} ORDER BY id DESC LIMIT ? OFFSET ?",
-        params + [size, (page - 1) * size])
-    return {"items": rows, "total": (total or {}).get("c", 0), "page": page, "size": size}
+    rows, total = await observability.requests_page(page, size, status, model, provider, q)
+    return {"items": rows, "total": total, "page": page, "size": size}
 
 
 @router.get("/feedback")
 async def list_feedback(limit: int = Query(20, ge=1, le=200),
                         user: dict = Depends(admin_user)):
     """消息反馈汇总：供后台检索 👍/👎 与备注。"""
-    rows = await fetch_all(
-        "SELECT f.id,f.message_id,f.user_id,f.score,f.comment,f.created_at,"
-        "c.title AS conv_title,c.id AS conv_id,"
-        "SUBSTR(m.content,1,160) AS content,"
-        "(SELECT u.username FROM users u WHERE u.id=f.user_id) username "
-        "FROM message_feedback f "
-        "LEFT JOIN messages m ON m.id=f.message_id "
-        "LEFT JOIN conversations c ON c.id=m.conversation_id "
-        "ORDER BY f.id DESC LIMIT ?", (limit,))
-    return {"items": rows}
+    return {"items": await observability.feedback_page(limit)}
 
 
 @router.get("/diagnose")
@@ -463,14 +419,10 @@ async def diagnose(user: dict = Depends(admin_user)):
 
 @router.get("/requests/{rid}")
 async def request_detail(rid: int, user: dict = Depends(admin_user)):
-    row = await fetch_one(
-        "SELECT *,(SELECT u.username FROM users u WHERE u.id=requests.user_id) username,"
-        "(SELECT c.title FROM conversations c WHERE c.id=requests.conversation_id) conversation_title "
-        "FROM requests WHERE id=?", (rid,))
-    if not row:
+    detail = await observability.request_detail(rid)
+    if not detail:
         raise HTTPException(404, "记录不存在")
-    spans = await fetch_all("SELECT * FROM spans WHERE request_id=? ORDER BY id", (rid,))
-    return {"request": row, "spans": spans}
+    return detail
 
 
 @router.get("/trace/{trace_id}")
@@ -479,18 +431,7 @@ async def trace_timeline(trace_id: str, user: dict = Depends(admin_user)):
     tid = (trace_id or "").strip()[:64]
     if not tid:
         raise HTTPException(400, "缺少 trace_id")
-    req = await fetch_one(
-        "SELECT id,trace_id,user_id,conversation_id,provider,model,status,error,"
-        "ttft_ms,total_ms,prompt_tokens,completion_tokens,total_tokens,created_at,"
-        "(SELECT u.username FROM users u WHERE u.id=requests.user_id) username,"
-        "(SELECT c.title FROM conversations c WHERE c.id=requests.conversation_id) conversation_title "
-        "FROM requests WHERE trace_id=? ORDER BY id DESC LIMIT 1", (tid,))
-    spans = await fetch_all(
-        "SELECT id,kind,name,start_ms,dur_ms,attrs_json FROM spans WHERE trace_id=? ORDER BY start_ms,id",
-        (tid,))
-    audits = await fetch_all(
-        "SELECT id,ts,username,action,target,detail,status FROM audit_logs WHERE trace_id=? ORDER BY id",
-        (tid,))
+    req, spans, audits = await observability.trace_records(tid)
     if not req and not spans and not audits:
         raise HTTPException(404, "这条 trace 没有记录，可能已被清理或还没有落到本机")
     t0 = float((req or {}).get("created_at") or (audits[0]["ts"] if audits else 0) or 0)
@@ -572,8 +513,7 @@ def _span_digest(span: dict[str, Any]) -> str:
 @router.delete("/requests")
 async def clear_requests(before_days: int = Query(7, ge=0, le=365), user: dict = Depends(admin_user)):
     cutoff = time.time() - before_days * 86400
-    await execute("DELETE FROM requests WHERE created_at<?", (cutoff,))
-    await execute("DELETE FROM spans WHERE created_at<?", (cutoff,))
+    await observability.clear_requests(cutoff)
     return {"ok": True, "cutoff": cutoff}
 
 
@@ -923,28 +863,8 @@ async def audit_logs(
     user: dict = Depends(admin_user),
 ):
     """管理员操作日志：谁在什么时候改了什么，失败也留痕。"""
-    where: list[str] = []
-    args: list[Any] = []
-    if days:
-        where.append("ts>=?")
-        args.append(time.time() - days * 86400)
-    if action:
-        where.append("action LIKE ?")
-        args.append(f"{action}%")
-    if status:
-        where.append("status=?")
-        args.append(status)
-    if q:
-        like = f"%{q}%"
-        where.append("(username LIKE ? OR action LIKE ? OR target LIKE ? OR detail LIKE ? OR ip LIKE ? OR trace_id LIKE ?)")
-        args.extend([like, like, like, like, like, like])
-    clause = (" WHERE " + " AND ".join(where)) if where else ""
-    total = await fetch_one(f"SELECT COUNT(*) c FROM audit_logs{clause}", tuple(args))
-    rows = await fetch_all(
-        f"SELECT id,ts,user_id,username,action,target,detail,status,ip,trace_id "
-        f"FROM audit_logs{clause} ORDER BY id DESC LIMIT ? OFFSET ?",
-        tuple(args) + (limit, offset))
-    return {"items": rows, "total": (total or {}).get("c", 0), "limit": limit, "offset": offset}
+    rows, total = await observability.audit_page(q, action, status, days, limit, offset)
+    return {"items": rows, "total": total, "limit": limit, "offset": offset}
 
 
 # ------------------------------------------------------------------ 自定义技能

@@ -1391,9 +1391,12 @@ async function loadBackupPage() {
   $("backupBadge").textContent = "就绪";
   $("backupBadge").className = "badge";
   $("backupDesc").textContent = "搬机器、换服务器或升级前，先生成备份。恢复后需要重启工作台，管理员可能需重新登录。";
-  $("backupMeta").textContent = last
-    ? `最近：${last.name} · ${sizeText(last.size)} · ${fmtTime(last.created_at)}`
-    : "还没有备份。可以先点“生成并下载备份”。";
+  const kinds = (r.summary && r.summary.kinds) || [];
+  const kindText = kinds.filter((k) => k.count).map((k) => `${k.label} ${k.count} 份`).join(" · ");
+  const recent = last ? `最近：${last.name} · ${sizeText(last.size)} · ${fmtTime(last.created_at)}` : "还没有备份。可以先点“生成并下载备份”。";
+  $("backupMeta").textContent = kindText
+    ? `${kindText}，合计 ${sizeText(r.summary.total_size)} · ${recent}`
+    : recent;
 }
 
 function renderFileRetention(d) {

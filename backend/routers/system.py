@@ -295,10 +295,15 @@ async def backup_download(request: Request, token: str | None = None):
 
 @router.get("/backups")
 async def backup_list(request: Request, user: dict = Depends(admin_user)):
+    summary = await run_in_threadpool(backup.package_summary)
     return {
         "items": await run_in_threadpool(backup.list_backups),
+        "summary": summary,
+        "kinds": [{"kind": k["kind"], "label": k["label"], "keep": k["keep"],
+                   "directory": k["directory"]} for k in summary["kinds"]],
         "backup_dir": str(backup.BACKUP_DIR),
         "migration_dir": str(backup.MIGRATION_DIR),
+        "share_dir": str(backup.SHARE_DIR),
     }
 
 

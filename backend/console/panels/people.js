@@ -32,6 +32,7 @@ async function loadUsers() {
   S.groups = g.items || [];
   S.roles = r.items || [];
   S.roleModules = r.modules || [];
+  S.roleGroups = r.groups || [];
   S.modelOptions = buildModelOptions(m, p);
   if ($("allowRegister")) $("allowRegister").checked = !!st.allow_register;
   $("userHint").textContent = `共 ${S.users.length} 个账号 · ${S.groups.length} 个用户组 · ${S.roles.length} 个管理员角色`;
@@ -170,7 +171,13 @@ function renderRoleRows() {
 
 function renderRolePermPicker(selected) {
   const set = new Set(selected || []);
-  $("erPerms").innerHTML = (S.roleModules || []).map((m) => `<label><input type="checkbox" value="${esc(m.key)}" ${set.has(m.key) ? "checked" : ""}><span>${esc(m.label)}</span></label>`).join("");
+  const pick = (m) => `<label><input type="checkbox" value="${esc(m.key)}" ${set.has(m.key) ? "checked" : ""}><span>${esc(m.label)}</span></label>`;
+  const groups = S.roleGroups || [];
+  if (groups.length) {
+    $("erPerms").innerHTML = groups.map((g) => `<div class="perm-group"><div class="perm-group-name">${esc(g.name)}</div>${(g.modules || []).map(pick).join("")}</div>`).join("");
+    return;
+  }
+  $("erPerms").innerHTML = (S.roleModules || []).map(pick).join("");
 }
 
 function openRoleEditor(role) {
