@@ -17,6 +17,7 @@ import httpx
 
 from ..config import load_config
 from ..db import execute, fetch_all, fetch_one
+from . import upstream
 from .secrets_store import decrypt
 
 _LOCAL_HOSTS = ("127.", "localhost", "0.0.0.0", "192.168.", "10.", "172.16.",
@@ -174,9 +175,7 @@ async def complete(t: dict[str, Any], messages: list[dict[str, Any]],
         "temperature": params.get("temperature", 0.7),
         "max_tokens": params.get("max_tokens") or 2048,
     }
-    headers = {"Content-Type": "application/json"}
-    if t.get("key"):
-        headers["Authorization"] = f"Bearer {t['key']}"
+    headers = upstream.json_headers(t.get("key"))
     started = time.monotonic()
     timeout = httpx.Timeout(connect=10, read=120, write=20, pool=20)
     async with httpx.AsyncClient(timeout=timeout) as client:

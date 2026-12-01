@@ -35,12 +35,24 @@ async def put(event: dict) -> bool:
         return False
 
 
+FALLBACK_ERROR = "上游没有返回内容就断了（连接中断或模型进程退出），细节见 data/logs/app.log"
+
+
+def _error_text(status: str, error) -> str | None:
+    """失败但没写原因时补一句能看懂的话，免得看板上只剩一行空的 error。"""
+    text = str(error or "").strip()
+    if text:
+        return text
+    return FALLBACK_ERROR if status == "error" else None
+
+
 def _request_row(e: dict) -> tuple:
     r = e.get("request", {})
+    status = str(r.get("status") or "ok")
     return (
         r.get("trace_id", ""), r.get("user_id"), r.get("conversation_id"),
         r.get("route_id"), r.get("provider"), r.get("provider_id"), r.get("model"),
-        1 if r.get("stream", True) else 0, r.get("status", "ok"), r.get("error"),
+        1 if r.get("stream", True) else 0, status, _error_text(status, r.get("error")),
         r.get("prompt_version"), r.get("prompt_hash"), r.get("prompt_rendered"),
         r.get("params_json"), r.get("decision_json"),
         int(r.get("prompt_tokens") or 0), int(r.get("completion_tokens") or 0),

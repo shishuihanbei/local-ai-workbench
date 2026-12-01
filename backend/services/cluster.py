@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 
 from ..db import execute, fetch_all, fetch_one
-from . import secrets_store
+from . import secrets_store, upstream
 
 _active: dict[int, int] = {}
 _rr: dict[int, int] = {}
@@ -59,7 +59,7 @@ async def probe_node(node: dict) -> dict[str, Any]:
         key = secrets_store.decrypt(node.get("api_key") or "")
     except Exception:
         key = ""
-    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    headers = upstream.auth_header(key)
     t0 = time.monotonic()
     try:
         async with httpx.AsyncClient(timeout=8) as client:

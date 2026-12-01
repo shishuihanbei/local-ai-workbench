@@ -4,6 +4,13 @@
 import { api, token } from "../shared/api.js";
 import { esc, uiToast, $ } from "../shared/dom.js";
 
+/* 状态文案：ok/error 保持原样，stopped 说人话——那是用户自己按的停止，不是故障 */
+function reqStatusText(status) {
+  if (status === "stopped") return "已停止";
+  if (status === "error") return "失败";
+  return status || "—";
+}
+
 async function loadOverview() {
   const d = await api("/api/admin/overview?days=1");
   const perCall = d.count ? Math.round(d.tokens / d.count) : 0;
@@ -11,7 +18,7 @@ async function loadOverview() {
     ["调用次数", fmtInt(d.count), `本地 ${fmtInt(d.local_calls)} · 云端 ${fmtInt(d.cloud_calls)}`],
     ["Token", fmtInt(d.tokens), `单次均 ${fmtInt(perCall)}`],
     ["成本", fmtCost(d.cost), "按供应商单价折算"],
-    ["错误率", (d.error_rate || 0) + "%", `${fmtInt(d.errors)} 次失败`],
+    ["错误率", (d.error_rate || 0) + "%", `${fmtInt(d.errors)} 次失败${d.stopped ? ` · 主动停止 ${fmtInt(d.stopped)} 次` : ""}`],
     ["首字 P50 / P95", fmtMs(d.p50_ttft) + " / " + fmtMs(d.p95_ttft), "TTFT，越小越好"],
     ["总耗时 P50 / P95", fmtMs(d.p50_total) + " / " + fmtMs(d.p95_total), "含排队与推理"],
     ["缓存命中", fmtInt(d.cache_hits), "M4 预留"],
@@ -51,8 +58,8 @@ async function loadDashboard() {
   const today = d.today || {}, win = d.window || {}, kb = d.kb || {}, tasks = d.tasks || {};
   const cards = [
     ["今日对话", fmtInt(today.conversations), `${fmtInt(today.users)} 位用户 · ${fmtInt(today.tokens)} token`],
-    [days + " 天调用", fmtInt(win.requests), `${fmtInt(win.users)} 位用户 · 错误率 ${win.error_rate || 0}%`],
-    ["工具成功率", (win.tool_rate == null ? 100 : win.tool_rate) + "%", `${fmtInt(win.tool_calls)} 次调用 · ${fmtInt(win.tool_fail)} 次失败`],
+    [days + " 天调用", fmtInt(win.requests), `${fmtInt(win.users)} 位用户 · 失败率 ${win.error_rate || 0}%${win.stopped ? ` · 停止 ${fmtInt(win.stopped)} 次` : ""}`],
+    ["工具成功率", (win.tool_rate == null ? 100 : win.tool_rate) + "%", `${fmtInt(win.tool_calls)} 次调用 · 跳过 ${fmtInt(win.tool_skip)} 次 · 失败 ${fmtInt(win.tool_fail)} 次`],
     ["知识库", fmtInt(kb.docs) + " 篇", `${fmtInt(kb.chars)} 字 · 公共库 ${fmtInt(kb.global_docs)} 篇`],
     ["定时任务", fmtInt(tasks.enabled) + " 个启用", `${days} 天跑了 ${fmtInt(tasks.runs)} 次 · 成功 ${fmtInt(tasks.ok)}`],
     ["生成文件", fmtInt(win.files), `${days} 天内落盘`],
@@ -68,9 +75,10 @@ async function loadDashboard() {
   $("dashSeriesRows").innerHTML = rows.length ? rows.map((r) => `<tr>
       <td class="nowrap">${esc(r.date)}</td><td class="right">${fmtInt(r.requests)}</td>
       <td class="right">${fmtInt(r.users)}</td><td class="right">${fmtInt(r.tokens)}</td>
-      <td class="right">${fmtInt(r.tools)}</td><td class="right">${fmtInt(r.tool_fail)}</td>
+      <td class="right">${fmtInt(r.tools)}</td><td class="right">${fmtInt(r.tool_skip)}</td>
+      <td class="right">${fmtInt(r.tool_fail)}</td>
       <td class="right">${fmtInt(r.files)}</td></tr>`).join("")
-    : `<tr><td colspan="7" style="color:var(--muted)">这段时间没有数据</td></tr>`;
+    : `<tr><td colspan="8" style="color:var(--muted)">这段时间没有数据</td></tr>`;
 }
 
 /* ---------------------------------------------------------------- 调用记录 */
@@ -93,7 +101,7 @@ async function loadRequests() {
       <td>${agentCell(r)}</td>
       <td>${fmtInt(r.total_tokens)}${r.tokens_estimated ? `<div class="sub">估算</div>` : ""}</td>
       <td>${fmtMs(r.ttft_ms)}</td><td>${fmtMs(r.total_ms)}</td><td>${fmtCost(r.cost)}</td>
-      <td class="status-${esc(r.status)}">${esc(r.status)}${r.error ? `<div class="sub" title="${esc(r.error)}">${esc(r.error.slice(0, 24))}</div>` : ""}</td>
+      <td class="status-${esc(r.status)}">${esc(reqStatusText(r.status))}${r.error && r.status !== "stopped" ? `<div class="sub" title="${esc(r.error)}">${esc(r.error.slice(0, 24))}</div>` : ""}</td>
     </tr>`).join("")
     : `<tr><td colspan="11" style="color:var(--muted)">没有匹配的记录</td></tr>`;
 }
@@ -148,7 +156,7 @@ async function loadRequestDetail(rid) {
   const llmSpan = (d.spans || []).find((s) => s.kind === "llm");
   const llmAttrs = llmSpan ? parseSpanAttrs(llmSpan) : {};
   const kv = [
-    ["状态", r.status], ["模型", r.model], ["来源", r.provider + (r.provider_id ? " #" + r.provider_id : "")],
+    ["状态", reqStatusText(r.status)], ["模型", r.model], ["来源", r.provider + (r.provider_id ? " #" + r.provider_id : "")],
     ["Prompt Token", fmtInt(r.prompt_tokens)], ["Completion Token", fmtInt(r.completion_tokens)],
     ["总 Token", fmtInt(r.total_tokens) + (r.tokens_estimated ? "（估算）" : "")],
     ["成本", fmtCost(r.cost) + `（$${r.price_in}/$${r.price_out} 每百万）`],

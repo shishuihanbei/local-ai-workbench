@@ -19,7 +19,7 @@ import httpx
 from ..config import load_config, runtime_port
 from ..db import execute, fetch_all, fetch_one
 from ..security import create_access_token, create_session, revoke_session
-from . import assist, task_agent
+from . import assist, task_agent, upstream
 
 log = logging.getLogger(__name__)
 
@@ -389,7 +389,7 @@ async def _stream_chat(client: httpx.AsyncClient, access: str, payload: dict[str
     conversation_id: int | None = None
     async with client.stream(
             "POST", _local_api_base() + "/api/chat/stream", json=payload,
-            headers={"Authorization": f"Bearer {access}"}) as resp:
+            headers=upstream.json_headers(access, {"Accept": "text/event-stream"})) as resp:
         if resp.status_code != 200:
             body = (await resp.aread()).decode("utf-8", "replace")[:300]
             raise RuntimeError(f"任务接口返回 {resp.status_code}: {body}")

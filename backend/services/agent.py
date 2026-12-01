@@ -15,7 +15,7 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from ..db import audit, fetch_one
-from . import attachments, code_sandbox, custom_tools, executor, kb, library, mcp_client, websearch
+from . import attachments, code_sandbox, custom_tools, executor, kb, library, mcp_client, upstream, websearch
 
 log = logging.getLogger(__name__)
 
@@ -404,9 +404,7 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
 
     async def default_caller(payload: dict[str, Any]) -> dict[str, Any]:
         timeout = httpx.Timeout(connect=10, read=300, write=10, pool=10)
-        headers = {"Content-Type": "application/json"}
-        if key:
-            headers["Authorization"] = f"Bearer {key}"
+        headers = upstream.json_headers(key)
         async with httpx.AsyncClient(timeout=timeout) as client:
             r = await client.post(f"{base}/chat/completions", json=payload, headers=headers)
         if r.status_code != 200:

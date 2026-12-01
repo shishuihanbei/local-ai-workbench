@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .. import logbus, pipeline
 from ..config import load_config
-from ..services import access, apikeys, cluster, moderation, netinfo, quota, routing
+from ..services import access, apikeys, cluster, moderation, netinfo, quota, routing, upstream
 
 router = APIRouter(tags=["openai"])
 
@@ -268,10 +268,7 @@ def _pool_attempts(pool: dict, candidates: list[dict]) -> list[dict]:
 
 
 def _node_headers(candidate: dict) -> dict[str, str]:
-    headers = {"Content-Type": "application/json"}
-    if candidate.get("key"):
-        headers["Authorization"] = f"Bearer {candidate['key']}"
-    return headers
+    return upstream.json_headers(candidate.get("key"))
 
 
 def _pool_decision(pool: dict, candidate: dict | None = None) -> dict:
@@ -588,10 +585,7 @@ async def chat_completions(request: Request):
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     base = str(decision["base"]).rstrip("/")
-    key = str(decision.get("key") or "").strip()
-    headers = {"Content-Type": "application/json"}
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
+    headers = upstream.json_headers(decision.get("key"))
     timeout = httpx.Timeout(connect=10, read=None if stream else 300, write=10, pool=10)
 
     if not stream:

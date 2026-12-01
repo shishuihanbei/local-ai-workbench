@@ -19,7 +19,7 @@ from ..errors import QUOTA_EXCEEDED, APIError
 from ..services import (access, admission, attachments, cluster, collab, custom_tools,
                         docgen, kb, library, llama, mcp_client, memory, model_fit,
                         model_usage, moderation, presets, prompts, quota, routing,
-                        skills, websearch)
+                        skills, upstream, websearch)
 from ..services import agent as agent_runtime
 from ..services import agent_semi, assist
 from .schemas import ChatBody
@@ -51,10 +51,8 @@ MAX_CONTEXT_CHARS = 24000
 
 
 def _node_headers(candidate: dict) -> dict[str, str]:
-    headers = {"Content-Type": "application/json"}
-    if candidate.get("key"):
-        headers["Authorization"] = f"Bearer {candidate['key']}"
-    return headers
+    """算力池节点的请求头；节点没配 Key 时不发 Authorization。"""
+    return upstream.json_headers(candidate.get("key"))
 
 
 async def _explicit_kb(user_id: int, doc_ids: list[int],
@@ -762,9 +760,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                     tmodel = str(target.get("model") or model_name)
                     sent = False
                     try:
-                        headers = {"Content-Type": "application/json"}
-                        if tkey:
-                            headers["Authorization"] = f"Bearer {tkey}"
+                        headers = upstream.json_headers(tkey)
                         async with httpx.AsyncClient(timeout=timeout) as client:
                             async with client.stream(
                                     "POST", f"{tbase}/chat/completions",

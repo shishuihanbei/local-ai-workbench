@@ -1,5 +1,25 @@
 # 更新日志
 
+## 0.10.21.0 — 2026-12-01
+
+### 观测口径（先修尺子，再修机器）
+- 看板上的「错误率 27.9%」「工具成功率 4.6%」不是故障率，是口径错：把用户自己点停止（`stopped`）和工具按设计跳过（`skip`）都算成了失败。
+- `/api/admin/dashboard` 与 `/api/admin/overview` 现在分开统计 `ok / stopped / error`，失败率只按真正的 `error` 算；工具调用单列 `tool_ok / tool_skip / tool_fail`，成功率不再被「本轮没有附件」「知识库没命中」「没开联网」这类正常跳过拉低。
+- 看板提示改成说人话：真实失败才标黄，另外单独一句「另有 N 次是你自己点了停止，没算进失败率」「工具按设计跳过 N 次，不计入失败」。
+- 调用记录的状态列与详情把 `stopped` 显示为「已停止」（橙色），7 日趋势表加了一列「跳过」。
+
+### 上游请求头收口
+- 新增 `backend/services/upstream.py`：只有真的配了 Key 才发 `Authorization`，空串、纯空白、全角空格一律不发。
+- 以前各处 `f"Bearer {key}"` 直接拼，Key 为空时 `httpx/httpcore` 会在发请求前就抛 `LocalProtocolError: Illegal header value b'Bearer '`——看起来像上游崩了，实际是本地把空格当令牌。现场 11-30 12:37 那两条就是这个报错的来源。
+- 已替换 10 处调用点：`chat_run.py` 两处、`openai_api.py` 两处、`agent.py`、`assist.py`、`cluster.py`、`llama.py` 两处、`scheduler.py`、`admin.py` 供应商探测。现在整个后端只剩 `upstream.py` 一处拼 `Bearer`，测试里加了静态扫描防回归。
+
+### 失败原因兜底
+- 状态是 `error` 但错误信息为空时，落库补一句「上游没有返回内容就断了（连接中断或模型进程退出），细节见 data/logs/app.log」，看板上不再有空白失败行。
+- 成功与主动停止不写假原因。
+
+### 验收
+- 656 passed / 2 skipped（新增 9 例：请求头空 Key、静态扫描、状态归一、看板增量计数、前端字段适配）。
+
 ## 0.10.20.0 — 2026-12-01
 
 ### 前端模块化收尾（E8 完成）

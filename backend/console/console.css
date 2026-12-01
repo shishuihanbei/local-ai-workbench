@@ -756,6 +756,8 @@ input, select, textarea { color: var(--text); }
 .status-ok { color: var(--good); }
 .status-error { color: var(--bad); }
 .status-stopped { color: var(--warn); }
+/* 状态列很窄，中文标签别折成两行 */
+td.status-ok, td.status-error, td.status-stopped { white-space: nowrap; }
 
 /* ---------------------------------------------------------------- 备份迁移 */
 .backup-hero {

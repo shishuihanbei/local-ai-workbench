@@ -15,6 +15,7 @@ import httpx
 
 from ..config import CREATE_NO_WINDOW, IS_WINDOWS, LOG_DIR, load_config, llama_executable, model_file_path
 from ..db import execute, fetch_one
+from . import upstream
 
 LLAMA_LOG = LOG_DIR / "llama.log"
 _dl_tasks: dict[str, asyncio.Task] = {}
@@ -70,7 +71,7 @@ class LlamaServer:
             if probe_external:
                 async with httpx.AsyncClient(timeout=0.8) as c:
                     r = await c.get(f"http://127.0.0.1:{port}/v1/models",
-                                    headers={"Authorization": f"Bearer {cfg['upstream_key']}"})
+                                    headers=upstream.auth_header(cfg.get("upstream_key")))
                     healthy = r.status_code == 200
                     if healthy:
                         served = [m.get("id", "") for m in r.json().get("data", [])]
@@ -142,7 +143,7 @@ class LlamaServer:
             try:
                 async with httpx.AsyncClient(timeout=2) as c:
                     r = await c.get(f"http://127.0.0.1:{preferred}/v1/models",
-                                    headers={"Authorization": f"Bearer {cfg.get('upstream_key')}"})
+                                    headers=upstream.auth_header(cfg.get("upstream_key")))
                     if r.status_code == 200:
                         return False, "该端口已被另一个 llama-server 占用（可能是旧面板），请先停止它再加载"
             except Exception:

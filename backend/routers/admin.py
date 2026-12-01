@@ -18,7 +18,7 @@ from ..repo import observability
 from ..security import admin_user
 from ..services import (assist, branding, custom_tools, image_gen, mcp_client,
                         mcp_store, moderation, presets, secrets_store, skills,
-                        smart_routing)
+                        smart_routing, upstream)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -68,14 +68,51 @@ def _pct(values: list[float], p: float) -> float:
 
 
 # ------------------------------------------------------------------ 概览
+def _req_status(value: Any) -> str:
+    """请求状态归一：ok / stopped / error。
+
+    stopped 是用户自己点了停止，不是失败；其它取不到的值一律按失败算，
+    免得脏数据被悄悄当成成功。
+    """
+    raw = str(value or "").strip().lower()
+    if raw == "ok":
+        return "ok"
+    if raw == "stopped":
+        return "stopped"
+    return "error"
+
+
+def _tool_status(attrs: dict | None) -> str:
+    """工具 span 状态归一：ok / skip / error。
+
+    skip 是工具按设计跳过（本轮没有附件、知识库没命中、没开联网、资料库未启用），
+    这本来就是正常结果，算成失败会把工具成功率压到个位数。
+    """
+    raw = str((attrs or {}).get("status") or "ok").strip().lower()
+    if raw == "ok":
+        return "ok"
+    if raw in ("skip", "skipped"):
+        return "skip"
+    return "error"
+
+
+def _rate(part: int, whole: int) -> float:
+    """百分比，除数为 0 时给 0（不是 100，没数据就别显示满分）。"""
+    return round(part * 100 / whole, 2) if whole else 0.0
+
+
 @router.get("/overview")
 async def overview(days: int = Query(1, ge=1, le=30), user: dict = Depends(admin_user)):
     since = time.time() - days * 86400
     total = await fetch_one(
         "SELECT COUNT(*) c, SUM(total_tokens) tk, SUM(cost) cost, "
-        "SUM(CASE WHEN status!='ok' THEN 1 ELSE 0 END) err, "
+        "SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END) ok, "
+        "SUM(CASE WHEN status='stopped' THEN 1 ELSE 0 END) stopped, "
         "SUM(cache_hit) cache_c FROM requests WHERE created_at>=?", (since,)) or {}
-    count = total.get("c") or 0
+    count = int(total.get("c") or 0)
+    ok_n = int(total.get("ok") or 0)
+    stop_n = int(total.get("stopped") or 0)
+    err_n = max(0, count - ok_n - stop_n)
     # 直接命中本地平台（Ollama / llama.cpp / LM Studio）的 provider 是平台名，
     # 不叫 local；按决策策略统计本地调用，别把它们算成云端。
     local_rows = await fetch_all(
@@ -107,8 +144,10 @@ async def overview(days: int = Query(1, ge=1, le=30), user: dict = Depends(admin
         "count": count,
         "tokens": int(total.get("tk") or 0),
         "cost": round(_num(total.get("cost")), 6),
-        "errors": int(total.get("err") or 0),
-        "error_rate": round((total.get("err") or 0) * 100 / count, 2) if count else 0,
+        "ok": ok_n,
+        "stopped": stop_n,
+        "errors": err_n,
+        "error_rate": _rate(err_n, ok_n + err_n),
         "local_calls": local_c,
         "cloud_calls": count - local_c,
         "cache_hits": int(total.get("cache_c") or 0),
@@ -122,7 +161,11 @@ async def overview(days: int = Query(1, ge=1, le=30), user: dict = Depends(admin
 # ------------------------------------------------------------------ 运行看板
 @router.get("/dashboard")
 async def dashboard(days: int = Query(7, ge=1, le=30), user: dict = Depends(admin_user)):
-    """一屏看清「今天在用吗、哪里在出错」：对话、用户、知识库、工具、定时任务、文件。"""
+    """一屏看清「今天在用吗、哪里在出错」。
+
+    统计口径：用户主动点停止（stopped）和工具按设计跳过（skip）都不算失败，
+    失败率只按真正的 error 算，跳过量单独列出来。
+    """
     days = max(1, min(30, int(days or 7)))
     since = time.time() - days * 86400
     today0 = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -132,12 +175,16 @@ async def dashboard(days: int = Query(7, ge=1, le=30), user: dict = Depends(admi
     today_reqs = [r for r in reqs if float(r.get("created_at") or 0) >= today0]
     today_users = {int(r.get("user_id") or 0) for r in today_reqs if r.get("user_id")}
     seen_users = {int(r.get("user_id") or 0) for r in reqs if r.get("user_id")}
-    errors = [r for r in reqs if str(r.get("status") or "ok") != "ok"]
+    counts = {"ok": 0, "stopped": 0, "error": 0}
+    for r in reqs:
+        counts[_req_status(r.get("status"))] += 1
+    ok_n, stop_n, err_n = counts["ok"], counts["stopped"], counts["error"]
     by_day: dict[str, dict[str, Any]] = {}
     for i in range(days - 1, -1, -1):
         key = datetime.fromtimestamp(today0 - i * 86400).strftime("%Y-%m-%d")
-        by_day[key] = {"date": key, "requests": 0, "tokens": 0, "errors": 0,
-                       "users": set(), "tools": 0, "tool_fail": 0, "files": 0}
+        by_day[key] = {"date": key, "requests": 0, "ok": 0, "stopped": 0, "errors": 0,
+                       "tokens": 0, "users": set(), "tools": 0, "tool_ok": 0,
+                       "tool_skip": 0, "tool_fail": 0, "files": 0}
     for r in reqs:
         key = datetime.fromtimestamp(float(r.get("created_at") or 0)).strftime("%Y-%m-%d")
         bucket = by_day.get(key)
@@ -145,29 +192,34 @@ async def dashboard(days: int = Query(7, ge=1, le=30), user: dict = Depends(admi
             continue
         bucket["requests"] += 1
         bucket["tokens"] += int(r.get("total_tokens") or 0)
-        if str(r.get("status") or "ok") != "ok":
-            bucket["errors"] += 1
+        status = _req_status(r.get("status"))
+        bucket["ok" if status == "ok" else ("stopped" if status == "stopped" else "errors")] += 1
         if r.get("user_id"):
             bucket["users"].add(int(r["user_id"]))
     tool_rows = await fetch_all(
         "SELECT name,attrs_json,created_at FROM spans WHERE kind='tool' AND created_at>=?",
         (since,)) or []
+    tool_counts = {"ok": 0, "skip": 0, "error": 0}
     tool_fail_rows: list[dict[str, Any]] = []
+    tool_skip_names: dict[str, int] = {}
     for row in tool_rows:
         try:
             attrs = json.loads(row.get("attrs_json") or "{}")
         except (TypeError, ValueError):
             attrs = {}
-        bad = str((attrs or {}).get("status") or "ok") != "ok"
+        status = _tool_status(attrs)
+        tool_counts[status] += 1
         key = datetime.fromtimestamp(float(row.get("created_at") or 0)).strftime("%Y-%m-%d")
         bucket = by_day.get(key)
         if bucket:
             bucket["tools"] += 1
-            if bad:
-                bucket["tool_fail"] += 1
-        if bad:
-            tool_fail_rows.append({"name": row.get("name") or "", "created_at": float(row.get("created_at") or 0),
+            bucket["tool_ok" if status == "ok" else ("tool_skip" if status == "skip" else "tool_fail")] += 1
+        name = str(row.get("name") or "")
+        if status == "error":
+            tool_fail_rows.append({"name": name, "created_at": float(row.get("created_at") or 0),
                                    "error": str((attrs or {}).get("error") or "")[:120]})
+        elif status == "skip":
+            tool_skip_names[name] = tool_skip_names.get(name, 0) + 1
     kb = await fetch_one("SELECT COUNT(*) c, SUM(chars) ch FROM kb_docs") or {}
     kb_global = await fetch_one("SELECT COUNT(*) c FROM kb_docs WHERE scope='global'") or {}
     files_window = await fetch_all(
@@ -186,16 +238,18 @@ async def dashboard(days: int = Query(7, ge=1, le=30), user: dict = Depends(admi
         prov = str(r.get("provider") or "unknown")
         stat = providers.setdefault(prov, [0, 0])
         stat[0] += 1
-        if str(r.get("status") or "ok") != "ok":
+        if _req_status(r.get("status")) == "error":
             stat[1] += 1
     attention: list[dict[str, Any]] = []
     if not today_reqs:
         attention.append({"level": "info", "text": "今天还没有对话记录"})
-    if reqs:
-        rate = len(errors) * 100 / len(reqs)
-        if rate >= 5:
-            attention.append({"level": "warn",
-                              "text": f"近 {days} 天错误率 {rate:.1f}%，共 {len(errors)} 次失败"})
+    rate = _rate(err_n, ok_n + err_n)
+    if err_n and rate >= 5:
+        attention.append({"level": "warn",
+                          "text": f"近 {days} 天失败 {err_n} 次（失败率 {rate:.1f}%），看调用记录里标红的行"})
+    if stop_n:
+        attention.append({"level": "info",
+                          "text": f"另有 {stop_n} 次是你自己点了停止，没算进失败率"})
     for prov, (cnt, bad) in providers.items():
         if cnt >= 3 and bad == cnt:
             attention.append({"level": "warn", "text": f"供应商 {prov} 近 {days} 天 {cnt} 次调用全部失败"})
@@ -205,6 +259,11 @@ async def dashboard(days: int = Query(7, ge=1, le=30), user: dict = Depends(admi
             counter[row["name"]] = counter.get(row["name"], 0) + 1
         top = sorted(counter.items(), key=lambda x: -x[1])[:3]
         attention.append({"level": "warn", "text": "失败工具：" + "、".join(f"{n} {c} 次" for n, c in top)})
+    if tool_counts["skip"]:
+        top_skip = sorted(tool_skip_names.items(), key=lambda x: -x[1])[:3]
+        names = "、".join(f"{n} {c} 次" for n, c in top_skip)
+        attention.append({"level": "info",
+                          "text": f"工具按设计跳过 {tool_counts['skip']} 次（{names}），不计入失败"})
     if run_bad:
         attention.append({"level": "warn", "text": f"定时任务近 {days} 天有 {run_bad} 次未成功"})
     series = []
@@ -216,10 +275,12 @@ async def dashboard(days: int = Query(7, ge=1, le=30), user: dict = Depends(admi
         "today": {"conversations": len(today_reqs), "users": len(today_users),
                   "tokens": sum(int(r.get("total_tokens") or 0) for r in today_reqs)},
         "window": {"requests": len(reqs), "users": len(seen_users),
-                   "errors": len(errors),
-                   "error_rate": round(len(errors) * 100 / len(reqs), 2) if reqs else 0,
-                   "tool_calls": len(tool_rows), "tool_fail": len(tool_fail_rows),
-                   "tool_rate": round((len(tool_rows) - len(tool_fail_rows)) * 100 / len(tool_rows), 1) if tool_rows else 100,
+                   "ok": ok_n, "stopped": stop_n, "errors": err_n,
+                   "error_rate": rate,
+                   "tool_calls": len(tool_rows), "tool_ok": tool_counts["ok"],
+                   "tool_skip": tool_counts["skip"], "tool_fail": tool_counts["error"],
+                   "tool_rate": _rate(tool_counts["ok"], tool_counts["ok"] + tool_counts["error"]),
+                   "tool_cover_rate": _rate(tool_counts["ok"] + tool_counts["skip"], len(tool_rows)),
                    "files": len(files_window)},
         "kb": {"docs": int(kb.get("c") or 0), "chars": int(kb.get("ch") or 0),
                "global_docs": int(kb_global.get("c") or 0)},
@@ -599,7 +660,7 @@ async def _probe_provider(row: dict) -> dict:
     """探测单个供应商：拿到 /models 就算通，顺便数出可用模型个数。"""
     base = str(row["base_url"] or "").rstrip("/")
     key_plain = secrets_store.decrypt(row["api_key"])
-    headers = {"Authorization": f"Bearer {key_plain}"} if key_plain else {}
+    headers = upstream.auth_header(key_plain)
     t0 = time.monotonic()
     try:
         async with httpx.AsyncClient(timeout=10) as c:
