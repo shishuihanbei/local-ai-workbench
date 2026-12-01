@@ -1,6 +1,7 @@
 """管理面 API：概览、调用记录、供应商、路由。"""
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from datetime import datetime
@@ -445,17 +446,14 @@ async def delete_provider(pid: int, user: dict = Depends(admin_user)):
     return {"ok": True}
 
 
-@router.post("/providers/{pid}/test")
-async def test_provider(pid: int, user: dict = Depends(admin_user)):
-    row = await fetch_one("SELECT * FROM providers WHERE id=?", (pid,))
-    if not row:
-        raise HTTPException(404, "供应商不存在")
-    base = row["base_url"].rstrip("/")
+async def _probe_provider(row: dict) -> dict:
+    """探测单个供应商：拿到 /models 就算通，顺便数出可用模型个数。"""
+    base = str(row["base_url"] or "").rstrip("/")
     key_plain = secrets_store.decrypt(row["api_key"])
     headers = {"Authorization": f"Bearer {key_plain}"} if key_plain else {}
     t0 = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=15) as c:
+        async with httpx.AsyncClient(timeout=10) as c:
             r = await c.get(f"{base}/models", headers=headers)
         ms = int((time.monotonic() - t0) * 1000)
         data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
@@ -463,7 +461,51 @@ async def test_provider(pid: int, user: dict = Depends(admin_user)):
         return {"ok": r.status_code < 400, "status": r.status_code, "ms": ms,
                 "models": models[:30], "detail": "" if r.status_code < 400 else r.text[:200]}
     except Exception as e:
-        return {"ok": False, "status": 0, "ms": int((time.monotonic() - t0) * 1000), "detail": str(e)[:200]}
+        return {"ok": False, "status": 0, "ms": int((time.monotonic() - t0) * 1000),
+                "models": [], "detail": str(e)[:200]}
+
+
+@router.get("/providers/health")
+async def providers_health(user: dict = Depends(admin_user)):
+    """供应商健康面板：并发探测全部启用的供应商，给出汇总。"""
+    rows = await fetch_all("SELECT id,name,base_url,models,enabled,api_key FROM providers ORDER BY id")
+    active = [r for r in rows if int(r.get("enabled") or 0)]
+    probes = await asyncio.gather(*[ _probe_provider(r) for r in active ]) if active else []
+    probe_map = {int(r["id"]): p for r, p in zip(active, probes)}
+    items = []
+    for row in rows:
+        declared = len([x for x in str(row.get("models") or "").split(",") if x.strip()])
+        if int(row.get("enabled") or 0) == 0:
+            items.append({"id": row["id"], "name": row["name"], "ok": None,
+                          "state": "disabled", "ms": 0, "models": 0, "declared": declared,
+                          "detail": "已停用，不参与路由"})
+            continue
+        probe = probe_map.get(int(row["id"])) or {"ok": False, "ms": 0, "status": 0,
+                                                  "models": [], "detail": "未探测"}
+        items.append({
+            "id": row["id"], "name": row["name"],
+            "ok": bool(probe["ok"]),
+            "state": "ok" if probe["ok"] else "fail",
+            "ms": probe["ms"], "status": probe["status"],
+            "models": len(probe["models"]), "declared": declared,
+            "detail": probe["detail"][:120],
+        })
+    live = [x for x in items if x["state"] != "disabled"]
+    ok_count = len([x for x in live if x["ok"]])
+    avg = int(sum(x["ms"] for x in live) / len(live)) if live else 0
+    return {
+        "items": items,
+        "summary": {"total": len(items), "enabled": len(live), "ok": ok_count,
+                    "fail": len(live) - ok_count, "avg_ms": avg},
+    }
+
+
+@router.post("/providers/{pid}/test")
+async def test_provider(pid: int, user: dict = Depends(admin_user)):
+    row = await fetch_one("SELECT * FROM providers WHERE id=?", (pid,))
+    if not row:
+        raise HTTPException(404, "供应商不存在")
+    return await _probe_provider(row)
 
 
 # ------------------------------------------------------------------ 云端补强

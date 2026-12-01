@@ -809,6 +809,9 @@ async function loadKbPage() {
   });
   S.kbPendingDelete = null;
   renderKbRows();
+  if (typeof loadRagPanel === "function") {
+    try { await loadRagPanel(); } catch (e) { $("ragHint").textContent = "策略读取失败：" + e.message; }
+  }
 }
 
 function openKbEditor() {

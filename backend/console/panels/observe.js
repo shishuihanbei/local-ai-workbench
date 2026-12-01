@@ -354,7 +354,7 @@ async function loadProviders() {
       <td>${esc(p.kind)}</td><td class="mono" style="font-size:12px">${esc(p.base_url)}</td>
       <td class="mono">${esc(p.api_key_masked || "—")}</td>
       <td>$${Number(p.price_in || 0).toFixed(2)} / $${Number(p.price_out || 0).toFixed(2)}</td>
-      <td>${p.enabled ? `<span class="badge good">启用</span>` : `<span class="badge off">停用</span>`}</td>
+      <td>${p.enabled ? `<span class="badge good">启用</span>` : `<span class="badge off">停用</span>`}${providerHealthBadge(p.id)}</td>
       <td class="right"><div class="row-actions provider-actions">
         <button class="btn small${p.enabled ? "" : " primary"}" data-ptoggle="${p.id}"
           title="${p.enabled ? "停用后不再参与路由和云端补强，配置与 Key 保留" : "重新启用，恢复参与路由和云端补强"}">${p.enabled ? "停用" : "启用"}</button>
@@ -364,9 +364,42 @@ async function loadProviders() {
     : `<tr><td colspan="7" style="color:var(--muted)">还没有接入第三方供应商，默认走本地模型</td></tr>`;
 }
 
+function providerHealthBadge(id) {
+  const h = (S.providerHealth || {})[String(id)];
+  if (!h) return "";
+  if (h.state === "disabled") return ` <span class="badge off">未探测</span>`;
+  return h.ok
+    ? ` <span class="badge good" title="${esc(String(h.models || 0))} 个模型 · ${esc(String(h.ms || 0))}ms">健康 ${esc(String(h.ms || 0))}ms</span>`
+    : ` <span class="badge bad" title="${esc(h.detail || "无法连接")}">不可达</span>`;
+}
+
+async function probeProviders() {
+  const btn = $("providerProbe");
+  if (btn) { btn.disabled = true; btn.textContent = "探测中…"; }
+  $("providerHealthSum").textContent = "正在并发探测全部启用的供应商…";
+  try {
+    const r = await api("/api/admin/providers/health");
+    S.providerHealth = {};
+    for (const it of r.items || []) S.providerHealth[String(it.id)] = it;
+    const s = r.summary || {};
+    $("providerHealthSum").textContent = s.enabled
+      ? `${s.enabled} 个启用 · 健康 ${s.ok} / 失败 ${s.fail} · 平均 ${s.avg_ms}ms`
+      : "没有启用的供应商";
+    await loadProviders();
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "全部探测"; }
+  }
+}
+
 async function testProvider(id) {
   const r = await api(`/api/admin/providers/${id}/test`, { method: "POST" });
-  uiToast(r.ok ? `连通，${r.ms}ms，发现 ${r.models.length} 个模型` : `失败 ${r.status}：${r.detail || "无法连接"}`);
+  S.providerHealth = S.providerHealth || {};
+  S.providerHealth[String(id)] = {
+    id, ok: !!r.ok, state: r.ok ? "ok" : "fail", ms: r.ms || 0,
+    models: (r.models || []).length, detail: r.detail || "",
+  };
+  await loadProviders();
+  uiToast(r.ok ? `连通，${r.ms}ms，发现 ${(r.models || []).length} 个模型` : `失败 ${r.status}：${r.detail || "无法连接"}`);
 }
 
 /* ---------------------------------------------------------------- 云端补强 */

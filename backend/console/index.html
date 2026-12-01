@@ -6,6 +6,16 @@
 <title>管理控制台 · 本地 AI 工作台</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/console/console.css?v=__ASSET_VERSION__">
+<script>
+  // 先套主题再渲染，避免深色模式先白闪一下
+  (function () {
+    try {
+      if (localStorage.getItem("wb_console_theme") === "dark") {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    } catch (e) {}
+  })();
+</script>
 </head>
 <body>
 
@@ -22,6 +32,9 @@
     <span>导航</span>
   </button>
   <div class="top-actions">
+    <button class="theme-toggle" id="themeBtn" type="button" title="切换深色 / 浅色（Ctrl+K 也能唤出命令面板）" aria-label="切换深色模式">
+      <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.5 14.2a8.5 8.5 0 0 1-10.7-10.7 8.6 8.6 0 1 0 10.7 10.7Z"/></svg>
+    </button>
     <span class="api-tag" id="apiTag">API __VERSION__</span>
     <button class="btn ghost head-update" id="headerUpdateBtn" type="button" title="检查新版本并一键更新" hidden>
       <span class="head-update-dot" id="headerUpdateDot" hidden></span>
@@ -264,7 +277,10 @@
     </section>
 
     <section class="panel">
-      <div class="panel-head"><h2>第三方供应商</h2><span class="hint">Key 以 AES-256-GCM 加密存储，列表只回掩码</span></div>
+      <div class="panel-head"><h2>第三方供应商</h2><div class="panel-tools">
+        <span class="hint" id="providerHealthSum">还没探测</span>
+        <button class="btn small primary" id="providerProbe">全部探测</button>
+      </div></div>
       <div class="table-wrap">
         <table class="tbl">
           <thead><tr><th>名称</th><th>类型</th><th>地址</th><th>Key</th><th>价格 / 百万 Token</th><th>状态</th><th class="right">操作</th></tr></thead>
@@ -2296,6 +2312,55 @@ ollama pull qwen2.5:7b
 
     <section class="cards" id="kbCards"></section>
 
+    <section class="panel rag-panel">
+      <div class="panel-head">
+        <h2>切块与检索</h2>
+        <div class="panel-tools">
+          <span class="hint" id="ragHint">正在读取当前策略…</span>
+          <button class="btn small" id="ragRechunk">按当前字数重建分块</button>
+        </div>
+      </div>
+      <div class="rag-grid">
+        <div class="rag-col">
+          <div class="rag-row">
+            <label class="rag-label">切块字数</label>
+            <input class="rag-input" id="ragSize" type="number" min="160" max="1200" step="20" value="420">
+            <label class="rag-label">返回段数</label>
+            <input class="rag-input" id="ragTopK" type="number" min="1" max="10" step="1" value="3">
+            <button class="btn small primary" id="ragSave">保存</button>
+          </div>
+          <ul class="rag-pipe" id="ragPipe"></ul>
+          <div class="rag-sub">
+            <div class="rag-sub-head">
+              <span>切块预览</span>
+              <span class="hint">不落库，只看会切成几块</span>
+            </div>
+            <textarea class="rag-textarea" id="ragPreviewText" placeholder="把一段真实正文粘进来，例如一份手册的一节…"></textarea>
+            <div class="rag-row">
+              <span class="hint" id="ragPreviewSum">还没预览</span>
+              <span class="rag-spacer"></span>
+              <button class="btn small" id="ragPreviewBtn">预览切块</button>
+            </div>
+            <div class="rag-chunks" id="ragChunks"></div>
+          </div>
+        </div>
+        <div class="rag-col">
+          <div class="rag-sub">
+            <div class="rag-sub-head">
+              <span>检索试验</span>
+              <span class="hint">真实走一遍召回与排序</span>
+            </div>
+            <div class="rag-row">
+              <input class="rag-input wide" id="ragQuery" placeholder="输入一个问题，例如：退款多久到账">
+              <button class="btn small primary" id="ragSearchBtn">检索</button>
+            </div>
+            <div class="hint" id="ragSearchSum">还没检索</div>
+            <div class="rag-hits" id="ragHits"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="backup-grid kb-backup-grid">
       <article class="backup-card accent">
         <div class="backup-card-top"><span class="backup-icon">01</span><span class="badge good">导出</span></div>
@@ -3486,6 +3551,7 @@ ollama pull qwen2.5:7b
 <script src="/console/panels/observe.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/people.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/content.js?v=__ASSET_VERSION__"></script>
+<script src="/console/panels/rag.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/data.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/cluster.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/prompts.js?v=__ASSET_VERSION__"></script>
@@ -3494,6 +3560,20 @@ ollama pull qwen2.5:7b
 <script src="/console/panels/diagnose.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/ops.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/front.js?v=__ASSET_VERSION__"></script>
+
+<div class="cmd-backdrop" id="cmdBackdrop" hidden>
+  <div class="cmd-card" role="dialog" aria-modal="true" aria-label="命令面板">
+    <div class="cmd-input-row">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>
+      <input class="cmd-input" id="cmdInput" placeholder="跳转页面、执行动作，输入关键词…" autocomplete="off" spellcheck="false">
+      <span class="cmd-kbd">ESC</span>
+    </div>
+    <div class="cmd-list" id="cmdList"></div>
+    <div class="cmd-foot"><span>↑↓ 选择</span><span>Enter 执行</span><span>Ctrl+K 打开</span></div>
+  </div>
+</div>
+
+<script src="/console/shell.js?v=__ASSET_VERSION__"></script>
 <script src="/console/boot.js?v=__ASSET_VERSION__"></script>
 </body>
 </html>

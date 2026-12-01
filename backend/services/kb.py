@@ -10,6 +10,17 @@ from ..db import connect, execute, fetch_all, fetch_one
 from . import kb_embed
 
 CHUNK = 420
+CHUNK_MIN, CHUNK_MAX = 160, 1200
+
+
+def chunk_size(cfg: dict[str, Any] | None = None) -> int:
+    """当前切块目标字数：读运行配置，夹在 160–1200 之间，避免切太碎或太大。"""
+    cfg = cfg if cfg is not None else load_config()
+    try:
+        size = int(cfg.get("kb_chunk_size") or CHUNK)
+    except (TypeError, ValueError):
+        size = CHUNK
+    return max(CHUNK_MIN, min(CHUNK_MAX, size))
 _TAG_SPLIT = re.compile(r"[,，;；、#\n]+")
 
 
@@ -104,7 +115,7 @@ def split_text(text: str, size: int = CHUNK) -> list[str]:
 async def add_document(user_id: int, title: str, source: str, text: str,
                        scope: str = "global", module: str = "kb",
                        folder: str = "", tags: str = "") -> dict[str, Any]:
-    chunks = split_text(text)
+    chunks = split_text(text, chunk_size())
     if not chunks:
         raise ValueError("内容为空")
     scope = "personal" if scope == "personal" else "global"
@@ -115,6 +126,15 @@ async def add_document(user_id: int, title: str, source: str, text: str,
         "INSERT INTO kb_docs(user_id,scope,module,title,source,chars,created_at,folder,tags) "
         "VALUES(?,?,?,?,?,?,?,?,?)",
         (user_id, scope, module, title[:200], source[:400], len(text), time.time(), folder, tags))
+    await insert_chunks(doc_id, title, chunks)
+    return {"id": doc_id, "title": title, "chunks": len(chunks), "chars": len(text),
+            "scope": scope, "module": module, "folder": folder, "tags": tags}
+
+
+async def insert_chunks(doc_id: int, title: str, chunks: list[str]) -> int:
+    """写入一篇文档的分块；重新切块时也走这里。"""
+    if not chunks:
+        return 0
     db = await connect()
     try:
         try:
@@ -126,8 +146,7 @@ async def add_document(user_id: int, title: str, source: str, text: str,
         await db.commit()
     finally:
         await db.close()
-    return {"id": doc_id, "title": title, "chunks": len(chunks), "chars": len(text),
-            "scope": scope, "module": module, "folder": folder, "tags": tags}
+    return len(chunks)
 
 
 def _coverage(row: dict[str, Any], terms: list[str]) -> float:

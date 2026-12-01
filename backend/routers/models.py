@@ -7,6 +7,7 @@ import re
 import shutil
 import time
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
@@ -93,6 +94,52 @@ MODEL_PLATFORM_LABELS = {
 }
 MODEL_PLATFORM_ORDER = ["ollama", "llama.cpp", "lmstudio", "vllm", "provider",
                         "transformers", "comfyui", "other"]
+
+
+_QUANT_RE = re.compile(r"(?i)(?:^|[^a-z0-9])((?:i?q\d(?:[_\-.][a-z0-9]{1,6})*)|(?:bf16|fp16|fp32|f16|f32))(?:[^a-z0-9]|$)")
+
+
+def _model_spec(m: dict[str, Any], ctx: int) -> dict[str, Any]:
+    """模型卡片的元信息：参数量、量化、上下文、体积、模态、运行方式，前端直接渲染成规格条。"""
+    filename = str(m.get("filename") or "")
+    stem = re.sub(r"(?i)\.(gguf|bin|safetensors|pt|onnx)$", "", filename)
+    label = str(m.get("label") or m.get("key") or "")
+    engine = str(m.get("engine") or "")
+    method = str(m.get("download_method") or "")
+    params = m.get("params_b")
+    quant = ""
+    hit = _QUANT_RE.search(stem) or _QUANT_RE.search(label) or _QUANT_RE.search(str(m.get("key") or ""))
+    if hit:
+        quant = hit.group(1).upper().replace("-", "_")
+    total = int(m.get("total_bytes") or m.get("bytes") or 0)
+    cloud = method == "api" or engine == "provider"
+    pool = engine == "cluster"
+    chips: list[str] = []
+    if cloud:
+        chips.append("云端 API")
+        chips.append("上下文由供应商决定")
+        chips.append("不占本机显存")
+    elif pool:
+        chips.append("多机算力池")
+        chips.append("按并发自动分配")
+    else:
+        if params:
+            chips.append(f"{params:g}B 参数")
+        if quant:
+            chips.append(quant)
+        chips.append(f"{max(1, ctx // 1024)}K 上下文")
+        if total:
+            chips.append(_human_bytes(total) if params else f"约 {_human_bytes(total)}")
+        if engine:
+            chips.append(engine)
+    if m.get("vision") or m.get("category") == "vision":
+        chips.append("支持图片输入")
+    elif not cloud:
+        chips.append("纯文本")
+    if m.get("light"):
+        chips.append("轻量测试模型")
+    return {"params_b": params or 0, "quant": quant, "ctx": 0 if cloud else max(1, ctx // 1024),
+            "bytes": total, "cloud": cloud, "chips": chips}
 
 
 def _provider_category(name: str) -> str:
@@ -572,6 +619,7 @@ async def catalog(user: dict = Depends(current_user)):
         m["platform_keys"] = _model_platform_keys(m)
         m["params_b"] = model_fit.params_b(m.get("key") or "", m.get("label") or "",
                                            m.get("filename") or "")
+        m["spec"] = _model_spec(m, int(cfg.get("ctx") or 8192))
         m["light"] = bool(m["params_b"] and m["params_b"] <= model_fit.LIGHT_MAX_B)
         if m["light"]:
             m["light_warning"] = "轻量测试模型：只适合短问答，写报告/做 PPT 等任务会自动切到更强的默认模型"

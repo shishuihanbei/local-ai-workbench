@@ -118,6 +118,18 @@ document.addEventListener("click", async (ev) => {
     else if (t.id === "kbRefresh") {
       try { await loadKbPage(); } catch (e) { $("kbDocHint").textContent = "刷新失败：" + e.message; }
     }
+    else if (t.id === "ragSave") {
+      try { await saveRagParam(); } catch (e) { $("ragHint").textContent = "保存失败：" + e.message; }
+    }
+    else if (t.id === "ragPreviewBtn") {
+      try { await previewChunks(); } catch (e) { $("ragPreviewSum").textContent = "预览失败：" + e.message; }
+    }
+    else if (t.id === "ragSearchBtn") {
+      try { await runRagSearch(); } catch (e) { $("ragSearchSum").textContent = "检索失败：" + e.message; }
+    }
+    else if (t.id === "ragRechunk") {
+      try { await rebuildChunks(); } catch (e) { $("ragHint").textContent = "重建失败：" + e.message; }
+    }
     else if (t.id === "kbVectorRefresh") {
       try { await refreshKbVector(); } catch (e) { $("kbVectorHint").textContent = "扫描失败：" + e.message; }
     }
@@ -365,6 +377,7 @@ document.addEventListener("click", async (ev) => {
       await loadProviders();
       uiToast(next ? `已启用 ${p.name}` : `已停用 ${p.name}`, "good");
     }
+    else if (t.id === "providerProbe") await probeProviders();
     else if (t.dataset.ptest) await testProvider(t.dataset.ptest);
     else if (t.dataset.pdel) {
       if (!(await confirmInline("删除该供应商？", "确认删除"))) return;

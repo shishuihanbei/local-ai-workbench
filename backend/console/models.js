@@ -399,6 +399,12 @@ function modelHaystack(m) {
   ].filter(Boolean).join(" ").toLowerCase();
 }
 
+function modelSpecChips(m) {
+  const chips = ((m.spec && m.spec.chips) || []).filter(Boolean);
+  if (!chips.length) return "";
+  return `<div class="model-spec">${chips.map((c) => `<span>${esc(c)}</span>`).join("")}</div>`;
+}
+
 function modelPoints(m) {
   const pros = (Array.isArray(m.pros) ? m.pros : []).filter(Boolean);
   const cons = (Array.isArray(m.cons) ? m.cons : []).filter(Boolean);
@@ -577,6 +583,7 @@ function renderModelRows() {
           <div class="name">${esc(m.label || m.key)}</div>
           <div class="sub">${esc(m.key)}${m.family && m.family !== m.label ? " · " + esc(m.family) : ""}${m.filename ? " · " + esc(m.filename) : ""}</div>
           ${m.note ? `<div class="model-desc">${esc(m.note)}</div>` : ""}
+          ${modelSpecChips(m)}
           ${modelPoints(m)}
         </td>
         <td><span class="badge cat">${esc(m.category_label || modelCategoryLabel(m.category))}</span></td>

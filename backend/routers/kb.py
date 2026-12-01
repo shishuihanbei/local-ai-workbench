@@ -10,7 +10,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from ..config import load_config, save_config
-from ..db import audit, execute, fetch_one
+from ..db import audit, execute, fetch_all, fetch_one
 from ..security import admin_user, current_user
 from ..services import attachments, kb, kb_embed
 
@@ -204,6 +204,121 @@ async def restore_backup(file: UploadFile = File(...), user: dict = Depends(admi
                 errors.append(f"{title}: {e}")
     await audit(user, "kb.restore", name, f"新增 {added} / 跳过 {skipped} / 失败 {failed}")
     return {"ok": True, "added": added, "skipped": skipped, "failed": failed, "errors": errors}
+
+
+@router.get("/tuning")
+async def kb_tuning(user: dict = Depends(admin_user)):
+    """切块与检索的可视参数：控制台用来说明「现在到底怎么切、怎么排」。"""
+    cfg = load_config()
+    embed = kb_embed.current(cfg)
+    return {
+        "chunk_size": kb.chunk_size(cfg),
+        "chunk_min": kb.CHUNK_MIN,
+        "chunk_max": kb.CHUNK_MAX,
+        "top_k": max(1, min(int(cfg.get("kb_top_k") or 3), 10)),
+        "enabled": bool(cfg.get("kb_enabled")),
+        "vector": bool(cfg.get("kb_vector_rerank")) and bool(embed.get("platform")),
+        "embedding": embed,
+        "pipeline": [
+            "按空行切成段落块，超长段落按字数硬切",
+            "FTS5 全文索引 + LIKE 兜底召回，两路用 RRF 融合",
+            "同一篇文档只保留最像的一块，避免结果重复",
+            "开启向量重排时：候选块余弦相似度 0.65 + 关键词覆盖 0.35",
+        ],
+    }
+
+
+class TuningBody(BaseModel):
+    chunk_size: int | None = None
+    top_k: int | None = None
+
+
+@router.post("/tuning")
+async def kb_tuning_save(body: TuningBody, user: dict = Depends(admin_user)):
+    cfg = load_config()
+    if body.chunk_size is not None:
+        cfg["kb_chunk_size"] = max(kb.CHUNK_MIN, min(kb.CHUNK_MAX, int(body.chunk_size)))
+    if body.top_k is not None:
+        cfg["kb_top_k"] = max(1, min(10, int(body.top_k)))
+    save_config(cfg)
+    await audit(user, "kb.tuning",
+                detail=f"chunk_size={kb.chunk_size(cfg)}, top_k={int(cfg.get('kb_top_k') or 3)}")
+    return {"ok": True, "chunk_size": kb.chunk_size(cfg), "top_k": int(cfg.get("kb_top_k") or 3)}
+
+
+class ChunkPreviewBody(BaseModel):
+    text: str = ""
+    size: int = 0
+
+
+@router.post("/chunk-preview")
+async def chunk_preview(body: ChunkPreviewBody, user: dict = Depends(admin_user)):
+    """不落库的切块预览：贴一段正文，看会切成几块、每块多长。"""
+    size = body.size or kb.chunk_size()
+    size = max(kb.CHUNK_MIN, min(kb.CHUNK_MAX, int(size)))
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(400, "请先粘贴一段正文")
+    chunks = kb.split_text(text[:200000], size)
+    items = [{"index": i + 1, "chars": len(c), "text": c[:600]} for i, c in enumerate(chunks)]
+    return {"size": size, "total": len(chunks), "chars": len(text[:200000]), "items": items}
+
+
+class SearchPreviewBody(BaseModel):
+    query: str = ""
+    top_k: int = 0
+
+
+@router.post("/search-preview")
+async def search_preview(body: SearchPreviewBody, user: dict = Depends(admin_user)):
+    """检索试验：返回命中块、命中方式、分数与整体耗时，方便调 top_k 和向量开关。"""
+    query = (body.query or "").strip()
+    if not query:
+        raise HTTPException(400, "请先输入要检索的问题")
+    cfg = load_config()
+    top_k = body.top_k or int(cfg.get("kb_top_k") or 3)
+    top_k = max(1, min(10, int(top_k)))
+    started = time.monotonic()
+    items = await kb.search(query, top_k, include_global=True, include_personal=True)
+    elapsed = int((time.monotonic() - started) * 1000)
+    return {
+        "items": items,
+        "elapsed_ms": elapsed,
+        "top_k": top_k,
+        "vector": bool(cfg.get("kb_vector_rerank")),
+        "chunk_size": kb.chunk_size(cfg),
+    }
+
+
+class RechunkBody(BaseModel):
+    confirm: bool = False
+
+
+@router.post("/rechunk")
+async def rechunk(body: RechunkBody, user: dict = Depends(admin_user)):
+    """按新的切块字数重建全部文档的块：把现有块按顺序拼回原文再重切。"""
+    if not body.confirm:
+        raise HTTPException(400, "需要确认后才会重建：这会替换所有知识库文档的分块")
+    cfg = load_config()
+    size = kb.chunk_size(cfg)
+    docs = await fetch_all("SELECT id,title FROM kb_docs ORDER BY id")
+    rebuilt = 0
+    chunks_total = 0
+    for doc in docs:
+        rows = await fetch_all(
+            "SELECT content FROM kb_fts WHERE doc_id=? ORDER BY rowid", (doc["id"],))
+        text = "\n\n".join(str(r["content"] or "") for r in rows).strip()
+        if not text:
+            continue
+        pieces = kb.split_text(text, size)
+        if not pieces:
+            continue
+        await execute("DELETE FROM kb_fts WHERE doc_id=?", (doc["id"],))
+        await kb.insert_chunks(doc["id"], doc["title"], pieces)
+        rebuilt += 1
+        chunks_total += len(pieces)
+    await audit(user, "kb.rechunk", f"{rebuilt} 篇", f"chunk_size={size}, chunks={chunks_total}")
+    return {"ok": True, "docs": rebuilt, "chunks": chunks_total, "size": size}
 
 
 @router.get("/search")
