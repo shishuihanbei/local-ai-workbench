@@ -15,6 +15,12 @@
     document.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") { closeImagePreview(); closeKbCitation(); }
     });
+    document.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f" && S.cid && S.user) {
+        ev.preventDefault();
+        openMsgFind();
+      }
+    });
     $("#authForm").addEventListener("submit", submitAuth);
     $("#otpForm").addEventListener("submit", submitOtp);
     $("#otpSend").addEventListener("click", sendOtp);
@@ -183,12 +189,39 @@
       if (!ev.target.closest(".more-wrap")) setToolMenu(false);
     });
     $("#refreshConv").addEventListener("click", () => loadConversations($("#convSearch").value.trim()));
+    $("#convManageBtn")?.addEventListener("click", () => toggleConvManage());
+    $("#convManageExit")?.addEventListener("click", () => toggleConvManage(false));
+    $("#convDelSel")?.addEventListener("click", () => deleteSelectedConversations());
+    $("#convSelAll")?.addEventListener("click", () => {
+      const all = S.conversations.map((c) => String(c.id));
+      const full = all.length && all.every((id) => S.convPick.has(id));
+      S.convPick.clear();
+      if (!full) all.forEach((id) => S.convPick.add(id));
+      renderConversations();
+    });
+    $("#msgFindBtn")?.addEventListener("click", () => openMsgFind());
+    $("#msgFindClose")?.addEventListener("click", () => closeMsgFind());
+    $("#msgFindPrev")?.addEventListener("click", () => msgFindStep(-1));
+    $("#msgFindNext")?.addEventListener("click", () => msgFindStep(1));
+    $("#msgFindInput")?.addEventListener("input", () => { S.msgFindIdx = -1; msgFindStep(1); });
+    $("#msgFindInput")?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); msgFindStep(ev.shiftKey ? -1 : 1); }
+      if (ev.key === "Escape") { ev.preventDefault(); closeMsgFind(); }
+    });
     $("#convSearch").addEventListener("input", () => {
       clearTimeout(S.searchTimer);
       S.searchTimer = setTimeout(() => loadConversations($("#convSearch").value.trim()), 260);
     });
     $("#convList").addEventListener("click", (ev) => {
       if (ev.target.closest(".conv-rename")) return;
+      const pick = ev.target.closest("[data-pickcid]");
+      if (pick) {
+        ev.stopPropagation();
+        toggleConvPick(pick.dataset.pickcid);
+        return;
+      }
+      const pin = ev.target.closest("[data-pincid]");
+      if (pin) { ev.stopPropagation(); togglePin(pin.dataset.pincid); return; }
       const rename = ev.target.closest("[data-rnamecid]");
       if (rename) { ev.stopPropagation(); renameConversation(rename.dataset.rnamecid); return; }
       const del = ev.target.closest("[data-delcid]");
@@ -213,6 +246,11 @@
     $$("[data-close-settings]").forEach((el) => el.addEventListener("click", closeSettings));
 
     $("#messageInput").addEventListener("input", autoResizeInput);
+    $("#messageInput").addEventListener("input", () => scheduleContextBar());
+    $("#paramChips")?.addEventListener("click", (ev) => {
+      const chip = ev.target.closest("[data-temp-preset]");
+      if (chip) applyTempPreset(chip.dataset.tempPreset);
+    });
     $("#messageInput").addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault();
@@ -236,6 +274,39 @@
         const card = codeCopy.closest(".md-code");
         const code = card ? $("code", card)?.textContent || "" : "";
         copyText(code, codeCopy);
+        return;
+      }
+      const codeWrap = ev.target.closest("[data-wrap-code]");
+      if (codeWrap) {
+        const card = codeWrap.closest(".md-code");
+        if (card) {
+          const on = card.classList.toggle("wrap");
+          codeWrap.classList.toggle("on", on);
+        }
+        return;
+      }
+      const codeDl = ev.target.closest("[data-dl-code]");
+      if (codeDl) {
+        const card = codeDl.closest(".md-code");
+        const code = card ? $("code", card)?.textContent || "" : "";
+        const langEl = card ? $(".md-code-lang", card) : null;
+        const rawLang = (langEl ? langEl.textContent : "txt").trim().toLowerCase();
+        const EXT = { python: "py", py: "py", javascript: "js", js: "js", typescript: "ts",
+          ts: "ts", shell: "sh", bash: "sh", sh: "sh", powershell: "ps1", json: "json",
+          sql: "sql", html: "html", css: "css", go: "go", java: "java", c: "c", cpp: "cpp",
+          rust: "rs", yaml: "yml", yml: "yml", text: "txt", txt: "txt", markdown: "md" };
+        const ext = EXT[rawLang] || "txt";
+        try {
+          const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = `code-${Date.now()}.${ext}`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+          toast("代码已下载");
+        } catch (e) {
+          toast("下载失败：" + e.message);
+        }
         return;
       }
       const copy = ev.target.closest("[data-copy-text]");
@@ -274,7 +345,27 @@
         regenerate();
         return;
       }
+      if (ev.target.closest("[data-continue]")) {
+        if (!S.cid) return toast("续写需要先有一个正在进行的对话");
+        sendMessage("继续", { continue: true });
+        return;
+      }
       if (ev.target.closest("[data-regen]")) regenerate();
+    });
+
+    /* 自动滚动：滚轮/拖动时更新跟随状态，右下角按钮可一键回到底部 */
+    $("#chatScroll")?.addEventListener("scroll", () => syncScrollFollow(), { passive: true });
+    $("#jumpLatest")?.addEventListener("click", () => {
+      S.scrollFollow = true;
+      scrollBottom(true);
+      showJumpLatest(false);
+    });
+    $("#followBtn")?.addEventListener("click", () => {
+      S.scrollFollow = !S.scrollFollow;
+      $("#followBtn").classList.toggle("on", S.scrollFollow);
+      if (S.scrollFollow) { scrollBottom(true); showJumpLatest(false); }
+      else showJumpLatest(true);
+      toast(S.scrollFollow ? "已开启自动跟随最新" : "已关闭自动跟随，可自由上滑看历史");
     });
 
     const presetSelect = $("#presetSelect");

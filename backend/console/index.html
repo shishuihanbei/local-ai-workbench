@@ -58,6 +58,7 @@
     <div class="nav-group-title">运行观测</div>
     <button class="tab active" data-tab="overview">概览</button>
     <button class="tab" data-tab="requests" title="调用记录">调用记录</button>
+    <button class="tab" data-tab="diagnose" title="一键诊断：数据库、磁盘、端口、模型链路">诊断</button>
   </div>
 
   <div class="nav-group">
@@ -220,6 +221,34 @@
         <li><b>点一行看明细</b><span>明细里能看到 Token、首字延迟、总耗时、成本和路由决策。</span></li>
         <li><b>翻页与刷新</b><span>用“上一页 / 下一页”查更早记录；只刷新当前页签，不会退出登录。</span></li>
       </ol>
+    </section>
+  </div>
+
+  <div class="tab-pane" id="pane-diagnose" hidden>
+    <section class="backup-hero page-hero hero-overview">
+      <div class="backup-hero-text">
+        <span class="eyebrow">一键自检 · 当场实测</span>
+        <h1>哪里不对劲，这里先告诉你</h1>
+        <p>点一次就把数据库、磁盘、端口、模型链路、关键配置和日志全部实测一遍。红的是必须处理，黄的是建议看一眼，每条都带下一步动作。</p>
+        <div class="hero-tags"><span>数据库迁移</span><span>磁盘与端口</span><span>模型可达</span></div>
+      </div>
+      <div class="backup-hero-mark"><strong>DIY</strong><span>一键体检</span></div>
+    </section>
+
+    <section class="diag-bar">
+      <div class="diag-sum" id="diagSum">还没有检查结果，点右边按钮开始。</div>
+      <div class="diag-bar-tools">
+        <span class="diag-when" id="diagWhen"></span>
+        <button class="btn small" id="diagRun" type="button">开始体检</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>检查结果</h2>
+        <div class="panel-tools"><span class="hint">按分组查看，红黄绿一眼分清</span></div>
+      </div>
+      <div class="diag-groups" id="diagGroups"></div>
     </section>
   </div>
 
@@ -3462,6 +3491,7 @@ ollama pull qwen2.5:7b
 <script src="/console/panels/prompts.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/presets.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/tools.js?v=__ASSET_VERSION__"></script>
+<script src="/console/panels/diagnose.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/ops.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/front.js?v=__ASSET_VERSION__"></script>
 <script src="/console/boot.js?v=__ASSET_VERSION__"></script>

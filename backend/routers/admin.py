@@ -11,7 +11,7 @@ import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
-from ..db import audit, execute, fetch_all, fetch_one
+from ..db import MIGRATIONS, audit, execute, fetch_all, fetch_one
 from ..config import load_config, save_config
 from ..security import admin_user
 from ..services import (assist, branding, custom_tools, moderation, presets,
@@ -175,6 +175,176 @@ async def list_feedback(limit: int = Query(20, ge=1, le=200),
         "LEFT JOIN conversations c ON c.id=m.conversation_id "
         "ORDER BY f.id DESC LIMIT ?", (limit,))
     return {"items": rows}
+
+
+@router.get("/diagnose")
+async def diagnose(user: dict = Depends(admin_user)):
+    """一键诊断：数据库、磁盘、端口、模型链路、配置与版本，全部当场实测。"""
+    import os
+    import shutil
+    import socket
+
+    from ..config import BASE_DIR, DATA_DIR, DB_PATH, load_config
+    from ..version import VERSION, ASSET_VERSION
+
+    cfg = load_config()
+    items: list[dict[str, Any]] = []
+    started = time.time()
+
+    def add(group: str, label: str, status: str, detail: str, hint: str = "") -> None:
+        items.append({"group": group, "label": label, "status": status,
+                      "detail": detail, "hint": hint})
+
+    # 1. 数据库
+    try:
+        row = await fetch_one("SELECT COUNT(*) AS c FROM schema_migrations")
+        applied = await fetch_all("SELECT version FROM schema_migrations ORDER BY version")
+        got = {int(r["version"]) for r in applied}
+        expect = {int(m[0]) for m in MIGRATIONS}
+        missing = sorted(expect - got)
+        if missing:
+            add("数据库", "迁移完整", "fail", f"缺迁移 {missing}", "重启服务会自动补跑")
+        else:
+            add("数据库", "迁移完整", "ok", f"已应用 {len(got)} 个迁移，最新 v{max(got)}")
+    except Exception as exc:
+        add("数据库", "迁移完整", "fail", f"读取失败：{exc}", "检查 data/workbench.db 是否损坏或被占用")
+    try:
+        await fetch_one("SELECT 1 AS ok")
+        add("数据库", "查询可用", "ok", "SELECT 1 正常")
+    except Exception as exc:
+        add("数据库", "查询可用", "fail", str(exc)[:120])
+    try:
+        db_size = DB_PATH.stat().st_size if DB_PATH.exists() else 0
+        wal = DB_PATH.with_suffix(".db-wal")
+        wal_size = wal.stat().st_size if wal.exists() else 0
+        add("数据库", "库文件", "ok" if db_size else "warn",
+            f"主库 {db_size / 1048576:.1f} MB，WAL {wal_size / 1048576:.2f} MB",
+            "WAL 长期超过 100 MB 说明长连接未 checkpoint" if wal_size > 100 * 1048576 else "")
+    except Exception as exc:
+        add("数据库", "库文件", "warn", str(exc)[:120])
+
+    # 2. 磁盘
+    try:
+        usage = shutil.disk_usage(str(DATA_DIR))
+        free_gb = usage.free / 1073741824
+        status = "ok" if free_gb > 10 else ("warn" if free_gb > 2 else "fail")
+        add("磁盘", "数据盘剩余", status, f"{free_gb:.1f} GB 可用（共 {usage.total / 1073741824:.0f} GB）",
+            "清理 data/uploads、data/tool_images 或旧模型" if status != "ok" else "")
+        probe = DATA_DIR / ".diag_write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        add("磁盘", "目录可写", "ok", f"{DATA_DIR} 读写正常")
+    except Exception as exc:
+        add("磁盘", "目录可写", "fail", str(exc)[:120], "检查目录权限或杀毒软件拦截")
+
+    # 3. 端口与进程
+    port = int(cfg.get("port") or 9100)
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=2.0):
+            add("服务", "端口监听", "ok", f"127.0.0.1:{port} 可连接")
+    except Exception as exc:
+        add("服务", "端口监听", "fail", f"连不上 {port}：{exc}", "服务没起来或端口被占用")
+    try:
+        add("服务", "版本", "ok", f"后端 {VERSION} · 前端资源 {ASSET_VERSION}",
+            "" if VERSION == ASSET_VERSION else "版本号不一致，静态资源可能没同步")
+        if VERSION != ASSET_VERSION:
+            items[-1]["status"] = "warn"
+    except Exception as exc:
+        add("服务", "版本", "warn", str(exc)[:120])
+    try:
+        from .. import main as _main  # noqa: F401
+        started_at = getattr(_main, "STARTED_AT", None)
+        if started_at:
+            mins = int((time.time() - float(started_at)) / 60)
+            add("服务", "运行时长", "ok", f"已运行 {mins} 分钟")
+    except Exception:
+        pass
+
+    # 4. 模型链路：逐个探测已启用的供应商与本地平台
+    try:
+        rows = await fetch_all("SELECT name,kind,base_url,enabled,timeout FROM providers ORDER BY id")
+    except Exception as exc:
+        rows = []
+        add("模型", "供应商清单", "fail", str(exc)[:120])
+    enabled = [r for r in rows if int(r.get("enabled") or 0)]
+    if not rows:
+        add("模型", "供应商清单", "warn", "还没有配置任何供应商", "到「供应商」页添加一个本地 Ollama 或云端 API")
+    for r in enabled:
+        base = str(r.get("base_url") or "").rstrip("/")
+        timeout = min(float(r.get("timeout") or 10) / 2, 6.0)
+        kind = str(r.get("kind") or "")
+        try:
+            url = f"{base}/api/tags" if kind == "ollama" else base
+            async with httpx.AsyncClient(timeout=timeout) as cli:
+                resp = await cli.get(url)
+            if resp.status_code < 500:
+                add("模型", f"{r['name']}（{kind}）", "ok", f"{base} 可达，HTTP {resp.status_code}")
+            else:
+                add("模型", f"{r['name']}（{kind}）", "warn",
+                    f"{base} 返回 HTTP {resp.status_code}", "服务在但可能没加载模型")
+        except Exception as exc:
+            add("模型", f"{r['name']}（{kind}）", "fail", f"{base} 不可达：{str(exc)[:90]}",
+                "确认平台已启动、地址与端口正确、防火墙放行")
+        if kind == "ollama":
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as cli:
+                    tags = await cli.get(f"{base}/api/tags")
+                names = [m.get("name") for m in (tags.json().get("models") or [])]
+                add("模型", f"{r['name']} 已装模型", "ok" if names else "warn",
+                    f"{len(names)} 个：{', '.join(names[:6]) or '无'}",
+                    "" if names else "到「模型」页拉取一个模型")
+            except Exception:
+                pass
+    model = str(cfg.get("model") or "")
+    add("模型", "默认模型", "ok" if model else "warn", model or "未设置",
+        "" if model else "到「路由」页设置默认模型")
+
+    # 5. 配置与关键项
+    checks = [
+        ("上下文窗口 ctx", int(cfg.get("ctx") or 0) >= 1024, f"ctx={cfg.get('ctx')}",
+         "小于 1024 会被夹到 1024"),
+        ("Agent 模式", bool(cfg.get("agent_mode_enabled", True)), "已开启" if cfg.get("agent_mode_enabled", True) else "已关闭", ""),
+        ("知识库检索", bool(cfg.get("kb_enabled", True)), "", ""),
+        ("运行目录", True, str(BASE_DIR), ""),
+    ]
+    for label, ok, detail, hint in checks:
+        add("配置", label, "ok" if ok else "warn", detail, hint if not ok else "")
+    secret = DATA_DIR / "secret.key"
+    add("配置", "密钥文件", "ok" if secret.exists() else "fail",
+        str(secret), "" if secret.exists() else "缺少密钥会导致 API Key 无法解密，重启服务会自动重建并让已存密钥失效")
+    cfg_path = DATA_DIR / "config.json"
+    if cfg_path.exists():
+        try:
+            json.loads(cfg_path.read_text(encoding="utf-8"))
+            add("配置", "config.json", "ok", f"{cfg_path.stat().st_size} 字节，JSON 合法")
+        except Exception as exc:
+            add("配置", "config.json", "fail", f"JSON 解析失败：{exc}", "备份后删除该文件，重启会生成默认配置")
+    else:
+        add("配置", "config.json", "warn", "不存在，使用默认配置")
+
+    # 6. 日志目录
+    try:
+        logs = sorted((DATA_DIR / "logs").glob("*.log"), key=lambda p: p.stat().st_mtime)[-1:]
+        if logs:
+            st = logs[-1].stat()
+            add("日志", "最近日志", "ok",
+                f"{logs[-1].name}，{st.st_size / 1024:.0f} KB，改于 "
+                f"{datetime.fromtimestamp(st.st_mtime).strftime('%m-%d %H:%M')}")
+        else:
+            add("日志", "最近日志", "warn", "还没有日志文件")
+    except Exception as exc:
+        add("日志", "最近日志", "warn", str(exc)[:120])
+
+    order = {"fail": 0, "warn": 1, "ok": 2}
+    summary = {
+        "ok": sum(1 for i in items if i["status"] == "ok"),
+        "warn": sum(1 for i in items if i["status"] == "warn"),
+        "fail": sum(1 for i in items if i["status"] == "fail"),
+        "total": len(items),
+        "elapsed_ms": int((time.time() - started) * 1000),
+        "worst": sorted((i["status"] for i in items), key=lambda s: order[s])[0] if items else "ok",
+    }
+    return {"items": items, "summary": summary, "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
 
 
 @router.get("/requests/{rid}")

@@ -1227,6 +1227,7 @@ async function refreshCurrent() {
   try {
     if (S.tab === "overview") await loadOverview();
     else if (S.tab === "requests") { await loadRequests(); await loadFeedback(); }
+    else if (S.tab === "diagnose") await loadDiagnosePage();
     else if (S.tab === "providers") await Promise.all([loadProviders(), loadAssist()]);
     else if (S.tab === "routes") await loadRoutes();
     else if (S.tab === "smart") await loadSmartRoute();

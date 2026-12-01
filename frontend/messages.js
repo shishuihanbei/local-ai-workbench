@@ -721,6 +721,7 @@
       <button type="button" data-copy-text>${'<svg><use href="#i-copy"/></svg>'}复制</button>
       <button type="button" data-tts>${'<svg><use href="#i-voice"/></svg>'}朗读</button>
       <button type="button" data-md-export title="导出 Markdown">${'<svg><use href="#i-download"/></svg>'}导出</button>
+      <button type="button" data-continue title="接着往下写">${'<svg><use href="#i-chevron-down"/></svg>'}续写</button>
       <button type="button" data-regen>${'<svg><use href="#i-refresh"/></svg>'}重新生成</button>`;
     box.dataset.content = content;
     if (opts.messageId) box.dataset.messageId = String(opts.messageId);
@@ -790,15 +791,37 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
+  /* 自动滚动：用户上滑看历史时不再强行把视口拽回底部，改为右下角「回到底部」。 */
   function scrollBottom(force = false) {
     const sc = $("#chatScroll");
     if (!sc) return;
     const near = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 160;
     const go = () => { sc.scrollTop = sc.scrollHeight; };
+    if (S.scrollFollow === false && !force) {
+      showJumpLatest(true);
+      return;
+    }
     if (force || near) {
       go();
+      S.scrollFollow = true;
+      showJumpLatest(false);
       if (force) requestAnimationFrame(() => requestAnimationFrame(go));
+    } else {
+      showJumpLatest(true);
     }
+  }
+
+  function showJumpLatest(on) {
+    const btn = $("#jumpLatest");
+    if (btn) btn.hidden = !on;
+  }
+
+  function syncScrollFollow() {
+    const sc = $("#chatScroll");
+    if (!sc) return;
+    const gap = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+    S.scrollFollow = gap < 120;
+    showJumpLatest(!S.scrollFollow && sc.scrollHeight > sc.clientHeight + 60);
   }
 
   /* 轻量 Markdown：先转义，再处理常用语法；不执行 HTML/脚本。 */
@@ -814,10 +837,108 @@
     return map[key] || (key ? key.toUpperCase() : "代码");
   }
 
+  /* 轻量语法高亮：先整体转义，再把注释/字符串抽成占位符，最后标记关键字与数字。 */
+  const HL_RULES = {
+    py: { kw: "def class import from as return if elif else for while try except finally with lambda and or not in is None True False pass break continue global nonlocal yield assert raise async await del", cmt: ["#"], str: "sqdq" },
+    js: { kw: "const let var function return if else for while do switch case break continue new class extends import export from as await async try catch finally throw typeof instanceof delete in of null undefined true false this super yield", cmt: ["//", "/*"], str: "sqdqb" },
+    ts: { kw: "const let var function return if else for while do switch case break continue new class extends import export from as await async try catch finally throw typeof instanceof delete in of null undefined true false this super yield interface type enum implements public private readonly", cmt: ["//", "/*"], str: "sqdqb" },
+    json: { kw: "true false null", cmt: [], str: "d" },
+    sh: { kw: "if then else elif fi for in do done while until case esac function return export local echo cd exit", cmt: ["#"], str: "sqd" },
+    ps1: { kw: "function param if else elseif foreach for while return try catch finally throw filter where select begin process end", cmt: ["#"], str: "sqd" },
+    sql: { kw: "select from where join left right inner outer group by order having limit offset insert into values update set delete create table index view as and or not null is distinct union all case when then else end on", cmt: ["--"], str: "sqd", ci: true },
+    html: { kw: "", cmt: ["<!--"], str: "sqd" },
+    css: { kw: "", cmt: ["/*"], str: "sqd" },
+  };
+
+  function hlFamily(lang) {
+    const key = String(lang || "").toLowerCase();
+    if (key === "javascript") return "js";
+    if (key === "typescript") return "ts";
+    if (key === "python") return "py";
+    if (key === "bash" || key === "shell" || key === "zsh" || key === "console") return "sh";
+    if (key === "powershell" || key === "ps") return "ps1";
+    if (key === "yml" || key === "yaml" || key === "ini" || key === "conf") return "sh";
+    return HL_RULES[key] ? key : "";
+  }
+
+  const STR_PATTERNS = {
+    sq: /'([^'\\\n]|\\.)*'/g,
+    dq: /"([^"\\\n]|\\.)*"/g,
+    sqdq: /'([^'\\\n]|\\.)*'|"([^"\\\n]|\\.)*"/g,
+    sqdqb: /'([^'\\\n]|\\.)*'|"([^"\\\n]|\\.)*"|`([^`\\]|\\.)*`/g,
+    d: /"([^"\\\n]|\\.)*"/g,
+  };
+
+  function highlightCode(code, lang) {
+    const fam = hlFamily(lang);
+    let text = esc(String(code || ""));
+    if (!fam) return text;
+    const rules = HL_RULES[fam];
+    const stash = [];
+
+    /* 1. 注释整体摘下 */
+    for (const mark of rules.cmt) {
+      if (mark === "/*" || mark === "<!--") {
+        const close = mark === "/*" ? "\\*/" : "--&gt;";
+        const open = mark === "/*" ? "\\/\\*" : "&lt;!--";
+        text = text.replace(new RegExp(`${open}[\\s\\S]*?${close}`, "g"), (m) => {
+          stash.push(`<span class="tok-cmt">${m}</span>`);
+          return `\u0001${stash.length - 1}\u0001`;
+        });
+      } else if (mark === "--") {
+        text = text.replace(/(^|\n)([^\n]*?)(--[^\n]*)/g, (m, head, pre, tail) => {
+          stash.push(`<span class="tok-cmt">${tail}</span>`);
+          return `${head}${pre}\u0001${stash.length - 1}\u0001`;
+        });
+      } else {
+        const esc_mark = mark === "#" ? "#" : mark;
+        text = text.replace(new RegExp(`(^|\\n)([^\\n]*?)(${esc_mark}[^\\n]*)`, "g"),
+          (m, head, pre, tail) => {
+            stash.push(`<span class="tok-cmt">${tail}</span>`);
+            return `${head}${pre}\u0001${stash.length - 1}\u0001`;
+          });
+      }
+    }
+    /* 2. 字符串 */
+    const strRe = STR_PATTERNS[rules.str] || STR_PATTERNS.sqdq;
+    if (strRe) {
+      text = text.replace(strRe, (m) => {
+        stash.push(`<span class="tok-str">${m}</span>`);
+        return `\u0001${stash.length - 1}\u0001`;
+      });
+    }
+    /* 3. 关键字（整词） */
+    if (rules.kw) {
+      const words = rules.kw.split(/\s+/).filter(Boolean);
+      const flags = rules.ci ? "gi" : "g";
+      const re = new RegExp(`(^|[^\\w$&\\u0001])((${words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")}))(?=[^\\w$]|$)`, flags);
+      text = text.replace(re, (m, head, word) => `${head}<span class="tok-kw">${word}</span>`);
+    }
+    /* 4. 数字 */
+    text = text.replace(/(^|[^\w.])(\d+(?:\.\d+)?)(?![\w.])/g,
+      (m, head, num) => `${head}<span class="tok-num">${num}</span>`);
+    /* 5. 还原占位符 */
+    return text.replace(/\u0001(\d+)\u0001/g, (m, i) => stash[Number(i)] || "");
+  }
+
   function mdCode(lang, code, open = false) {
     const body = String(code || "").replace(/^\n+|\n+$/g, "");
-    const copy = open ? "" : `<button type="button" class="md-code-copy" data-copy-code><svg><use href="#i-copy"/></svg>复制</button>`;
-    return `<div class="md-code${open ? " is-open" : ""}"><div class="md-code-head"><span>${esc(mdLang(lang))}</span>${copy}</div><pre><code>${esc(body)}</code></pre></div>`;
+    if (open) {
+      return `<div class="md-code is-open"><div class="md-code-head">` +
+        `<span class="md-code-lang">${esc(mdLang(lang))}</span>` +
+        `<span class="md-code-lines">输出中…</span></div>` +
+        `<pre><code>${esc(body)}</code></pre></div>`;
+    }
+    const lines = body ? body.split("\n").length : 0;
+    const html = highlightCode(body, lang);
+    return `<div class="md-code"><div class="md-code-head">` +
+      `<span class="md-code-lang">${esc(mdLang(lang))}</span>` +
+      `<span class="md-code-lines">${lines} 行</span>` +
+      `<span class="md-code-tools">` +
+      `<button type="button" class="md-code-btn" data-copy-code><svg><use href="#i-copy"/></svg>复制</button>` +
+      `<button type="button" class="md-code-btn" data-wrap-code title="切换自动换行"><svg><use href="#i-menu"/></svg>换行</button>` +
+      `<button type="button" class="md-code-btn" data-dl-code title="下载这段代码"><svg><use href="#i-download"/></svg>下载</button>` +
+      `</span></div><pre><code>${html}</code></pre></div>`;
   }
 
   function mdInline(text) {

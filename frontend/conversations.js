@@ -11,21 +11,135 @@
     }
   }
 
+  function convBucket(ts) {
+    const now = new Date();
+    const t = new Date(Number(ts || 0) * 1000);
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfYesterday = startOfToday - 86400000;
+    const startOfWeek = startOfToday - ((now.getDay() + 6) % 7) * 86400000;
+    const t0 = t.getTime();
+    if (t0 >= startOfToday) return "今天";
+    if (t0 >= startOfYesterday) return "昨天";
+    if (t0 >= startOfWeek) return "本周";
+    return "更早";
+  }
+
+  function convItemHtml(c) {
+    const active = Number(c.id) === Number(S.cid);
+    const pinned = Number(c.pinned);
+    const picked = S.convPick.has(String(c.id));
+    const manage = !!S.convManage;
+    return `
+      <div class="conv-item ${active ? "active" : ""} ${picked ? "picked" : ""}" data-cid="${c.id}" tabindex="0" role="button">
+        ${manage ? `<input class="conv-check" type="checkbox" data-pickcid="${c.id}" ${picked ? "checked" : ""} aria-label="选择对话">` : `<svg class="conv-ico">${pinned ? '<use href="#i-pin"/>' : '<use href="#i-spark"/>'}</svg>`}
+        <span class="conv-text"><b>${esc(c.title || "新对话")}</b><small>${relTime(c.updated_at)}</small></span>
+        <span class="conv-tools">
+          <button class="conv-act ${pinned ? "on" : ""}" data-pincid="${c.id}" data-pinned="${pinned ? 1 : 0}" title="${pinned ? "取消置顶" : "置顶"}"><svg><use href="#i-pin"/></svg></button>
+          <button class="conv-act" data-rnamecid="${c.id}" title="重命名"><svg><use href="#i-edit"/></svg></button>
+          <button class="conv-act danger" data-delcid="${c.id}" title="删除"><svg><use href="#i-trash"/></svg></button>
+        </span>
+      </div>`;
+  }
+
   function renderConversations() {
     const box = $("#convList");
+    const bulk = $("#convBulk");
+    if (bulk) bulk.hidden = !S.convManage;
+    const manageBtn = $("#convManageBtn");
+    if (manageBtn) manageBtn.classList.toggle("on", !!S.convManage);
     if (!S.conversations.length) {
       box.innerHTML = `<div class="conv-empty">还没有对话。<br>点上方「新建对话」开始。</div>`;
       return;
     }
-    box.innerHTML = S.conversations.map((c) => `
-      <div class="conv-item ${Number(c.id) === Number(S.cid) ? "active" : ""}" data-cid="${c.id}" tabindex="0" role="button">
-        <svg class="conv-ico"><use href="#i-spark"/></svg>
-        <span class="conv-text"><b>${esc(c.title || "新对话")}</b><small>${relTime(c.updated_at)}</small></span>
-        <span class="conv-tools">
-          <button class="conv-act" data-rnamecid="${c.id}" title="重命名"><svg><use href="#i-edit"/></svg></button>
-          <button class="conv-act danger" data-delcid="${c.id}" title="删除"><svg><use href="#i-trash"/></svg></button>
-        </span>
-      </div>`).join("");
+    const pinned = S.conversations.filter((c) => Number(c.pinned));
+    const rest = S.conversations.filter((c) => !Number(c.pinned));
+    const buckets = { "今天": [], "昨天": [], "本周": [], "更早": [] };
+    rest.forEach((c) => buckets[convBucket(c.updated_at)].push(c));
+    let html = "";
+    if (pinned.length) {
+      html += `<div class="conv-group">置顶</div>` + pinned.map(convItemHtml).join("");
+    }
+    for (const name of Object.keys(buckets)) {
+      if (!buckets[name].length) continue;
+      html += `<div class="conv-group">${name}</div>` + buckets[name].map(convItemHtml).join("");
+    }
+    box.innerHTML = html;
+  }
+
+  function toggleConvManage(on) {
+    S.convManage = on === undefined ? !S.convManage : !!on;
+    if (!S.convManage) S.convPick.clear();
+    renderConversations();
+  }
+
+  function toggleConvPick(id) {
+    const key = String(id);
+    if (S.convPick.has(key)) S.convPick.delete(key);
+    else S.convPick.add(key);
+    renderConversations();
+  }
+
+  async function togglePin(id) {
+    const conv = S.conversations.find((x) => Number(x.id) === Number(id));
+    if (!conv) return;
+    const next = !Number(conv.pinned);
+    try {
+      await api(`/api/chat/conversations/${id}`, { method: "PATCH", body: { pinned: next } });
+      conv.pinned = next ? 1 : 0;
+      S.conversations.sort((a, b) => (Number(b.pinned) - Number(a.pinned))
+        || (Number(b.updated_at) - Number(a.updated_at)));
+      renderConversations();
+    } catch (e) { toast(e.message); }
+  }
+
+  async function deleteSelectedConversations() {
+    const ids = [...S.convPick].map(Number).filter(Boolean);
+    if (!ids.length) return toast("先勾选要删除的对话");
+    try {
+      const d = await api("/api/chat/conversations/batch-delete",
+        { method: "POST", body: { ids } });
+      if (ids.includes(Number(S.cid))) newChat();
+      S.convPick.clear();
+      S.convManage = false;
+      await loadConversations($("#convSearch").value.trim());
+      toast(`已删除 ${d.deleted || ids.length} 个对话`);
+    } catch (e) { toast(e.message); }
+  }
+
+  /* 会话内查找：在已经渲染的消息里按文本顺序循环定位 */
+  function msgFindRows() {
+    const q = ($("#msgFindInput")?.value || "").trim().toLowerCase();
+    if (!q) return { rows: [], q: "" };
+    const rows = $$("#messages .msg").filter((row) => (row.textContent || "").toLowerCase().includes(q));
+    return { rows, q };
+  }
+
+  function msgFindStep(dir = 1) {
+    const { rows, q } = msgFindRows();
+    const counter = $("#msgFindCount");
+    if (!q) { if (counter) counter.textContent = ""; return; }
+    if (!rows.length) { if (counter) counter.textContent = "无结果"; return; }
+    S.msgFindIdx = (S.msgFindIdx + dir + rows.length) % rows.length;
+    const row = rows[S.msgFindIdx];
+    $$("#messages .msg.find-hit").forEach((el) => el.classList.remove("find-hit"));
+    row.classList.add("find-hit");
+    row.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (counter) counter.textContent = `${S.msgFindIdx + 1} / ${rows.length}`;
+  }
+
+  function openMsgFind() {
+    if (!S.cid) return toast("先在左侧打开一段对话");
+    const bar = $("#msgFind");
+    bar.hidden = false;
+    S.msgFindIdx = -1;
+    $("#msgFindInput").focus();
+    $("#msgFindInput").select();
+  }
+
+  function closeMsgFind() {
+    $("#msgFind").hidden = true;
+    $$("#messages .msg.find-hit").forEach((el) => el.classList.remove("find-hit"));
+    S.msgFindIdx = -1;
   }
 
   const CHAT_PATH_RE = /^\/chat\/(\d+)\/?$/;
@@ -65,6 +179,9 @@
     autoResizeInput();
     if (syncUrl) syncChatUrl(null);
     renderShareButton();
+    if ($("#msgFindBtn")) $("#msgFindBtn").hidden = true;
+    closeMsgFind();
+    updateContextBar();
     if (window.innerWidth <= 900) closeSidebar();
     setTimeout(() => $("#messageInput").focus(), 80);
   }
@@ -137,6 +254,8 @@
       }
       scrollBottom(true);
       renderShareButton();
+      if ($("#msgFindBtn")) $("#msgFindBtn").hidden = false;
+      updateContextBar();
       if (window.innerWidth <= 900) closeSidebar();
     } catch (e) {
       if (seq !== S.openedConversation) return;

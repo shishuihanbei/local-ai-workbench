@@ -1,0 +1,76 @@
+/* 控制台 · 一键诊断：把 /api/admin/diagnose 的结果按分组渲染成红黄绿清单 */
+"use strict";
+
+const DIAG_ICON = { ok: "✓", warn: "!", fail: "×" };
+
+async function loadDiagnosePage() {
+  const run = $("#diagRun");
+  if (run && !run.dataset.bound) {
+    run.dataset.bound = "1";
+    run.addEventListener("click", () => runDiagnose());
+  }
+  const box = $("#diagGroups");
+  if (box && !box.dataset.items) {
+    box.innerHTML = `<div class="diag-empty">还没有检查结果，点「开始体检」。</div>`;
+  }
+}
+
+async function runDiagnose() {
+  const btn = $("#diagRun");
+  const groups = $("#diagGroups");
+  if (btn) { btn.disabled = true; btn.textContent = "正在检查…"; }
+  try {
+    const d = await api("/api/admin/diagnose");
+    renderDiagnose(d);
+    if (d.summary && d.summary.fail) uiToast(`发现 ${d.summary.fail} 个必须处理的问题`);
+    else if (d.summary && d.summary.warn) uiToast(`有 ${d.summary.warn} 项建议关注`);
+    else uiToast("全部检查通过");
+  } catch (e) {
+    if (groups) groups.innerHTML = `<div class="diag-empty">检查失败：${esc(e.message)}</div>`;
+    uiToast(e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "重新体检"; }
+  }
+}
+
+function renderDiagnose(d) {
+  const sum = d.summary || {};
+  const sumEl = $("#diagSum");
+  if (sumEl) {
+    const level = sum.fail ? "fail" : (sum.warn ? "warn" : "ok");
+    sumEl.className = `diag-sum ${level}`;
+    sumEl.innerHTML = `<b>${sum.ok || 0}</b> 项通过 · <b>${sum.warn || 0}</b> 项关注 · `
+      + `<b>${sum.fail || 0}</b> 项待处理 · 用时 ${(sum.elapsed_ms || 0) / 1000}s`;
+  }
+  const when = $("#diagWhen");
+  if (when) when.textContent = d.generated_at ? `检查于 ${d.generated_at}` : "";
+
+  const groups = $("#diagGroups");
+  if (!groups) return;
+  const items = d.items || [];
+  groups.dataset.items = "1";
+  if (!items.length) {
+    groups.innerHTML = `<div class="diag-empty">没有检查项。</div>`;
+    return;
+  }
+  const buckets = [];
+  const index = new Map();
+  for (const it of items) {
+    if (!index.has(it.group)) { index.set(it.group, []); buckets.push(it.group); }
+    index.get(it.group).push(it);
+  }
+  groups.innerHTML = buckets.map((g) => {
+    const rows = index.get(g);
+    const worst = rows.some((r) => r.status === "fail") ? "fail"
+      : rows.some((r) => r.status === "warn") ? "warn" : "ok";
+    return `<div class="diag-group">
+      <div class="diag-group-head"><span class="diag-dot ${worst}"></span>${esc(g)}</div>
+      ${rows.map((r) => `<div class="diag-row ${r.status}">
+        <span class="diag-badge ${r.status}">${DIAG_ICON[r.status] || "?"}</span>
+        <span class="diag-label">${esc(r.label)}</span>
+        <span class="diag-detail">${esc(r.detail || "")}</span>
+        ${r.hint ? `<span class="diag-hint">${esc(r.hint)}</span>` : ""}
+      </div>`).join("")}
+    </div>`;
+  }).join("");
+}

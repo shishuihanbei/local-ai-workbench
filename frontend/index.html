@@ -18,6 +18,9 @@
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></symbol>
   <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4-1-6z"/><path d="M12 13v8"/></symbol>
   <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="6.5" ry="2.8"/><path d="M5.5 6v6c0 1.6 2.9 2.8 6.5 2.8s6.5-1.2 6.5-2.8v-6"/><path d="M5.5 12v6c0 1.6 2.9 2.8 6.5 2.8s6.5-1.2 6.5-2.8v-6"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h8M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></symbol>
@@ -191,8 +194,18 @@
       <input id="convSearch" placeholder="搜索对话" autocomplete="off">
     </div>
 
-    <div class="conv-head"><span>最近</span><button class="side-refresh" id="refreshConv" type="button" title="刷新对话列表"><svg><use href="#i-refresh"/></svg></button></div>
+    <div class="conv-head"><span>最近</span>
+      <div class="conv-head-acts">
+        <button class="side-refresh" id="convManageBtn" type="button" title="批量管理对话">管理</button>
+        <button class="side-refresh" id="refreshConv" type="button" title="刷新对话列表"><svg><use href="#i-refresh"/></svg></button>
+      </div>
+    </div>
     <nav class="conv-list" id="convList"></nav>
+    <div class="conv-bulk" id="convBulk" hidden>
+      <button class="btn ghost sm" type="button" id="convSelAll">全选</button>
+      <button class="btn sm danger" type="button" id="convDelSel">删除选中</button>
+      <button class="btn ghost sm" type="button" id="convManageExit">退出</button>
+    </div>
 
     <div class="sidebar-foot">
       <div class="user-row">
@@ -225,7 +238,22 @@
       <button class="toolbtn top-share" id="shareChatBtn" data-front="collab" type="button" title="分享当前对话" hidden>
         <svg><use href="#i-share"/></svg><span>分享</span>
       </button>
+      <button class="toolbtn top-find" id="msgFindBtn" type="button" title="在当前对话里查找（Ctrl+F）" hidden>
+        <svg><use href="#i-search"/></svg>
+      </button>
+      <button class="toolbtn top-follow on" id="followBtn" type="button" title="自动滚动跟随：开启时新内容自动滚到最新，关闭后保持当前位置">
+        <svg><use href="#i-chevron-down"/></svg><span>跟随</span>
+      </button>
     </header>
+
+    <div class="msg-find" id="msgFind" hidden>
+      <svg><use href="#i-search"/></svg>
+      <input id="msgFindInput" placeholder="在当前对话里查找…" autocomplete="off">
+      <span class="msg-find-count" id="msgFindCount"></span>
+      <button class="iconbtn small" type="button" id="msgFindPrev" title="上一处"><svg><use href="#i-chevron-up"/></svg></button>
+      <button class="iconbtn small" type="button" id="msgFindNext" title="下一处"><svg><use href="#i-chevron-down"/></svg></button>
+      <button class="iconbtn small" type="button" id="msgFindClose" title="关闭"><svg><use href="#i-close"/></svg></button>
+    </div>
 
     <div class="notice-strip" id="noticeStrip" hidden>
       <div class="notice-strip-main"><b id="noticeTitle"></b><span id="noticeBody"></span></div>
@@ -253,9 +281,19 @@
         <div class="welcome-note" id="welcomeNote" hidden></div>
       </div>
       <div class="messages" id="messages"></div>
+      <button class="jump-latest" id="jumpLatest" type="button" title="回到最新" hidden><svg><use href="#i-chevron-down"/></svg></button>
     </div>
 
     <div class="composer-wrap">
+      <div class="ctx-meter" id="ctxMeter" hidden>
+        <span class="ctx-track"><i id="ctxFill"></i></span>
+        <span class="ctx-text" id="ctxText"></span>
+        <span class="param-chips" id="paramChips">
+          <button type="button" data-temp-preset="precise" title="温度 0.2 · 上限 1024">精准</button>
+          <button type="button" data-temp-preset="balanced" title="温度 0.7 · 上限 2048">均衡</button>
+          <button type="button" data-temp-preset="creative" title="温度 1.0 · 上限 4096">创意</button>
+        </span>
+      </div>
       <div class="composer" id="composer">
         <div class="attach-list" id="attachList" hidden></div>
         <div class="attach-vision-hint" id="attachVisionHint" hidden></div>

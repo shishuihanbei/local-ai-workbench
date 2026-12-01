@@ -1034,3 +1034,82 @@ html[data-theme="dark"] .conv-item small { color: #818b99; }
 }
 .msg-edit-input:focus { border-color: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.28); }
 .msg-edit-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- 会话管理：分组 / 置顶 / 批量 / 会话内查找 ---------- */
+.conv-head-acts { display: flex; align-items: center; gap: 2px; }
+.side-refresh.on { background: #eef1f5; color: #1f2329; font-size: 11px; font-weight: 600; padding: 0 7px; width: auto; }
+.conv-group { padding: 9px 10px 3px; color: #9aa0a6; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; }
+.conv-check { flex: 0 0 auto; width: 14px; height: 14px; margin: 0 3px 0 1px; accent-color: #4f6df5; }
+.conv-item.picked { background: #eef1f5; }
+.conv-act.on { color: #4f6df5; }
+.conv-act.on:hover { background: #eef1f5; color: #4f6df5; }
+.conv-bulk { display: flex; align-items: center; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid #eceef1; flex-wrap: wrap; }
+html[data-theme="dark"] .conv-group { color: #818b99; }
+html[data-theme="dark"] .conv-item.picked { background: #202938; }
+html[data-theme="dark"] .conv-bulk { border-top-color: #222936; }
+html[data-theme="dark"] .side-refresh.on { background: #202938; color: #eef1f5; }
+
+.msg-find {
+  display: flex; align-items: center; gap: 7px;
+  margin: 8px 18px 0; padding: 6px 10px;
+  border: 1px solid #eceef1; border-radius: 10px; background: #f7f8fa;
+}
+.msg-find > svg { width: 14px; height: 14px; flex: 0 0 auto; color: #9aa0a6; }
+.msg-find input {
+  flex: 1 1 auto; min-width: 0; height: 26px; border: 0; background: transparent;
+  color: #1f2733; font-size: 12.5px; outline: none;
+}
+.msg-find-count { color: #9aa0a6; font-size: 11px; white-space: nowrap; }
+.msg.find-hit { box-shadow: 0 0 0 2px rgba(79,109,245,.28); border-radius: 12px; }
+html[data-theme="dark"] .msg-find { border-color: #222936; background: #161c26; }
+html[data-theme="dark"] .msg-find input { color: #eef1f5; }
+
+/* ---------- 上下文用量条 + 参数预设 ---------- */
+.ctx-meter { display: flex; align-items: center; gap: 9px; margin: 0 auto 6px; max-width: 860px; padding: 0 6px; }
+.ctx-track { flex: 1 1 auto; height: 4px; border-radius: 999px; background: #eceef1; overflow: hidden; }
+.ctx-track > i { display: block; height: 100%; width: 0; border-radius: 999px; background: #4f6df5; transition: width .25s; }
+.ctx-track > i.warn { background: #e5533d; }
+.ctx-text { color: #9aa0a6; font-size: 11px; white-space: nowrap; }
+.param-chips { display: flex; align-items: center; gap: 4px; }
+.param-chips button {
+  height: 22px; padding: 0 8px; border: 1px solid #eceef1; border-radius: 999px;
+  background: #fff; color: #8f959e; font-size: 11px; cursor: pointer;
+}
+.param-chips button:hover { color: #1f2329; border-color: #dcdfe3; }
+.param-chips button.on { border-color: #c9d4fb; background: #edf2ff; color: #3550c8; font-weight: 600; }
+html[data-theme="dark"] .ctx-track { background: #222936; }
+html[data-theme="dark"] .ctx-text { color: #818b99; }
+html[data-theme="dark"] .param-chips button { border-color: #222936; background: #161c26; color: #818b99; }
+html[data-theme="dark"] .param-chips button.on { border-color: #2c3a5c; background: #1b2330; color: #a8bbff; }
+
+/* ---------- 代码工具条 + 语法高亮 ---------- */
+.md-code.wrap pre code { white-space: pre-wrap; word-break: break-word; }
+.md-code-head .md-code-lines { color: #6b7a99; font-weight: 500; letter-spacing: 0; text-transform: none; margin-right: auto; margin-left: 8px; }
+.md-code-tools { display: inline-flex; align-items: center; gap: 6px; }
+.md-code-btn { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid #35405a; border-radius: 6px; background: #1b2335; color: #c5d0e8; font-size: 10px; font-weight: 600; letter-spacing: 0; text-transform: none; cursor: pointer; }
+.md-code-btn svg { width: 12px; height: 12px; }
+.md-code-btn:hover { border-color: #5b6f9c; color: #fff; }
+.md-code-btn.on { border-color: #4f6df5; color: #fff; background: #23325c; }
+.tok-kw { color: #c792ea; }
+.tok-str { color: #a5e075; }
+.tok-cmt { color: #6b7a99; font-style: italic; }
+.tok-num { color: #ffb454; }
+
+/* ---------- 自动滚动 / 回到底部 / 错误重试 ---------- */
+.top-follow { gap: 4px; }
+.top-follow.on { color: #3550c8; border-color: #c9d4fb; background: #edf2ff; }
+.top-follow:not(.on) { opacity: .62; }
+html[data-theme="dark"] .top-follow.on { color: #a8bbff; border-color: #2c3a5c; background: #1b2330; }
+.chat-scroll { position: relative; }
+.jump-latest {
+  position: sticky; bottom: 14px; left: 50%; transform: translateX(-50%);
+  width: 32px; height: 32px; margin: 0 auto; display: block;  border: 1px solid #dcdfe3; border-radius: 50%; background: #fff; color: #4e5969;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, .12); cursor: pointer; z-index: 3;
+}
+.jump-latest svg { width: 16px; height: 16px; }
+.jump-latest:hover { color: #1f2329; border-color: #c9cdd4; }
+html[data-theme="dark"] .jump-latest { border-color: #2b3341; background: #1a212c; color: #b6c0cf; }
+.msg-error-acts { display: flex; gap: 8px; margin-top: 8px; }
+.msg-error-text { line-height: 1.65; }
+
+.jump-latest[hidden] { display: none; }

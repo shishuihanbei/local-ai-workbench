@@ -45,7 +45,8 @@
     }
     let message = String(text || "").trim();
     const regen = !!opts.regenerate;
-    const attachments = regen ? [] : S.attachments.slice();
+    const cont = !!opts.continue;
+    const attachments = (regen || cont) ? [] : S.attachments.slice();
     const skill = regen ? (S.lastSkill || S.skill) : S.skill;
     const web = regen ? S.lastWeb : S.web;
     const agentMode = regen ? S.lastAgentMode : S.agentMode;
@@ -58,13 +59,15 @@
       toast("当前模型不能直接看图：本轮只带 OCR 文字，换视觉模型后可看原图");
     }
 
-    if (!regen) {
+    if (!regen && !cont) {
       S.lastUserMessage = message;
       addUserMessage(message, true, { attachments, skill, web, agent, output_format: outFormat });
     }
     $("#welcome").hidden = true;
-    $("#messageInput").value = "";
-    autoResizeInput();
+    if (!cont) {
+      $("#messageInput").value = "";
+      autoResizeInput();
+    }
 
     const assistant = addAssistantMessage({ streaming: true, model: currentModel(), agent });
     scrollBottom(false);
@@ -101,6 +104,7 @@
       use_kb: !!S.prefs.useKb,
       library_docs: [...S.librarySelected],
       regenerate: regen,
+      cont: cont,
       attachments: attachments.map((f) => f.id),
       vision: (autoMode ? imageCount > 0 : !!model.vision) && !!model.vision,
       skill: skill ? skill.id : null,
@@ -289,6 +293,7 @@
             }
             if (evt.ttft_ms) $("#currentMeta").textContent = `首字 ${(evt.ttft_ms / 1000).toFixed(1)}s · ${evt.tokens || 0} tokens`;
             finishAssistantThinking(assistant);
+            updateContextBar().catch(() => {});
             scrollBottom(fileDone);
           }
         }
@@ -297,18 +302,12 @@
       if (e.name === "AbortError" && idleKilled) {
         const msg = `上游 ${Math.round(IDLE_LIMIT_MS / 1000)} 秒没有任何返回，已自动中断。`
           + "模型可能卡在 NAS / CPU 上：重启那边的 Ollama，或换一个更小的模型再试。";
-        const errBox = document.createElement("div");
-        errBox.className = "msg-error";
-        errBox.textContent = msg;
-        $(".body", assistant).appendChild(errBox);
-        toast(msg);
+        renderErrorCard(assistant, msg, true);
+        toast("上游超时，已中断");
       } else if (e.name === "AbortError") {
         stopped = true;
       } else {
-        const errBox = document.createElement("div");
-        errBox.className = "msg-error";
-        errBox.textContent = e.message;
-        $(".body", assistant).appendChild(errBox);
+        renderErrorCard(assistant, e.message || "生成失败", true);
         toast(e.message);
       }
     } finally {
@@ -343,6 +342,36 @@
       }
       if (resend) setTimeout(() => sendMessage(resend), 30);
     }
+  }
+
+  /* 错误卡片：一句话说明 + 两个动作（重试 / 换个模型），不弹横幅 */
+  function renderErrorCard(assistant, message, allowRetry = false) {
+    if (!assistant) return;
+    const body = $(".body", assistant);
+    if (!body) return;
+    const box = document.createElement("div");
+    box.className = "msg-error";
+    const text = document.createElement("div");
+    text.className = "msg-error-text";
+    text.textContent = message;
+    box.appendChild(text);
+    if (allowRetry) {
+      const acts = document.createElement("div");
+      acts.className = "msg-error-acts";
+      acts.innerHTML = `<button type="button" class="btn sm" data-retry-last>重试</button>`;
+      box.appendChild(acts);
+      acts.addEventListener("click", (ev) => {
+        if (!ev.target.closest("[data-retry-last]")) return;
+        box.remove();
+        const row = assistant;
+        const last = $$("#messages .msg-assistant").pop();
+        if (S.stream) return toast("正在生成，请稍候");
+        if (last && last === row) last.remove();
+        if (S.lastUserMessage) sendMessage(S.lastUserMessage, { regenerate: true });
+        else toast("没有可重试的消息");
+      });
+    }
+    body.appendChild(box);
   }
 
   /* 回答中继续发送：先中断当前流，收尾后立刻把这条新消息发出去，输入框不再被锁。 */
@@ -392,3 +421,77 @@
     toast("已停止生成");
   }
 
+
+  /* ------------------------------------------------ 上下文用量条与参数预设 */
+  const TEMP_PRESETS = {
+    precise: { temperature: 0.2, maxTokens: 1024, label: "精准" },
+    balanced: { temperature: 0.7, maxTokens: 2048, label: "均衡" },
+    creative: { temperature: 1.0, maxTokens: 4096, label: "创意" },
+  };
+
+  function fmtTokens(n) {
+    const v = Number(n) || 0;
+    if (v < 1000) return String(v);
+    return `${(v / 1000).toFixed(v < 10000 ? 1 : 0)}k`;
+  }
+
+  function currentTempPreset() {
+    const prefs = S.prefs || PREF_DEFAULT;
+    for (const [key, p] of Object.entries(TEMP_PRESETS)) {
+      if (Math.abs(Number(prefs.temperature) - p.temperature) < 0.12) return key;
+    }
+    return "";
+  }
+
+  function renderParamChips() {
+    const box = $("#paramChips");
+    if (!box) return;
+    const active = currentTempPreset();
+    $$("button", box).forEach((b) => b.classList.toggle("on", b.dataset.tempPreset === active));
+  }
+
+  function applyTempPreset(name) {
+    const p = TEMP_PRESETS[name];
+    if (!p) return;
+    savePrefs({ temperature: p.temperature, maxTokens: p.maxTokens });
+    if ($("#setTemp")) {
+      $("#setTemp").value = String(p.temperature);
+      if ($("#tempValue")) $("#tempValue").textContent = p.temperature.toFixed(1);
+    }
+    if ($("#setMaxTokens")) $("#setMaxTokens").value = String(p.maxTokens);
+    renderParamChips();
+    toast(`已切到「${p.label}」：温度 ${p.temperature} · 上限 ${p.maxTokens}`);
+  }
+
+  let ctxTimer = 0;
+  function scheduleContextBar() {
+    clearTimeout(ctxTimer);
+    ctxTimer = setTimeout(() => { updateContextBar().catch(() => {}); }, 600);
+  }
+
+  async function updateContextBar() {
+    const meter = $("#ctxMeter");
+    if (!meter) return;
+    renderParamChips();
+    const draft = ($("#messageInput")?.value || "").trim();
+    if (!S.cid && !draft) { meter.hidden = true; return; }
+    try {
+      const q = new URLSearchParams();
+      if (S.cid) q.set("cid", String(S.cid));
+      if (draft) q.set("draft", draft.slice(0, 2000));
+      const d = await api("/api/chat/context?" + q.toString());
+      const ctx = Number(d.ctx) || 8192;
+      const used = Number(d.used) || 0;
+      const ratio = ctx ? used / ctx : 0;
+      meter.hidden = false;
+      const fill = $("#ctxFill");
+      if (fill) {
+        fill.style.width = `${Math.min(100, ratio * 100).toFixed(1)}%`;
+        fill.classList.toggle("warn", ratio >= 0.75);
+      }
+      const text = $("#ctxText");
+      if (text) text.textContent = `上下文 ${fmtTokens(used)} / ${fmtTokens(ctx)}`;
+    } catch (e) {
+      meter.hidden = true;
+    }
+  }

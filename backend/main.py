@@ -180,6 +180,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="本地 AI 工作台 API", version=VERSION, docs_url=None,
               redoc_url=None, openapi_url="/api/openapi.json", lifespan=lifespan)
+STARTED_AT = time.time()
 
 DOCS_DIR = Path(__file__).resolve().parent / "static" / "swagger"
 if DOCS_DIR.is_dir():

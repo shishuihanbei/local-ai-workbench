@@ -64,6 +64,11 @@ def _node_headers(candidate: dict) -> dict[str, str]:
 class ConversationBody(BaseModel):
     title: str | None = None
     system_prompt: str | None = None
+    pinned: bool | None = None
+
+
+class BatchDeleteBody(BaseModel):
+    ids: list[int] = Field(default_factory=list)
 
 
 class TruncateBody(BaseModel):
@@ -85,6 +90,7 @@ class ChatBody(BaseModel):
     use_kb: bool | None = None
     library_docs: list[int] = Field(default_factory=list)
     regenerate: bool = False
+    cont: bool = False              # 续写：不插入新的用户消息，只接着上一条回答往下写
     attachments: list[int] = Field(default_factory=list)
     vision: bool = False          # 当前模型是视觉模型，图片以 image_url 直接送入
     skill: str | None = None
@@ -113,6 +119,31 @@ async def list_presets():
 @router.get("/chat/skills")
 async def list_skills(user: dict = Depends(current_user)):
     return {"items": skills.list_public()}
+
+
+@router.get("/chat/context")
+async def chat_context(cid: int | None = None, draft: str = "",
+                       user: dict = Depends(current_user)):
+    """上下文占用估算：按会话最近 20 条消息 + 当前草稿，对照配置的窗口大小。"""
+    cfg = load_config()
+    ctx = int(cfg.get("ctx") or 8192)
+    ctx = max(1024, ctx)
+    used = 0
+    if cid:
+        row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?",
+                              (cid, user["id"]))
+        if not row:
+            raise HTTPException(404, "会话不存在")
+        rows = await fetch_all(
+            "SELECT role,content FROM messages WHERE conversation_id=? "
+            "AND role IN ('user','assistant') ORDER BY id DESC LIMIT 20", (cid,))
+        for r in rows:
+            used += pipeline.estimate_tokens(str(r["content"] or ""))
+    if draft:
+        used += pipeline.estimate_tokens(draft[:4000])
+    return {"ctx": ctx, "used": used,
+            "percent": round(min(100.0, used * 100.0 / ctx), 1),
+            "window": 20}
 
 
 @router.get("/chat/conversations")
@@ -146,6 +177,23 @@ async def clear_all_conversations(user: dict = Depends(current_user)):
     return {"ok": True}
 
 
+@router.post("/chat/conversations/batch-delete")
+async def batch_delete_conversations(body: BatchDeleteBody, user: dict = Depends(current_user)):
+    """批量删除：只删属于当前用户的会话，返回实际删除数量。"""
+    ids = [int(x) for x in (body.ids or []) if int(x) > 0][:200]
+    if not ids:
+        return {"ok": True, "deleted": 0}
+    rows = await fetch_all(
+        "SELECT id FROM conversations WHERE user_id=? AND id IN (" +
+        ",".join("?" for _ in ids) + ")", (user["id"], *ids))
+    hit = [int(r["id"]) for r in rows]
+    if hit:
+        marks = ",".join("?" for _ in hit)
+        await execute(f"DELETE FROM messages WHERE conversation_id IN ({marks})", tuple(hit))
+        await execute(f"DELETE FROM conversations WHERE id IN ({marks})", tuple(hit))
+    return {"ok": True, "deleted": len(hit)}
+
+
 @router.patch("/chat/conversations/{cid}")
 async def patch_conversation(cid: int, body: ConversationBody, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT * FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
@@ -155,7 +203,10 @@ async def patch_conversation(cid: int, body: ConversationBody, user: dict = Depe
         await execute("UPDATE conversations SET title=? WHERE id=?", (body.title[:120], cid))
     if body.system_prompt is not None:
         await execute("UPDATE conversations SET system_prompt=? WHERE id=?", (body.system_prompt, cid))
-    return {"ok": True}
+    if body.pinned is not None:
+        await execute("UPDATE conversations SET pinned=? WHERE id=?",
+                      (1 if body.pinned else 0, cid))
+    return {"ok": True, "pinned": None if body.pinned is None else bool(body.pinned)}
 
 
 @router.delete("/chat/conversations/{cid}")
@@ -393,6 +444,12 @@ async def _build_context(user: dict, body: ChatBody, cfg: dict,
         system_prompt = (system_prompt + "\n\n" + docgen.prompt_hint(fmt)).strip()
         meta["output_format"] = fmt
         meta["file_mode"] = True
+    if body.cont:
+        system_prompt = (system_prompt + "\n\n" + prompts.get(
+            "function.continue_hint",
+            "这是一次续写请求：直接从上一个回答停下的地方接着写下去，"
+            "不要重复已经写过的内容，不要重新开头，也不要解释你在续写。")).strip()
+        meta["cont"] = True
     if body.web and not (semi and semi.get("handles_web")):
         if not websearch.is_enabled():
             plan = {"query": "", "intent": "general", "skip": "管理后台已关闭联网检索"}
@@ -660,11 +717,18 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
              body.model or "", body.system_prompt, agent["id"] if agent else None, now, now))
 
     att_rows: list[dict[str, Any]] = []
+    skill = None
     if body.regenerate:
         last = await fetch_one(
             "SELECT id,role FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1", (cid,))
         if last and last["role"] == "assistant":
             await execute("DELETE FROM messages WHERE id=?", (last["id"],))
+    elif body.cont:
+        # 续写：沿用上一条回答，不写新的用户消息，也不重复带附件/技能/联网等上下文
+        last = await fetch_one(
+            "SELECT id,role FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1", (cid,))
+        if not last or last["role"] != "assistant":
+            raise HTTPException(400, "当前没有可续写的回答")
     else:
         att_rows = await attachments.load_many(user["id"], body.attachments)
         if body.attachments and not att_rows:
