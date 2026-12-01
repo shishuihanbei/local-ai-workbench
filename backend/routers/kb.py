@@ -466,6 +466,24 @@ async def my_overview(user: dict = Depends(current_user)):
             **kb_embed.current(cfg)}
 
 
+@my_router.get("/mention")
+async def my_mention(q: str = "", user: dict = Depends(current_user)):
+    """@ 提及候选：个人库文档 + 公共库文档（只回标题，不返回正文）。"""
+    cfg = load_config()
+    q = (q or "").strip()[:60]
+    items: list[dict] = []
+    personal = await kb.stats("personal", user["id"], q=q)
+    for d in (personal.get("docs") or [])[:10]:
+        items.append({"id": d["id"], "title": d["title"], "scope": "personal",
+                      "chars": int(d.get("chars") or 0), "module": "kb"})
+    if cfg.get("kb_enabled"):
+        public = await kb.stats("global", None, q=q)
+        for d in (public.get("docs") or [])[:10]:
+            items.append({"id": d["id"], "title": d["title"], "scope": "global",
+                          "chars": int(d.get("chars") or 0), "module": "kb"})
+    return {"items": items[:12], "q": q}
+
+
 @my_router.post("/settings")
 async def my_settings(body: MyKbSettings, user: dict = Depends(current_user)):
     sets: list[str] = []

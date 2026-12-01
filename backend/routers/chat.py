@@ -61,6 +61,57 @@ def _node_headers(candidate: dict) -> dict[str, str]:
     return headers
 
 
+async def _explicit_kb(user_id: int, doc_ids: list[int],
+                       max_docs: int = 6, max_chunks: int = 3,
+                       max_chars: int = 3000) -> tuple[list[dict], str]:
+    """@ 提及的指定文档：只取这些文档的前几块原文，不参与标题模糊检索。
+
+    个人库只认自己的，公共库谁都能引用；找不到或没权限的静默跳过。
+    """
+    ids = [int(x) for x in (doc_ids or [])[:max_docs]]
+    if not ids:
+        return [], ""
+    ph = ",".join("?" * len(ids))
+    docs = await fetch_all(
+        f"SELECT id,title,scope,user_id FROM kb_docs WHERE id IN ({ph}) AND module='kb'",
+        tuple(ids))
+    allowed = [int(d["id"]) for d in docs
+               if d["scope"] == "global" or int(d["user_id"] or 0) == int(user_id)]
+    scopes = {int(d["id"]): str(d["scope"] or "global") for d in docs
+              if int(d["id"]) in allowed}
+    if not allowed:
+        return [], ""
+    ph2 = ",".join("?" * len(allowed))
+    rows = await fetch_all(
+        f"SELECT rowid AS chunk_id,doc_id,title,content FROM kb_fts "
+        f"WHERE doc_id IN ({ph2}) ORDER BY rowid", tuple(allowed))
+    counted: dict[int, int] = {}
+    blocks: list[str] = []
+    meta: list[dict] = []
+    used = 0
+    for r in rows:
+        did = int(r["doc_id"])
+        if counted.get(did, 0) >= max_chunks:
+            continue
+        text = str(r["content"] or "").strip()
+        if not text:
+            continue
+        if used + len(text) > max_chars:
+            text = text[: max(0, max_chars - used)]
+        if not text:
+            break
+        counted[did] = counted.get(did, 0) + 1
+        used += len(text)
+        blocks.append(f"【{r['title']}】{text}")
+        meta.append({"doc_id": did, "chunk_id": int(r["chunk_id"]),
+                     "title": r["title"], "snippet": text[:160],
+                     "scope": scopes.get(did, "global"), "chunk_index": counted[did],
+                     "chunk_total": 0, "terms": [], "explicit": True})
+        if used >= max_chars:
+            break
+    return meta, "\n\n".join(blocks)
+
+
 class ConversationBody(BaseModel):
     title: str | None = None
     system_prompt: str | None = None
@@ -88,6 +139,7 @@ class ChatBody(BaseModel):
     temperature: float | None = None
     max_tokens: int | None = None
     use_kb: bool | None = None
+    kb_doc_ids: list[int] = Field(default_factory=list)  # @ 提及的指定文档，强制带原文
     library_docs: list[int] = Field(default_factory=list)
     regenerate: bool = False
     cont: bool = False              # 续写：不插入新的用户消息，只接着上一条回答往下写
@@ -396,6 +448,19 @@ async def _build_context(user: dict, body: ChatBody, cfg: dict,
                                "chunk_total": h.get("chunk_total") or 0,
                                "terms": h.get("terms") or []}
                               for h in hits]
+        except Exception:
+            pass
+    if body.kb_doc_ids:
+        try:
+            forced_meta, forced_text = await _explicit_kb(user["id"], body.kb_doc_ids)
+            if forced_text:
+                system_prompt += ("\n\n" + prompts.get(
+                    "function.kb_hint", "以下是本机知识库中的相关资料，回答时优先参考：")
+                    + "\n以下段落是用户本条消息点名引用的，必须据此作答：\n" + forced_text)
+                have = {int(x.get("doc_id") or 0) for x in (meta.get("kb") or [])}
+                meta["kb"] = list(meta.get("kb") or []) + [
+                    x for x in forced_meta if int(x.get("doc_id") or 0) not in have]
+                meta["kb_explicit"] = [x.get("doc_id") for x in forced_meta]
         except Exception:
             pass
     if body.library_docs:

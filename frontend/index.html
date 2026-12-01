@@ -54,6 +54,7 @@
   <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9 5a3 3 0 0 0-3 3 3 3 0 0 0-1 5 3 3 0 0 0 3 3 3 3 0 0 0 4 2V6a3 3 0 0 0-3-1z"/><path d="M15 5a3 3 0 0 1 3 3 3 3 0 0 1 1 5 3 3 0 0 1-3 3 3 3 0 0 1-4 2V6a3 3 0 0 1 3-1z"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6"/><path d="M20 4v7h-7"/></symbol>
   <symbol id="i-voice" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4H4z"/><path d="M16.5 8.6a4.8 4.8 0 0 1 0 6.8"/><path d="M19 6a8.4 8.4 0 0 1 0 12"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21M8.5 21h7"/></symbol>
   <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1 1-1.1 1.8"/><circle cx="12" cy="17" r="1"/></symbol>
@@ -295,6 +296,11 @@
         </span>
       </div>
       <div class="composer" id="composer">
+        <div class="composer-pop" id="composerPop" hidden>
+          <div class="pop-head" id="composerPopHead"></div>
+          <div class="composer-pop-list" id="composerPopList"></div>
+        </div>
+        <div class="mention-chips" id="mentionChips" hidden></div>
         <div class="attach-list" id="attachList" hidden></div>
         <div class="attach-vision-hint" id="attachVisionHint" hidden></div>
         <textarea id="messageInput" rows="1" placeholder="给 AI 一个任务，或粘贴一段文字…"></textarea>
@@ -391,6 +397,7 @@
                 <div class="menu-note">通用助手会自动判断新闻、价格、时效类问题并联网；这里用于手动强制搜索。</div>
               </div>
             </div>
+            <button class="toolbtn mic-btn" id="micBtn" type="button" title="语音输入：说完自动转成文字"><svg><use href="#i-mic"/></svg></button>
             <button class="toolbtn attach-btn" id="attachBtn" data-front="attach" type="button" title="上传文件或粘贴截图（文档解析和图片 OCR 后存入个人资料库）"><svg><use href="#i-paperclip"/></svg></button>
             <button class="sendbtn" id="sendBtn" title="发送"><svg><use href="#i-send"/></svg></button>
             <button class="sendbtn stop" id="stopBtn" title="停止生成" hidden><svg><use href="#i-stop"/></svg></button>
@@ -944,6 +951,7 @@
 <script src="/conversations.js?v=__ASSET_VERSION__"></script>
 <script src="/messages.js?v=__ASSET_VERSION__"></script>
 <script src="/generation.js?v=__ASSET_VERSION__&r=composer"></script>
+<script src="/composer-tools.js?v=__ASSET_VERSION__&r=composer"></script>
 <script src="/settings.js?v=__ASSET_VERSION__&r=composer"></script>
 <script src="/events.js?v=__ASSET_VERSION__&r=composer"></script>
 <script src="/collab.js?v=__ASSET_VERSION__"></script>

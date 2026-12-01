@@ -182,6 +182,10 @@
     lastOutputFormat: "",
     libraryItems: [],
     librarySelected: [],
+    kbMentions: [],          /* @ 提及的个人/公共知识库文档：{id,title,scope} */
+    mentionCache: null,
+    mentionCacheAt: 0,
+    pick: null,              /* 输入框上方的斜杠命令 / @提及浮层状态 */
     libraryState: null,
     libraryLoadedAt: 0,
     libraryQuery: "",

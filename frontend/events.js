@@ -252,6 +252,7 @@
       if (chip) applyTempPreset(chip.dataset.tempPreset);
     });
     $("#messageInput").addEventListener("keydown", (ev) => {
+      if (composerPopKeydown(ev)) return;
       if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault();
         sendMessage($("#messageInput").value);
@@ -535,6 +536,7 @@
     window.addEventListener("resize", () => {
       if (window.innerWidth > 900) closeSidebar();
     });
+    initComposerTools();
   }
 
   async function copyText(text, btn) {

@@ -67,6 +67,9 @@
     if (!cont) {
       $("#messageInput").value = "";
       autoResizeInput();
+      clearComposerDraft(S.cid);
+      clearKbMentions();
+      closeComposerPop();
     }
 
     const assistant = addAssistantMessage({ streaming: true, model: currentModel(), agent });
@@ -102,6 +105,7 @@
       temperature: Number(S.prefs.temperature) || 0.7,
       max_tokens: Number(S.prefs.maxTokens) || 2048,
       use_kb: !!S.prefs.useKb,
+      kb_doc_ids: [...S.kbMentions].map((m) => Number(m.id)).filter(Boolean),
       library_docs: [...S.librarySelected],
       regenerate: regen,
       cont: cont,

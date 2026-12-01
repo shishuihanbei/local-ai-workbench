@@ -159,6 +159,9 @@
 
   function newChat(syncUrl = true) {
     if (S.stream && S.abort) S.abort.abort();
+    saveComposerDraft();
+    clearKbMentions();
+    closeComposerPop();
     S.cid = null;
     S.messages = [];
     S.lastUserMessage = "";
@@ -175,7 +178,7 @@
     renderConversations();
     if (S.prefs) $("#setSystemPrompt").value = S.prefs.systemPrompt || "";
     $("#sysPromptScope").textContent = "（用于新对话）";
-    $("#messageInput").value = "";
+    restoreComposerDraft();
     autoResizeInput();
     if (syncUrl) syncChatUrl(null);
     renderShareButton();
@@ -189,8 +192,13 @@
   async function openConversation(id, syncUrl = true) {
     if (!id) return;
     if (S.stream && S.abort) S.abort.abort();
+    saveComposerDraft();
+    clearKbMentions();
+    closeComposerPop();
     S.openedConversation++;
     const seq = S.openedConversation;
+    $("#messageInput").value = "";
+    autoResizeInput();
     S.cid = Number(id);
     if (syncUrl) syncChatUrl(S.cid, true);
     S.lastUserMessage = "";
@@ -255,6 +263,7 @@
       scrollBottom(true);
       renderShareButton();
       if ($("#msgFindBtn")) $("#msgFindBtn").hidden = false;
+      restoreComposerDraft();
       updateContextBar();
       if (window.innerWidth <= 900) closeSidebar();
     } catch (e) {
