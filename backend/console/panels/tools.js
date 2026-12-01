@@ -149,7 +149,7 @@ async function testTool() {
     $("toolTestOut").appendChild(img);
   });
   if (r.ok && !(r.images || []).length) {
-    $("toolTestOut").textContent += "\n\n（响应里没识别到图片地址；如果接口只回任务 id，需要中间层再查一次结果）";
+    $("toolTestOut").textContent += "\n\n（响应里没识别到图片。ComfyUI 的 /prompt 会自动去 /history 轮询取图，最多等约 90 秒；其它只回任务 id 的接口仍需要中间层再查一次结果）";
   }
 }
 

@@ -123,6 +123,81 @@ def test_chat_truncate_removes_later_messages(client, admin_token):
     client.delete(f"/api/chat/conversations/{cid}", headers=headers)
 
 
+def test_cache_image_saves_locally_and_serves(client, admin_token):
+    """外链会过期，工具出的图必须先落本机，再从站内地址回填。"""
+    import base64
+    from pathlib import Path
+
+    from backend.config import TOOL_IMAGE_DIR
+
+    raw = b"\x89PNG\r\n\x1a\npytest"
+    data = "data:image/png;base64," + base64.b64encode(raw).decode()
+    saved = asyncio.run(custom_tools.cache_image(None, data))
+    assert saved and saved.startswith("/api/files/tool-images/")
+    name = saved.rsplit("/", 1)[-1]
+    assert (Path(TOOL_IMAGE_DIR) / name).read_bytes() == raw
+
+    r = client.get(saved, headers=auth(admin_token))
+    assert r.status_code == 200 and r.content == raw
+    assert "nosniff" in r.headers.get("x-content-type-options", "")
+    # 只认内容哈希文件名，挡目录穿越
+    assert client.get("/api/files/tool-images/../config.json",
+                      headers=auth(admin_token)).status_code == 404
+
+
+def test_comfy_prompt_polls_history_and_caches(monkeypatch):
+    """ComfyUI 的 /prompt 只回 prompt_id，图要去 /history 里取并落到本地。"""
+    import json
+    from pathlib import Path
+
+    import httpx
+
+    from backend.config import TOOL_IMAGE_DIR
+
+    raw = b"\xff\xd8\xff\xe0pytest-jpeg"
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.url.path}?{request.url.query.decode()}")
+        if request.url.path == "/prompt":
+            assert json.loads(request.content.decode())["prompt"]["6"]["inputs"]["text"] == "一只猫"
+            return httpx.Response(200, json={"prompt_id": "pid-1", "number": 1})
+        if request.url.path == "/history/pid-1":
+            return httpx.Response(200, json={"pid-1": {"outputs": {"9": {"images": [
+                {"filename": "wb_0001.png", "subfolder": "", "type": "output"},
+            ]}}}})
+        if request.url.path == "/view":
+            return httpx.Response(200, content=raw, headers={"content-type": "image/jpeg"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    original = httpx.AsyncClient
+
+    class Client(original):
+        def __init__(self, *a, **kw):
+            kw["transport"] = transport
+            super().__init__(*a, **kw)
+
+    monkeypatch.setattr(custom_tools.httpx, "AsyncClient", Client)
+    row = {"name": "comfy", "method": "POST", "url": "http://127.0.0.1:8188/prompt",
+           "headers": "{}", "timeout": 5, "allow_hosts": "",
+           "body_template": custom_tools.BUILTIN[1]["body_template"]}
+    result = asyncio.run(custom_tools.call(row, {"prompt": "一只猫", "negative": ""}))
+    assert result["ok"] is True
+    assert result["images"] and result["images"][0].startswith("/api/files/tool-images/")
+    name = result["images"][0].rsplit("/", 1)[-1]
+    assert (Path(TOOL_IMAGE_DIR) / name).read_bytes() == raw
+    assert "已缓存到本机" in result["text"] and "任务结果轮询" in result["text"]
+    assert any(s.startswith("/history/pid-1") for s in seen)
+    assert any(s.startswith("/view?") and "filename=wb_0001.png" in s for s in seen)
+
+
+def test_comfy_base_only_accepts_prompt_endpoint():
+    assert custom_tools._comfy_base("http://127.0.0.1:8188/prompt") == "http://127.0.0.1:8188"
+    assert custom_tools._comfy_base("http://nas:8188/api/prompt/") == "http://nas:8188/api"
+    assert custom_tools._comfy_base("http://nas:8188/history") == ""
+
+
 def test_frontend_wires_tool_images_and_actions():
     from pathlib import Path
 

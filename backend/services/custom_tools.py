@@ -6,18 +6,32 @@
 """
 from __future__ import annotations
 
+import asyncio
+import base64
+import hashlib
 import json
 import re
 import time
+import urllib.parse
 from typing import Any
 
 import httpx
 
+from ..config import TOOL_IMAGE_DIR
 from ..db import execute, fetch_all, fetch_one
 
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 IMAGE_EXT_RE = re.compile(r"(?i)\.(png|jpe?g|webp|gif|bmp|avif)(?:[?#]|$)")
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MIME_EXT = {
+    "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg",
+    "image/webp": "webp", "image/gif": "gif", "image/bmp": "bmp",
+    "image/avif": "avif",
+}
+# ComfyUI 是一次提交、稍后出图：/prompt 只回 prompt_id，图片要去 /history 里翻。
+COMFY_POLL_LIMIT = 120
+COMFY_POLL_INTERVAL = 1.5
 BUILTIN = [
     {
         "name": "generate_image",
@@ -291,6 +305,101 @@ def _brief(node: Any, depth: int = 0) -> Any:
     return node
 
 
+def _ext_for(mime: str, url: str) -> str:
+    base = (mime or "").split(";", 1)[0].strip().lower()
+    if base in MIME_EXT:
+        return MIME_EXT[base]
+    found = re.search(r"(?i)\.(png|jpe?g|webp|gif|bmp|avif)", url.split("?", 1)[0])
+    if found:
+        ext = found.group(1).lower()
+        return "jpg" if ext == "jpeg" else ext
+    return "png"
+
+
+def _save_image(raw: bytes, mime: str, url: str) -> str:
+    """图片落到本机，返回可长期访问的站内地址；外链过期就只剩个红叉，不能直接给。"""
+    digest = hashlib.sha1(raw + str(time.time()).encode()).hexdigest()
+    name = f"{digest}.{_ext_for(mime, url)}"
+    TOOL_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+    path = TOOL_IMAGE_DIR / name
+    path.write_bytes(raw)
+    return f"/api/files/tool-images/{name}"
+
+
+async def cache_image(client: httpx.AsyncClient, src: str) -> str | None:
+    """把 http(s) 或 data:image 的图片保存到本机；失败返回 None，调用方回退原地址。"""
+    try:
+        if src.startswith("data:image/"):
+            header, _, data = src.partition(",")
+            if not header.startswith("data:image/") or "base64" not in header:
+                return None
+            mime = header[5:].split(";", 1)[0]
+            raw = base64.b64decode(data + "=" * (-len(data) % 4))
+            if len(raw) > MAX_IMAGE_BYTES or not raw:
+                return None
+            return _save_image(raw, mime, src)
+        if not re.match(r"^https?://", src):
+            return None
+        resp = await client.get(src, timeout=20, headers={"Accept": "image/*,*/*;q=0.8"})
+        if resp.status_code != 200:
+            return None
+        mime = str(resp.headers.get("content-type") or "")
+        if "image/" not in mime.lower():
+            return None
+        raw = resp.content or b""
+        if not raw or len(raw) > MAX_IMAGE_BYTES:
+            return None
+        return _save_image(raw, mime, src)
+    except Exception:
+        return None
+
+
+def _comfy_base(url: str) -> str:
+    """ComfyUI 的提交地址一般是 <base>/prompt，取回 <base> 用来查 /history。"""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except Exception:
+        return ""
+    path = parts.path.rstrip("/")
+    if not path.endswith("/prompt"):
+        return ""
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path[: -len("/prompt")], "", ""))
+
+
+async def _comfy_images(client: httpx.AsyncClient, url: str, payload: Any,
+                        timeout: float) -> list[str]:
+    """轮询 /history/{prompt_id}，把 SaveImage 节点里生成的文件拼成 /view 地址。"""
+    if not isinstance(payload, dict):
+        return []
+    prompt_id = str(payload.get("prompt_id") or "").strip()
+    base = _comfy_base(url)
+    if not prompt_id or not base:
+        return []
+    deadline = time.monotonic() + max(30, min(COMFY_POLL_LIMIT, float(timeout) + 60))
+    while time.monotonic() < deadline:
+        await asyncio.sleep(COMFY_POLL_INTERVAL)
+        try:
+            resp = await client.get(f"{base}/history/{prompt_id}", timeout=10)
+            data = resp.json() if resp.status_code == 200 else {}
+        except Exception:
+            continue
+        entry = (data or {}).get(prompt_id) or {}
+        found: list[str] = []
+        for node in (entry.get("outputs") or {}).values():
+            for img in node.get("images") or []:
+                if not isinstance(img, dict) or not img.get("filename"):
+                    continue
+                query = urllib.parse.urlencode({
+                    "filename": img.get("filename", ""),
+                    "subfolder": img.get("subfolder", ""),
+                    "type": img.get("type", "output"),
+                })
+                found.append(f"{base}/view?{query}")
+        if found:
+            return found[:8]
+    return []
+
+
 async def call(row: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     """真正发一次请求，返回可回灌给模型的结果。"""
     url = str(row["url"])
@@ -304,8 +413,8 @@ async def call(row: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
         headers = {}
     headers.setdefault("Content-Type", "application/json")
     body_text = _fill(row.get("body_template") or "", args)
-    timeout = httpx.Timeout(connect=8, read=float(row.get("timeout") or 20),
-                            write=10, pool=10)
+    base_timeout = float(row.get("timeout") or 20)
+    timeout = httpx.Timeout(connect=8, read=base_timeout, write=10, pool=10)
     started = time.monotonic()
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
@@ -316,24 +425,35 @@ async def call(row: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
             else:
                 resp = await client.request(method, url, headers=headers,
                                             content=body_text.encode() if body_text.strip() else None)
+            raw_text = resp.text or ""
+            payload: Any = None
+            try:
+                payload = json.loads(raw_text)
+            except Exception:
+                payload = None
+            images = collect_images(payload if payload is not None else raw_text)
+            polled = False
+            if not images:
+                images = await _comfy_images(client, url, payload, base_timeout)
+                polled = bool(images)
+            # 不管图片来自哪，先落本机再给前端：ComfyUI 的 /view 和临时外链都会失效。
+            cached = [c for c in [await cache_image(client, u) for u in images[:8]] if c]
         dur_ms = int((time.monotonic() - started) * 1000)
-        text = resp.text or ""
-        payload: Any = None
-        try:
-            payload = json.loads(text)
-        except Exception:
-            payload = None
-        images = collect_images(payload if payload is not None else text)
+        text = raw_text
         ok = 200 <= resp.status_code < 300
         if payload is not None:
             body = json.dumps(_brief(payload), ensure_ascii=False, indent=2)[:2000]
         else:
             body = _brief(text)[:2000]
         note = f"HTTP {resp.status_code}，耗时 {dur_ms} 毫秒"
-        if images:
-            note += f"，返回 {len(images)} 张图片"
+        if cached:
+            note += f"，返回 {len(cached)} 张图片（已缓存到本机）"
+            if polled:
+                note += "，来自任务结果轮询"
+        elif images:
+            note += f"，返回 {len(images)} 张图片（原地址直接回填，可能过期）"
         return {"ok": ok, "status": resp.status_code, "dur_ms": dur_ms,
-                "images": images, "text": f"{note}\n{body}",
+                "images": cached or images, "text": f"{note}\n{body}",
                 "error": "" if ok else f"HTTP {resp.status_code}: {text[:200]}"}
     except Exception as exc:
         dur_ms = int((time.monotonic() - started) * 1000)

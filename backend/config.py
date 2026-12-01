@@ -15,6 +15,7 @@ DATA_DIR = Path(os.getenv("WORKBENCH_DATA") or BASE_DIR / "data")
 LOG_DIR = DATA_DIR / "logs"
 UPLOAD_DIR = DATA_DIR / "uploads"
 AUDIO_DIR = DATA_DIR / "audio"
+TOOL_IMAGE_DIR = DATA_DIR / "tool_images"
 EXPORT_DIR = DATA_DIR / "exports"
 FRONTEND_DIR = BASE_DIR / "frontend"
 DB_PATH = DATA_DIR / "workbench.db"
@@ -34,7 +35,7 @@ def default_platforms_dir() -> Path:
 def default_llama_dir() -> Path:
     return default_platforms_dir() / "llama.cpp"
 
-for _d in (DATA_DIR, LOG_DIR, UPLOAD_DIR, AUDIO_DIR, EXPORT_DIR):
+for _d in (DATA_DIR, LOG_DIR, UPLOAD_DIR, AUDIO_DIR, TOOL_IMAGE_DIR, EXPORT_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 IS_WINDOWS = os.name == "nt"

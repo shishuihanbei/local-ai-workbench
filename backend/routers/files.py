@@ -2,18 +2,34 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import time
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
-from ..config import EXPORT_DIR, UPLOAD_DIR
+from ..config import EXPORT_DIR, TOOL_IMAGE_DIR, UPLOAD_DIR
 from ..db import audit, fetch_all, fetch_one
 from ..security import current_user
 from ..services import attachments, docgen, library, preview, retention
 
 router = APIRouter(prefix="/api/chat/files", tags=["chat-files"])
 exports_router = APIRouter(prefix="/api/files", tags=["files"])
+TOOL_IMAGE_NAME_RE = re.compile(r"^[a-f0-9]{40}\.(png|jpg|webp|gif|bmp|avif)$")
+
+
+@exports_router.get("/tool-images/{name}")
+async def tool_image(name: str, user: dict = Depends(current_user)):
+    """自定义工具生成/缓存的图片。名字是内容哈希，只能读不能列，也不需要额外权限。"""
+    if not TOOL_IMAGE_NAME_RE.match(name):
+        raise HTTPException(404, "图片不存在")
+    path = TOOL_IMAGE_DIR / name
+    if not path.is_file():
+        raise HTTPException(404, "图片不存在")
+    return FileResponse(path, headers={
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post("")
