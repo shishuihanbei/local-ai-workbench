@@ -102,7 +102,7 @@
           S.lastUserMessage = m.content || "";
           S.lastSkill = meta.skill && meta.skill.name ? meta.skill : null;
           S.lastWeb = !!meta.web;
-          addUserMessage(m.content || "", false, meta);
+          addUserMessage(m.content || "", false, Object.assign({}, meta, { message_id: m.id }));
         } else if (m.role === "assistant") {
           const meta = typeof m.meta === "object" ? (m.meta || {}) : {};
           addAssistantMessage({
@@ -113,6 +113,7 @@
             kb: meta.kb || [],
             web: meta.web || null,
             agent_trace: Array.isArray(meta.agent_trace) ? meta.agent_trace : [],
+            tool_images: Array.isArray(meta.tool_images) ? meta.tool_images : [],
             files: meta.files || [],
             model_switch: meta.model_switch || null,
             auto: meta.auto || null,

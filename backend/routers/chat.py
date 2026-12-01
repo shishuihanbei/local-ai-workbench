@@ -19,9 +19,10 @@ from .. import logbus, pipeline
 from ..config import load_config
 from ..db import audit, execute, fetch_all, fetch_one, parse_meta
 from ..security import current_user, user_from_any_token
-from ..services import (access, admission, attachments, cluster, collab, docgen, kb,
-                        library, llama, memory, model_fit, model_usage, moderation,
-                        presets, prompts, quota, routing, skills, tts, websearch)
+from ..services import (access, admission, attachments, cluster, collab, custom_tools,
+                        docgen, kb, library, llama, memory, model_fit, model_usage,
+                        moderation, presets, prompts, quota, routing, skills, tts,
+                        websearch)
 from ..services import agent as agent_runtime
 from ..services import agent_semi, assist
 
@@ -63,6 +64,10 @@ def _node_headers(candidate: dict) -> dict[str, str]:
 class ConversationBody(BaseModel):
     title: str | None = None
     system_prompt: str | None = None
+
+
+class TruncateBody(BaseModel):
+    message_id: int = Field(ge=1)
 
 
 class ChatBody(BaseModel):
@@ -184,6 +189,22 @@ async def clear_messages(cid: int, user: dict = Depends(current_user)):
         raise HTTPException(404, "会话不存在")
     await execute("DELETE FROM messages WHERE conversation_id=?", (cid,))
     return {"ok": True}
+
+
+@router.post("/chat/conversations/{cid}/truncate")
+async def truncate_messages(cid: int, body: TruncateBody, user: dict = Depends(current_user)):
+    """编辑重发：删掉这条消息以及它后面的全部内容，再由前端重新发送。"""
+    row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
+    if not row:
+        raise HTTPException(404, "会话不存在")
+    hit = await fetch_one(
+        "SELECT id,role FROM messages WHERE id=? AND conversation_id=?", (body.message_id, cid))
+    if not hit:
+        raise HTTPException(404, "消息不存在")
+    if hit["role"] != "user":
+        raise HTTPException(400, "只能从用户消息处重发")
+    await execute("DELETE FROM messages WHERE conversation_id=? AND id>=?", (cid, body.message_id))
+    return {"ok": True, "deleted_from": body.message_id}
 
 
 # ------------------------------------------------------------------ 生成
@@ -644,6 +665,13 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
         "user": user, "cfg": cfg, "body": body,
         "attachments": att_rows, "extra": {},
     }
+    # 通用助手才加载自定义 HTTP 工具，普通对话不去查这张表
+    if use_agent and cfg.get("agent_custom_tools", True):
+        try:
+            agent_ctx["custom_tools"] = await custom_tools.list_rows(only_enabled=True)
+        except Exception as exc:
+            log.warning("读取自定义工具失败，本轮按内置工具处理：%s", exc)
+            agent_ctx["custom_tools"] = []
     agent_tools: list[dict[str, Any]] = []
     candidate_agent = use_agent
     # 0.5B/1.5B 这类轻量模型工具调用很不稳定：它可能误调 read_attachments，
@@ -1144,7 +1172,8 @@ async def chat_stream(body: ChatBody, request: Request, user: dict = Depends(cur
                         "agent_trace": agent_trace,
                         "file_error": file_error or None,
                         "model_switch": extra.get("model_switch") or None,
-                        "auto": auto_info}
+                        "auto": auto_info,
+                        "tool_images": [u for a in agent_trace for u in (a.get("images") or [])][:8]}
                 msg_id = await execute(
                     "INSERT INTO messages(conversation_id,role,content,reasoning,tokens,meta,created_at) "
                     "VALUES(?,?,?,?,?,?,?)",

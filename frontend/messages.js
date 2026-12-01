@@ -21,7 +21,15 @@
     const filesHtml = docs.length
       ? `<div class="msg-doc-chips">${docs.map((f) => `<span class="msg-file"><svg><use href="#i-file"/></svg><span>${esc(f.name || "附件")}</span></span>`).join("")}</div>`
       : "";
-    row.innerHTML = `<div class="bubble">${agentHtml}${skillHtml}${webHtml}${fmtHtml}${imagesHtml}${filesHtml}<div class="msg-text">${esc(text)}</div></div>`;
+    const mid = Number(meta.message_id) || 0;
+    if (mid) row.dataset.messageId = String(mid);
+    const actionsHtml = mid
+      ? `<div class="msg-actions msg-actions-user">
+          <button type="button" data-edit-msg><svg><use href="#i-edit"/></svg>编辑重发</button>
+          <button type="button" data-copy-user><svg><use href="#i-copy"/></svg>复制</button>
+        </div>`
+      : "";
+    row.innerHTML = `<div class="bubble">${agentHtml}${skillHtml}${webHtml}${fmtHtml}${imagesHtml}${filesHtml}<div class="msg-text">${esc(text)}</div>${actionsHtml}</div>`;
     if (!animate) row.style.animation = "none";
     $("#messages").appendChild(row);
     scrollBottom(true);
@@ -73,6 +81,7 @@
       opts.agent_trace.forEach((action) => noteAssistantAction(row, action));
       renderThinkingSteps(row);
     }
+    if (opts.tool_images && opts.tool_images.length) appendToolImages(row, opts.tool_images);
     if (opts.web) renderWebTags(row, opts.web);
     if (opts.files && opts.files.length) renderFiles(row, opts.files);
     if (opts.actions) renderActions(row, opts.content || "");
@@ -458,12 +467,137 @@
     if (!row || !action || !action.tool) return;
     noteAssistantAction(row, action);
     renderThinkingSteps(row);
+    if (action.images && action.images.length) appendToolImages(row, action.images);
     const box = $(".reasoning", row);
     if (box && action.status !== "skip" && !$(".reasoning pre", box).textContent.trim()) {
       box.hidden = false;
       box.dataset.state = "thinking";
       $(".reasoning-label", box).textContent = "正在检索";
     }
+  }
+
+  /* 工具产出的图片（例如文生图）直接铺在回答里，点开可放大 */
+  function appendToolImages(row, urls = []) {
+    const seen = row._toolImages || (row._toolImages = new Set());
+    const fresh = urls.filter((u) => typeof u === "string" && u && !seen.has(u));
+    if (!fresh.length) return;
+    let box = $(".msg-tool-images", row);
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "msg-images msg-tool-images";
+      const textEl = $(".msg-text", row);
+      if (textEl) textEl.after(box);
+      else $(".body", row).insertBefore(box, $(".msg-actions", row));
+    }
+    fresh.forEach((u) => seen.add(u));
+    box.insertAdjacentHTML("beforeend", fresh.map((u, i) => {
+      const name = `生成图 ${seen.size - fresh.length + i + 1}`;
+      return `<button type="button" class="msg-image" data-img-preview="${esc(u)}" data-img-name="${esc(name)}" title="点击放大"><img src="${esc(u)}" alt="${esc(name)}" loading="lazy"></button>`;
+    }).join(""));
+  }
+
+  /* 编辑重发：就地改成输入框，确认后截断后续消息再重新发送 */
+  function startEditUserMessage(row) {
+    if (!row || row._editing) return;
+    if (S.stream) return toast("正在生成，请稍候");
+    const mid = Number(row.dataset.messageId) || 0;
+    if (!mid) return toast("这条消息还没有记录 ID，刷新页面后再试");
+    const textEl = $(".msg-text", row);
+    const actions = $(".msg-actions", row);
+    if (!textEl) return;
+    const original = textEl.textContent;
+    row._editing = true;
+    textEl.hidden = true;
+    if (actions) actions.hidden = true;
+    const box = document.createElement("div");
+    box.className = "msg-edit";
+    box.innerHTML = `<textarea class="msg-edit-input" rows="3"></textarea>
+      <div class="msg-edit-actions">
+        <button type="button" class="btn sm primary" data-edit-send>重发</button>
+        <button type="button" class="btn sm" data-edit-cancel>取消</button>
+        <span class="hint">重发会删掉这条之后的问答</span>
+      </div>`;
+    $(".bubble", row).appendChild(box);
+    const input = $(".msg-edit-input", box);
+    input.value = original;
+    input.style.height = "auto";
+    input.style.height = Math.min(200, input.scrollHeight + 4) + "px";
+    input.focus();
+    input.setSelectionRange(original.length, original.length);
+
+    const close = () => {
+      row._editing = false;
+      box.remove();
+      textEl.hidden = false;
+      if (actions) actions.hidden = false;
+    };
+
+    $("[data-edit-cancel]", box).addEventListener("click", close);
+    $("[data-edit-send]", box).addEventListener("click", async () => {
+      const text = input.value.trim();
+      if (!text) return toast("内容不能为空");
+      if (text === original.trim()) return close();
+      const btn = $("[data-edit-send]", box);
+      btn.disabled = true;
+      btn.textContent = "处理中…";
+      try {
+        await api(`/api/chat/conversations/${S.conversationId}/truncate`, {
+          method: "POST", body: { message_id: mid },
+        });
+        let node = row;
+        while (node) { const next = node.nextElementSibling; node.remove(); node = next; }
+        sendMessage(text, {});
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = "重发";
+        toast(e.message || "重发失败");
+      }
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") close();
+      if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) $("[data-edit-send]", box).click();
+    });
+  }
+
+  /* 朗读：走已有的 /api/chat/tts，播放期间按钮变成「停止」 */
+  function playAssistantSpeech(row, btn) {
+    if (row._audio && !row._audio.paused) {
+      row._audio.pause();
+      row._audio = null;
+      if (btn) btn.innerHTML = '<svg><use href="#i-voice"/></svg>朗读';
+      return;
+    }
+    if (row._ttsBusy) return;
+    const textEl = $(".msg-text", row);
+    const text = (textEl ? textEl.innerText : "").trim();
+    if (!text) return toast("这条回答还没有内容");
+    row._ttsBusy = true;
+    const label = btn ? btn.innerHTML : "";
+    if (btn) { btn.disabled = true; btn.textContent = "合成中…"; }
+    api("/api/chat/tts", { method: "POST", body: { text: text.slice(0, 2000) } })
+      .then((d) => {
+        const audio = new Audio(d.url);
+        row._audio = audio;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<svg><use href="#i-stop"/></svg>停止';
+        }
+        audio.onended = () => {
+          row._audio = null;
+          if (btn) { btn.disabled = false; btn.innerHTML = label; }
+        };
+        audio.onerror = () => {
+          row._audio = null;
+          if (btn) { btn.disabled = false; btn.innerHTML = label; }
+          toast("音频播放失败");
+        };
+        return audio.play().catch(() => toast("浏览器拦截了自动播放，请再点一次"));
+      })
+      .catch((e) => {
+        if (btn) { btn.disabled = false; btn.innerHTML = label; }
+        toast(e.message || "语音合成失败");
+      })
+      .finally(() => { row._ttsBusy = false; });
   }
 
   function fileExpiry(f, nowMs = Date.now()) {
@@ -554,6 +688,7 @@
     if (!box) return;
     box.innerHTML = `
       <button type="button" data-copy-text>${'<svg><use href="#i-copy"/></svg>'}复制</button>
+      <button type="button" data-tts>${'<svg><use href="#i-voice"/></svg>'}朗读</button>
       <button type="button" data-regen>${'<svg><use href="#i-refresh"/></svg>'}重新生成</button>`;
     box.dataset.content = content;
   }

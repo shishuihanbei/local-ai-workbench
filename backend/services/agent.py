@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from ..db import fetch_one
-from . import attachments, kb, library, websearch
+from . import attachments, custom_tools, kb, library, websearch
 
 log = logging.getLogger(__name__)
 
@@ -208,6 +208,12 @@ def build_tools(ctx: dict[str, Any]) -> list[dict[str, Any]]:
                 "parameters": {"type": "object", "properties": {}, "required": []},
             },
         })
+    # 后台登记的自定义 HTTP 工具（文生图等），由调用方预加载后放进 ctx
+    for row in ctx.get("custom_tools") or []:
+        try:
+            tools.append(custom_tools.tool_def(row))
+        except Exception:
+            log.warning("自定义工具 %s 的 schema 不合法，已跳过", row.get("name"))
     return tools
 
 
@@ -219,15 +225,27 @@ async def _execute_tool(name: str, args: dict[str, Any], ctx: dict[str, Any]) ->
         "read_attachments": _read_attachments,
     }
     handler = handlers.get(name)
-    if not handler:
+    if handler:
+        try:
+            result = await handler(ctx, args)
+        except Exception as exc:  # 工具失败要回灌给模型，不能让整条对话崩掉
+            log.warning("Agent 工具 %s 执行失败: %s", name, exc)
+            return {"ok": False, "error": str(exc)[:300], "text": f"工具执行失败：{str(exc)[:300]}"}
+        result.setdefault("text", json.dumps(result, ensure_ascii=False)[:MAX_TOOL_RESULT_CHARS])
+        result["text"] = _truncate(result["text"])
+        return result
+
+    custom = next((r for r in ctx.get("custom_tools") or [] if r.get("name") == name), None)
+    if not custom:
         return {"ok": False, "error": f"未知工具：{name}", "text": f"未知工具：{name}"}
     try:
-        result = await handler(ctx, args)
-    except Exception as exc:  # 工具失败要回灌给模型，不能让整条对话崩掉
-        log.warning("Agent 工具 %s 执行失败: %s", name, exc)
+        result = await custom_tools.call(custom, args)
+    except Exception as exc:
+        log.warning("自定义工具 %s 执行失败: %s", name, exc)
         return {"ok": False, "error": str(exc)[:300], "text": f"工具执行失败：{str(exc)[:300]}"}
-    result.setdefault("text", json.dumps(result, ensure_ascii=False)[:MAX_TOOL_RESULT_CHARS])
-    result["text"] = _truncate(result["text"])
+    result["text"] = _truncate(str(result.get("text") or ""))
+    # 图片地址单独带出来，前端据此把图内嵌到气泡里
+    result["images"] = [u for u in (result.get("images") or []) if isinstance(u, str) and u][:8]
     return result
 
 
@@ -414,6 +432,7 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
                     "summary": result.get("text", "")[:220],
                     "count": result.get("count") or 0,
                     "sources": result.get("sources") or [],
+                    "images": result.get("images") or [],
                     "error": result.get("error") or "",
                     "dur_ms": dur_ms,
                 })

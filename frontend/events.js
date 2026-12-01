@@ -239,6 +239,23 @@
         copyText(text, copy);
         return;
       }
+      const copyUser = ev.target.closest("[data-copy-user]");
+      if (copyUser) {
+        const row = copyUser.closest(".msg");
+        const textEl = row ? $(".msg-text", row) : null;
+        copyText(textEl ? textEl.textContent : "", copyUser);
+        return;
+      }
+      const edit = ev.target.closest("[data-edit-msg]");
+      if (edit) {
+        startEditUserMessage(edit.closest(".msg"));
+        return;
+      }
+      const ttsBtn = ev.target.closest("[data-tts]");
+      if (ttsBtn) {
+        playAssistantSpeech(ttsBtn.closest(".msg"), ttsBtn);
+        return;
+      }
       if (ev.target.closest("[data-web-retry]")) {
         setWeb(true);
         S.lastWeb = true;

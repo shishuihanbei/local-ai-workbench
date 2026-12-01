@@ -1375,6 +1375,40 @@ async def _migration_027_model_presets(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_028_custom_tools(db: aiosqlite.Connection) -> None:
+    """自定义 HTTP 工具：后台登记接口，通用助手按需调用。"""
+    from .services import custom_tools as tool_defs  # 延迟导入，避免建表时循环依赖
+    await db.execute(
+        "CREATE TABLE IF NOT EXISTS custom_tools("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "name TEXT NOT NULL UNIQUE,"
+        "title TEXT NOT NULL DEFAULT '',"
+        "description TEXT NOT NULL DEFAULT '',"
+        "method TEXT NOT NULL DEFAULT 'POST',"
+        "url TEXT NOT NULL,"
+        "headers TEXT NOT NULL DEFAULT '{}',"
+        "params_schema TEXT NOT NULL DEFAULT '{\"type\":\"object\",\"properties\":{}}',"
+        "body_template TEXT NOT NULL DEFAULT '',"
+        "timeout REAL NOT NULL DEFAULT 20,"
+        "allow_hosts TEXT NOT NULL DEFAULT '',"
+        "enabled INTEGER NOT NULL DEFAULT 0,"
+        "builtin INTEGER NOT NULL DEFAULT 0,"
+        "sort INTEGER NOT NULL DEFAULT 0,"
+        "created_at REAL NOT NULL DEFAULT 0,"
+        "updated_at REAL NOT NULL DEFAULT 0)"
+    )
+    for row in tool_defs.builtin_rows():
+        await db.execute(
+            "INSERT OR IGNORE INTO custom_tools(name,title,description,method,url,headers,"
+            "params_schema,body_template,timeout,allow_hosts,enabled,builtin,sort,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,0,1,?,?,?)",
+            (row["name"], row["title"], row["description"], row["method"], row["url"],
+             row["headers"], row["params_schema"], row["body_template"], float(row["timeout"]),
+             row["allow_hosts"], int(row["sort"]), time.time(), time.time()),
+        )
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1403,6 +1437,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (25, "task_p2_triggers", _migration_025_task_p2),
     (26, "hybrid_assist", _migration_026_hybrid_assist),
     (27, "model_presets", _migration_027_model_presets),
+    (28, "custom_tools", _migration_028_custom_tools),
 ]
 
 

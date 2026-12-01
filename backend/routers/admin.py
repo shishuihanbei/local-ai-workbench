@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field
 from ..db import audit, execute, fetch_all, fetch_one
 from ..config import load_config, save_config
 from ..security import admin_user
-from ..services import assist, branding, moderation, presets, secrets_store, skills, smart_routing
+from ..services import (assist, branding, custom_tools, moderation, presets,
+                        secrets_store, skills, smart_routing)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -888,3 +889,85 @@ async def patch_preset(slug: str, body: PresetPatch, user: dict = Depends(admin_
         raise HTTPException(404, "助手不存在")
     await audit(user, "preset.update", slug, "fields=" + ",".join(patch) if patch else "")
     return {"ok": True, "item": row}
+
+
+# ------------------------------------------------------------------ 自定义 HTTP 工具
+class ToolBody(BaseModel):
+    name: str = Field(min_length=1, max_length=32)
+    title: str = Field(default="", max_length=40)
+    description: str = Field(default="", max_length=400)
+    method: str = Field(default="POST", max_length=8)
+    url: str = Field(min_length=1, max_length=600)
+    headers: str = Field(default="{}", max_length=2000)
+    params_schema: str = Field(default='{"type":"object","properties":{}}', max_length=4000)
+    body_template: str = Field(default="", max_length=6000)
+    timeout: float = Field(default=20, ge=1, le=120)
+    allow_hosts: str = Field(default="", max_length=400)
+    enabled: bool = True
+    sort: int = Field(default=0, ge=0, le=999)
+
+
+class ToolPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=32)
+    title: str | None = Field(default=None, max_length=40)
+    description: str | None = Field(default=None, max_length=400)
+    method: str | None = Field(default=None, max_length=8)
+    url: str | None = Field(default=None, max_length=600)
+    headers: str | None = Field(default=None, max_length=2000)
+    params_schema: str | None = Field(default=None, max_length=4000)
+    body_template: str | None = Field(default=None, max_length=6000)
+    timeout: float | None = Field(default=None, ge=1, le=120)
+    allow_hosts: str | None = Field(default=None, max_length=400)
+    enabled: bool | None = None
+    sort: int | None = Field(default=None, ge=0, le=999)
+
+
+class ToolTest(BaseModel):
+    spec: dict[str, Any]
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/tools")
+async def list_tools_admin(user: dict = Depends(admin_user)):
+    return {"items": await custom_tools.list_rows()}
+
+
+@router.post("/tools")
+async def create_tool(body: ToolBody, user: dict = Depends(admin_user)):
+    try:
+        row = await custom_tools.save_new(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    await audit(user, "tool.create", body.name, f"url={body.url}")
+    return {"ok": True, "item": row}
+
+
+@router.patch("/tools/{tid}")
+async def patch_tool(tid: int, body: ToolPatch, user: dict = Depends(admin_user)):
+    patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "enabled" in patch:
+        patch["enabled"] = 1 if patch["enabled"] else 0
+    try:
+        row = await custom_tools.update(tid, patch)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if not row:
+        raise HTTPException(404, "工具不存在")
+    await audit(user, "tool.update", row["name"], "fields=" + ",".join(patch))
+    return {"ok": True, "item": row}
+
+
+@router.delete("/tools/{tid}")
+async def delete_tool(tid: int, user: dict = Depends(admin_user)):
+    row = await custom_tools.get_row(tid)
+    if not row:
+        raise HTTPException(404, "工具不存在")
+    await custom_tools.remove(tid)
+    await audit(user, "tool.delete", row["name"])
+    return {"ok": True}
+
+
+@router.post("/tools/test")
+async def test_tool(body: ToolTest, user: dict = Depends(admin_user)):
+    """试跑：用页面上的配置真发一次请求，不落库。"""
+    return await custom_tools.test_run(body.spec, body.args)

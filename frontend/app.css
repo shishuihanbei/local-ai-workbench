@@ -1669,3 +1669,6 @@ html[data-theme="dark"] .composer { background: var(--panel); }
 .console-entry:hover { color: var(--brand); border-color: color-mix(in srgb, var(--brand) 35%, var(--line)); background: var(--brand-soft); }
 @media (max-width: 900px) { .console-entry span { display: none; } .console-entry { padding: 0 9px; } }
 
+
+/* 工具产出的图片：铺在回答正文下面 */
+.msg-tool-images { margin: 10px 0 2px; }

@@ -2454,3 +2454,19 @@ body.guide-open { overflow: hidden; }
   .smart-master-action { justify-content: space-between; }
   .smart-rule-grid, .smart-candidate-grid, .smart-preview-pick { grid-template-columns: 1fr; }
 }
+
+/* 自定义工具 · 试跑结果 */
+.tool-test-out {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #f8faff;
+  color: #2c3850;
+  font: 12px/1.6 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.tool-test-out .tool-test-img { display: block; max-width: 220px; margin-top: 8px; border-radius: 10px; }

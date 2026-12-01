@@ -1021,3 +1021,16 @@ html[data-theme="dark"] .sidebar .user-chip small,
 html[data-theme="dark"] .side-section-title,
 html[data-theme="dark"] .conv-head,
 html[data-theme="dark"] .conv-item small { color: #818b99; }
+
+/* 用户消息操作：编辑重发 / 复制；就地编辑框 */
+.msg-actions-user { margin-top: 6px; gap: 4px; }
+.msg-actions-user button { height: 26px; padding: 0 8px; border-radius: 7px; font-size: 11px; }
+.msg-edit { margin-top: 8px; display: grid; gap: 7px; }
+.msg-edit-input {
+  width: 100%; min-height: 64px; padding: 10px 11px;
+  border: 1px solid rgba(255,255,255,.5); border-radius: 10px;
+  background: rgba(255,255,255,.95); color: #1f2733; font-size: 14px; line-height: 1.6;
+  resize: vertical; outline: none;
+}
+.msg-edit-input:focus { border-color: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.28); }
+.msg-edit-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

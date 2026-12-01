@@ -77,6 +77,7 @@
     <button class="tab" data-tab="routes">路由</button>
     <button class="tab" data-tab="smart" title="规则 + 模型标签 + 失败备用">智能路由</button>
     <button class="tab" data-tab="skills" title="自定义技能">技能</button>
+    <button class="tab" data-tab="tools" title="自定义 HTTP 工具：让助手真正调外部接口">工具</button>
     <button class="tab" data-tab="presets" title="预设助手：用途提示词与推荐参数">预设</button>
     <button class="tab" data-tab="prompts" title="提示词中心">提示词</button>
     <button class="tab" data-tab="agents" title="智能体">智能体</button>
@@ -2130,6 +2131,68 @@ ollama pull qwen2.5:7b
     </section>
   </div>
 
+  <div class="tab-pane" id="pane-tools" hidden>
+    <section class="backup-hero page-hero">
+      <div class="backup-hero-text">
+        <span class="eyebrow">自定义工具 · 让助手能动手</span>
+        <h1>登记一个 HTTP 接口，助手就会在对话里真的调它</h1>
+          <p>助手通过 function calling 调用这里启用的工具：发请求、取结果、把图片直接放回消息里。文生图这类「模型本不会、但本机服务能做」的能力都走这条路。</p>
+        <div class="hero-tags"><span>HTTP 请求</span><span>参数由模型填</span><span>图片回填消息</span><span>试跑验证</span></div>
+      </div>
+      <div class="backup-hero-mark text"><strong>具</strong><span>自定义工具</span></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>工具列表</h2>
+        <span class="hint">只有「启用」的工具会进模型工具清单；同名工具只留一个</span>
+        <div class="row-actions">
+          <button class="btn small" id="refreshTools">刷新</button>
+          <button class="btn small primary" id="newTool">新建工具</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>工具名</th><th>用途</th><th>请求</th><th>超时</th><th>来源</th><th>状态</th><th class="right">操作</th></tr></thead>
+          <tbody id="toolRows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2 id="toolEditorTitle">新建工具</h2>
+        <span class="hint">参数 schema 决定模型怎么填参；body 模板里用 {{参数名}} 取参数</span>
+      </div>
+      <div class="form-grid">
+        <input id="toolName" placeholder="工具名，英文，例如 generate_image" maxlength="32">
+        <input id="toolTitle" placeholder="显示名，例如 文生图" maxlength="40">
+        <select id="toolMethod">
+          <option value="POST">POST</option>
+          <option value="GET">GET</option>
+          <option value="PUT">PUT</option>
+          <option value="PATCH">PATCH</option>
+          <option value="DELETE">DELETE</option>
+        </select>
+        <input id="toolUrl" placeholder="接口地址，例如 http://127.0.0.1:3080/v1/images/generations" maxlength="600">
+        <input id="toolTimeout" type="number" min="1" max="120" step="1" placeholder="超时秒数，默认 20">
+        <input id="toolAllowHosts" placeholder="允许的主机，逗号分隔；留空=不限制" maxlength="400">
+        <label class="checkline"><input type="checkbox" id="toolEnabled" checked> 启用（进模型工具清单）</label>
+        <input id="toolSort" type="number" min="0" max="999" placeholder="排序，数字小的排前面">
+        <textarea id="toolDesc" rows="3" placeholder="用途说明，模型靠它判断什么时候调用"></textarea>
+        <textarea id="toolSchema" rows="4" placeholder='参数 schema（JSON），例如 {"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]}'></textarea>
+        <textarea id="toolHeaders" rows="2" placeholder='请求头 JSON，例如 {"Content-Type":"application/json"}'></textarea>
+        <textarea id="toolBody" rows="6" placeholder="请求体模板（GET 可留空），用 {{prompt}} 这样的占位符"></textarea>
+        <button class="btn primary" id="saveTool">保存</button>
+        <button class="btn" id="testTool">试跑一次</button>
+      </div>
+      <span class="hint" id="toolEditorHint">当前没有选中工具；改名会撞已有工具名就换一个</span>
+      <div class="panel" id="toolTestPanel" hidden>
+        <div class="panel-head"><h2>试跑结果</h2><span class="hint">只发这一次请求，不会保存配置</span></div>
+        <div class="form-grid"><textarea id="toolTestArgs" rows="3" placeholder='试跑参数 JSON，例如 {"prompt":"一只橘猫"}'></textarea></div>
+        <pre class="tool-test-out" id="toolTestOut">还没有试跑</pre>
+      </div>
+    </section>
+  </div>
+
   <div class="tab-pane" id="pane-presets" hidden>
     <section class="backup-hero page-hero">
       <div class="backup-hero-text">
@@ -3386,6 +3449,7 @@ ollama pull qwen2.5:7b
 <script src="/console/panels/cluster.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/prompts.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/presets.js?v=__ASSET_VERSION__"></script>
+<script src="/console/panels/tools.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/ops.js?v=__ASSET_VERSION__"></script>
 <script src="/console/panels/front.js?v=__ASSET_VERSION__"></script>
 <script src="/console/boot.js?v=__ASSET_VERSION__"></script>
