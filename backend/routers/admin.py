@@ -605,11 +605,32 @@ class ProviderPatch(BaseModel):
     note: str | None = None
 
 
+MAX_PROVIDER_MODELS = 64
+
+
+def split_model_list(text: str) -> list[str]:
+    """模型清单的统一切分：英文逗号、中文逗号、顿号、换行都认，去掉空白与重复。"""
+    out: list[str] = []
+    raw = str(text or "").replace("，", ",").replace("、", ",").replace("\n", ",")
+    for part in raw.split(","):
+        name = part.strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def clean_model_list(text: str) -> str:
+    """规范化但不改模型名：只处理分隔符、空白、重复与超长。"""
+    return ",".join(split_model_list(text)[:MAX_PROVIDER_MODELS])
+
+
 @router.get("/providers")
 async def list_providers(user: dict = Depends(admin_user)):
     rows = await fetch_all("SELECT * FROM providers ORDER BY id")
     for r in rows:
         cipher = r.pop("api_key", "")
+        r["models"] = clean_model_list(r.get("models"))
+        r["models_list"] = split_model_list(r.get("models"))
         try:
             r["api_key_masked"] = _mask(secrets_store.decrypt(cipher))
         except Exception:
@@ -625,7 +646,8 @@ async def create_provider(body: ProviderBody, user: dict = Depends(admin_user)):
     await execute(
         "INSERT INTO providers(name,kind,base_url,api_key,models,price_in,price_out,timeout,enabled,note,created_at) "
         "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-        (body.name, body.kind, body.base_url.rstrip("/"), secrets_store.encrypt(body.api_key), body.models,
+        (body.name, body.kind, body.base_url.rstrip("/"), secrets_store.encrypt(body.api_key),
+         clean_model_list(body.models),
          body.price_in, body.price_out, body.timeout, 1 if body.enabled else 0,
          body.note, time.time()))
     return {"ok": True}
@@ -637,6 +659,8 @@ async def update_provider(pid: int, body: ProviderPatch, user: dict = Depends(ad
     if not row:
         raise HTTPException(404, "供应商不存在")
     data = body.model_dump(exclude_none=True)
+    if "models" in data:
+        data["models"] = clean_model_list(data["models"])
     if "api_key" in data and data["api_key"].startswith("****"):
         data.pop("api_key")
     if "api_key" in data:
@@ -647,7 +671,7 @@ async def update_provider(pid: int, body: ProviderPatch, user: dict = Depends(ad
         return {"ok": True}
     sets = ", ".join(f"{k}=?" for k in data)
     await execute(f"UPDATE providers SET {sets} WHERE id=?", list(data.values()) + [pid])
-    return {"ok": True}
+    return {"ok": True, "models": data.get("models")}
 
 
 @router.delete("/providers/{pid}")
@@ -667,12 +691,14 @@ async def _probe_provider(row: dict) -> dict:
             r = await c.get(f"{base}/models", headers=headers)
         ms = int((time.monotonic() - t0) * 1000)
         data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
-        models = [m.get("id") for m in (data.get("data") or []) if isinstance(m, dict)]
+        names = [str(m.get("id")) for m in (data.get("data") or []) if isinstance(m, dict) and m.get("id")]
+        models = sorted({n for n in names if n})
         return {"ok": r.status_code < 400, "status": r.status_code, "ms": ms,
-                "models": models[:30], "detail": "" if r.status_code < 400 else r.text[:200]}
+                "models": models[:200], "models_total": len(models),
+                "detail": "" if r.status_code < 400 else r.text[:200]}
     except Exception as e:
         return {"ok": False, "status": 0, "ms": int((time.monotonic() - t0) * 1000),
-                "models": [], "detail": str(e)[:200]}
+                "models": [], "models_total": 0, "detail": str(e)[:200]}
 
 
 @router.get("/providers/health")
@@ -684,29 +710,37 @@ async def providers_health(user: dict = Depends(admin_user)):
     probe_map = {int(r["id"]): p for r, p in zip(active, probes)}
     items = []
     for row in rows:
-        declared = len([x for x in str(row.get("models") or "").split(",") if x.strip()])
+        declared_list = split_model_list(row.get("models"))
+        declared = len(declared_list)
         if int(row.get("enabled") or 0) == 0:
             items.append({"id": row["id"], "name": row["name"], "ok": None,
                           "state": "disabled", "ms": 0, "models": 0, "declared": declared,
+                          "declared_models": declared_list, "model_list": [], "stale_models": [],
                           "detail": "已停用，不参与路由"})
             continue
         probe = probe_map.get(int(row["id"])) or {"ok": False, "ms": 0, "status": 0,
                                                   "models": [], "detail": "未探测"}
+        live_models = [str(m) for m in (probe.get("models") or [])]
+        live_set = set(live_models)
+        stale = [m for m in declared_list if m not in live_set] if probe["ok"] else []
         items.append({
             "id": row["id"], "name": row["name"],
             "ok": bool(probe["ok"]),
             "state": "ok" if probe["ok"] else "fail",
             "ms": probe["ms"], "status": probe["status"],
-            "models": len(probe["models"]), "declared": declared,
+            "models": len(live_models), "declared": declared,
+            "declared_models": declared_list, "model_list": live_models[:60],
+            "stale_models": stale,
             "detail": probe["detail"][:120],
         })
     live = [x for x in items if x["state"] != "disabled"]
     ok_count = len([x for x in live if x["ok"]])
+    stale_count = len([x for x in live if x["stale_models"]])
     avg = int(sum(x["ms"] for x in live) / len(live)) if live else 0
     return {
         "items": items,
         "summary": {"total": len(items), "enabled": len(live), "ok": ok_count,
-                    "fail": len(live) - ok_count, "avg_ms": avg},
+                    "fail": len(live) - ok_count, "avg_ms": avg, "stale": stale_count},
     }
 
 

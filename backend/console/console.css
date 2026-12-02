@@ -538,6 +538,32 @@ input, select, textarea { color: var(--text); }
 .model-pill { display: inline-block; padding: 2px 7px; margin: 1px 3px 1px 0; border-radius: 6px; background: #f4f6fb; border: 1px solid var(--line); font-size: 11px; color: var(--muted); }
 .provider-model-picker { grid-column: 1 / -1; margin-top: 4px; }
 .provider-model-picker .model-grid { max-height: 190px; overflow-y: auto; padding-right: 2px; }
+/* 供应商模型清单弹窗 */
+.pm-card { width: min(760px, calc(100vw - 40px)); }
+.pm-card .db-modal-body { grid-template-columns: 1fr; gap: 14px; }
+.pm-block { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.pm-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 9px; }
+.pm-head b { font-size: 13px; }
+.pm-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 26px; }
+.pm-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 9px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--card-2);
+  font-size: 12px; font-family: ui-monospace, Consolas, monospace; max-width: 100%;
+}
+.pm-chip span, .pm-chip { overflow-wrap: anywhere; }
+.pm-chip.bad { border-color: #f0c8c4; background: #fff5f4; color: #a5322b; }
+.pm-chip-x {
+  border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 13px;
+  line-height: 1; padding: 1px 4px; border-radius: 999px; opacity: .72;
+}
+.pm-chip-x:hover { opacity: 1; background: rgba(0,0,0,.06); }
+.pm-warn { margin-top: 9px; padding: 8px 10px; border-radius: 9px; background: #fff7f3; border: 1px solid #f3d3c8; color: #8a3a20; font-size: 12px; line-height: 1.6; }
+.pm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 7px; max-height: 260px; overflow-y: auto; }
+.pm-item { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card-2); font-size: 12px; cursor: pointer; overflow: hidden; }
+.pm-item:hover { border-color: #b9c6f7; }
+.pm-item input { margin: 0; flex: 0 0 auto; }
+.pm-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pm-grid .empty { grid-column: 1/-1; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .provider-model-add { display: flex; gap: 8px; margin-top: 10px; }
 .provider-model-add input { flex: 1; min-width: 0; }
 .provider-model-add .btn { flex: 0 0 auto; }

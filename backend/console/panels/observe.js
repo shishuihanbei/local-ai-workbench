@@ -274,9 +274,9 @@ const PROVIDER_PRESETS = [
   { key: "moonshot", label: "月之暗面 Kimi", name: "moonshot", base: "https://api.moonshot.cn/v1",
     models: "moonshot-v1-8k,moonshot-v1-32k,moonshot-v1-128k", note: "Kimi 官方 OpenAI 兼容接口。" },
   { key: "zhipu", label: "智谱 GLM", name: "zhipu", base: "https://open.bigmodel.cn/api/paas/v4",
-    models: "glm-4.7-flash,glm-4.6v-flash",
-    options: "glm-4.7-flash,glm-4.6v-flash,glm-4-plus,glm-4-flash,glm-4-air",
-    note: "智谱开放平台的 OpenAI 兼容接口。" },
+    models: "glm-5.3-flash,glm-4.7",
+    options: "glm-5.3-flash,glm-4.7,glm-5-turbo,glm-4.5-air,glm-5.3-flashx,glm-5.4",
+    note: "智谱开放平台的 OpenAI 兼容接口。免费模型（flash 系列）高峰期可能 429；模型名以上游为准，可在下方「拉取上游模型」核对。" },
   { key: "ark", label: "火山方舟 / 豆包", name: "ark", base: "https://ark.cn-beijing.volces.com/api/v3",
     models: "", note: "模型列表要填火山方舟的推理接入点 ID（ep-...），不是模型展示名。" },
   { key: "qianfan", label: "百度千帆 / 文心", name: "qianfan", base: "https://qianfan.baidubce.com/v2",
@@ -418,6 +418,18 @@ function applyProviderPreset(key) {
   if (note) note.textContent = preset.note;
 }
 
+function providerModelCell(p) {
+  const declared = splitProviderModels(p.models);
+  const h = (S.providerHealth || {})[String(p.id)] || {};
+  const stale = Array.isArray(h.stale_models) ? h.stale_models : [];
+  if (!declared.length) return `<span class="badge off" title="还没有配置任何模型，启用后也路由不到">未配置</span>`;
+  const names = declared.join("、");
+  const staleBadge = stale.length
+    ? ` <span class="badge bad" title="上游已不再提供：${esc(stale.join("、"))}">${stale.length} 个失效</span>`
+    : "";
+  return `<span class="mono" style="font-size:12px" title="${esc(names)}">${declared.length} 个</span>${staleBadge}`;
+}
+
 async function loadProviders() {
   renderProviderPresets();
   initProviderModelPicker();
@@ -427,15 +439,17 @@ async function loadProviders() {
       <td><div class="name">${esc(p.name)}</div><div class="sub">${esc(p.note || p.kind)}</div></td>
       <td>${esc(p.kind)}</td><td class="mono" style="font-size:12px">${esc(p.base_url)}</td>
       <td class="mono">${esc(p.api_key_masked || "—")}</td>
+      <td>${providerModelCell(p)}</td>
       <td>$${Number(p.price_in || 0).toFixed(2)} / $${Number(p.price_out || 0).toFixed(2)}</td>
       <td>${p.enabled ? `<span class="badge good">启用</span>` : `<span class="badge off">停用</span>`}${providerHealthBadge(p.id)}</td>
       <td class="right"><div class="row-actions provider-actions">
         <button class="btn small${p.enabled ? "" : " primary"}" data-ptoggle="${p.id}"
           title="${p.enabled ? "停用后不再参与路由和云端补强，配置与 Key 保留" : "重新启用，恢复参与路由和云端补强"}">${p.enabled ? "停用" : "启用"}</button>
+        <button class="btn small" data-pmedit="${p.id}" title="查看并修改这个供应商的模型清单">模型</button>
         <button class="btn small" data-ptest="${p.id}">测试</button>
         <button class="btn small" data-pdel="${p.id}">删除</button>
       </div></td></tr>`).join("")
-    : `<tr><td colspan="7" style="color:var(--muted)">还没有接入第三方供应商，默认走本地模型</td></tr>`;
+    : `<tr><td colspan="8" style="color:var(--muted)">还没有接入第三方供应商，默认走本地模型</td></tr>`;
 }
 
 function providerHealthBadge(id) {
@@ -457,7 +471,7 @@ async function probeProviders() {
     for (const it of r.items || []) S.providerHealth[String(it.id)] = it;
     const s = r.summary || {};
     $("providerHealthSum").textContent = s.enabled
-      ? `${s.enabled} 个启用 · 健康 ${s.ok} / 失败 ${s.fail} · 平均 ${s.avg_ms}ms`
+      ? `${s.enabled} 个启用 · 健康 ${s.ok} / 失败 ${s.fail} · 平均 ${s.avg_ms}ms${s.stale ? ` · ${s.stale} 个模型名已失效` : ""}`
       : "没有启用的供应商";
     await loadProviders();
   } finally {
@@ -473,7 +487,198 @@ async function testProvider(id) {
     models: (r.models || []).length, detail: r.detail || "",
   };
   await loadProviders();
-  uiToast(r.ok ? `连通，${r.ms}ms，发现 ${(r.models || []).length} 个模型` : `失败 ${r.status}：${r.detail || "无法连接"}`);
+  uiToast(r.ok ? `连通，${r.ms}ms，发现 ${(r.models || []).length} 个模型` : `失败 ${r.status || "?"}：${r.detail || "无法连接"}`);
+}
+
+/* ------------------------------------------------- 供应商模型清单弹窗 */
+/* 用途：让用户看得见「这个供应商配了哪些模型」、并能按上游真实列表改。
+ * 原则：不自动替换模型名。探测只拉清单，勾选与保存都由人点。 */
+let PM = null; // { id, name, selected:Set, upstream:[], probed, probing }
+
+function ensureProviderModelsModal() {
+  if ($("provModelModal")) return;
+  const box = document.createElement("div");
+  box.className = "db-modal";
+  box.id = "provModelModal";
+  box.hidden = true;
+  box.innerHTML = `
+    <div class="db-modal-card pm-card">
+      <div class="db-modal-head">
+        <div>
+          <h2 id="provModelTitle">模型清单</h2>
+          <span class="hint" id="provModelSub"></span>
+        </div>
+        <button class="btn small" id="provModelClose" type="button">关闭</button>
+      </div>
+      <div class="db-modal-body" id="provModelBody"></div>
+      <div class="db-modal-foot">
+        <div class="db-modal-right">
+          <button class="btn" id="provModelCancel" type="button">取消</button>
+          <button class="btn primary" id="provModelSave" type="button">保存模型清单</button>
+        </div>
+      </div>
+      <div class="db-form-status" id="provModelStatus"></div>
+    </div>`;
+  document.body.appendChild(box);
+  box.addEventListener("click", (ev) => {
+    if (ev.target.id === "provModelModal") closeProviderModels();
+  });
+  box.addEventListener("change", (ev) => {
+    const opt = ev.target.closest("input[data-pmopt]");
+    if (!opt) return;
+    toggleProviderModel(opt.dataset.pmopt, opt.checked);
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && box.hidden === false) {
+      ev.preventDefault();
+      closeProviderModels();
+    }
+  }, true);
+  box.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && ev.target.id === "provModelCustom" && !ev.isComposing) {
+      ev.preventDefault();
+      addProviderModelToSelection();
+    }
+  });
+}
+
+function renderProviderModelsDialog() {
+  if (!PM || !$("provModelBody")) return;
+  $("provModelTitle").textContent = `模型清单 · ${PM.name}`;
+  const h = (S.providerHealth || {})[String(PM.id)] || {};
+  $("provModelSub").textContent = PM.probed
+    ? `上游返回 ${PM.upstream.length} 个模型${PM.probing ? "（正在刷新…）" : ""}`
+    : (h.ok ? `上次探测 ${h.ms}ms · 上游 ${h.models} 个模型，还没拉取名单` : "还没探测过上游；点「拉取上游可用模型」拿真实名单");
+  const selected = [...PM.selected];
+  const upstreamSet = new Set(PM.upstream);
+  const chips = selected.map((m) => {
+    const bad = PM.probed && !upstreamSet.has(m);
+    return `<span class="pm-chip${bad ? " bad" : ""}" title="${bad ? "上游已不再提供这个模型名" : esc(m)}">${esc(m)}
+      <button type="button" class="pm-chip-x" data-pmrm="${esc(m)}" aria-label="移除 ${esc(m)}">×</button></span>`;
+  }).join("");
+  const stale = PM.probed ? selected.filter((m) => !upstreamSet.has(m)) : [];
+  const grid = PM.upstream.length
+    ? PM.upstream.map((m) => `<label class="pm-item" title="${esc(m)}">
+        <input type="checkbox" data-pmopt="${esc(m)}" ${PM.selected.has(m) ? "checked" : ""}><span>${esc(m)}</span></label>`).join("")
+    : `<div class="empty">${PM.probed ? "上游没有返回模型列表，可直接在下面手动添加。" : "先点「拉取上游可用模型」，别照着旧文档猜模型名。"}</div>`;
+  $("provModelBody").innerHTML = `
+    <div class="pm-block">
+      <div class="pm-head">
+        <b>这个供应商配了 <span class="hint" id="pmSelCount">${selected.length} 个</span></b>
+        <button class="btn small" type="button" data-pmprobe="1" ${PM.probing ? "disabled" : ""}>${PM.probing ? "正在拉取…" : "拉取上游可用模型"}</button>
+      </div>
+      <div class="pm-chips">${chips || `<span class="hint">还没有模型。勾选下面的上游模型，或手动添加。</span>`}</div>
+      ${stale.length ? `<div class="pm-warn">有 ${stale.length} 个模型名上游已经不提供了（${esc(stale.join("、"))}）。保存前建议去掉，否则发过去只会报错。</div>` : ""}
+    </div>
+    <div class="pm-block">
+      <div class="pm-head">
+        <b>上游可用 <span class="hint">${PM.upstream.length ? PM.upstream.length + " 个" : "未拉取"}</span></b>
+        <div class="row-actions">
+          <button class="btn small ghost" type="button" data-pmall="1">全选</button>
+          <button class="btn small ghost" type="button" data-pmnone="1">清空</button>
+        </div>
+      </div>
+      <div class="pm-grid">${grid}</div>
+      <div class="provider-model-add">
+        <input id="provModelCustom" placeholder="上游没列出来的模型名，输入后回车添加">
+        <button class="btn small" type="button" data-pmadd="1">添加</button>
+      </div>
+    </div>`;
+}
+
+function openProviderModels(id) {
+  const p = (S.providers || []).find((x) => String(x.id) === String(id));
+  if (!p) return;
+  ensureProviderModelsModal();
+  PM = { id: p.id, name: p.name, selected: new Set(splitProviderModels(p.models)),
+         upstream: [], probed: false, probing: false };
+  $("provModelStatus").textContent = "";
+  $("provModelModal").hidden = false;
+  renderProviderModelsDialog();
+}
+
+function closeProviderModels() {
+  PM = null;
+  if ($("provModelModal")) $("provModelModal").hidden = true;
+}
+
+async function probeProviderModels() {
+  if (!PM || PM.probing) return;
+  PM.probing = true;
+  renderProviderModelsDialog();
+  $("provModelStatus").textContent = "正在向上游要模型列表…";
+  try {
+    const r = await api(`/api/admin/providers/${PM.id}/test`, { method: "POST" });
+    PM.probing = false;
+    PM.probed = true;
+    PM.upstream = Array.isArray(r.models) ? r.models.slice() : [];
+    S.providerHealth = S.providerHealth || {};
+    S.providerHealth[String(PM.id)] = {
+      id: PM.id, ok: !!r.ok, state: r.ok ? "ok" : "fail", ms: r.ms || 0,
+      models: PM.upstream.length, detail: r.detail || "",
+      declared_models: [...PM.selected],
+      stale_models: r.ok ? [...PM.selected].filter((m) => !PM.upstream.includes(m)) : [],
+    };
+    renderProviderModelsDialog();
+    $("provModelStatus").textContent = r.ok
+      ? `已拉取：上游 ${PM.upstream.length} 个模型；不在这个列表里的已标红。`
+      : `拉取失败（${r.status || "?"}）：${r.detail || "无法连接"}；也可手动填写模型名。`;
+  } catch (e) {
+    PM.probing = false;
+    renderProviderModelsDialog();
+    $("provModelStatus").textContent = "拉取失败：" + e.message;
+  }
+}
+
+function toggleProviderModel(name, checked) {
+  if (!PM) return;
+  if (checked) PM.selected.add(name); else PM.selected.delete(name);
+  renderProviderModelsDialog();
+}
+
+function setAllProviderModels(all) {
+  if (!PM) return;
+  if (all) PM.upstream.forEach((m) => PM.selected.add(m));
+  else PM.selected.clear();
+  renderProviderModelsDialog();
+}
+
+function removeProviderModel(name) {
+  if (!PM) return;
+  PM.selected.delete(name);
+  renderProviderModelsDialog();
+}
+
+function addProviderModelToSelection() {
+  if (!PM) return;
+  const input = $("provModelCustom");
+  const names = splitProviderModels(input ? input.value : "");
+  if (!names.length) return;
+  names.forEach((m) => PM.selected.add(m));
+  renderProviderModelsDialog();
+  const next = $("provModelCustom");
+  if (next) next.focus();
+}
+
+async function saveProviderModels() {
+  if (!PM) return;
+  const name = PM.name;
+  const models = [...PM.selected].join(",");
+  const btn = $("provModelSave");
+  btn.disabled = true;
+  $("provModelStatus").textContent = "正在保存…";
+  try {
+    await api(`/api/admin/providers/${PM.id}`, {
+      method: "PATCH", body: JSON.stringify({ models }),
+    });
+    closeProviderModels();
+    await loadProviders();
+    uiToast(`已更新 ${name} 的模型清单（${models ? models.split(",").length : 0} 个）`, "good");
+  } catch (e) {
+    $("provModelStatus").textContent = "保存失败：" + e.message;
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 /* ---------------------------------------------------------------- 云端补强 */
@@ -861,6 +1066,7 @@ const dashRefreshBtn = $("refreshDashboard");
 if (dashRefreshBtn) dashRefreshBtn.addEventListener("click", () => loadDashboard().catch((e) => uiToast(e.message, "bad")));
 
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
-Object.assign(window, { applyProviderPreset, clearProviderModelPicker, loadAssist, loadFeedback, loadOverview, loadProviders, loadRequestDetail, loadRequests, loadRoutes, loadSmartRoute, probeProviders, renderRouteModelPicker, runSmartPreview, setSmartRouting, testProvider });
+Object.assign(window, { applyProviderPreset, clearProviderModelPicker, loadAssist, loadFeedback, loadOverview, loadProviders, loadRequestDetail, loadRequests, loadRoutes, loadSmartRoute, probeProviders, renderRouteModelPicker, runSmartPreview, setSmartRouting, testProvider,
+  openProviderModels, closeProviderModels, probeProviderModels, saveProviderModels, toggleProviderModel, setAllProviderModels, removeProviderModel, addProviderModelToSelection });
 
-export { PROVIDER_PRESETS, addProviderModel, agentCell, applyProviderPreset, assistModels, bindProviderModelPicker, bindRouteModelPicker, clearProviderModelPicker, dashDaysSel, dashRefreshBtn, initProviderModelPicker, loadAssist, loadDashboard, loadFeedback, loadOverview, loadProviders, loadRequestDetail, loadRequests, loadRouteOptions, loadRoutes, loadSmartRoute, loadTraceTimeline, parseSpanAttrs, probeProviders, providerHealthBadge, providerModelOptions, providerModelSelected, renderAssistLogs, renderProviderModelPicker, renderProviderPresets, renderRouteModelPicker, renderRouteProviderOptions, renderSmartCandidates, renderSmartRecent, renderSmartState, routeCloudModels, routeMapChips, routeModelBound, routeProviderName, runSmartPreview, saveAssist, setSmartRouting, smartTagsHtml, splitProviderModels, syncAssistModelOptions, syncProviderModelValue, syncRouteModelValue, testProvider, toolLabel };
+export { PROVIDER_PRESETS, addProviderModel, addProviderModelToSelection, agentCell, applyProviderPreset, assistModels, bindProviderModelPicker, bindRouteModelPicker, clearProviderModelPicker, closeProviderModels, dashDaysSel, dashRefreshBtn, ensureProviderModelsModal, initProviderModelPicker, loadAssist, loadDashboard, loadFeedback, loadOverview, loadProviders, loadRequestDetail, loadRequests, loadRouteOptions, loadRoutes, loadSmartRoute, loadTraceTimeline, openProviderModels, parseSpanAttrs, probeProviderModels, probeProviders, providerHealthBadge, providerModelCell, providerModelOptions, providerModelSelected, removeProviderModel, renderAssistLogs, renderProviderModelPicker, renderProviderModelsDialog, renderProviderPresets, renderRouteModelPicker, renderRouteProviderOptions, renderSmartCandidates, renderSmartRecent, renderSmartState, routeCloudModels, routeMapChips, routeModelBound, routeProviderName, runSmartPreview, saveAssist, saveProviderModels, setAllProviderModels, setSmartRouting, smartTagsHtml, splitProviderModels, syncAssistModelOptions, syncProviderModelValue, syncRouteModelValue, testProvider, toggleProviderModel, toolLabel };

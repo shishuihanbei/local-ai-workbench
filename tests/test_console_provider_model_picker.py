@@ -18,8 +18,8 @@ def test_provider_model_picker_renders_and_syncs():
     assert "function renderProviderModelPicker(" in js
     assert "function syncProviderModelValue(" in js
     assert "function addProviderModel(" in js
-    assert 'models: "glm-4.7-flash,glm-4.6v-flash"' in js
-    assert "glm-4-plus,glm-4-flash,glm-4-air" in js
+    assert 'models: "glm-5.3-flash,glm-4.7"' in js
+    assert "glm-5-turbo,glm-4.5-air" in js
 
 
 def test_provider_form_resets_picker():

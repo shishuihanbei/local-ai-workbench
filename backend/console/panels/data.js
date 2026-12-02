@@ -388,6 +388,14 @@ document.addEventListener("click", async (ev) => {
     }
     else if (t.id === "providerProbe") await probeProviders();
     else if (t.dataset.ptest) await testProvider(t.dataset.ptest);
+    else if (t.dataset.pmedit) openProviderModels(t.dataset.pmedit);
+    else if (t.id === "provModelClose" || t.id === "provModelCancel") closeProviderModels();
+    else if (t.id === "provModelSave") await saveProviderModels();
+    else if (t.dataset.pmprobe) await probeProviderModels();
+    else if (t.dataset.pmrm) removeProviderModel(t.dataset.pmrm);
+    else if (t.dataset.pmall) setAllProviderModels(true);
+    else if (t.dataset.pmnone) setAllProviderModels(false);
+    else if (t.dataset.pmadd) addProviderModelToSelection();
     else if (t.dataset.pdel) {
       if (!(await confirmInline("删除该供应商？", "确认删除"))) return;
       await api("/api/admin/providers/" + t.dataset.pdel, { method: "DELETE" });
