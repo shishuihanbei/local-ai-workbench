@@ -1463,6 +1463,14 @@ async def _migration_032_audit_trace(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_033_cluster_cooldown(db: aiosqlite.Connection) -> None:
+    """算力池节点冷却：连续失败/卡死后暂时摘除，别让下一次请求又卡满 180 秒。"""
+    await _add_column(db, "cluster_nodes", "fail_count", "fail_count INTEGER NOT NULL DEFAULT 0")
+    await _add_column(db, "cluster_nodes", "cooldown_until",
+                      "cooldown_until REAL NOT NULL DEFAULT 0")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1496,6 +1504,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (30, "tool_roles", _migration_030_tool_roles),
     (31, "mcp_servers", _migration_031_mcp_servers),
     (32, "audit_trace", _migration_032_audit_trace),
+    (33, "cluster_cooldown", _migration_033_cluster_cooldown),
 ]
 
 

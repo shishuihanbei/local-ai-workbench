@@ -42,15 +42,23 @@ function renderClusterNodes(nodes) {
     $("clusterNodeHint").textContent = "还没有节点。先在右边填写一台局域网机器的地址，保存后会自动探测一次。";
     return;
   }
-  $("clusterNodeHint").textContent = `共 ${nodes.length} 台，${nodes.filter((n) => n.status === "online").length} 台在线。状态每 30 秒自动检查一次。`;
+  const cooling = nodes.filter((n) => Number(n.cooling_seconds || 0) > 0).length;
+  $("clusterNodeHint").textContent = `共 ${nodes.length} 台，${nodes.filter((n) => n.status === "online").length} 台在线`
+    + (cooling ? `，${cooling} 台暂时摘除（失败/卡死后冷却）` : "") + "。状态每 30 秒自动检查一次。";
   box.innerHTML = nodes.map((n) => {
     const models = n.models || [];
     const badges = models.slice(0, 3).map((m) => `<span class="badge cat" title="${esc(m)}">${esc(m)}</span>`).join("")
       + (models.length > 3 ? `<span class="badge unknown">+${models.length - 3}</span>` : "");
-    return `<tr class="${n.status === "offline" ? "cluster-offline" : ""}">
+    // 失败/卡死过的节点会暂时摘除：写清还剩多久，别让人以为它还能接活。
+    const cool = Math.ceil(Number(n.cooling_seconds || 0));
+    const coolBadge = cool
+      ? `<span class="badge warn">暂时摘除 ${Math.floor(cool / 60)}:${String(cool % 60).padStart(2, "0")}</span>`
+      : "";
+    const failing = Number(n.fail_count || 0) > 1 ? `<span class="badge bad">连续失败 ${Number(n.fail_count)} 次</span>` : "";
+    return `<tr class="${n.status === "offline" && !cool ? "cluster-offline" : ""}">
       <td><div class="node-name">${esc(n.name)}</div>${n.note ? `<div class="hint">${esc(n.note)}</div>` : ""}</td>
       <td><span class="mono" style="font-size:12px">${esc(n.base_url)}</span><div class="hint">${n.has_key ? "已配 Key" : "无 Key"}</div></td>
-      <td>${clusterStatusBadge(n.status)}<div class="hint">${n.latency_ms ? n.latency_ms + " ms" : ""}${n.last_error ? `<br>${esc(n.last_error)}` : ""}</div></td>
+      <td>${clusterStatusBadge(n.status)} ${coolBadge}${failing}<div class="hint">${n.latency_ms ? n.latency_ms + " ms" : ""}${n.last_error ? `<br>${esc(n.last_error)}` : ""}</div></td>
       <td><div class="node-models">${badges || `<span class="hint">未读取到模型</span>`}</div></td>
       <td><span class="badge ok">w ${n.weight}</span> <span class="badge unknown">${n.active}/${n.max_concurrency}</span></td>
       <td><div class="row-actions">

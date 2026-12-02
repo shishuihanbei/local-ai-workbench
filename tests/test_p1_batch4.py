@@ -47,7 +47,7 @@ def test_migration_31_creates_mcp_servers(client):
     from backend.db import fetch_all
 
     rows = client.portal.call(
-        fetch_all, "SELECT version,name FROM schema_migrations ORDER BY version DESC LIMIT 1")
+        fetch_all, "SELECT version,name FROM schema_migrations WHERE version=32")
     cols = client.portal.call(fetch_all, "PRAGMA table_info(mcp_servers)")
     assert rows and rows[0]["version"] == 32 and rows[0]["name"] == "audit_trace"
     assert {"name", "transport", "command", "args", "url", "headers", "timeout",

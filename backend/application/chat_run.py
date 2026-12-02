@@ -38,6 +38,8 @@ def _idle_timeout_error(who: str) -> str:
 def _upstream_error(status: int, detail: str, model: str | None = None) -> str:
     """把上游错误翻成人能看懂的一句话，保留原始细节便于排查。"""
     low = (detail or "").lower()
+    if upstream.is_rate_limited(status, detail):
+        return upstream.rate_limit_message(f"上游 {model or '模型'}", 0)
     if status == 404 and model and ("not found" in low or "not_found" in low):
         return (f"模型 {model} 在该平台已不存在（可能被删除，或模型目录没对上）。"
                 "请重新选择模型；或在「模型」页确认平台已启动、模型已拉取。")
@@ -758,63 +760,76 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                         continue
                     tkey = str(target.get("key") or "")
                     tmodel = str(target.get("model") or model_name)
+                    who = f"{target.get('provider') or '上游'} {tmodel}"
                     sent = False
-                    try:
-                        headers = upstream.json_headers(tkey)
-                        async with httpx.AsyncClient(timeout=timeout) as client:
-                            async with client.stream(
-                                    "POST", f"{tbase}/chat/completions",
-                                    json={**payload, "model": tmodel},
-                                    headers=headers) as r:
-                                if r.status_code != 200:
-                                    detail = (await r.aread()).decode("utf-8", "replace")[:300]
-                                    if idx < len(targets) - 1:
-                                        errors.append(f"{target.get('provider') or '上游'} "
-                                                      f"{tmodel} HTTP {r.status_code}")
-                                        continue
-                                    raise RuntimeError(_upstream_error(
-                                        r.status_code, detail, tmodel))
-                                if idx > 0:
-                                    old_model = model_name
-                                    model_name = tmodel
-                                    decision.update({
-                                        "provider": target.get("provider"),
-                                        "provider_id": target.get("provider_id"),
-                                        "base": tbase,
-                                        "model": tmodel,
-                                        "price_in": float(target.get("price_in") or 0),
-                                        "price_out": float(target.get("price_out") or 0),
-                                    })
-                                    smart = decision.setdefault("smart", {})
-                                    smart["switched"] = True
-                                    smart["fallback_from"] = old_model
-                                    smart["fallback_used"] = tmodel
-                                    yield ("data: " + json.dumps({
-                                        "type": "route_switch", "from": old_model,
-                                        "to": tmodel, "provider": target.get("provider"),
-                                        "reason": "主模型首包失败，已自动切换备用模型",
-                                    }, ensure_ascii=False))
-                                async for line in r.aiter_lines():
-                                    sent = True
-                                    yield line
-                        return
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:
-                        if sent:
-                            raise RuntimeError(f"上游 {target.get('provider') or ''} "
-                                               f"{tmodel} 中断：{str(exc)[:160]}")
-                        if isinstance(exc, httpx.TimeoutException):
-                            errors.append(_idle_timeout_error(
-                                f"{target.get('provider') or '上游'} {tmodel}"))
-                            continue
-                        if idx < len(targets) - 1:
-                            errors.append(f"{target.get('provider') or '上游'} "
-                                          f"{tmodel}：{str(exc)[:120]}")
-                            continue
-                        raise RuntimeError(
-                            "所有候选模型都失败"
-                            + ("：" + "；".join(errors[-3:]) if errors else ""))
+                    rate_hits = 0
+                    move_on = False
+                    while True:
+                        try:
+                            headers = upstream.json_headers(tkey)
+                            async with httpx.AsyncClient(timeout=timeout) as client:
+                                async with client.stream(
+                                        "POST", f"{tbase}/chat/completions",
+                                        json={**payload, "model": tmodel},
+                                        headers=headers) as r:
+                                    if r.status_code != 200:
+                                        detail = (await r.aread()).decode("utf-8", "replace")[:300]
+                                        # 429 是上游限流（免费模型尤其常见）。同一个模型原地等一会儿再试，
+                                        # 不换模型：用户选的就是它，不能在我们这儿被悄悄改掉。
+                                        if (upstream.is_rate_limited(r.status_code, detail)
+                                                and not sent
+                                                and rate_hits < len(upstream.RATE_LIMIT_WAITS)):
+                                            await asyncio.sleep(
+                                                upstream.RATE_LIMIT_WAITS[rate_hits])
+                                            rate_hits += 1
+                                            continue
+                                        if upstream.is_rate_limited(r.status_code, detail):
+                                            errors.append(upstream.rate_limit_message(who, rate_hits))
+                                            move_on = True
+                                            break
+                                        if idx < len(targets) - 1:
+                                            errors.append(f"{who} HTTP {r.status_code}")
+                                            move_on = True
+                                            break
+                                        raise RuntimeError(_upstream_error(
+                                            r.status_code, detail, tmodel))
+                                    if idx > 0:
+                                        old_model = model_name
+                                        model_name = tmodel
+                                        decision.update({
+                                            "provider": target.get("provider"),
+                                            "provider_id": target.get("provider_id"),
+                                            "base": tbase,
+                                            "model": tmodel,
+                                            "price_in": float(target.get("price_in") or 0),
+                                            "price_out": float(target.get("price_out") or 0),
+                                        })
+                                        smart = decision.setdefault("smart", {})
+                                        smart["switched"] = True
+                                        smart["fallback_from"] = old_model
+                                        smart["fallback_used"] = tmodel
+                                        yield ("data: " + json.dumps({
+                                            "type": "route_switch", "from": old_model,
+                                            "to": tmodel, "provider": target.get("provider"),
+                                            "reason": "主模型首包失败，已自动切换备用模型",
+                                        }, ensure_ascii=False))
+                                    async for line in r.aiter_lines():
+                                        sent = True
+                                        yield line
+                            return
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:
+                            if sent:
+                                raise RuntimeError(f"上游 {who} 中断：{str(exc)[:160]}")
+                            if isinstance(exc, httpx.TimeoutException):
+                                errors.append(_idle_timeout_error(who))
+                            else:
+                                errors.append(f"{who}：{str(exc)[:120]}")
+                            move_on = True
+                            break
+                    if move_on:
+                        continue
                 if errors:
                     raise RuntimeError("所有候选模型都失败：" + "；".join(errors[-3:]))
                 return
@@ -822,17 +837,18 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
             attempts = pool_candidates[:max(
                 1, min(len(pool_candidates), 1 + int((pool_info or {}).get("retries") or 0)))]
             errors: list[str] = []
+            cooled: list[str] = []
             for candidate in attempts:
                 if await request.is_disconnected():
                     raise asyncio.CancelledError()
                 cluster.begin(candidate["node_id"])
                 sent = False
                 try:
-                    upstream = {**payload, "model": candidate["model"]}
+                    node_payload = {**payload, "model": candidate["model"]}
                     timeout = httpx.Timeout(connect=10, read=STREAM_IDLE_SECONDS, write=10, pool=10)
                     async with httpx.AsyncClient(timeout=timeout) as client:
                         async with client.stream(
-                                "POST", f"{candidate['base']}/chat/completions", json=upstream,
+                                "POST", f"{candidate['base']}/chat/completions", json=node_payload,
                                 headers=(_node_headers(candidate))) as r:
                             if r.status_code != 200:
                                 detail = (await r.aread()).decode("utf-8", "replace")[:300]
@@ -853,18 +869,23 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
+                    hung = isinstance(exc, httpx.TimeoutException)
                     if sent:
-                        await cluster.record_failure(candidate["node_id"], str(exc))
+                        await cluster.record_failure(candidate["node_id"], str(exc), timeout=hung)
                         raise RuntimeError(f"上游 {candidate['node_name']} 中断：{str(exc)[:160]}")
-                    await cluster.record_failure(candidate["node_id"], str(exc))
-                    if isinstance(exc, httpx.TimeoutException):
+                    # 卡死的节点起步冷却 5 分钟：别让下一条消息又等满 180 秒。
+                    await cluster.record_failure(candidate["node_id"], str(exc), timeout=hung)
+                    if hung:
                         errors.append(_idle_timeout_error(candidate["node_name"]))
+                        cooled.append(candidate["node_name"])
                     else:
                         errors.append(f"{candidate['node_name']}：{str(exc)[:120]}")
                     continue
                 finally:
                     cluster.end(candidate["node_id"])
-            raise RuntimeError("所有节点都失败" + ("：" + "；".join(errors[-3:]) if errors else ""))
+            note = (f"（{'、'.join(cooled)} 已暂时摘除，冷却期内不会再派活）" if cooled else "")
+            raise RuntimeError("所有节点都失败" + note
+                               + ("：" + "；".join(errors[-3:]) if errors else ""))
 
         # 全局并发上限 + 单账号限流：拿不到名额直接在流里返回错误事件，不占用模型。
         try:

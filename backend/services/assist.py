@@ -181,7 +181,11 @@ async def complete(t: dict[str, Any], messages: list[dict[str, Any]],
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(f"{t['base']}/chat/completions", json=payload, headers=headers)
         if resp.status_code != 200:
-            raise RuntimeError(f"云端补强返回 {resp.status_code}: {resp.text[:200]}")
+            detail = resp.text[:200]
+            if upstream.is_rate_limited(resp.status_code, detail):
+                raise RuntimeError(upstream.rate_limit_message(
+                    f"云端补强 {t.get('model') or ''}", 0))
+            raise RuntimeError(f"云端补强返回 {resp.status_code}: {detail}")
         data = resp.json()
     choice = (data.get("choices") or [{}])[0]
     content = str((choice.get("message") or {}).get("content") or "")

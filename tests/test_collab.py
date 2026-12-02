@@ -140,7 +140,7 @@ def test_collaboration_tables_and_permissions(admin_token):
         names = {t["name"] for t in tables}
         assert {"agents", "squads", "squad_members", "squad_agents", "squad_conversations",
                 "announcements", "tickets", "ticket_messages", "conversation_shares"} <= names
-        row = await fetch_one("SELECT version,name FROM schema_migrations ORDER BY version DESC LIMIT 1")
+        row = await fetch_one("SELECT version,name FROM schema_migrations WHERE version=32")
         assert row["version"] == 32 and row["name"] == "audit_trace"
     asyncio.run(check())
     from backend.security import PERMISSION_MODULES

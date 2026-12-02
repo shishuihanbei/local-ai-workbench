@@ -12,6 +12,10 @@ from __future__ import annotations
 
 from typing import Any
 
+# 上游限流（429）时的原地重试节奏，单位秒。同一模型先等一会儿再试，
+# 不换模型——用户选的模型不能在我们这儿被悄悄改掉。
+RATE_LIMIT_WAITS = (1.5, 4.0)
+
 
 def auth_header(key: Any) -> dict[str, str]:
     """Key 有效时返回 Authorization 头，否则返回空字典。"""
@@ -27,3 +31,19 @@ def json_headers(key: Any = "", extra: dict[str, str] | None = None) -> dict[str
         if value:
             headers[name] = value
     return headers
+
+
+def is_rate_limited(status: int, detail: str = "") -> bool:
+    """上游限流：HTTP 429，或智谱那种 200 包着 code 1305 的写法。"""
+    if int(status or 0) == 429:
+        return True
+    text = (detail or "").replace(" ", "").lower()
+    return '"code":"1305"' in text or "访问量过大" in text or "rate_limit" in text
+
+
+def rate_limit_message(who: str, retries: int = 0) -> str:
+    """429 说人话：这不是我们坏了，是这个免费模型现在挤不进去。"""
+    text = f"{who} 被上游限流（429）：这个模型当前访问量过大"
+    if retries:
+        text += f"，已原地重试 {retries} 次仍未恢复"
+    return text + "。稍等 10–30 秒再发一次，或换一个模型 / 用本机模型。"

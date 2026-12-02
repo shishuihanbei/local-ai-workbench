@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -405,11 +406,25 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
     async def default_caller(payload: dict[str, Any]) -> dict[str, Any]:
         timeout = httpx.Timeout(connect=10, read=300, write=10, pool=10)
         headers = upstream.json_headers(key)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            r = await client.post(f"{base}/chat/completions", json=payload, headers=headers)
-        if r.status_code != 200:
+        # 429 是上游限流（智谱的免费模型最常见）。同一个模型原地等一下再试，
+        # 不换模型——用户选的模型不能在我们这儿被悄悄改掉。
+        rate_hits = 0
+        while True:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                r = await client.post(f"{base}/chat/completions", json=payload, headers=headers)
             detail = (r.text or "")[:300]
+            if (r.status_code != 200
+                    and upstream.is_rate_limited(r.status_code, detail)
+                    and rate_hits < len(upstream.RATE_LIMIT_WAITS)):
+                await asyncio.sleep(upstream.RATE_LIMIT_WAITS[rate_hits])
+                rate_hits += 1
+                continue
+            break
+        if r.status_code != 200:
             low = detail.lower()
+            if upstream.is_rate_limited(r.status_code, detail):
+                raise RuntimeError(upstream.rate_limit_message(
+                    f"上游 {payload.get('model') or model}", rate_hits))
             if r.status_code == 404 and ("not found" in low or "not_found" in low):
                 raise RuntimeError(
                     f"模型 {payload.get('model')} 在该平台已不存在（可能被删除，或模型目录没对上）。"

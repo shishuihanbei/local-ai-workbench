@@ -102,6 +102,11 @@ async def refresh_node(node: dict | int) -> dict[str, Any]:
          int(result.get("latency_ms") or 0), "" if result["ok"] else str(result.get("detail") or "")[:300],
          now, status, now, node["id"]),
     )
+    if not result["ok"]:
+        # /models 都连不上：先冷却 60 秒，别让它继续接活；已有更长的冷却不缩短。
+        await execute(
+            "UPDATE cluster_nodes SET cooldown_until=CASE WHEN cooldown_until>? THEN cooldown_until ELSE ? END "
+            "WHERE id=?", (now, now + 60, node["id"]))
     return {**result, "status": status, "node_id": node["id"]}
 
 
@@ -133,6 +138,9 @@ def _public_node(row: dict) -> dict[str, Any]:
         "last_error": row.get("last_error") or "",
         "last_check_at": row.get("last_check_at"),
         "last_ok_at": row.get("last_ok_at"),
+        "fail_count": int(row.get("fail_count") or 0),
+        "cooldown_until": float(row.get("cooldown_until") or 0),
+        "cooling_seconds": cooling_left(row),
         "note": row.get("note") or "",
         "active": active_count(row["id"]),
     }
@@ -303,14 +311,35 @@ def end(node_id: int) -> None:
 async def record_success(node_id: int, latency_ms: int = 0) -> None:
     await execute(
         "UPDATE cluster_nodes SET status='online',last_ok_at=?,last_error='',"
+        "fail_count=0,cooldown_until=0,"
         "latency_ms=CASE WHEN ?>0 THEN ? ELSE latency_ms END WHERE id=?",
         (time.time(), max(0, int(latency_ms)), max(0, int(latency_ms)), node_id))
 
 
-async def record_failure(node_id: int, error: str) -> None:
+async def record_failure(node_id: int, error: str, *, timeout: bool = False) -> None:
+    """失败一次就暂时摘除一段时间。
+
+    timeout 指卡死（连了 180 秒一个字没吐）——这种节点最坑人：一旦再被调度到，
+    就是又等三分钟。所以起步就冷却 5 分钟，连续失败按 2 倍翻，封顶半小时。
+    普通连接失败起步 60 秒，连续失败同样翻倍。
+    """
+    row = await fetch_one("SELECT fail_count FROM cluster_nodes WHERE id=?", (node_id,))
+    count = int((row or {}).get("fail_count") or 0) + 1
+    base = 300 if timeout else 60
+    cooldown = min(1800, base * (2 ** min(count - 1, 5)))
+    now = time.time()
     await execute(
-        "UPDATE cluster_nodes SET status='offline',last_error=?,last_check_at=? WHERE id=?",
-        (str(error or "连接失败")[:300], time.time(), node_id))
+        "UPDATE cluster_nodes SET status='offline',fail_count=?,cooldown_until=?,"
+        "last_error=?,last_check_at=? WHERE id=?",
+        (count, now + cooldown, str(error or "连接失败")[:300], now, node_id))
+
+
+def cooling_left(node: dict, now: float | None = None) -> int:
+    """还剩多少秒处于冷却；0 表示可以接活。"""
+    until = float(node.get("cooldown_until") or 0)
+    if until <= 0:
+        return 0
+    return max(0, int(until - (now if now is not None else time.time())))
 
 
 async def candidates(pool_name: str) -> tuple[dict | None, list[dict[str, Any]]]:
@@ -320,10 +349,12 @@ async def candidates(pool_name: str) -> tuple[dict | None, list[dict[str, Any]]]
         return None, []
     rows = await fetch_all(
         "SELECT m.id member_id,m.node_id,m.remote_model,m.weight member_weight,m.enabled member_enabled,"
-        "n.name node_name,n.base_url,n.api_key,n.weight node_weight,n.status,n.max_concurrency,n.latency_ms "
+        "n.name node_name,n.base_url,n.api_key,n.weight node_weight,n.status,n.max_concurrency,n.latency_ms,"
+        "n.cooldown_until,n.fail_count "
         "FROM cluster_members m JOIN cluster_nodes n ON n.id=m.node_id "
         "WHERE m.pool_id=? AND m.enabled=1 AND n.enabled=1 ORDER BY m.id", (pool["id"],))
     items: list[dict[str, Any]] = []
+    now = time.time()
     for row in rows:
         try:
             key = secrets_store.decrypt(row.get("api_key") or "")
@@ -335,7 +366,16 @@ async def candidates(pool_name: str) -> tuple[dict | None, list[dict[str, Any]]]
         active = active_count(row["node_id"])
         cap = max(1, int(row.get("max_concurrency") or 4))
         weight = max(1, int(row.get("member_weight") or 1)) * max(1, int(row.get("node_weight") or 1))
-        status_rank = 0 if row.get("status") == "online" else (1 if row.get("status") != "offline" else 2)
+        cooldown_until = float(row.get("cooldown_until") or 0)
+        cooling = cooldown_until > now
+        if cooling:
+            status_rank = 4
+        elif row.get("status") == "online":
+            status_rank = 0
+        elif row.get("status") != "offline":
+            status_rank = 1
+        else:
+            status_rank = 2
         score = (active + 0.25) / weight
         if active >= cap:
             score *= 20
@@ -350,16 +390,23 @@ async def candidates(pool_name: str) -> tuple[dict | None, list[dict[str, Any]]]
             "active": active,
             "latency_ms": int(row.get("latency_ms") or 0),
             "status": row.get("status") or "unknown",
+            "cooling": cooling,
+            "cooldown_until": cooldown_until,
+            "fail_count": int(row.get("fail_count") or 0),
             "_rank": status_rank,
             "_score": score,
             "_member_id": row["member_id"],
         })
+    # 还有能用的节点时，把冷却中的节点直接摘出去：宁可换一台，也不要再卡 180 秒。
+    usable = [i for i in items if not i["cooling"] and i["status"] != "offline"]
+    if usable and len(usable) < len(items):
+        items = usable
     if pool.get("strategy") == "round_robin" and items:
         start = _rr.get(int(pool["id"]), 0) % len(items)
         items = items[start:] + items[:start]
         _rr[int(pool["id"])] = (start + 1) % len(items)
     else:
-        items.sort(key=lambda x: (x["_rank"], x["_score"], x["node_id"]))
+        items.sort(key=lambda x: (x["_rank"], x["cooldown_until"], x["_score"], x["node_id"]))
     for item in items:
         item.pop("_rank", None)
         item.pop("_score", None)

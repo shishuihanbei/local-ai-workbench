@@ -183,7 +183,7 @@ def test_download_generated_requires_owner(client, admin_token):
 def test_generated_table_and_list(client, admin_token):
     from backend.db import fetch_all, fetch_one
     row = asyncio.run(fetch_one(
-        "SELECT version,name FROM schema_migrations ORDER BY version DESC LIMIT 1"))
+        "SELECT version,name FROM schema_migrations WHERE version=32"))
     assert row["version"] == 32 and row["name"] == "audit_trace"
     columns = {r["name"] for r in asyncio.run(fetch_all("PRAGMA table_info(generated_files)"))}
     assert {"expires_at", "deleted_at"} <= columns

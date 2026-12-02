@@ -43,7 +43,7 @@ def test_migration_32_adds_audit_trace_column(client):
     from backend.db import fetch_all, fetch_one
 
     row = asyncio.run(fetch_one(
-        "SELECT version,name FROM schema_migrations ORDER BY version DESC LIMIT 1"))
+        "SELECT version,name FROM schema_migrations WHERE version=32"))
     assert row["version"] == 32 and row["name"] == "audit_trace"
     cols = {r["name"] for r in asyncio.run(fetch_all("PRAGMA table_info(audit_logs)"))}
     assert "trace_id" in cols
