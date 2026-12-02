@@ -1,27 +1,29 @@
 /* 控制台 · 一键诊断：把 /api/admin/diagnose 的结果按分组渲染成红黄绿清单 */
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "../shared/api.js";
-import { esc, uiToast, $ } from "../shared/dom.js";
+import { esc, uiToast } from "../shared/dom.js";
 
 "use strict";
 
 const DIAG_ICON = { ok: "✓", warn: "!", fail: "×" };
+/* 本页的 id 查询统一走 getElementById：传进来带不带 # 都能命中。 */
+const q = (id) => document.getElementById(String(id).replace(/^#/, ""));
 
 async function loadDiagnosePage() {
-  const run = $("#diagRun");
+  const run = q("#diagRun");
   if (run && !run.dataset.bound) {
     run.dataset.bound = "1";
     run.addEventListener("click", () => runDiagnose());
   }
-  const box = $("#diagGroups");
+  const box = q("#diagGroups");
   if (box && !box.dataset.items) {
     box.innerHTML = `<div class="diag-empty">还没有检查结果，点「开始体检」。</div>`;
   }
 }
 
 async function runDiagnose() {
-  const btn = $("#diagRun");
-  const groups = $("#diagGroups");
+  const btn = q("#diagRun");
+  const groups = q("#diagGroups");
   if (btn) { btn.disabled = true; btn.textContent = "正在检查…"; }
   try {
     const d = await api("/api/admin/diagnose");
@@ -39,17 +41,17 @@ async function runDiagnose() {
 
 function renderDiagnose(d) {
   const sum = d.summary || {};
-  const sumEl = $("#diagSum");
+  const sumEl = q("#diagSum");
   if (sumEl) {
     const level = sum.fail ? "fail" : (sum.warn ? "warn" : "ok");
     sumEl.className = `diag-sum ${level}`;
     sumEl.innerHTML = `<b>${sum.ok || 0}</b> 项通过 · <b>${sum.warn || 0}</b> 项关注 · `
       + `<b>${sum.fail || 0}</b> 项待处理 · 用时 ${(sum.elapsed_ms || 0) / 1000}s`;
   }
-  const when = $("#diagWhen");
+  const when = q("#diagWhen");
   if (when) when.textContent = d.generated_at ? `检查于 ${d.generated_at}` : "";
 
-  const groups = $("#diagGroups");
+  const groups = q("#diagGroups");
   if (!groups) return;
   const items = d.items || [];
   groups.dataset.items = "1";

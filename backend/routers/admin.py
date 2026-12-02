@@ -453,7 +453,26 @@ async def diagnose(user: dict = Depends(admin_user)):
     else:
         add("配置", "config.json", "warn", "不存在，使用默认配置")
 
-    # 6. 日志目录
+    # 6. 插件扩展
+    try:
+        from ..services import plugins as plugin_host
+        pst = plugin_host.state()
+        items_p = pst.get("items") or []
+        broken = [i["id"] for i in items_p if i.get("error")]
+        loaded = [i["id"] for i in items_p if i.get("loaded")]
+        if broken:
+            add("插件", "插件清单", "fail", "有问题的插件：" + "、".join(broken[:6]),
+                "看插件页的错误说明，修好清单或入口文件后点「重新扫描」")
+        elif not pst.get("enabled"):
+            add("插件", "插件总开关", "ok",
+                f"关闭，扫描到 {len(items_p)} 个插件",
+                "需要时到「插件」页打开总开关")
+        else:
+            add("插件", "插件加载", "ok", f"已加载 {len(loaded)}/{len(items_p)} 个插件")
+    except Exception as exc:
+        add("插件", "插件加载", "warn", f"读取失败：{str(exc)[:120]}")
+
+    # 7. 日志目录
     try:
         logs = sorted((DATA_DIR / "logs").glob("*.log"), key=lambda p: p.stat().st_mtime)[-1:]
         if logs:

@@ -25,10 +25,21 @@ function pluginBadges(p) {
   return parts.join("");
 }
 
+function pluginOrigin(p) {
+  const dirs = PLUGIN_STATE.dirs || [];
+  const path = String(p.path || "").replace(/\\/g, "/");
+  const idx = dirs.map((d) => String(d).replace(/\\/g, "/").toLowerCase())
+    .findIndex((d) => d && path.toLowerCase().startsWith(d));
+  const label = idx === 0 ? "程序自带" : idx === 1 ? "数据目录" : "其他位置";
+  const folder = path.split("/").filter(Boolean).pop() || "";
+  return { label, folder };
+}
+
 function pluginRow(p) {
   const hooks = (p.hooks || []).map((h) => `<code>${esc(h)}</code>`).join(" ") || '<span class="hint">未声明</span>';
   const toggle = p.enabled ? "停用" : "启用";
   const disabled = PLUGIN_STATE.enabled ? "" : "disabled";
+  const origin = pluginOrigin(p);
   return `<article class="plugin-card">
     <div class="plugin-card-main">
       <div class="plugin-card-head">
@@ -39,6 +50,7 @@ function pluginRow(p) {
       <div class="plugin-card-desc">${esc(p.description || "没有写说明")}</div>
       <div class="plugin-card-meta">
         <span>钩子：${hooks}</span>
+        <span title="${esc(p.path || "")}">位置：${origin.label}${origin.folder ? " · " + esc(origin.folder) : ""}</span>
         ${p.author ? `<span>作者：${esc(p.author)}</span>` : ""}
       </div>
     </div>

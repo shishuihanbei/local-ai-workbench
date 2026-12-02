@@ -141,6 +141,8 @@ const TAB_MODULES = {
   deploy: "deploy", cluster: "cluster", models: "models",
   kb: "kb", library: "library", memory: "memory", backup: "backup",
   audit: "audit", database: "database", share: "share",
+  plugins: "plugins",
+  diagnose: "overview",
 };
 
 function applyAdminPermissions(user) {

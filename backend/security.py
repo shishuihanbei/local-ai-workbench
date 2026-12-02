@@ -216,6 +216,7 @@ PERMISSION_MODULES: dict[str, str] = {
     "announcements": "公告",
     "tickets": "服务台",
     "conv_shares": "对话分享",
+    "plugins": "插件扩展",
 }
 
 # 权限分组只影响控制台里的勾选顺序，不参与鉴权。
@@ -232,6 +233,7 @@ PERMISSION_GROUPS: dict[str, str] = {
     "auth": "系统与安全", "backup": "系统与安全", "audit": "系统与安全",
     "database": "系统与安全", "share": "系统与安全", "front": "系统与安全",
     "moderation": "系统与安全", "requests": "系统与安全",
+    "plugins": "系统与安全",
 }
 PERMISSION_GROUP_ORDER = ("概览", "模型与资源", "用户与协作", "系统与安全", "其他")
 
@@ -258,6 +260,7 @@ ADMIN_PATH_PERMISSIONS: list[tuple[str, str]] = [
     ("/api/admin/cluster", "cluster"),
     ("/api/admin/memory", "memory"),
     ("/api/admin/database", "database"),
+    ("/api/admin/plugins", "plugins"),
     ("/api/admin/roles", "users"),
     ("/api/admin/groups", "users"),
     ("/api/admin/users", "users"),
