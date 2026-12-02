@@ -4,6 +4,7 @@
  * 模块能读到全局词法绑定，所以调用方式不变。
  */
 import { api, token } from "./shared/api.js";
+import { initI18n } from "./shared/i18n.js";
 
 let st = null;
 try {
@@ -32,6 +33,7 @@ if (!st || st.initialized) {
         applyAdminPermissions(me.user);
         applyBranding(S.branding, me.user.username);
         showMain();
+        try { await initI18n(); } catch { /* 目录加载失败不阻塞进后台 */ }
         try {
           const la = await api("/api/system/local-access");
           S.localClient = !!la.local;

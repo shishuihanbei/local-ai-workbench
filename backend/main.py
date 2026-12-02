@@ -31,7 +31,7 @@ from .version import ASSET_VERSION, VERSION
 from . import logbus
 from .db import init_db, close_shared
 from .routers import (admin, apikeys, auth, auth_admin, branding, chat, cluster, collab, database, engines,
-                      files, front as front_admin, kb,
+                      files, front as front_admin, i18n, kb,
                       library, memory,
                       models, my_memory, onboarding, openai_api, ops, prompts as prompt_admin, system,
                       update, upload_admin, users, workbench)
@@ -323,7 +323,7 @@ for r in (auth.router, auth_admin.router, branding.router, users.router, chat.ro
           front_admin.router, front_admin.admin_router,
           engines.router,
           collab.router, collab.admin_router, workbench.router, upload_admin.router,
-          onboarding.router, update.router):
+          onboarding.router, update.router, i18n.router):
     app.include_router(r)
 
 
