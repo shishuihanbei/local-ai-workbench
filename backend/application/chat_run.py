@@ -1147,7 +1147,8 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                         "ttft_ms": ttft_ms, "total_ms": elapsed_ms,
                         "tokens_in": ptok, "tokens_out": ctok,
                         "tool_rounds": tool_rounds,
-                        "tool_images": [u for a in agent_trace for u in (a.get("images") or [])][:8]}
+                        "tool_images": [u for a in agent_trace for u in (a.get("images") or [])][:8],
+                        "tool_media": [m for a in agent_trace for m in (a.get("media") or [])][:8]}
                 msg_id = await execute(
                     "INSERT INTO messages(conversation_id,role,content,reasoning,tokens,meta,created_at) "
                     "VALUES(?,?,?,?,?,?,?)",

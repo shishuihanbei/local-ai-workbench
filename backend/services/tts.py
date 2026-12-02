@@ -79,3 +79,79 @@ def audio_path(name: str) -> Path | None:
         return None
     p = AUDIO_DIR / name
     return p if p.exists() else None
+
+
+# ---------------------------------------------------------------- 本地兜底（Windows SAPI）
+# Edge TTS 走的是微软消费版接口，被限流或网络不通时 403；本地 SAPI 虽然音色少，
+# 但离线可用，能保证「语音生成」这条路不断。
+SAPI_VOICE_MAP = {
+    "zh-CN-XiaoxiaoNeural": "Microsoft Huihui",
+    "zh-CN-XiaoyiNeural": "Microsoft Huihui",
+    "zh-CN-XiaochenNeural": "Microsoft Huihui",
+    "zh-CN-XiaohanNeural": "Microsoft Huihui",
+    "zh-CN-XiaomengNeural": "Microsoft Huihui",
+    "zh-CN-XiaomoNeural": "Microsoft Huihui",
+    "zh-CN-XiaoruiNeural": "Microsoft Yaoyao",
+    "zh-CN-XiaoxuanNeural": "Microsoft Yaoyao",
+    "zh-CN-XiaoyanNeural": "Microsoft Yaoyao",
+    "zh-CN-YunxiNeural": "Microsoft Kangkang",
+    "zh-CN-YunjianNeural": "Microsoft Kangkang",
+    "zh-CN-YunyangNeural": "Microsoft Kangkang",
+    "zh-CN-YunxiaNeural": "Microsoft Kangkang",
+    "zh-CN-YunzeNeural": "Microsoft Kangkang",
+}
+SAPI_FALLBACK = ("Microsoft Huihui", "Microsoft Yaoyao", "Microsoft Kangkang")
+SAPI_SCRIPT = """Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+try {{ $s.SelectVoice('{voice}') }} catch {{ }}
+$s.SetOutputToWaveFile('{out}')
+$s.Speak([IO.File]::ReadAllText('{src}', [Text.Encoding]::UTF8))
+$s.Dispose()
+"""
+
+
+def local_available() -> bool:
+    import shutil
+    import sys
+    return sys.platform == "win32" and bool(shutil.which("powershell"))
+
+
+def _sapi_voice(voice: str | None) -> str:
+    return SAPI_VOICE_MAP.get(str(voice or ""), SAPI_FALLBACK[0])
+
+
+async def synthesize_local(text: str, voice: str | None = None) -> dict:
+    """Windows 本地 SAPI 合成：输出 16k wav，不依赖任何外部服务。"""
+    import base64
+    import shutil
+    import tempfile
+
+    text = (text or "").strip()[:2000]
+    if not text:
+        raise ValueError("文本为空")
+    if not local_available():
+        raise RuntimeError("当前系统没有可用的本地语音引擎")
+    pwsh = shutil.which("powershell") or "powershell"
+    AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}.wav"
+    out = AUDIO_DIR / name
+    tmp_txt = Path(tempfile.gettempdir()) / f"tts-{uuid.uuid4().hex}.txt"
+    tmp_txt.write_text(text, encoding="utf-8")
+    script = SAPI_SCRIPT.format(
+        voice=_sapi_voice(voice),
+        out=str(out).replace("\\", "/"),
+        src=str(tmp_txt).replace("\\", "/"),
+    )
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode()
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            pwsh, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        _, err = await asyncio.wait_for(proc.communicate(), timeout=60)
+        size = out.stat().st_size if out.exists() else 0
+        if size < 1024:
+            raise RuntimeError((err or b"").decode("utf-8", "ignore")[:160] or "本地合成没有产出声音")
+    finally:
+        tmp_txt.unlink(missing_ok=True)
+    return {"file": name, "path": str(out), "duration": round(size / 32000, 1),
+            "voice": _sapi_voice(voice), "bytes": size, "provider": "sapi"}

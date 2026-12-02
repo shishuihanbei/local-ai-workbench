@@ -82,6 +82,7 @@
       renderThinkingSteps(row);
     }
     if (opts.tool_images && opts.tool_images.length) appendToolImages(row, opts.tool_images);
+    if (opts.tool_media && opts.tool_media.length && window.MediaUI) MediaUI.append(row, opts.tool_media);
     if (opts.web) renderWebTags(row, opts.web);
     if (opts.files && opts.files.length) renderFiles(row, opts.files);
     if (opts.actions) renderActions(row, opts.content || "", opts);
@@ -489,6 +490,7 @@
     noteAssistantAction(row, action);
     renderThinkingSteps(row);
     if (action.images && action.images.length) appendToolImages(row, action.images);
+    if (action.media && action.media.length && window.MediaUI) MediaUI.append(row, action.media);
     if (action.status !== "skip" && Array.isArray(action.sources) && action.sources.length) {
       const kbItems = action.sources
         .filter((s) => s && s.chunk_id)

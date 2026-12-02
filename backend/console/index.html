@@ -2323,6 +2323,76 @@ ollama pull qwen2.5:7b
     </section>
     <section class="panel">
       <div class="panel-head">
+        <h2>视频生成</h2>
+        <span class="hint">OpenAI 兼容视频接口 / ComfyUI 工作流 / 自定义工具三选一；试跑走和对话同一套任务状态机</span>
+      </div>
+      <div class="form-grid">
+        <label class="vid-field"><span>引擎</span>
+          <select id="vidProvider" aria-label="视频引擎">
+            <option value="openai">OpenAI 兼容视频接口</option>
+            <option value="comfyui">ComfyUI 视频工作流</option>
+            <option value="custom">自定义工具</option>
+          </select>
+        </label>
+        <label class="vid-field"><span>接口地址</span>
+          <input id="vidBase" placeholder="http://127.0.0.1:8188" maxlength="600">
+        </label>
+        <label class="vid-field"><span>模型名（可空）</span>
+          <input id="vidModel" placeholder="kling-v1 / seedance" maxlength="120">
+        </label>
+        <label class="vid-field"><span>分辨率</span>
+          <input id="vidSize" placeholder="1280x720" maxlength="20">
+        </label>
+        <label class="vid-field"><span>时长（秒）</span>
+          <input id="vidSeconds" type="number" min="1" max="60" step="1" placeholder="5">
+        </label>
+        <label class="vid-field"><span>帧率</span>
+          <input id="vidFps" type="number" min="6" max="60" step="1" placeholder="24">
+        </label>
+        <label class="vid-field"><span>超时（秒）</span>
+          <input id="vidTimeout" type="number" min="30" max="1800" step="1" placeholder="300">
+        </label>
+        <label class="vid-field"><span>自定义工具名（custom 引擎）</span>
+          <input id="vidTool" placeholder="kling_video" maxlength="32">
+        </label>
+        <label class="vid-field vid-wide"><span>ComfyUI 工作流（Save API Format 导出，可空）</span>
+          <textarea id="vidWorkflow" rows="4" placeholder="可用占位符 {{prompt}} {{negative}} {{width}} {{height}} {{seconds}} {{fps}} {{seed}}"></textarea>
+        </label>
+        <label class="vid-field vid-wide"><span>试跑用的画面描述</span>
+          <textarea id="vidPrompt" rows="3" placeholder="例如：黄昏海面上一艘小船的剪影，镜头缓慢前推"></textarea>
+        </label>
+        <div class="vid-actions">
+          <button class="btn primary" id="saveVideo">保存配置</button>
+          <button class="btn" id="testVideo">试跑生成</button>
+          <button class="btn small" id="refreshVideo">刷新</button>
+        </div>
+      </div>
+      <span class="hint" id="videoHint">当前没有保存过视频配置</span>
+      <div class="img-preview" id="videoPreview"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>素材库</h2>
+        <span class="hint">生成过的图片 / 视频 / 音频 / 文件都归档在这里；收藏的排前面，删除会连磁盘文件一起清掉</span>
+        <div class="row-actions"><button class="btn small" id="refreshMedia">刷新</button></div>
+      </div>
+      <div class="form-grid">
+        <select id="mediaKind" aria-label="按类型筛选">
+          <option value="">全部类型</option>
+          <option value="image">图片</option>
+          <option value="video">视频</option>
+          <option value="audio">音频</option>
+          <option value="file">文件</option>
+        </select>
+        <input id="mediaQuery" placeholder="搜提示词 / 文件名 / 标签" maxlength="80">
+        <label class="checkline"><input type="checkbox" id="mediaStar"> 只看收藏</label>
+        <button class="btn" id="loadMedia">筛选</button>
+      </div>
+      <span class="hint" id="mediaCount">还没有素材</span>
+      <div class="media-lib" id="mediaLib"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
         <h2>最近调用</h2>
         <span class="hint">对话里真正执行过的工具，含参数摘要、耗时与成败</span>
         <div class="row-actions"><button class="btn small" id="refreshToolCalls">刷新</button></div>

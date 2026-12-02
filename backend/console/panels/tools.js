@@ -55,6 +55,12 @@ async function loadToolsAdmin() {
   if (typeof loadImageConfig === "function") {
     try { await loadImageConfig(); } catch (e) { /* 生图配置读不到不影响主表 */ }
   }
+  if (typeof loadVideoConfig === "function") {
+    try { await loadVideoConfig(); } catch (e) { /* 视频配置读不到不影响主表 */ }
+  }
+  if (typeof loadMediaLibrary === "function") {
+    try { await loadMediaLibrary(); } catch (e) { /* 素材库读不到不影响主表 */ }
+  }
 }
 
 async function loadToolTemplates() {
@@ -546,13 +552,182 @@ async function runImage() {
   if (r.ok) uiToast("生成成功");
 }
 
+/* ---------------- 视频生成 ---------------- */
+let VID_CONFIG = {};
+
+function fillVideoForm(cfg) {
+  VID_CONFIG = cfg || {};
+  if (!$("vidProvider")) return;
+  $("vidProvider").value = cfg.provider || "openai";
+  $("vidBase").value = cfg.base_url || "";
+  $("vidModel").value = cfg.model || "";
+  $("vidSize").value = cfg.size || "1280x720";
+  $("vidSeconds").value = String(Number(cfg.seconds) || 5);
+  $("vidFps").value = String(Number(cfg.fps) || 24);
+  $("vidTimeout").value = String(Number(cfg.timeout) || 300);
+  $("vidTool").value = cfg.tool || "";
+  $("vidWorkflow").value = cfg.workflow || "";
+  $("videoHint").textContent = cfg.workflow_hint
+    || `当前：${cfg.provider || "openai"} · ${cfg.base_url || "未填地址"} · ${cfg.size || ""}`;
+}
+
+async function loadVideoConfig() {
+  if (!$("vidProvider")) return;
+  const d = await api("/api/media/config");
+  fillVideoForm(d.video || {});
+}
+
+async function saveVideoConfig() {
+  const video = {
+    provider: $("vidProvider").value,
+    base_url: $("vidBase").value.trim(),
+    model: $("vidModel").value.trim(),
+    size: $("vidSize").value.trim() || "1280x720",
+    seconds: Number($("vidSeconds").value) || 5,
+    fps: Number($("vidFps").value) || 24,
+    timeout: Number($("vidTimeout").value) || 300,
+    tool: $("vidTool").value.trim(),
+    workflow: $("vidWorkflow").value,
+  };
+  const r = await api("/api/media/config", { method: "POST", body: JSON.stringify({ video }) });
+  fillVideoForm(r.video || video);
+  uiToast("视频配置已保存");
+}
+
+/* 试跑是异步任务：卡片里跑进度条，结束再换播放器，跟对话里看到的一致 */
+function watchVideoJob(jobId, box) {
+  const started = Date.now();
+  const tick = async () => {
+    if (!document.body.contains(box)) return;
+    let job = null;
+    try {
+      job = await api(`/api/media/jobs/${jobId}`);
+    } catch (e) {
+      box.innerHTML = `<div class="hint">❌ ${esc(e.message || "任务查询失败")}</div>`;
+      return;
+    }
+    if (job.status === "succeeded") {
+      const vids = (job.media || [])
+        .map((m) => `<video src="${esc(m.url)}" controls preload="metadata" playsinline
+          style="width:100%;max-width:480px;border-radius:10px;background:#000;margin-top:8px"></video>`)
+        .join("");
+      box.innerHTML = `<div class="hint">✅ 生成完成（${Number(job.elapsed_ms) || 0} 毫秒）</div>${vids}`;
+      return;
+    }
+    if (job.status === "failed" || job.status === "cancelled") {
+      box.innerHTML = `<div class="hint">❌ ${esc(job.error || "生成失败")}</div>`;
+      return;
+    }
+    const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
+    box.innerHTML = `<div class="hint">生成中 ${pct}% · ${esc(job.stage || "排队中")}</div>
+      <div style="height:4px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:6px">
+        <i style="display:block;height:100%;width:${pct}%;background:var(--brand);transition:width .3s"></i></div>`;
+    if (Date.now() - started < 25 * 60 * 1000) setTimeout(tick, 1500);
+  };
+  tick();
+}
+
+async function runVideoTest() {
+  const prompt = ($("vidPrompt").value || "").trim();
+  if (!prompt) throw new Error("先写画面描述");
+  const box = $("videoPreview");
+  box.innerHTML = '<div class="hint">提交任务…</div>';
+  const body = {
+    prompt,
+    provider: $("vidProvider").value,
+    base_url: $("vidBase").value.trim(),
+    model: $("vidModel").value.trim(),
+    size: $("vidSize").value.trim(),
+    seconds: Number($("vidSeconds").value) || 0,
+    fps: Number($("vidFps").value) || 0,
+    timeout: Number($("vidTimeout").value) || 0,
+    tool: $("vidTool").value.trim(),
+    workflow: $("vidWorkflow").value,
+  };
+  const job = await api("/api/media/video/test", { method: "POST", body: JSON.stringify(body) });
+  watchVideoJob(job.id, box);
+}
+
+/* ---------------- 素材库 ---------------- */
+function mediaLibItem(it) {
+  const kind = String(it.kind || "file");
+  const labels = { image: "图片", video: "视频", audio: "音频", file: "文件" };
+  let thumb = "📄";
+  if (kind === "image" && it.url) thumb = `<img src="${esc(it.url)}" alt="" loading="lazy">`;
+  else if (kind === "video") thumb = "🎬";
+  else if (kind === "audio") thumb = "🎧";
+  const when = it.created_at
+    ? new Date(Number(it.created_at) * 1000).toLocaleString("zh-CN", {
+        month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })
+    : "";
+  const dur = Number(it.duration) > 0 ? ` · ${Math.floor(Number(it.duration) / 60)}:${String(Math.round(Number(it.duration) % 60)).padStart(2, "0")}` : "";
+  const size = Number(it.size) ? (Number(it.size) / 1048576).toFixed(2) + " MB" : "—";
+  return `<div class="media-lib-item${it.starred ? " starred" : ""}" data-media="${esc(String(it.id))}">
+    <div class="media-lib-thumb${kind === "image" ? " has-img" : ""}">${thumb}</div>
+    <div class="media-lib-meta">
+      <b title="${esc(it.name || "")}">${esc(it.name || labels[kind] || "素材")}</b>
+      <span>${esc(labels[kind] || kind)} · ${esc(size)}${esc(dur)} · ${esc(when)}</span>
+      ${it.prompt ? `<em title="${esc(it.prompt)}">${esc(it.prompt.slice(0, 60))}</em>` : ""}
+      ${it.tags ? `<i>${esc(it.tags)}</i>` : ""}
+    </div>
+    <div class="media-lib-ops">
+      <button class="btn small" data-media-star="${esc(String(it.id))}">${it.starred ? "★" : "☆"}</button>
+      <a class="btn small" href="${esc(it.url)}" download="${esc(it.name || "media")}">下载</a>
+      <button class="btn small" data-media-del="${esc(String(it.id))}">删除</button>
+    </div>
+  </div>`;
+}
+
+async function loadMediaLibrary() {
+  if (!$("mediaLib")) return;
+  const params = new URLSearchParams();
+  const kind = $("mediaKind") ? $("mediaKind").value : "";
+  const q = $("mediaQuery") ? $("mediaQuery").value.trim() : "";
+  const starred = $("mediaStar") && $("mediaStar").checked;
+  if (kind) params.set("kind", kind);
+  if (q) params.set("q", q);
+  if (starred) params.set("starred", "true");
+  params.set("limit", "80");
+  const d = await api(`/api/media/library?${params.toString()}`);
+  const items = d.items || [];
+  $("mediaLib").innerHTML = items.length
+    ? items.map(mediaLibItem).join("")
+    : '<div class="hint">没有匹配的素材；生成图片/视频后会自动归档到这里</div>';
+  const counts = d.counts || {};
+  $("mediaCount").textContent = `本次 ${items.length} 条 · 图片 ${counts.image || 0} · 视频 ${counts.video || 0} · 音频 ${counts.audio || 0} · 文件 ${counts.file || 0}`;
+}
+
+async function starMedia(id, on) {
+  await api(`/api/media/library/${id}`, { method: "PATCH", body: JSON.stringify({ starred: on }) });
+  await loadMediaLibrary();
+}
+
+async function deleteMedia(id) {
+  if (!confirm("删除后磁盘文件也会一起清掉，确定删？")) return;
+  await api(`/api/media/library/${id}`, { method: "DELETE" });
+  await loadMediaLibrary();
+}
+
 document.addEventListener("click", (ev) => {
   if (ev.target.closest("#saveImage")) saveImageConfig().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#generateImage")) runImage().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#refreshImage")) loadImageConfig().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#saveVideo")) saveVideoConfig().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#testVideo")) runVideoTest().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#refreshVideo")) loadVideoConfig().catch((e) => uiToast(e.message, "bad"));
+  const star = ev.target.closest("[data-media-star]");
+  if (star) {
+    const on = !star.closest(".media-lib-item").classList.contains("starred");
+    starMedia(star.dataset.mediaStar, on).catch((e) => uiToast(e.message, "bad"));
+  }
+  const del = ev.target.closest("[data-media-del]");
+  if (del) deleteMedia(del.dataset.mediaDel).catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#loadMedia") || ev.target.closest("#refreshMedia")) {
+    loadMediaLibrary().catch((e) => uiToast(e.message, "bad"));
+  }
 });
 
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
-Object.assign(window, { loadToolsAdmin });
+Object.assign(window, { loadToolsAdmin, loadVideoConfig, loadMediaLibrary });
 
 export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, probeMcp, readMcpForm, readToolForm, roleLabel, runImage, saveImageConfig, saveMcp, saveTool, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName };

@@ -161,10 +161,11 @@ def test_migration_33_adds_cooldown_columns(client):
     from backend.db import fetch_all
 
     rows = client.portal.call(
-        fetch_all, "SELECT version,name FROM schema_migrations ORDER BY version DESC LIMIT 1")
+        fetch_all, "SELECT version,name FROM schema_migrations ORDER BY version DESC")
     cols = client.portal.call(fetch_all, "PRAGMA table_info(cluster_nodes)")
     names = {r["name"] for r in cols}
-    assert rows and rows[0]["version"] == 33 and rows[0]["name"] == "cluster_cooldown"
+    # 只钉住「33 号迁移确实跑过」，后续批次还会继续往上加迁移
+    assert any(r["version"] == 33 and r["name"] == "cluster_cooldown" for r in rows)
     assert {"fail_count", "cooldown_until"} <= names
 
 

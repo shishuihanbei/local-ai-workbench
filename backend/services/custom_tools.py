@@ -23,6 +23,8 @@ from ..db import execute, fetch_all, fetch_one
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 IMAGE_EXT_RE = re.compile(r"(?i)\.(png|jpe?g|webp|gif|bmp|avif)(?:[?#]|$)")
+VIDEO_EXT_RE = re.compile(r"(?i)\.(mp4|webm|mov|mkv|m4v)(?:[?#]|$)")
+AUDIO_EXT_RE = re.compile(r"(?i)\.(mp3|wav|m4a|ogg|flac|aac)(?:[?#]|$)")
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MIME_EXT = {
     "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg",
@@ -51,6 +53,7 @@ BUILTIN = [
         "body_template": '{"model":"{{model}}","prompt":"{{prompt}}","size":"{{size}}","n":1}',
         "timeout": 60,
         "allow_hosts": "127.0.0.1,192.168.5.7",
+        "output_media": "image",
         "enabled": 0,
         "builtin": 1,
         "sort": 10,
@@ -90,16 +93,49 @@ BUILTIN = [
         }, ensure_ascii=False),
         "timeout": 30,
         "allow_hosts": "127.0.0.1,192.168.5.7",
+        "output_media": "image",
         "enabled": 0,
         "builtin": 1,
         "sort": 20,
+    },
+    {
+        "name": "text_to_video",
+        "title": "文生视频（OpenAI 兼容接口）",
+        "description": ("根据一段画面描述生成短视频并返回视频地址；需要出片、做演示、生成动态素材时使用。"
+                        "只适合同步返回视频地址的接口，任务型接口请用内置的 generate_video。"),
+        "method": "POST",
+        "url": "http://127.0.0.1:3080/v1/videos",
+        "headers": '{"Content-Type":"application/json"}',
+        "params_schema": json.dumps({
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "画面描述，含镜头、动作、风格"},
+                "size": {"type": "string", "description": "分辨率，如 1280x720", "default": "1280x720"},
+                "seconds": {"type": "integer", "description": "时长（秒），默认 5", "default": 5},
+            },
+            "required": ["prompt"],
+        }, ensure_ascii=False),
+        "body_template": '{"model":"{{model}}","prompt":"{{prompt}}","size":"{{size}}","seconds":{{seconds}}}',
+        "timeout": 120,
+        "allow_hosts": "127.0.0.1,192.168.5.7",
+        "output_media": "video",
+        "enabled": 0,
+        "builtin": 1,
+        "sort": 30,
     },
 ]
 
 FIELDS = ("name", "title", "description", "method", "url", "headers",
           "params_schema", "body_template", "timeout", "allow_hosts", "roles",
-          "enabled", "sort")
+          "output_media", "enabled", "sort")
 ROLE_VALUES = ("admin", "user")
+MEDIA_VALUES = ("text", "image", "video", "audio", "file", "any")
+
+
+def normalize_media(raw: Any) -> str:
+    """工具产出类型：决定前端用哪个卡片渲染，也提示模型该怎么用这个工具。"""
+    text = str(raw or "").strip().lower()
+    return text if text in MEDIA_VALUES else "text"
 
 
 def normalize_roles(raw: Any) -> str:
@@ -125,6 +161,7 @@ def _row_out(row: dict[str, Any]) -> dict[str, Any]:
     item = {k: row[k] for k in ("id", "name", "title", "description", "method", "url",
                                 "headers", "params_schema", "body_template", "timeout",
                                 "allow_hosts", "roles", "enabled", "builtin", "sort")}
+    item["output_media"] = normalize_media(row.get("output_media"))
     item["enabled"] = bool(item["enabled"])
     item["builtin"] = bool(item["builtin"])
     item["timeout"] = float(item["timeout"])
@@ -213,6 +250,9 @@ def validate(data: dict[str, Any]) -> str:
         normalize_roles(data.get("roles"))
     except ValueError as exc:
         return str(exc)
+    raw_media = str(data.get("output_media") or "text").strip().lower()
+    if raw_media not in MEDIA_VALUES:
+        return "产出类型只能是 text / image / video / audio / file / any"
     return ""
 
 
@@ -225,14 +265,15 @@ async def save_new(data: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("已有同名工具，换个名字")
     await execute(
         "INSERT INTO custom_tools(name,title,description,method,url,headers,params_schema,"
-        "body_template,timeout,allow_hosts,roles,enabled,builtin,sort,created_at,updated_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)",
+        "body_template,timeout,allow_hosts,roles,output_media,enabled,builtin,sort,created_at,updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)",
         (data["name"].strip(), str(data.get("title") or data["name"]).strip(),
          str(data.get("description") or "").strip(), str(data.get("method") or "POST").upper(),
          str(data["url"]).strip(), str(data.get("headers") or "{}"),
          str(data.get("params_schema") or '{"type":"object","properties":{}}'),
          str(data.get("body_template") or ""), float(data.get("timeout") or 20),
          str(data.get("allow_hosts") or ""), normalize_roles(data.get("roles")),
+         normalize_media(data.get("output_media")),
          1 if data.get("enabled") else 0,
          int(data.get("sort") or 0), now, now))
     row = await fetch_one("SELECT id FROM custom_tools WHERE name=?", (data["name"].strip(),))
@@ -252,11 +293,12 @@ async def update(tid: int, data: dict[str, Any]) -> dict[str, Any] | None:
         raise ValueError("已有同名工具，换个名字")
     await execute(
         "UPDATE custom_tools SET name=?,title=?,description=?,method=?,url=?,headers=?,"
-        "params_schema=?,body_template=?,timeout=?,allow_hosts=?,roles=?,enabled=?,sort=?,updated_at=? "
-        "WHERE id=?",
+        "params_schema=?,body_template=?,timeout=?,allow_hosts=?,roles=?,output_media=?,enabled=?,sort=?,"
+        "updated_at=? WHERE id=?",
         (merged["name"], merged["title"], merged["description"], merged["method"], merged["url"],
          merged["headers"], merged["params_schema"], merged["body_template"],
          float(merged["timeout"]), merged["allow_hosts"], normalize_roles(merged.get("roles")),
+         normalize_media(merged.get("output_media")),
          1 if merged["enabled"] else 0, int(merged["sort"]), time.time(), tid))
     return await get_row(tid)
 
@@ -319,6 +361,71 @@ def collect_images(payload: Any, max_n: int = 8) -> list[str]:
 
     visit(payload)
     return found[:max_n]
+
+
+def kind_of_url(text: str) -> str:
+    """按扩展名判断链接指向哪种媒体；认不出当普通文件。"""
+    head = str(text or "").split("?", 1)[0].split("#", 1)[0]
+    if head.startswith("data:image/"):
+        return "image"
+    if head.startswith("data:video/"):
+        return "video"
+    if head.startswith("data:audio/"):
+        return "audio"
+    if IMAGE_EXT_RE.search(head):
+        return "image"
+    if VIDEO_EXT_RE.search(head):
+        return "video"
+    if AUDIO_EXT_RE.search(head):
+        return "audio"
+    return "file"
+
+
+def collect_media(payload: Any, max_n: int = 8) -> list[dict[str, Any]]:
+    """捞出所有可播放/可下载的地址，按类型标注。
+
+    跟 collect_images 的区别：视频、音频也认。自定义工具跑视频/语音模型时，
+    只有这个函数能把产物取出来；否则结果里只有一段没人看的 JSON。
+    """
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def push(url: str) -> None:
+        url = url.strip()
+        if not url or url in seen or len(found) >= max_n:
+            return
+        seen.add(url)
+        kind = kind_of_url(url)
+        name = url.rsplit("/", 1)[-1].split("?", 1)[0][:120] or kind
+        found.append({"type": kind, "url": url, "name": name})
+
+    def visit(node: Any, depth: int = 0) -> None:
+        if len(found) >= max_n or depth > 8:
+            return
+        if isinstance(node, str):
+            text = node.strip()
+            if text.startswith(("data:image/", "data:video/", "data:audio/")):
+                push(text)
+            elif re.match(r"^https?://", text) and (
+                    IMAGE_EXT_RE.search(text) or VIDEO_EXT_RE.search(text) or AUDIO_EXT_RE.search(text)):
+                push(text)
+            return
+        if isinstance(node, dict):
+            for key in ("b64_json", "image_base64", "video_base64", "audio_base64"):
+                b64 = node.get(key)
+                if isinstance(b64, str) and len(b64) > 32:
+                    head = "image/png" if "image" in key else ("video/mp4" if "video" in key else "audio/mpeg")
+                    push(f"data:{head};base64," + b64)
+                    return
+            for value in node.values():
+                visit(value, depth + 1)
+            return
+        if isinstance(node, list):
+            for value in node:
+                visit(value, depth + 1)
+
+    visit(payload)
+    return found
 
 
 def _brief(node: Any, depth: int = 0) -> Any:
@@ -463,7 +570,9 @@ async def call(row: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
                 payload = json.loads(raw_text)
             except Exception:
                 payload = None
-            images = collect_images(payload if payload is not None else raw_text)
+            media_items = collect_media(payload if payload is not None else raw_text)
+            images = [x["url"] for x in media_items if x["type"] == "image"]
+            others = [x for x in media_items if x["type"] != "image"]
             polled = False
             if not images:
                 images = await _comfy_images(client, url, payload, base_timeout, stats)
@@ -484,12 +593,22 @@ async def call(row: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
                 note += "，来自任务结果轮询"
         elif images:
             note += f"，返回 {len(images)} 张图片（原地址直接回填，可能过期）"
+        if others:
+            labels = {"video": "视频", "audio": "音频", "file": "文件"}
+            kinds = sorted({x["type"] for x in others})
+            note += f"，另有 {'/'.join(labels.get(k, k) for k in kinds)} {len(others)} 个"
+        out_media = []
+        for u in (cached or images):
+            out_media.append({"type": "image", "url": u,
+                              "name": str(u).rsplit("/", 1)[-1].split("?", 1)[0][:120] or "image"})
+        out_media.extend(others)
         return {"ok": ok, "status": resp.status_code, "dur_ms": dur_ms,
-                "images": cached or images, "text": f"{note}\n{body}", "polls": int(stats.get("polls") or 0),
+                "images": cached or images, "media": out_media[:8],
+                "text": f"{note}\n{body}", "polls": int(stats.get("polls") or 0),
                 "error": "" if ok else f"HTTP {resp.status_code}: {text[:200]}"}
     except Exception as exc:
         dur_ms = int((time.monotonic() - started) * 1000)
-        return {"ok": False, "status": 0, "dur_ms": dur_ms, "images": [],
+        return {"ok": False, "status": 0, "dur_ms": dur_ms, "images": [], "media": [],
                 "error": str(exc)[:200], "text": f"请求失败：{str(exc)[:200]}", "polls": int(stats.get("polls") or 0)}
 
 

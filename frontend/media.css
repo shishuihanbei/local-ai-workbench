@@ -1,0 +1,274 @@
+/* 统一媒体卡片：图片 / 视频 / 音频 / 文件 / 生成进度
+   颜色全部走 app.css 里的变量，深色模式自动跟随。 */
+.msg-media {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.media-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.msg-images .media-image {
+  width: 132px;
+  height: 132px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+/* 视频：宽屏但不超过气泡，黑底避免加载时白闪 */
+.media-video {
+  width: min(100%, 520px);
+}
+.media-video video {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  background: #000;
+}
+.media-video figcaption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-2);
+  border-top: 1px solid var(--line);
+}
+
+/* 音频：头部一行信息 + 原生播放器 */
+.media-audio {
+  width: min(100%, 460px);
+  padding: 10px 12px 8px;
+}
+.media-audio-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-2);
+  margin-bottom: 6px;
+}
+.media-audio audio {
+  width: 100%;
+  height: 34px;
+  display: block;
+}
+
+.media-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 380px;
+  padding: 10px 12px;
+  color: var(--text-2);
+  text-decoration: none;
+  font-size: 13px;
+}
+.media-file:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.media-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: currentColor;
+  opacity: .7;
+}
+
+.media-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.media-dl {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--brand);
+  text-decoration: none;
+}
+.media-dl:hover { text-decoration: underline; }
+
+/* 生成中 / 失败卡片 */
+.media-pending {
+  width: min(100%, 460px);
+  padding: 12px 14px;
+}
+.media-pending-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+.media-pct {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.media-bar {
+  height: 4px;
+  margin: 9px 0 7px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.media-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--brand), var(--brand-2));
+  transition: width .35s ease;
+}
+.media-stage {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+  word-break: break-all;
+}
+.media-spin {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: media-spin 0.9s linear infinite;
+}
+@keyframes media-spin {
+  to { transform: rotate(360deg); }
+}
+
+.media-failed {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+.media-failed .media-stage { color: var(--danger); }
+.media-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.media-btn {
+  padding: 5px 14px;
+  border: 1px solid var(--brand);
+  border-radius: 8px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+.media-btn.ghost {
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+}
+.media-btn:disabled { opacity: .6; cursor: default; }
+
+/* 生成入口：轻量弹窗，不新开页面也不弹多层 */
+.media-dialog-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(12, 16, 28, .38);
+  backdrop-filter: blur(2px);
+}
+.media-dialog {
+  width: min(100%, 520px);
+  padding: 16px 18px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+}
+.media-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 15px;
+  color: var(--text);
+}
+.media-dialog-x {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.media-dialog-x:hover { background: var(--bg-2); color: var(--text); }
+.media-dialog-text {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+}
+.media-dialog-text:focus {
+  outline: none;
+  border-color: var(--brand);
+  background: var(--panel);
+}
+.media-dialog-row {
+  display: flex;
+  gap: 14px;
+  margin-top: 10px;
+}
+.media-dialog-row label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.media-dialog-row input,
+.media-dialog-row select {
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.media-dialog-row input { width: 62px; }
+.media-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.media-dialog-actions .media-btn { padding: 7px 18px; font-size: 13px; }
+

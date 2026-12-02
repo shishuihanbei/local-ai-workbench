@@ -1,5 +1,23 @@
 # 更新日志
 
+## 0.11.0.0 — 2026-12-02
+
+### 统一媒体生成层（3.4.4 从「生图接口归一」扩到图片 / 视频 / 音频 / 文件）
+- **媒体契约**：新增 `backend/services/media.py`，四类产出统一成 `{type,url,name,mime,size,duration,preview,asset_id,meta}`；本地落盘到 `data/media`，对外走 `/api/media/file/<hash>`，按类型设死上限（图片 12MB / 视频 512MB / 音频 64MB / 文件 256MB），文件名强制清洗防目录穿越；远程地址支持 `data:base64` 与流式下载。
+- **任务状态机**：新增 `backend/services/gen_jobs.py`，`pending → running → succeeded/failed/cancelled`，带 `progress`/`stage`，按类型限并发（图片 4 / 视频 1 / 音频 3 / 文件 3），结束任务只保留 60 条；失败可重试，其余状态拒绝重试。
+- **视频三引擎**：新增 `backend/services/video_gen.py`，支持 `openai`（`POST /v1/videos`，同步返地址或返任务 id 再轮询）、`comfyui`（工作流模板占位符 `{{prompt}} {{negative}} {{width}} {{height}} {{seconds}} {{fps}} {{seed}}`，提交 `/prompt` 后轮询 `/history`）、`custom`（复用同名自定义 HTTP 工具）。配置在控制台「视频生成」面板读写，数字项自动夹到合法区间。
+- **语音双引擎**：Edge TTS 优先；被微软限流/断网（实测 403）时自动退到本机 Windows SAPI（`tts.synthesize_local`，走 `System.Speech`，出 16k wav），离线也能出声，产出同样落盘归档、计入素材库。音色按名字映射到本机已装的中文语音（Huihui / Yaoyao / Kangkang）。
+- **自定义工具扩产出类型**：`custom_tools` 新增 `output_media`（text/image/video/audio/file/any），`collect_media()` 能从返回值里认出 mp4/webm/mov/mkv/m4v/mp3/wav/m4a/ogg/flac 并转成站内长期地址；内置模板补 `text_to_video`（默认停用）。
+- **Agent 可主动生成**：新增 `generate_video` / `generate_audio` 两个函数工具（同步等结果、落盘归档），开关 `cfg["agent_tool_media"]` 默认开；自定义工具产出的媒体统一 `stabilize` 后入库，trace 里多一条 `media`。
+- **前端 MediaCard**：新增 `frontend/media.js` + `media.css`，图片复用原放大预览、视频原生播放器加下载、音频播放器、文件卡片；生成中显示进度卡（1.5s 轮询 / 20 分钟上限），失败卡片可重试或删除。斜杠命令新增 `/视频`、`/语音` 打开轻量弹窗。
+- **素材库**：新表 `media_assets`（迁移 034），控制台新增「素材库」面板：按类型/关键词/收藏筛选，缩略图预览、下载、收藏、删除（删库同时清磁盘文件）。
+- **接口**：新增 `backend/routers/media.py`（`/api/media` 下 config / video / video/test / audio / jobs / jobs/{id} / retry / library / file / providers）。
+- **错误码**：新增 7 个业务码（`media_job_not_found` `media_job_not_retryable` `media_asset_not_found` `media_file_not_found` `media_kind_unsupported` `video_config_invalid` `media_generate_failed`），业务码总数 202 → 209，目录 222。
+
+### 验收
+- 全量 pytest：811 passed / 2 skipped（新增 28 例，覆盖媒体契约、任务状态机、三 provider 纯函数、自定义工具产出识别、上述接口与错误码）。
+- 三个随本批变化的旧断言已同步：`build_tools` 默认多两条媒体工具、迁移表最新号变为 34。
+
 ## 0.10.35.0 — 2026-12-02
 
 ### 错误契约收口（P2-E7）：剩余小路由全量换业务码

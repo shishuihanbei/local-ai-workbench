@@ -1108,6 +1108,27 @@ app/
 - 新增技术债或偿还技术债时，改第 8 章表格（保留编号，标注"已偿还"）；
 - 每完成一个重构阶段，在第 10 章该阶段打勾并记录实际耗时与偏差原因。
 
+### 附录 H：统一媒体生成层（0.11.0.0）
+
+原来的生成能力只有图片（`backend/services/image_gen.py`），视频/音频/文件各自缺一段。0.11.0.0 把「产出」这一层统一，生成引擎仍然分开维护：
+
+| 层 | 文件 | 职责 |
+| --- | --- | --- |
+| 契约 | `backend/services/media.py` | 统一条目 `{type,url,name,mime,size,duration,preview,asset_id,meta}`；落盘 `data/media`，对外 `/api/media/file/<hash>`；按类型设上限、清洗文件名、流式下载 |
+| 状态机 | `backend/services/gen_jobs.py` | `pending → running → succeeded/failed/cancelled` + `progress`/`stage`；按类型限并发；结束任务保留 60 条；快照不带 `user_id`，归属校验走 `owner(job_id)` |
+| 视频引擎 | `backend/services/video_gen.py` | `openai` / `comfyui` / `custom` 三选一，统一返回"可直接落盘的地址列表" |
+| 语音引擎 | `backend/services/tts.py` | Edge TTS 优先；被限流或断网时退到 Windows SAPI（`synthesize_local`），保证离线也能出声 |
+| 接口 | `backend/routers/media.py` | `/api/media` 下 config / video / video/test / audio / jobs / library / file / providers |
+| 表 | `media_assets`（迁移 034） | 素材库：kind、url、prompt、model、provider、tags、starred、会话归属 |
+| 前端 | `frontend/media.js` + `media.css` | 一条消息里渲染图片/视频/音频/文件 + 生成中进度卡 + 失败重试卡 |
+
+约定：
+
+- 任何新的生成引擎，只要能把结果变成 `media.item()` 的形状，就能直接进消息卡和素材库，不需要再改前端；
+- 自定义 HTTP 工具用 `output_media` 声明产出类型，`collect_media()` 负责把返回值里的媒体地址收成条目；
+- 媒体条目在入库前统一 `stabilize()`（远程地址抓成本地长期地址），避免链接过期后消息变成死图；
+- 新错误码：`media_job_not_found` `media_job_not_retryable` `media_asset_not_found` `media_file_not_found` `media_kind_unsupported` `video_config_invalid` `media_generate_failed`。
+
 （文档结束）
 
 

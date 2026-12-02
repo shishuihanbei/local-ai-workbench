@@ -29,7 +29,13 @@ def test_build_tools_respects_switches():
     ctx = _ctx(cfg={"kb_enabled": False, "library_enabled": False}, body={"web": False})
     tools = agent.build_tools(ctx)
     names = {t["function"]["name"] for t in tools}
-    assert names == {"read_attachments"}
+    # 0.11.0.0 起默认还带两条同步媒体工具（cfg["agent_tool_media"] 默认 True）
+    assert names == {"read_attachments", "generate_video", "generate_audio"}
+
+    ctx2 = _ctx(cfg={"kb_enabled": False, "library_enabled": False,
+                     "agent_tool_media": False}, body={"web": False})
+    names3 = {t["function"]["name"] for t in agent.build_tools(ctx2)}
+    assert names3 == {"read_attachments"}
 
     ctx2 = _ctx(body={"web": True})
     tools2 = agent.build_tools(ctx2)
@@ -41,7 +47,7 @@ def test_build_tools_respects_per_tool_switches():
     ctx = _ctx(cfg={"agent_tool_kb": False, "agent_tool_library": False,
                     "agent_tool_attachments": False}, body={"web": True})
     names = {t["function"]["name"] for t in agent.build_tools(ctx)}
-    assert names == {"search_web"}
+    assert names == {"search_web", "generate_video", "generate_audio"}
 
     ctx2 = _ctx(cfg={"agent_tool_web": False}, body={"web": True})
     names2 = {t["function"]["name"] for t in agent.build_tools(ctx2)}

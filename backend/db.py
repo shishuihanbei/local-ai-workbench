@@ -1471,6 +1471,43 @@ async def _migration_033_cluster_cooldown(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_034_media_layer(db: aiosqlite.Connection) -> None:
+    """统一媒体生成层：工具产出类型 + 素材库。
+
+    output_media 决定前端用哪个卡片渲染（image/video/audio/file/any），
+    media_assets 存生成过的媒体，供「素材库」按类型筛选、打标签、复用为参考图。
+    """
+    cur = await db.execute("PRAGMA table_info(custom_tools)")
+    cols = {str(r["name"]) for r in await cur.fetchall()}
+    if "output_media" not in cols:
+        await db.execute("ALTER TABLE custom_tools ADD COLUMN output_media TEXT NOT NULL DEFAULT 'text'")
+    await db.execute(
+        "CREATE TABLE IF NOT EXISTS media_assets("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "user_id INTEGER NOT NULL,"
+        "conversation_id INTEGER NOT NULL DEFAULT 0,"
+        "kind TEXT NOT NULL DEFAULT 'image',"
+        "name TEXT NOT NULL DEFAULT '',"
+        "stored_name TEXT NOT NULL DEFAULT '',"
+        "url TEXT NOT NULL DEFAULT '',"
+        "mime TEXT NOT NULL DEFAULT '',"
+        "size INTEGER NOT NULL DEFAULT 0,"
+        "duration REAL NOT NULL DEFAULT 0,"
+        "prompt TEXT NOT NULL DEFAULT '',"
+        "model TEXT NOT NULL DEFAULT '',"
+        "provider TEXT NOT NULL DEFAULT '',"
+        "session_id TEXT NOT NULL DEFAULT '',"
+        "tags TEXT NOT NULL DEFAULT '',"
+        "starred INTEGER NOT NULL DEFAULT 0,"
+        "created_at REAL NOT NULL DEFAULT 0)"
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_media_assets_user ON media_assets(user_id, created_at DESC)")
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_media_assets_kind ON media_assets(kind, created_at DESC)")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1505,6 +1542,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (31, "mcp_servers", _migration_031_mcp_servers),
     (32, "audit_trace", _migration_032_audit_trace),
     (33, "cluster_cooldown", _migration_033_cluster_cooldown),
+    (34, "media_layer", _migration_034_media_layer),
 ]
 
 

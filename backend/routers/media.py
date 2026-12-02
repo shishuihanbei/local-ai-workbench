@@ -1,0 +1,256 @@
+"""统一媒体生成接口：视频任务、语音合成、素材库、媒体文件服务。
+
+前端只用这三个东西：提交任务、查进度、读素材库。图片仍走原有的生图接口，
+这里统一的是「产出之后怎么呈现和归档」。
+"""
+from __future__ import annotations
+
+import mimetypes
+from pathlib import Path
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse
+
+from ..db import audit
+from ..errors import (
+    error, MEDIA_ASSET_NOT_FOUND, MEDIA_FILE_NOT_FOUND, MEDIA_GENERATE_FAILED,
+    MEDIA_JOB_NOT_FOUND, MEDIA_JOB_NOT_RETRYABLE, TTS_FAILED, VIDEO_CONFIG_INVALID,
+)
+from ..security import admin_user, current_user
+from ..services import gen_jobs, image_gen, media, tts, video_gen
+
+router = APIRouter(prefix="/api/media", tags=["media"])
+
+
+async def _record(entry: dict, user: dict, conversation_id: int = 0) -> dict:
+    """归档到素材库；归档失败不能把生成结果一起弄丢。"""
+    saved = await media.record([entry], user_id=int(user.get("id") or 0),
+                              conversation_id=conversation_id)
+    return saved[0] if saved else entry
+
+
+@router.get("/config")
+async def get_config(user: dict = Depends(admin_user)):
+    """控制台「生成服务」面板：图片/视频两套引擎配置一次给全，附上 provider 中文名。"""
+    return {
+        "image": {**image_gen.current(), "providers": list(image_gen.PROVIDERS),
+                  "labels": dict(image_gen.PROVIDER_LABEL)},
+        "video": {**video_gen.current(), "providers": list(video_gen.PROVIDERS),
+                  "labels": dict(video_gen.PROVIDER_LABEL),
+                  "workflow_hint": video_gen.WORKFLOW_HINT},
+    }
+
+
+@router.post("/config")
+async def save_config(body: dict, user: dict = Depends(admin_user)):
+    """分开保存：只传 image 就只改图片，只传 video 就只改视频。"""
+    out: dict = {}
+    if isinstance(body.get("image"), dict):
+        try:
+            out["image"] = image_gen.save(body["image"])
+        except ValueError as exc:
+            raise error(400, str(exc), VIDEO_CONFIG_INVALID)
+    if isinstance(body.get("video"), dict):
+        try:
+            out["video"] = video_gen.save(body["video"])
+        except ValueError as exc:
+            raise error(400, str(exc), VIDEO_CONFIG_INVALID)
+    if not out:
+        raise error(400, "没有要保存的配置", VIDEO_CONFIG_INVALID)
+    await audit(user, "media.config", "生成服务配置",
+                ",".join(f"{k}={v.get('provider')}" for k, v in out.items()))
+    return {"ok": True, **out}
+
+
+def _video_runner(user: dict, conversation_id: int, overrides: dict | None = None):
+    """任务执行体：调引擎、失败就抛给状态机、成功就归档。控制台试跑和对话共用一份。"""
+    clean = {k: v for k, v in (overrides or {}).items() if v not in (None, "", 0)}
+
+    async def run(job: dict) -> list[dict]:
+        result = await video_gen.generate(
+            job["prompt"], on_progress=lambda p, s: job.update({"progress": p, "stage": s}),
+            **clean)
+        if not result.get("ok"):
+            raise RuntimeError(result.get("error") or "视频生成失败")
+        saved = await media.record(result["media"], user_id=int(user.get("id") or 0),
+                                  conversation_id=conversation_id)
+        return saved or result["media"]
+
+    return run
+
+
+@router.post("/video")
+async def submit_video(body: dict, user: dict = Depends(current_user)):
+    """提交视频任务，立刻返回任务卡；前端按 id 轮询进度。"""
+    prompt = str(body.get("prompt") or "").strip()
+    if not prompt:
+        raise error(400, "画面描述不能为空", MEDIA_GENERATE_FAILED)
+    if len(prompt) > 2000:
+        raise error(400, "画面描述太长（上限 2000 字）", MEDIA_GENERATE_FAILED)
+    conversation_id = int(body.get("conversation_id") or 0)
+    provider = str(body.get("provider") or "")
+    model = str(body.get("model") or "")
+    size = str(body.get("size") or "")
+    seconds = int(body.get("seconds") or 0)
+    job = gen_jobs.submit("video",
+                          _video_runner(user, conversation_id, {
+                              "provider": provider, "model": model, "size": size,
+                              "seconds": seconds, "image": str(body.get("image") or "")}),
+                          prompt=prompt, provider=provider, model=model,
+                          user_id=int(user.get("id") or 0),
+                          params={"conversation_id": conversation_id, "size": size,
+                                  "seconds": seconds})
+    return job
+
+
+@router.post("/video/test")
+async def test_video(body: dict, user: dict = Depends(admin_user)):
+    """控制台试跑：用页面上填的配置跑一次，不写进全局配置，产出照常归档。"""
+    prompt = str(body.get("prompt") or "").strip()
+    if not prompt:
+        raise error(400, "先写画面描述", MEDIA_GENERATE_FAILED)
+    job = gen_jobs.submit("video",
+                          _video_runner(user, 0, {
+                              "provider": body.get("provider"),
+                              "base_url": body.get("base_url"),
+                              "model": body.get("model"),
+                              "size": body.get("size"),
+                              "seconds": body.get("seconds"),
+                              "fps": body.get("fps"),
+                              "timeout": body.get("timeout"),
+                              "workflow": body.get("workflow"),
+                              "tool": body.get("tool")}),
+                          prompt=prompt, provider=str(body.get("provider") or ""),
+                          model=str(body.get("model") or ""),
+                          user_id=int(user.get("id") or 0),
+                          params={"test": True})
+    await audit(user, "media.video_test", "视频试跑", f"job={job['id']}")
+    return job
+
+
+@router.post("/audio")
+async def submit_audio(body: dict, user: dict = Depends(current_user)):
+    """文本转语音：Edge TTS 几百毫秒就回来，直接给一个已完成的任务，前端逻辑统一。"""
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise error(400, "要念的文本不能为空", TTS_FAILED)
+    if len(text) > 2000:
+        raise error(400, "文本太长（上限 2000 字）", TTS_FAILED)
+    voice = str(body.get("voice") or "")
+    provider = "edge-tts"
+    try:
+        got = await tts.synthesize(text, voice or None)
+    except Exception as edge_err:
+        # Edge TTS 是微软消费版接口，网络受限或限流时 403；本机 SAPI 兜底保证这条链路可行。
+        try:
+            got = await tts.synthesize_local(text, voice or None)
+            provider = "sapi"
+        except Exception as exc:
+            raise error(400, (f"语音合成失败：Edge 与本地引擎都没成功"
+                              f"（{str(edge_err)[:80]} / {str(exc)[:80]}）"), TTS_FAILED)
+    path = Path(str(got.get("path") or "")) if got.get("path") else tts.audio_path(str(got.get("file") or ""))
+    if path and not path.exists():
+        path = tts.audio_path(str(got.get("file") or ""))
+    entry: dict = {}
+    if path:
+        try:
+            entry = media.save_bytes(path.read_bytes(), hint=str(got.get("file") or "speech.mp3"),
+                                     kind="audio")
+            entry["duration"] = got.get("duration") or 0
+            entry["meta"].update({"prompt": text[:200], "provider": provider, "model": voice})
+        except Exception as exc:
+            raise error(400, f"音频归档失败：{str(exc)[:160]}", TTS_FAILED)
+    if not entry:
+        raise error(400, "语音合成没有产出文件", TTS_FAILED)
+    entry = await _record(entry, user, int(body.get("conversation_id") or 0))
+    await audit(user, "media.audio", f"len={len(text)}", f"voice={voice} provider={provider}")
+    return gen_jobs.done("audio", [entry], prompt=text[:200], provider=provider,
+                         model=voice, user_id=int(user.get("id") or 0))
+
+
+def _mine(job_id: str, user: dict) -> bool:
+    """任务只给自己的主人看；管理员不例外，避免顺手翻别人生成的素材。
+
+    注意：`gen_jobs.get()` 返回的是给前端的快照（不含 user_id），归属必须按 id 查内部表。
+    """
+    return gen_jobs.owner(job_id) == int(user.get("id") or 0)
+
+
+@router.get("/jobs")
+async def list_jobs(kind: str = "", limit: int = 30, user: dict = Depends(current_user)):
+    items = gen_jobs.listing(int(user.get("id") or 0), kind=kind, limit=limit)
+    return {"items": items, "stats": gen_jobs.stats()}
+
+
+@router.get("/jobs/{job_id}")
+async def job_detail(job_id: str, user: dict = Depends(current_user)):
+    job = gen_jobs.get(job_id)
+    if not job or not _mine(job_id, user):
+        raise error(404, "生成任务不存在或已被清理", MEDIA_JOB_NOT_FOUND)
+    return job
+
+
+@router.post("/jobs/{job_id}/retry")
+async def retry_job(job_id: str, user: dict = Depends(current_user)):
+    job = gen_jobs.get(job_id)
+    if not job or not _mine(job_id, user):
+        raise error(404, "生成任务不存在或已被清理", MEDIA_JOB_NOT_FOUND)
+    if job["status"] not in ("failed", "cancelled"):
+        raise error(409, "只有失败或已取消的任务可以重试", MEDIA_JOB_NOT_RETRYABLE)
+    fresh = gen_jobs.retry(job_id)
+    if not fresh:
+        raise error(409, "这个任务已经无法重试（服务可能重启过），请重新提交", MEDIA_JOB_NOT_RETRYABLE)
+    return fresh
+
+
+@router.delete("/jobs/{job_id}")
+async def cancel_job(job_id: str, user: dict = Depends(current_user)):
+    job = gen_jobs.get(job_id)
+    if not job or not _mine(job_id, user):
+        raise error(404, "生成任务不存在或已被清理", MEDIA_JOB_NOT_FOUND)
+    return gen_jobs.cancel(job_id) or job
+
+
+@router.get("/library")
+async def library(kind: str = "", q: str = "", starred: bool = False,
+                  limit: int = 60, offset: int = 0, user: dict = Depends(current_user)):
+    return await media.library(user_id=int(user.get("id") or 0), kind=kind, query=q,
+                               starred=starred, limit=limit, offset=offset)
+
+
+@router.patch("/library/{asset_id}")
+async def patch_asset(asset_id: int, body: dict, user: dict = Depends(current_user)):
+    row = await media.update_asset(asset_id, tags=body.get("tags"), starred=body.get("starred"),
+                                   user_id=int(user.get("id") or 0))
+    if not row:
+        raise error(404, "素材不存在", MEDIA_ASSET_NOT_FOUND)
+    return row
+
+
+@router.delete("/library/{asset_id}")
+async def drop_asset(asset_id: int, user: dict = Depends(current_user)):
+    if not await media.delete_asset(asset_id, user_id=int(user.get("id") or 0)):
+        raise error(404, "素材不存在", MEDIA_ASSET_NOT_FOUND)
+    return {"ok": True}
+
+
+@router.get("/file/{name}")
+async def media_file(name: str, user: dict = Depends(current_user)):
+    """站内媒体文件：名字是内容哈希，带扩展名，直接内联播放或下载。"""
+    path = media.file_path(name)
+    if not path:
+        raise error(404, "媒体文件不存在或已被清理", MEDIA_FILE_NOT_FOUND)
+    mime = mimetypes.guess_type(name)[0] or media.DEFAULT_MIME.get(media.kind_of("", name), "")
+    return FileResponse(path, media_type=mime or None,
+                        headers={"Cache-Control": "private, max-age=86400",
+                                 "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/providers")
+async def providers(user: dict = Depends(current_user)):
+    """给前端的参数抽屉用：有哪些引擎可选，不用管理员权限也能看到名单。"""
+    return {
+        "video": {"providers": list(video_gen.PROVIDERS), "labels": dict(video_gen.PROVIDER_LABEL)},
+        "image": {"providers": list(image_gen.PROVIDERS), "labels": dict(image_gen.PROVIDER_LABEL)},
+        "audio": {"voices": [{"group": g, "value": v, "name": n} for g, v, n in tts.VOICES]},
+    }

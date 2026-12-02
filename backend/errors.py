@@ -74,6 +74,15 @@ FEEDBACK_TARGET_INVALID = "feedback_target_invalid"
 TTS_FAILED = "tts_failed"
 AUDIO_NOT_FOUND = "audio_not_found"
 
+# 媒体生成（图片 / 视频 / 音频 / 文件统一层）
+MEDIA_JOB_NOT_FOUND = "media_job_not_found"
+MEDIA_JOB_NOT_RETRYABLE = "media_job_not_retryable"
+MEDIA_ASSET_NOT_FOUND = "media_asset_not_found"
+MEDIA_FILE_NOT_FOUND = "media_file_not_found"
+MEDIA_KIND_UNSUPPORTED = "media_kind_unsupported"
+VIDEO_CONFIG_INVALID = "video_config_invalid"
+MEDIA_GENERATE_FAILED = "media_generate_failed"
+
 # 知识库
 KB_DOC_NOT_FOUND = "kb_doc_not_found"
 KB_QUOTA_EXCEEDED = "kb_quota_exceeded"
@@ -362,6 +371,13 @@ CODE_LABELS: dict[str, str] = {
     "feedback_target_invalid": "只能对助手回答反馈",
     "tts_failed": "语音合成失败",
     "audio_not_found": "音频不存在",
+    "media_job_not_found": "生成任务不存在或已被清理",
+    "media_job_not_retryable": "只有失败或已取消的任务可以重试",
+    "media_asset_not_found": "素材不存在",
+    "media_file_not_found": "媒体文件不存在或已被清理",
+    "media_kind_unsupported": "不支持这种媒体类型",
+    "video_config_invalid": "视频生成配置不合法",
+    "media_generate_failed": "生成失败，请检查引擎配置或换个提示词再试",
     "kb_doc_not_found": "知识库文档不存在",
     "kb_quota_exceeded": "知识库文档数已到上限",
     "kb_extract_failed": "正文提取失败",
@@ -549,6 +565,8 @@ BUSINESS_CODES = (
     FILE_PROCESS_FAILED, FILE_NOT_FOUND, FILE_CLEANED, FILE_EXPIRED, IMAGE_NOT_FOUND,
     CONVERSATION_NOT_FOUND, MESSAGE_NOT_FOUND, MESSAGE_ROLE_INVALID,
     FEEDBACK_TARGET_INVALID, TTS_FAILED, AUDIO_NOT_FOUND,
+    MEDIA_JOB_NOT_FOUND, MEDIA_JOB_NOT_RETRYABLE, MEDIA_ASSET_NOT_FOUND,
+    MEDIA_FILE_NOT_FOUND, MEDIA_KIND_UNSUPPORTED, VIDEO_CONFIG_INVALID, MEDIA_GENERATE_FAILED,
     KB_DOC_NOT_FOUND, KB_QUOTA_EXCEEDED, KB_EXTRACT_FAILED, KB_IMPORT_FAILED,
     KB_CONTENT_REQUIRED, KB_TITLE_REQUIRED, KB_BACKUP_INVALID,
     KB_SEGMENT_NOT_FOUND, EMBEDDING_UNAVAILABLE,

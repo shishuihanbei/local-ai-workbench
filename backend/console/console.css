@@ -2745,4 +2745,107 @@ html[data-theme="dark"] .attention-item.warn { background: rgba(240, 112, 102, .
 .plugin-hook-line em { font-style: normal; font-weight: 700; color: var(--text); }
 html[data-theme="dark"] .plugin-card { background: rgba(255, 255, 255, .03); }
 
+/* 视频生成面板：裸输入太糊，给每个字段一件小标签 */
+.vid-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.vid-field span { font-size: 11px; color: var(--muted); letter-spacing: .2px; }
+.vid-field input,
+.vid-field select,
+.vid-field textarea {
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 13px;
+  background: var(--card);
+  color: var(--text);
+  outline: none;
+  font-family: inherit;
+  resize: vertical;
+}
+.vid-field input:focus,
+.vid-field select:focus,
+.vid-field textarea:focus { border-color: #b9c6f7; box-shadow: 0 0 0 3px rgba(79, 110, 247, .1); }
+.vid-wide { grid-column: 1 / -1; }
+.vid-actions { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; }
+
+/* 素材库：缩略图网格，视频/音频给静态图标，图片直接出缩略 */
+.media-lib {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.media-lib-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  flex-wrap: wrap;
+}
+.media-lib-item.starred {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.media-lib-thumb {
+  width: 54px;
+  height: 54px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--bg-2);
+  color: var(--muted);
+  font-size: 24px;
+  line-height: 1;
+  overflow: hidden;
+}
+.media-lib-thumb svg { width: 20px; height: 20px; fill: currentColor; }
+.media-lib-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.media-lib-meta {
+  flex: 1 1 120px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.media-lib-meta b {
+  font-size: 13px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-lib-meta em {
+  font-style: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-lib-meta i { font-style: normal; color: var(--brand-ink); }
+.media-lib-ops {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1 1 100%;
+  margin-top: 2px;
+}
+.media-lib-ops .btn {
+  padding: 3px 12px;
+  font-size: 11px;
+  white-space: nowrap;
+  text-align: center;
+  flex: 0 0 auto;
+  min-width: 58px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+
 

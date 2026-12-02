@@ -239,6 +239,7 @@
             web: meta.web || null,
             agent_trace: Array.isArray(meta.agent_trace) ? meta.agent_trace : [],
             tool_images: Array.isArray(meta.tool_images) ? meta.tool_images : [],
+            tool_media: Array.isArray(meta.tool_media) ? meta.tool_media : [],
             files: meta.files || [],
             model_switch: meta.model_switch || null,
             auto: meta.auto || null,

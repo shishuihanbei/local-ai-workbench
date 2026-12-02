@@ -11,12 +11,14 @@ import asyncio
 import json
 import logging
 import time
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 import httpx
 
 from ..db import audit, fetch_one
-from . import attachments, code_sandbox, custom_tools, executor, kb, library, mcp_client, upstream, websearch
+from . import (attachments, code_sandbox, custom_tools, executor, kb, library, mcp_client, media,
+               tts, upstream, video_gen, websearch)
 
 log = logging.getLogger(__name__)
 
@@ -157,6 +159,73 @@ def _sandbox_allowed(cfg: dict[str, Any], user: dict[str, Any]) -> bool:
     return True
 
 
+async def _generate_video(ctx: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    """视频生成工具：同步等结果（模型要拿到成片才能继续），产出落盘并归档素材库。"""
+    cfg = ctx.get("cfg") or {}
+    user = ctx.get("user") or {}
+    result = await video_gen.generate(
+        _clean_text(args.get("prompt"), 2000),
+        seconds=int(args.get("seconds") or 0),
+        size=_clean_text(args.get("size"), 40),
+        image=_clean_text(args.get("image"), 400),
+        cfg=cfg)
+    if not result.get("ok"):
+        return {"ok": False, "media": [], "images": [],
+                "error": result.get("error") or "视频生成失败",
+                "text": f"视频生成失败：{result.get('error') or '未知原因'}"}
+    saved = await media.record(result.get("media") or [], user_id=int(user.get("id") or 0),
+                              conversation_id=int(ctx.get("conversation_id") or 0))
+    items = saved or result.get("media") or []
+    try:
+        if user.get("id"):
+            await audit(user, "tool.call", "generate_video",
+                        f"provider={result.get('provider')} dur={result.get('dur_ms')}ms "
+                        f"n={len(items)}", trace_id=ctx.get("trace_id") or "")
+    except Exception as exc:
+        log.debug("视频工具审计写入失败：%s", exc)
+    return {"ok": True, "media": items, "images": [],
+            "text": f"{result.get('text') or '视频已生成'}；成片已保存到本机，可直接播放。"}
+
+
+async def _generate_audio(ctx: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    """语音合成工具：先 Edge TTS，本机没有网络时退到 Windows SAPI，产出落到 media 目录长期可用。"""
+    user = ctx.get("user") or {}
+    text = _clean_text(args.get("text"), 2000)
+    if not text:
+        return {"ok": False, "media": [], "error": "文本为空", "text": "文本为空，无法合成语音"}
+    provider = "edge-tts"
+    try:
+        got = await tts.synthesize(text, _clean_text(args.get("voice"), 60) or None)
+    except Exception as edge_err:
+        try:
+            got = await tts.synthesize_local(text, _clean_text(args.get("voice"), 60) or None)
+            provider = "sapi"
+        except Exception as exc:
+            return {"ok": False, "media": [], "error": str(edge_err)[:200],
+                    "text": f"语音合成失败：{str(edge_err)[:120]}（本地兜底也没成功：{str(exc)[:80]}）"}
+    path = tts.audio_path(str(got.get("file") or ""))
+    if not path and got.get("path"):
+        path = Path(str(got["path"]))
+    if not path or not path.exists():
+        return {"ok": False, "media": [], "error": "合成结果已失效", "text": "音频文件没能保存下来"}
+    entry = media.save_bytes(path.read_bytes(), hint=str(got.get("file") or "speech.mp3"), kind="audio")
+    entry["duration"] = got.get("duration") or 0
+    entry["meta"].update({"prompt": text[:200], "provider": provider,
+                          "model": str(got.get("voice") or "")})
+    saved = await media.record([entry], user_id=int(user.get("id") or 0),
+                               conversation_id=int(ctx.get("conversation_id") or 0))
+    items = saved or [entry]
+    try:
+        if user.get("id"):
+            await audit(user, "tool.call", "generate_audio",
+                        f"voice={got.get('voice')} dur={got.get('duration')}s",
+                        trace_id=ctx.get("trace_id") or "")
+    except Exception as exc:
+        log.debug("语音工具审计写入失败：%s", exc)
+    return {"ok": True, "media": items, "images": [],
+            "text": f"语音已合成（{got.get('duration') or 0} 秒，{got.get('voice') or '默认音色'}）。"}
+
+
 async def _run_code(ctx: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     cfg = ctx.get("cfg") or {}
     user = ctx.get("user") or {}
@@ -253,6 +322,46 @@ def build_tools(ctx: dict[str, Any]) -> list[dict[str, Any]]:
                 },
             },
         })
+    # 媒体生成：视频/语音。图片走自定义工具，这里只补「重型」两类。
+    if cfg.get("agent_tool_media", True):
+        tools.append({
+            "type": "function",
+            "function": {
+                "name": "generate_video",
+                "description": ("按文字描述生成短视频并直接返回可播放的成片。耗时通常十几秒到几分钟，"
+                                "一次只跑一段；需要出片、演示、动态素材时使用。"),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "prompt": {"type": "string",
+                                   "description": "画面描述：主体、动作、镜头、光线、风格，可写‘无字幕无水印’"},
+                        "seconds": {"type": "integer", "minimum": 1, "maximum": 60,
+                                    "description": "时长（秒），默认按配置"},
+                        "size": {"type": "string", "description": "分辨率，如 1280x720"},
+                        "image": {"type": "string",
+                                  "description": "参考图地址（选填），用于图生视频"},
+                    },
+                    "required": ["prompt"],
+                },
+            },
+        })
+        tools.append({
+            "type": "function",
+            "function": {
+                "name": "generate_audio",
+                "description": ("把一段文字念成语音，返回可直接播放的音频；默认中文女声，"
+                                "适合朗读、配音、有声内容。"),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string", "description": "要念的文本，上限 2000 字"},
+                        "voice": {"type": "string",
+                                  "description": "音色代号（如 zh-CN-XiaoxiaoNeural），不填用默认"},
+                    },
+                    "required": ["text"],
+                },
+            },
+        })
     # 后台登记的自定义 HTTP 工具（文生图等），由调用方预加载后放进 ctx
     for row in ctx.get("custom_tools") or []:
         try:
@@ -302,6 +411,8 @@ async def _execute_tool(name: str, args: dict[str, Any], ctx: dict[str, Any]) ->
         "search_web": _search_web,
         "read_attachments": _read_attachments,
         "run_code": _run_code,
+        "generate_video": _generate_video,
+        "generate_audio": _generate_audio,
     }
     handler = handlers.get(name)
     if handler:
@@ -329,6 +440,18 @@ async def _execute_tool(name: str, args: dict[str, Any], ctx: dict[str, Any]) ->
     result["text"] = _truncate(str(result.get("text") or ""))
     # 图片地址单独带出来，前端据此把图内嵌到气泡里
     result["images"] = [u for u in (result.get("images") or []) if isinstance(u, str) and u][:8]
+    # 视频/音频/文件不能只回个外链：先落本机，再顺手归档到素材库
+    if result.get("media"):
+        try:
+            items = await media.stabilize(result["media"])
+            result["media"] = items
+            user = ctx.get("user") or {}
+            if user.get("id"):
+                items = await media.record(items, user_id=int(user["id"]),
+                                           conversation_id=int(ctx.get("conversation_id") or 0)) or items
+                result["media"] = items
+        except Exception as exc:
+            log.debug("自定义工具媒体落盘失败：%s", exc)
     try:
         user = ctx.get("user") or {}
         if user.get("id"):
@@ -537,6 +660,7 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
                     "count": result.get("count") or 0,
                     "sources": result.get("sources") or [],
                     "images": result.get("images") or [],
+                    "media": result.get("media") or [],
                     "error": result.get("error") or "",
                     "dur_ms": dur_ms,
                 })
