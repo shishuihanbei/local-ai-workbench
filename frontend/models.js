@@ -462,9 +462,14 @@
     const prefKey = (S.prefs && S.prefs.model) || $("#modelSelect").value || "";
     const off = prefKey && prefKey !== AUTO_MODEL ? unavailableModel(prefKey) : null;
     if (off) {
-      /* 不是“没有模型”，而是“你选的那个被停用了”：把话说清楚 */
+      /* 不是“没有模型”，而是“你选的那个被停用了”：把话说清楚，并给一条能走的路 */
+      const reason = off.unavailable_reason || "供应商或算力池已停用";
       note.hidden = false;
-      note.textContent = `${off.label || off.key} 现在不可用：${off.unavailable_reason || "供应商或算力池已停用"}。启用后就能接着用它。`;
+      const act = (S.user && S.user.role === "admin")
+        ? ' <a href="/console#providers">去启用</a>'
+        : "";
+      note.innerHTML = `${esc(off.label || off.key)} 现在不可用：${esc(reason)}。`
+        + `启用后就能接着用它。${act}`;
       return;
     }
     const m = selectedModel();
