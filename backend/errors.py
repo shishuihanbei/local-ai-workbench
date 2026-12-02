@@ -132,6 +132,42 @@ ADMIN_ROLE_IN_USE = "admin_role_in_use"
 PERMISSION_REQUIRED = "permission_required"
 DEFAULT_ROLE_INVALID = "default_role_invalid"
 
+# 通用状态码（与 DEFAULT_CODE_BY_STATUS 对齐，供路由显式引用）
+UNAUTHORIZED = "unauthorized"
+FORBIDDEN = "forbidden"
+
+# 系统 / 设置 / 备份 / 部署平台
+LOG_NOT_FOUND = "log_not_found"
+CONFIG_INVALID = "config_invalid"
+BACKUP_PACKAGE_FAILED = "backup_package_failed"
+BACKUP_NOT_FOUND = "backup_not_found"
+BACKUP_FILE_INVALID = "backup_file_invalid"
+BACKUP_TOO_LARGE = "backup_too_large"
+AUTOSTART_FAILED = "autostart_failed"
+SHORTCUT_FAILED = "shortcut_failed"
+PLATFORM_UNKNOWN = "platform_unknown"
+WEBSEARCH_PARAM_INVALID = "websearch_param_invalid"
+WEBSEARCH_DISABLED = "websearch_disabled"
+WEBSEARCH_FAILED = "websearch_failed"
+
+# 模型
+MODEL_NOT_FOUND = "model_not_found"
+MODEL_NOT_DOWNLOADED = "model_not_downloaded"
+MODEL_DOWNLOAD_INCOMPLETE = "model_download_incomplete"
+MODEL_NO_DOWNLOAD_SOURCE = "model_no_download_source"
+ENGINE_NOT_READY = "engine_not_ready"
+MODEL_DOWNLOAD_FAILED = "model_download_failed"
+DISK_INSUFFICIENT = "disk_insufficient"
+MODEL_CANCEL_NOT_SUPPORTED = "model_cancel_not_supported"
+LOCAL_DEPLOY_DISABLED = "local_deploy_disabled"
+MODEL_STANDALONE_ENGINE = "model_standalone_engine"
+MODEL_START_FAILED = "model_start_failed"
+MODEL_TYPE_UNSUPPORTED = "model_type_unsupported"
+MODEL_FILE_TOO_LARGE = "model_file_too_large"
+MODEL_DOWNLOAD_ACTIVE = "model_download_active"
+MODEL_COPY_PRESENT = "model_copy_present"
+MODEL_REMOVE_FAILED = "model_remove_failed"
+
 
 class APIError(HTTPException):
     """带错误码的 HTTPException。
@@ -257,6 +293,34 @@ CODE_LABELS: dict[str, str] = {
     "admin_role_in_use": "还有管理员绑定该角色",
     "permission_required": "至少要勾选一项权限",
     "default_role_invalid": "默认角色只能是 admin 或 user",
+    "log_not_found": "未知日志文件",
+    "config_invalid": "设置项不合法",
+    "backup_package_failed": "备份包生成或打开失败",
+    "backup_not_found": "备份或分享包不存在",
+    "backup_file_invalid": "备份文件格式不合法",
+    "backup_too_large": "备份文件超过大小上限",
+    "autostart_failed": "开机自启设置失败",
+    "shortcut_failed": "桌面图标操作失败",
+    "platform_unknown": "部署平台不认识",
+    "websearch_param_invalid": "联网检索参数不合法",
+    "websearch_disabled": "联网检索总开关未打开",
+    "websearch_failed": "联网检索失败",
+    "model_not_found": "模型不存在",
+    "model_not_downloaded": "模型尚未下载",
+    "model_download_incomplete": "模型下载不完整",
+    "model_no_download_source": "模型没有一键下载源",
+    "engine_not_ready": "所需本地引擎未就绪",
+    "model_download_failed": "模型下载失败",
+    "disk_insufficient": "磁盘剩余空间不足",
+    "model_cancel_not_supported": "该下载暂不支持中途取消",
+    "local_deploy_disabled": "本地部署已关闭",
+    "model_standalone_engine": "模型需要独立引擎，不能在此切换",
+    "model_start_failed": "模型启动失败",
+    "model_type_unsupported": "模型文件类型不支持",
+    "model_file_too_large": "模型文件超过大小上限",
+    "model_download_active": "模型正在下载或拉取",
+    "model_copy_present": "本地副本仍在",
+    "model_remove_failed": "删除模型副本失败",
     "error": "未分类错误",
 }
 
@@ -283,6 +347,14 @@ BUSINESS_CODES = (
     PERMISSION_INVALID, USER_ROLE_INVALID, LAST_ADMIN_REQUIRED,
     ADMIN_ROLE_FOR_USER_DENIED, SELF_OPERATION_DENIED, USER_GROUP_NAME_TAKEN,
     ADMIN_ROLE_NAME_TAKEN, ADMIN_ROLE_NAME_REQUIRED, ADMIN_ROLE_IN_USE, PERMISSION_REQUIRED, DEFAULT_ROLE_INVALID,
+    LOG_NOT_FOUND, CONFIG_INVALID, BACKUP_PACKAGE_FAILED, BACKUP_NOT_FOUND,
+    BACKUP_FILE_INVALID, BACKUP_TOO_LARGE, AUTOSTART_FAILED, SHORTCUT_FAILED,
+    PLATFORM_UNKNOWN, WEBSEARCH_PARAM_INVALID, WEBSEARCH_DISABLED, WEBSEARCH_FAILED,
+    MODEL_NOT_FOUND, MODEL_NOT_DOWNLOADED, MODEL_DOWNLOAD_INCOMPLETE,
+    MODEL_NO_DOWNLOAD_SOURCE, ENGINE_NOT_READY, MODEL_DOWNLOAD_FAILED, DISK_INSUFFICIENT,
+    MODEL_CANCEL_NOT_SUPPORTED, LOCAL_DEPLOY_DISABLED, MODEL_STANDALONE_ENGINE,
+    MODEL_START_FAILED, MODEL_TYPE_UNSUPPORTED, MODEL_FILE_TOO_LARGE,
+    MODEL_DOWNLOAD_ACTIVE, MODEL_COPY_PRESENT, MODEL_REMOVE_FAILED,
 )
 
 

@@ -17,6 +17,14 @@ from ..config import load_config, model_file_path, save_config
 from ..db import (MODEL_CATALOG_EXTRAS, MODEL_SEED, OLLAMA_MODEL_CATALOG, audit, execute, executemany,
                   fetch_all, fetch_one, model_repo, model_url)
 from ..security import admin_user, current_user
+from ..errors import (
+    MODEL_BUSY, MODEL_CANCEL_NOT_SUPPORTED, MODEL_COPY_PRESENT,
+    MODEL_DOWNLOAD_ACTIVE, MODEL_DOWNLOAD_FAILED, MODEL_DOWNLOAD_INCOMPLETE,
+    MODEL_FILE_TOO_LARGE, MODEL_NO_DOWNLOAD_SOURCE, MODEL_NOT_ALLOWED,
+    MODEL_NOT_DOWNLOADED, MODEL_NOT_FOUND, MODEL_REMOVE_FAILED, MODEL_START_FAILED,
+    MODEL_STANDALONE_ENGINE, MODEL_TYPE_UNSUPPORTED, DISK_INSUFFICIENT,
+    ENGINE_NOT_READY, LOCAL_DEPLOY_DISABLED, error,
+)
 from ..services import (access, engine_install, engines, executor, hardware, hf_models, llama,
                         model_fit, model_usage, platform_deploy, platform_models, platforms)
 
@@ -63,11 +71,8 @@ def _disk_guard(target_dir: Path, need: int, what: str) -> None:
     except Exception:
         return
     if free < int(need or 0) + MIN_DISK_FREE:
-        raise HTTPException(
-            507,
-            f"磁盘空间不够：{what}还需要约 {_human_bytes(need)}，"
-            f"当前只剩 {_human_bytes(free)}。先删除旧模型或到「存储」页换模型目录",
-        )
+        raise error(507, f"磁盘空间不够：{what}还需要约 {_human_bytes(need)}，"
+                   f"当前只剩 {_human_bytes(free)}。先删除旧模型或到「存储」页换模型目录", DISK_INSUFFICIENT)
 
 CATEGORY_LABELS = {
     "text": "文字 / 对话",
@@ -381,9 +386,9 @@ async def set_default(body: DefaultBody, user: dict = Depends(admin_user)):
         else:
             ready = hf_models.downloaded(cfg, body.key)
         if not ready:
-            raise HTTPException(400, "这个模型还没下载完整，先下载后再设为默认")
+            raise error(400, "这个模型还没下载完整，先下载后再设为默认", MODEL_DOWNLOAD_INCOMPLETE)
     elif not platform_item:
-        raise HTTPException(404, "模型清单里没有这个模型")
+        raise error(404, "模型清单里没有这个模型", MODEL_NOT_FOUND)
     cfg["model"] = body.key
     save_config(cfg)
     await audit(user, "model.default", body.key)
@@ -779,22 +784,22 @@ async def refresh_catalog(user: dict = Depends(admin_user)):
 async def download(key: str, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
     if not row:
-        raise HTTPException(404, "模型不存在")
+        raise error(404, "模型不存在", MODEL_NOT_FOUND)
     cfg = load_config()
     if not int(row.get("installable", 1)):
         repo = model_repo(row["key"], row.get("repo") or "")
         if not repo:
-            raise HTTPException(400, "这个模型还没有配置一键下载源，请点「查看项目」到项目页手动下载")
+            raise error(400, "这个模型还没有配置一键下载源，请点「查看项目」到项目页手动下载", MODEL_NO_DOWNLOAD_SOURCE)
         engine = row.get("engine") or ""
         state = engines.status()
         if not engines.ready_for(engine, state):
             rec = engines.recommend(engine, state)
-            raise HTTPException(400, f"本机还没安装 {rec['name']}，下载按钮暂不可用。{rec['text']}")
+            raise error(400, f"本机还没安装 {rec['name']}，下载按钮暂不可用。{rec['text']}", ENGINE_NOT_READY)
         res = hf_models.start(key, repo)
         if not res.get("ok"):
             if res.get("disk"):
-                raise HTTPException(507, res.get("msg", "磁盘空间不够"))
-            raise HTTPException(400, res.get("msg", "下载失败"))
+                raise error(507, res.get("msg", "磁盘空间不够"), DISK_INSUFFICIENT)
+            raise error(400, res.get("msg", "下载失败"), MODEL_DOWNLOAD_FAILED)
         await audit(user, "model.download.hf", key, repo)
         return res
     path = model_file_path(cfg, row.get("filename") or "")
@@ -805,7 +810,7 @@ async def download(key: str, user: dict = Depends(admin_user)):
     _disk_guard(path.parent, need, f"{row.get('label') or key} 下载")
     res = await llama.download_model(key)
     if not res.get("ok"):
-        raise HTTPException(400, res.get("msg", "下载失败"))
+        raise error(400, res.get("msg", "下载失败"), MODEL_DOWNLOAD_FAILED)
     await audit(user, "model.download", key)
     return res
 
@@ -814,13 +819,13 @@ async def download(key: str, user: dict = Depends(admin_user)):
 async def cancel_download(key: str, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
     if not row:
-        raise HTTPException(404, "模型不存在")
+        raise error(404, "模型不存在", MODEL_NOT_FOUND)
     if not int(row.get("installable", 1)):
         if (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
             tag = row.get("ollama_tag") or ""
             res = await platform_deploy.cancel_pull(tag)
         else:
-            raise HTTPException(400, "整仓库下载暂时不能中途取消，等它下完可一键清理")
+            raise error(400, "整仓库下载暂时不能中途取消，等它下完可一键清理", MODEL_CANCEL_NOT_SUPPORTED)
     else:
         res = await llama.cancel_download(key)
     await audit(user, "model.download.cancel", key, detail=str(res.get("msg", ""))[:300])
@@ -866,10 +871,10 @@ async def in_use(user: dict = Depends(current_user)):
 async def select(body: SelectBody, user: dict = Depends(current_user)):
     """用户选择模型时按需切换到该模型；只允许本人可用且已下载完整的模型。"""
     if not await access.can_use(user, body.key):
-        raise HTTPException(403, "该模型未对当前用户开放")
+        raise error(403, "该模型未对当前用户开放", MODEL_NOT_ALLOWED)
     cfg = load_config()
     if not bool(cfg.get("local_enabled", True)):
-        raise HTTPException(400, "本地部署已关闭")
+        raise error(400, "本地部署已关闭", LOCAL_DEPLOY_DISABLED)
     platform_model = next((m for m in await platform_models.reachable(cfg)
                            if m["key"] == body.key), None)
     if platform_model:
@@ -877,15 +882,15 @@ async def select(body: SelectBody, user: dict = Depends(current_user)):
                 "status": {"model": body.key, "healthy": True, "running": True}}
     row = await fetch_one("SELECT * FROM models WHERE key=?", (body.key,))
     if not row:
-        raise HTTPException(404, "模型不存在")
+        raise error(404, "模型不存在", MODEL_NOT_FOUND)
     if not int(row.get("installable", 1)):
-        raise HTTPException(400, "该模型需要独立引擎，不能在当前工作台切换")
+        raise error(400, "该模型需要独立引擎，不能在当前工作台切换", MODEL_STANDALONE_ENGINE)
     path = model_file_path(cfg, row["filename"])
     expected = int(row["total_bytes"] or 0)
     if not path.exists():
-        raise HTTPException(400, "模型尚未下载")
+        raise error(400, "模型尚未下载", MODEL_NOT_DOWNLOADED)
     if expected and path.stat().st_size + 1024 < expected:
-        raise HTTPException(400, "模型尚未下载完整")
+        raise error(400, "模型尚未下载完整", MODEL_DOWNLOAD_INCOMPLETE)
     status = await llama.server.status()
     if status.get("healthy") and status.get("model") in (body.key, row.get("alias") or ""):
         return {"ok": True, "msg": "模型已加载", "status": status}
@@ -894,7 +899,7 @@ async def select(body: SelectBody, user: dict = Depends(current_user)):
     await audit(user, "model.select" if ok else "model.select.fail", body.key, msg,
                 "ok" if ok else "fail")
     if not ok:
-        raise HTTPException(400, msg)
+        raise error(400, msg, MODEL_START_FAILED)
     return {"ok": True, "msg": msg, "status": await llama.server.status()}
 
 
@@ -902,9 +907,9 @@ async def select(body: SelectBody, user: dict = Depends(current_user)):
 async def load(body: LoadBody, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM models WHERE key=?", (body.key,))
     if not row:
-        raise HTTPException(404, "模型不存在")
+        raise error(404, "模型不存在", MODEL_NOT_FOUND)
     if not int(row.get("installable", 1)):
-        raise HTTPException(400, f"该模型需要独立引擎（{row.get('engine') or '未接入'}），当前不能由 llama.cpp 加载")
+        raise error(400, f"该模型需要独立引擎（{row.get('engine') or '未接入'}），当前不能由 llama.cpp 加载", MODEL_STANDALONE_ENGINE)
     status = await llama.server.status()
     if status.get("healthy") and status.get("model") in (body.key, row.get("alias") or ""):
         return {"ok": True, "msg": "模型已加载", "status": status}
@@ -912,7 +917,7 @@ async def load(body: LoadBody, user: dict = Depends(admin_user)):
     ok, msg = await llama.server.start(body.key)
     await audit(user, "model.load" if ok else "model.load.fail", body.key, msg, "ok" if ok else "fail")
     if not ok:
-        raise HTTPException(400, msg)
+        raise error(400, msg, MODEL_START_FAILED)
     return {"ok": True, "msg": msg, "status": await llama.server.status()}
 
 
@@ -938,18 +943,17 @@ async def unload(force: bool = False, user: dict = Depends(admin_user)):
 async def upload(file: UploadFile = File(...), user: dict = Depends(admin_user)):
     name = Path(file.filename or "").name
     if not name.lower().endswith(".gguf"):
-        raise HTTPException(400, "只支持 .gguf 文件")
+        raise error(400, "只支持 .gguf 文件", MODEL_TYPE_UNSUPPORTED)
     if file.size and file.size > MAX_MODEL_BYTES:
-        raise HTTPException(413, f"模型文件超过上限 {MAX_MODEL_BYTES // 1024 ** 3}GB")
+        raise error(413, f"模型文件超过上限 {MAX_MODEL_BYTES // 1024 ** 3}GB", MODEL_FILE_TOO_LARGE)
     cfg = load_config()
     dest = model_file_path(cfg, name)
     dest.parent.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(dest.parent).free
     if free < MIN_DISK_FREE:
-        raise HTTPException(507, "磁盘剩余空间不足 512MB，无法上传")
+        raise error(507, "磁盘剩余空间不足 512MB，无法上传", DISK_INSUFFICIENT)
     if file.size and free < int(file.size) + MIN_DISK_FREE:
-        raise HTTPException(507, f"磁盘空间不够：这个文件 {_human_bytes(file.size)}，"
-                                 f"当前只剩 {_human_bytes(free)}")
+        raise error(507, f"磁盘空间不够：这个文件 {_human_bytes(file.size)}，" f"当前只剩 {_human_bytes(free)}", DISK_INSUFFICIENT)
     tmp = dest.with_name(dest.name + ".part")
     size = 0
     try:
@@ -957,10 +961,10 @@ async def upload(file: UploadFile = File(...), user: dict = Depends(admin_user))
             while chunk := await file.read(1024 * 512):
                 size += len(chunk)
                 if size > MAX_MODEL_BYTES:
-                    raise HTTPException(413, f"模型文件超过上限 {MAX_MODEL_BYTES // 1024 ** 3}GB")
+                    raise error(413, f"模型文件超过上限 {MAX_MODEL_BYTES // 1024 ** 3}GB", MODEL_FILE_TOO_LARGE)
                 out.write(chunk)
         if shutil.disk_usage(dest.parent).free < MIN_DISK_FREE:
-            raise HTTPException(507, "磁盘剩余空间不足 512MB")
+            raise error(507, "磁盘剩余空间不足 512MB", DISK_INSUFFICIENT)
         tmp.replace(dest)
     except Exception:
         tmp.unlink(missing_ok=True)
@@ -980,18 +984,18 @@ async def _check_model_idle(key: str, row: dict, cfg: dict) -> None:
     """正在使用/正在下载时不允许删文件或移出清单。"""
     status = await llama.server.status()
     if status.get("healthy") and status.get("model") in (key, row.get("alias") or ""):
-        raise HTTPException(409, "这个模型正在被本地引擎使用，先加载别的模型或卸载后再删除")
+        raise error(409, "这个模型正在被本地引擎使用，先加载别的模型或卸载后再删除", MODEL_BUSY)
     if llama.download_active(key):
-        raise HTTPException(409, "模型正在下载，先取消下载或等下载结束再删除")
+        raise error(409, "模型正在下载，先取消下载或等下载结束再删除", MODEL_DOWNLOAD_ACTIVE)
     if not int(row.get("installable", 1)):
         st = hf_models.status(key) if not ((row.get("engine") or "") == "Ollama" or row.get("ollama_tag")) else {}
         if st.get("running"):
-            raise HTTPException(409, "模型正在下载，先取消下载或等下载结束再删除")
+            raise error(409, "模型正在下载，先取消下载或等下载结束再删除", MODEL_DOWNLOAD_ACTIVE)
         tag = str(row.get("ollama_tag") or "")
         if tag:
             pull = platform_deploy.pull_state(tag)
             if pull.get("running"):
-                raise HTTPException(409, f"{tag} 正在拉取，先取消拉取再删除")
+                raise error(409, f"{tag} 正在拉取，先取消拉取再删除", MODEL_DOWNLOAD_ACTIVE)
 
 
 async def _discard_copy(key: str, row: dict, cfg: dict) -> dict:
@@ -1027,12 +1031,12 @@ async def discard_model(key: str, user: dict = Depends(admin_user)):
     """只删本地副本（GGUF / 仓库目录 / Ollama tag），模型清单行保留，可重新下载。"""
     row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
     if not row:
-        raise HTTPException(404, "模型不存在")
+        raise error(404, "模型不存在", MODEL_NOT_FOUND)
     cfg = load_config()
     await _check_model_idle(key, row, cfg)
     res = await _discard_copy(key, row, cfg)
     if not res.get("ok"):
-        raise HTTPException(409, res.get("msg") or "删除失败")
+        raise error(409, res.get("msg") or "删除失败", MODEL_REMOVE_FAILED)
     await audit(user, "model.discard", key, detail=str(res.get("msg") or "")[:300])
     return res
 
@@ -1042,13 +1046,13 @@ async def delete_model(key: str, remove_file: bool = False, user: dict = Depends
     """移出模型清单。本地副本还在时拒绝，避免用户以为文件被删了。"""
     row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
     if not row:
-        raise HTTPException(404, "模型不存在")
+        raise error(404, "模型不存在", MODEL_NOT_FOUND)
     cfg = load_config()
     await _check_model_idle(key, row, cfg)
     if remove_file:
         res = await _discard_copy(key, row, cfg)
         if not res.get("ok"):
-            raise HTTPException(409, res.get("msg") or "删除本地副本失败")
+            raise error(409, res.get("msg") or "删除本地副本失败", MODEL_REMOVE_FAILED)
     present = False
     if int(row.get("installable", 1)):
         path = model_file_path(cfg, row.get("filename") or "")
@@ -1061,7 +1065,7 @@ async def delete_model(key: str, remove_file: bool = False, user: dict = Depends
     else:
         present = hf_models.downloaded(cfg, key)
     if present and not remove_file:
-        raise HTTPException(409, "本地副本还在，先点「删除副本」再移出清单，或删除时勾选同时删本地文件")
+        raise error(409, "本地副本还在，先点「删除副本」再移出清单，或删除时勾选同时删本地文件", MODEL_COPY_PRESENT)
     await execute("DELETE FROM models WHERE key=?", (key,))
     await audit(user, "model.delete", key, f"remove_file={remove_file}")
     return {"ok": True}
@@ -1071,9 +1075,10 @@ async def delete_model(key: str, remove_file: bool = False, user: dict = Depends
 async def edit_model(key: str, body: AddBody, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT key FROM models WHERE key=?", (key,))
     if not row:
-        raise HTTPException(404, "模型不存在")
+        raise error(404, "模型不存在", MODEL_NOT_FOUND)
     await execute(
         "UPDATE models SET label=?,family=?,note=?,filename=?,repo=?,total_bytes=?,fit=? WHERE key=?",
         (body.label, body.family, body.note, body.filename, body.repo, body.total_bytes, body.fit, key))
     return {"ok": True}
+
 

@@ -10,8 +10,13 @@ import time
 from urllib.parse import urlsplit
 
 import psutil
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from ..errors import NOT_LOCAL, APIError
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from ..errors import (
+    APIError, AUTOSTART_FAILED, BACKUP_FILE_INVALID, BACKUP_NOT_FOUND, BACKUP_PACKAGE_FAILED,
+    BACKUP_TOO_LARGE, CONFIG_INVALID, FORBIDDEN, LOG_NOT_FOUND, NOT_LOCAL, PLATFORM_UNKNOWN,
+    SHORTCUT_FAILED, UNAUTHORIZED, WEBSEARCH_DISABLED, WEBSEARCH_FAILED,
+    WEBSEARCH_PARAM_INVALID, error,
+)
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -46,9 +51,9 @@ async def _admin_from_request(request: Request, token: str | None = None) -> dic
     if not user:
         user = await any_user_or_none(request)
     if not user:
-        raise HTTPException(401, "未登录或令牌已失效")
+        raise error(401, "未登录或令牌已失效", UNAUTHORIZED)
     if user["role"] != "admin":
-        raise HTTPException(403, "需要管理员权限")
+        raise error(403, "需要管理员权限", FORBIDDEN)
     return user
 START_TS = time.time()
 
@@ -174,7 +179,7 @@ async def logs(file: str = Query("llama"), tail: int = 200, plain: int = 0,
                user: dict = Depends(admin_user)):
     p = LOG_FILES.get(file)
     if not p:
-        raise HTTPException(404, "未知日志")
+        raise error(404, "未知日志", LOG_NOT_FOUND)
     lines = []
     if p.exists():
         text = p.read_bytes()[-300_000:].decode("utf-8", "replace")
@@ -231,7 +236,7 @@ async def put_settings(body: dict, user: dict = Depends(admin_user)):
         if k == "frontend_url" and v:
             v = str(v).strip()
             if not v.startswith(("http://", "https://")):
-                raise HTTPException(400, "frontend_url 只支持 http/https 地址")
+                raise error(400, "frontend_url 只支持 http/https 地址", CONFIG_INVALID)
         default = cfg.get(k)
         if isinstance(default, bool):
             v = bool(v)
@@ -239,7 +244,7 @@ async def put_settings(body: dict, user: dict = Depends(admin_user)):
             try:
                 v = int(v)
             except (TypeError, ValueError):
-                raise HTTPException(400, f"{k} 需要整数")
+                raise error(400, f"{k} 需要整数", CONFIG_INVALID)
         cfg[k] = v
         changed.append(k)
     save_config(cfg)
@@ -263,7 +268,7 @@ async def storage_update(body: dict, user: dict = Depends(admin_user)):
             (body or {}).get("platforms_dir"),
         )
     except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise error(400, str(exc), CONFIG_INVALID) from exc
     await audit(user, "settings.storage", detail=json.dumps(
         {"models_dir": result.get("models_dir"), "platforms_dir": result.get("platforms_dir")},
         ensure_ascii=False))
@@ -289,7 +294,7 @@ async def backup_download(request: Request, token: str | None = None):
     try:
         path = await run_in_threadpool(backup.create_backup)
     except backup.BackupError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise error(400, str(exc), BACKUP_PACKAGE_FAILED) from exc
     await audit(user, "system.backup", path.name)
     return FileResponse(path, filename=path.name, media_type="application/zip")
 
@@ -318,8 +323,7 @@ async def file_retention(user: dict = Depends(admin_user)):
 async def set_file_retention(body: FileRetentionBody, user: dict = Depends(admin_user)):
     days = retention.clamp_days(body.days)
     if not retention.MIN_DAYS <= body.days <= retention.MAX_DAYS:
-        raise HTTPException(
-            400, f"保留天数需在 {retention.MIN_DAYS}–{retention.MAX_DAYS} 天之间")
+        raise error(400, f"保留天数需在 {retention.MIN_DAYS}–{retention.MAX_DAYS} 天之间", CONFIG_INVALID)
     cfg = load_config()
     cfg["generated_file_retention_days"] = days
     save_config(cfg)
@@ -343,7 +347,7 @@ async def migration_download(request: Request, token: str | None = None, save: b
     try:
         path = await run_in_threadpool(backup.create_migration_package)
     except backup.BackupError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise error(400, str(exc), BACKUP_PACKAGE_FAILED) from exc
     await audit(user, "system.migration", path.name)
     if save:
         return {
@@ -366,7 +370,7 @@ async def open_migration_folder(request: Request, token: str | None = None):
     try:
         path = await run_in_threadpool(backup.open_migration_folder)
     except backup.BackupError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise error(400, str(exc), BACKUP_PACKAGE_FAILED) from exc
     return {"ok": True, "path": path}
 
 
@@ -385,7 +389,7 @@ async def share_download(request: Request, token: str | None = None, save: bool 
     try:
         path = await run_in_threadpool(backup.create_share_package)
     except backup.BackupError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise error(400, str(exc), BACKUP_PACKAGE_FAILED) from exc
     await audit(user, "system.share", path.name)
     if save:
         return {
@@ -409,7 +413,7 @@ async def open_share_folder(request: Request, token: str | None = None):
     try:
         path = await run_in_threadpool(backup.open_share_folder)
     except backup.BackupError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise error(400, str(exc), BACKUP_PACKAGE_FAILED) from exc
     return {"ok": True, "path": path}
 
 
@@ -418,7 +422,7 @@ async def share_file(name: str, request: Request, user: dict = Depends(admin_use
     try:
         path = backup.share_path(name)
     except backup.BackupError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        raise error(404, str(exc), BACKUP_NOT_FOUND) from exc
     return FileResponse(path, filename=path.name, media_type="application/zip")
 
 
@@ -427,7 +431,7 @@ async def share_delete(name: str, request: Request, user: dict = Depends(admin_u
     try:
         backup.delete_share(name)
     except backup.BackupError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        raise error(404, str(exc), BACKUP_NOT_FOUND) from exc
     await audit(user, "system.share.delete", name)
     return {"ok": True}
 
@@ -437,7 +441,7 @@ async def backup_file(name: str, request: Request, user: dict = Depends(admin_us
     try:
         path = backup.backup_path(name)
     except backup.BackupError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        raise error(404, str(exc), BACKUP_NOT_FOUND) from exc
     return FileResponse(path, filename=path.name, media_type="application/zip")
 
 
@@ -446,7 +450,7 @@ async def delete_backup_file(name: str, request: Request, user: dict = Depends(a
     try:
         backup.delete_backup(name)
     except backup.BackupError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        raise error(404, str(exc), BACKUP_NOT_FOUND) from exc
     await audit(user, "system.backup.delete", name)
     return {"ok": True}
 
@@ -458,7 +462,7 @@ async def restore_backup(
     user: dict = Depends(admin_user),
 ):
     if not (file.filename or "").lower().endswith(".zip"):
-        raise HTTPException(400, "只支持备份 zip 文件")
+        raise error(400, "只支持备份 zip 文件", BACKUP_FILE_INVALID)
     tmp = DATA_DIR / f"restore-upload-{int(time.time() * 1000)}.zip"
     total = 0
     try:
@@ -466,11 +470,11 @@ async def restore_backup(
             while chunk := await file.read(1024 * 1024):
                 total += len(chunk)
                 if total > backup.MAX_RESTORE_BYTES:
-                    raise HTTPException(413, "备份文件超过 1GB")
+                    raise error(413, "备份文件超过 1GB", BACKUP_TOO_LARGE)
                 out.write(chunk)
         result = await run_in_threadpool(backup.restore_backup, tmp)
     except backup.BackupError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise error(400, str(exc), BACKUP_FILE_INVALID) from exc
     finally:
         tmp.unlink(missing_ok=True)
     await audit(user, "system.restore", file.filename or "", str(result.get("safety_backup") or ""))
@@ -494,7 +498,7 @@ async def post_autostart(user: dict = Depends(admin_user)):
     """一键开启开机自启（Windows 启动项 / systemd / launchd / crontab）。"""
     res = await run_in_threadpool(autostart.enable)
     if not res.get("ok"):
-        raise HTTPException(400, res.get("message") or "开启失败")
+        raise error(400, res.get("message") or "开启失败", AUTOSTART_FAILED)
     await audit(user, "system.autostart.on", res.get("mechanism", ""), res.get("path", ""))
     return res
 
@@ -504,7 +508,7 @@ async def delete_autostart(user: dict = Depends(admin_user)):
     """关闭开机自启，只删注册项，不影响当前运行的服务。"""
     res = await run_in_threadpool(autostart.disable)
     if not res.get("ok"):
-        raise HTTPException(400, res.get("message") or "关闭失败")
+        raise error(400, res.get("message") or "关闭失败", AUTOSTART_FAILED)
     await audit(user, "system.autostart.off", res.get("mechanism", ""), res.get("path", ""))
     return res
 
@@ -520,7 +524,7 @@ async def post_shortcuts(user: dict = Depends(admin_user)):
     """在桌面放一个应用图标：双击进后台，右键可选打开前台 / 打开后台。"""
     res = await run_in_threadpool(shortcuts.create)
     if not res.get("ok"):
-        raise HTTPException(400, res.get("message") or "创建桌面图标失败")
+        raise error(400, res.get("message") or "创建桌面图标失败", SHORTCUT_FAILED)
     await audit(user, "system.shortcuts.create", res.get("desktop", ""), res.get("urls", {}).get("console", ""))
     return res
 
@@ -534,7 +538,7 @@ async def put_shortcuts_settings(payload: dict, user: dict = Depends(admin_user)
     try:
         res = await run_in_threadpool(lambda: shortcuts.save_settings(mode, lan_ip, custom_url))
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), CONFIG_INVALID)
     await audit(user, "system.shortcuts.settings", mode, res.get("urls", {}).get("console", ""))
     return res
 
@@ -544,7 +548,7 @@ async def delete_shortcuts(user: dict = Depends(admin_user)):
     """删除桌面上的工作台图标（不影响服务运行）。"""
     res = await run_in_threadpool(shortcuts.remove)
     if not res.get("ok"):
-        raise HTTPException(400, res.get("message") or "删除桌面图标失败")
+        raise error(400, res.get("message") or "删除桌面图标失败", SHORTCUT_FAILED)
     await audit(user, "system.shortcuts.remove", res.get("desktop", ""), "")
     return res
 
@@ -729,7 +733,7 @@ async def save_local_platforms(body: LocalPlatformsBody, user: dict = Depends(ad
 async def cancel_platform(key: str, user: dict = Depends(admin_user)):
     """取消正在进行的部署：下载停下保留 .part，安装子进程直接结束。"""
     if key not in platforms.PLATFORMS:
-        raise HTTPException(404, "未知平台")
+        raise error(404, "未知平台", PLATFORM_UNKNOWN)
     result = platform_deploy.request_cancel(key)
     await audit(user, "system.platform.cancel", key, detail=result.get("msg", ""))
     return result
@@ -740,7 +744,7 @@ async def start_platform(key: str, endpoint: str = Query(""), user: dict = Depen
     """已安装平台的一键启动：不重新安装、不下载，只拉起服务。"""
     import asyncio
     if key not in platforms.PLATFORMS:
-        raise HTTPException(404, "未知平台")
+        raise error(404, "未知平台", PLATFORM_UNKNOWN)
     if platform_deploy.is_running(key):
         return {"ok": False, "msg": "这个平台正在启动，请稍等", "state": platform_deploy.get_state(key)}
     if not platform_deploy.detect(key).get("installed"):
@@ -760,7 +764,7 @@ async def start_platform(key: str, endpoint: str = Query(""), user: dict = Depen
 async def stop_platform(key: str, user: dict = Depends(admin_user)):
     """停掉工作台自己拉起的服务；系统托盘里启动的不动。"""
     if key not in platforms.PLATFORMS:
-        raise HTTPException(404, "未知平台")
+        raise error(404, "未知平台", PLATFORM_UNKNOWN)
     result = await platform_deploy.stop(key)
     _invalidate_local_deploy_cache()
     platform_models.invalidate()
@@ -774,7 +778,7 @@ async def deploy_platform(key: str, force: bool = Query(False), endpoint: str = 
     """单个平台一键部署：已安装就跳过下载，仍会尝试启动/连接。"""
     import asyncio
     if key not in platforms.PLATFORMS:
-        raise HTTPException(404, "未知平台")
+        raise error(404, "未知平台", PLATFORM_UNKNOWN)
     if platform_deploy.is_running(key):
         return {"ok": False, "msg": "这个平台正在部署，请稍等", "state": platform_deploy.get_state(key)}
     endpoint = (endpoint or "").strip()[:300]
@@ -801,7 +805,7 @@ async def uninstall_platform(key: str, user: dict = Depends(admin_user)):
     """卸载工作台装进 platforms/ 的程序：停进程、关端口、删程序与下载缓存，
     保留 Ollama 的 models 目录和 data/installers 里的安装包。"""
     if key not in platforms.PLATFORMS:
-        raise HTTPException(404, "未知平台")
+        raise error(404, "未知平台", PLATFORM_UNKNOWN)
     result = await platform_deploy.uninstall(key)
     _invalidate_local_deploy_cache()
     platform_models.invalidate()
@@ -815,7 +819,7 @@ async def pull_ollama_model(body: OllamaPullBody, user: dict = Depends(admin_use
     try:
         tag = ollama_tags.normalize_tag(body.tag)
     except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise error(400, str(exc), CONFIG_INVALID) from exc
     result = await platform_deploy.ollama_pull(tag)
     await audit(user, "system.platform.ollama.pull", tag, detail=str(result.get("msg", ""))[:300])
     return result
@@ -834,7 +838,7 @@ async def cancel_ollama_pull(body: OllamaPullBody | None = None, user: dict = De
         try:
             tag = ollama_tags.normalize_tag(tag)
         except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise error(400, str(exc), CONFIG_INVALID) from exc
     result = await platform_deploy.cancel_pull(tag)
     await audit(user, "system.platform.ollama.cancel", tag, detail=str(result.get("msg", ""))[:300])
     return result
@@ -852,7 +856,7 @@ async def cleanup_ollama_partials(user: dict = Depends(admin_user)):
 @router.get("/local-platforms/{key}/progress")
 async def platform_progress(key: str, user: dict = Depends(admin_user)):
     if key not in platforms.PLATFORMS:
-        raise HTTPException(404, "未知平台")
+        raise error(404, "未知平台", PLATFORM_UNKNOWN)
     return {"state": platform_deploy.get_state(key)}
 
 
@@ -877,12 +881,12 @@ async def put_websearch(body: WebsearchBody, user: dict = Depends(admin_user)):
         changed.append("enabled=" + ("on" if body.enabled else "off"))
     if body.max_sources is not None:
         if not 1 <= body.max_sources <= 10:
-            raise HTTPException(400, "搜索结果数量需在 1–10 条之间")
+            raise error(400, "搜索结果数量需在 1–10 条之间", WEBSEARCH_PARAM_INVALID)
         cfg["websearch_max_sources"] = int(body.max_sources)
         changed.append(f"sources={body.max_sources}")
     if body.max_pages is not None:
         if not 0 <= body.max_pages <= 4:
-            raise HTTPException(400, "抓取网页数量需在 0–4 篇之间")
+            raise error(400, "抓取网页数量需在 0–4 篇之间", WEBSEARCH_PARAM_INVALID)
         cfg["websearch_max_pages"] = int(body.max_pages)
         changed.append(f"pages={body.max_pages}")
     save_config(cfg)
@@ -896,10 +900,10 @@ async def test_websearch(body: WebsearchTestBody, user: dict = Depends(admin_use
     """用真实检索验证当前开关和抓取设置，返回来源与耗时。"""
     q = body.query.strip()
     if len(q) < 2:
-        raise HTTPException(400, "请输入至少 2 个字的检索词")
+        raise error(400, "请输入至少 2 个字的检索词", WEBSEARCH_PARAM_INVALID)
     current = websearch.settings()
     if not current["enabled"]:
-        raise HTTPException(400, "联网检索当前已关闭，请先打开总开关")
+        raise error(400, "联网检索当前已关闭，请先打开总开关", WEBSEARCH_DISABLED)
     started = time.time()
     try:
         web = await websearch.research(
@@ -908,7 +912,7 @@ async def test_websearch(body: WebsearchTestBody, user: dict = Depends(admin_use
             pages=body.max_pages if body.max_pages is not None else current["max_pages"],
         )
     except Exception as e:
-        raise HTTPException(400, f"检索失败：{str(e)[:160]}")
+        raise error(400, f"检索失败：{str(e)[:160]}", WEBSEARCH_FAILED)
     cost = int((time.time() - started) * 1000)
     sources = [{"title": s.get("title") or s.get("url", ""), "url": s.get("url", ""),
                 "snippet": (s.get("snippet") or "")[:240]}

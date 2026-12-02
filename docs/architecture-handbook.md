@@ -596,7 +596,7 @@ stop.ps1 → git pull → start.ps1 -NoBrowser → /api/health → 打开控制�
 | T3 | 单写者数据层 | 共享连接 + `asyncio.Lock`，SQLite WAL | 无法多实例；长事务会阻塞所有请求 | 抽 repository，迁移 PG 后去掉全局锁 |
 | T4 | 业务规则下沉到路由 | `chat.py` 770 行内直接拼 SQL、判配额 | 换库/换表结构要改 HTTP 层 | 引入 `application/` 用例层 |
 | T5 | 权限语义分散 | `role` + `admin_roles.permissions` + `allowed_models` + 4 个 kb/library 开关 | 新增权限容易漏配，行为难预测 | 收敛成单一 `Permission` 枚举 + 一张 `user_permissions` |
-| T6 | 错误契约不统一 | 部分返回 `{code}` 事件，部分抛 `HTTPException(detail=str)` | 前端只能靠文案判断 | **已解决（0.8.3.0 补 `code`；0.10.30.0–0.10.32.0 把聊天/附件/知识库/资料库/记忆/认证/用户管理细化到业务码、前端按 `code` 分支）**：`backend/errors.py` + 全局处理器（见 4.4 / 附录 F）；其余路由仍可继续细化 |
+| T6 | 错误契约不统一 | 部分返回 `{code}` 事件，部分抛 `HTTPException(detail=str)` | 前端只能靠文案判断 | **已解决（0.8.3.0 补 `code`；0.10.30.0–0.10.33.0 把聊天/附件/知识库/资料库/记忆/认证/用户管理/系统/模型细化到业务码、前端按 `code` 分支）**：`backend/errors.py` + 全局处理器（见 4.4 / 附录 F）；其余路由仍可继续细化 |
 | T7 | 无 API 版本化 | 333 个操作平铺在 266 条路径 | 破坏性变更无法灰度、第三方接入会断 | 新能力走 `/api/v2`，旧端点加兼容层 |
 | T8 | 本地模型串行 | `services/llama.py` 单进程托管 | 100 人并发时队列化严重 | 短期靠准入限流；中期接算力池/外部 vLLM |
 | T9 | 前端零自动化测试 | `tests/` 全为后端用例 | 回归靠人工截图 | **已解决（0.8.3.0+）**：三层兜底——`tests/test_pages_smoke.py` 断言每个入口页引用的 js/css 可达；CI `frontend` job 做 `node --check` 与「每个脚本仍被某页引用」；`tests/test_e2e_smoke.py` 用 Playwright 真点 5 条路径（登录 / 发消息收流式回复 / 设置抽屉切分区 / 控制台登录并改品牌 / 分享页只读），任一条 console 报错即失败，CI `e2e` job 跑 |
@@ -1021,6 +1021,39 @@ app/
 | `admin_role_in_use` | 400 | 还有管理员绑着这个角色，不能删 |
 | `permission_required` | 400 | 新建 / 修改角色时一项权限都没勾 |
 | `default_role_invalid` | 400 | 批量导入的默认角色非法 |
+
+0.10.33.0 补齐系统、备份、部署平台与模型管理：
+
+| code | 状态码 | 触发点 |
+| --- | --- | --- |
+| `log_not_found` | 404 | 日志文件不认识 |
+| `config_invalid` | 400 | 设置项 / 目录 / 保留天数 / 标签格式不合法 |
+| `backup_package_failed` | 400 | 备份 / 迁移 / 分享包生成或打开失败 |
+| `backup_not_found` | 404 | 备份或分享包不存在 |
+| `backup_file_invalid` | 400 | 备份非 zip 或恢复内容不合法 |
+| `backup_too_large` | 413 | 备份超过 1GB |
+| `autostart_failed` | 400 | 开机自启开启 / 关闭失败 |
+| `shortcut_failed` | 400 | 桌面图标创建 / 删除失败 |
+| `platform_unknown` | 404 | 部署平台 key 不认识 |
+| `websearch_param_invalid` | 400 | 检索来源数 / 页数 / 检索词不合法 |
+| `websearch_disabled` | 400 | 联网检索总开关未打开 |
+| `websearch_failed` | 400 | 联网检索执行失败 |
+| `model_not_found` | 404 | 模型清单里没有这个模型 |
+| `model_not_downloaded` | 400 | 模型尚未下载 |
+| `model_download_incomplete` | 400 | 模型下载不完整 |
+| `model_no_download_source` | 400 | 模型没有一键下载源 |
+| `engine_not_ready` | 400 | 所需本地引擎未就绪 |
+| `model_download_failed` | 400 | 模型下载失败 |
+| `disk_insufficient` | 507 | 磁盘剩余空间不足 |
+| `model_cancel_not_supported` | 400 | 整仓库下载暂不支持中途取消 |
+| `local_deploy_disabled` | 400 | 本地部署已关闭 |
+| `model_standalone_engine` | 400 | 模型需要独立引擎，不能在此切换 |
+| `model_start_failed` | 400 | 模型启动 / 加载失败 |
+| `model_type_unsupported` | 400 | 上传模型不是 .gguf |
+| `model_file_too_large` | 413 | 模型文件超过大小上限 |
+| `model_download_active` | 409 | 模型正在下载或拉取 |
+| `model_copy_present` | 409 | 本地副本仍在 |
+| `model_remove_failed` | 409 | 删除模型副本失败 |
 
 新增错误时优先 `raise APIError(status, message, code, extra={...})`；不确定就用普通 `HTTPException`，默认码仍然可用。
 
