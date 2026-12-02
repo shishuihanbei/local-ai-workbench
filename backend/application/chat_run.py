@@ -690,10 +690,15 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
     ctx["prompt"] = prompt_text
     ctx["prompt_hash"] = pipeline.prompt_hash(model_name, prompt_text, params)
     await pipeline.run("before_call", ctx)
-    # 钩子可以改写最终调用目标（缓存命中、灰度换模型等）
+    # 钩子可以改写最终调用目标（缓存命中、灰度换模型等），也可以改写提示词
+    new_prompt = str(ctx.get("prompt") or prompt_text)
     base = str(ctx.get("base") or decision["base"]).rstrip("/")
     key = str(ctx.get("key") or decision["key"])
     model_name = str(ctx.get("model") or model_name)
+    if new_prompt != prompt_text:
+        # 插件改了提示词才重算哈希，未改时保持原值，事件里能看出是同一提示词
+        prompt_text = new_prompt
+        ctx["prompt_hash"] = pipeline.prompt_hash(model_name, prompt_text, params)
     if use_agent and not base:
         use_agent = False
         agent_tools = []

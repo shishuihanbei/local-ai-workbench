@@ -30,7 +30,7 @@ def register(stage: str, fn):
 async def run(stage: str, ctx: dict[str, Any]) -> bool:
     """依次执行钩子；返回 False 表示被短路（仅 before_* 阶段有意义）。"""
     ctx.setdefault("hook_errors", [])
-    for fn in HOOKS[stage]:
+    for fn in list(HOOKS[stage]):      # 复制一份：插件可能在执行中被停用摘除
         try:
             r = await fn(ctx)
             if r is False:

@@ -105,6 +105,7 @@ const TITLES = {
   audit: ["管理员操作 · 全量留痕 · 只读", "审计日志"],
   database: ["SQLite 主库 · 外部 MySQL/PG · 一键外迁", "数据库中心"],
   share: ["干净程序包 · 对方重建自己的数据", "网站分享"],
+  plugins: ["钩子挂进对话链路 · 总开关默认关闭", "插件"],
 };
 
 function tabNameFromHash() {
@@ -1262,6 +1263,7 @@ async function refreshCurrent() {
     else if (S.tab === "audit") await loadAuditPage();
     else if (S.tab === "database") await loadDatabasePage();
     else if (S.tab === "share") await loadSharePage();
+    else if (S.tab === "plugins") await loadPluginsPage();
     else await loadAll();
     return { ok: true };
   } catch (e) {

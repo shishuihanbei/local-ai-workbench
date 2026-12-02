@@ -125,6 +125,7 @@
     <button class="tab" data-tab="audit" title="管理员操作日志">审计</button>
     <button class="tab" data-tab="database" title="数据库中心">数据库</button>
     <button class="tab" data-tab="share" title="网站分享">分享</button>
+    <button class="tab" data-tab="plugins" title="插件扩展">插件</button>
   </div>
 
   <div class="nav-empty" id="navEmpty" hidden>没有匹配的页面</div>
@@ -3425,6 +3426,42 @@ ollama pull qwen2.5:7b
     </section>
   </div>
 
+  <div class="tab-pane" id="pane-plugins" hidden>
+    <section class="backup-hero page-hero">
+      <div class="backup-hero-text">
+        <span class="eyebrow">扩展骨架 · 默认关闭</span>
+        <h1>插件：把钩子挂进对话主链路</h1>
+        <p>每个插件是 plugins 目录下的一个子目录，用 plugin.json 说明自己、用 plugin.py 注册钩子。只有总开关和该插件单独开关同时打开，代码才会被加载。</p>
+        <div class="hero-tags"><span>三个钩子阶段</span><span>异常不打断对话</span><span>单次 2 秒超时</span></div>
+      </div>
+      <div class="backup-hero-mark"><strong id="pluginsCount">0</strong><span>已加载插件</span></div>
+    </section>
+
+    <section class="backup-status-panel">
+      <div class="status-line">
+        <b>插件总开关</b>
+        <span class="badge" id="pluginsGlobalBadge">关闭</span>
+        <button class="btn small" id="pluginsGlobalBtn">打开总开关</button>
+        <button class="btn small" id="pluginsRefreshBtn">重新扫描</button>
+      </div>
+      <div class="hint" id="pluginsHint">正在读取插件目录…</div>
+      <div class="mono" id="pluginsMeta">—</div>
+    </section>
+
+    <section class="plugins-list" id="pluginsList">
+      <div class="plugin-empty">正在读取…</div>
+    </section>
+
+    <section class="backup-status-panel">
+      <div class="status-line">
+        <b>钩子占用</b>
+        <span class="badge" id="pluginsHookBadge">0 个钩子</span>
+      </div>
+      <div class="plugins-hooks" id="pluginsHooks"></div>
+      <div class="hint">before_render 在组装提示词之前；before_call 在提示词就绪、还没发请求时（可改提示词与目标模型）；after_call 在模型返回之后，适合观测。插件报错或超时只记进当轮的 hook_errors，不会让对话失败。</div>
+    </section>
+  </div>
+
   <div class="tab-pane" id="pane-agents" hidden>
     <section class="backup-hero page-hero">
       <div class="backup-hero-text">
@@ -3715,6 +3752,7 @@ ollama pull qwen2.5:7b
 <script type="module" src="/console/panels/diagnose.js?v=__ASSET_VERSION__"></script>
 <script type="module" src="/console/panels/ops.js?v=__ASSET_VERSION__"></script>
 <script type="module" src="/console/panels/front.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/plugins.js?v=__ASSET_VERSION__"></script>
 
 <div class="cmd-backdrop" id="cmdBackdrop" hidden>
   <div class="cmd-card" role="dialog" aria-modal="true" aria-label="命令面板">

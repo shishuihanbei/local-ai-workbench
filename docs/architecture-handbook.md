@@ -108,7 +108,7 @@ HTTP → CORS/安全头中间件 → 路由函数
 3. 路由决策：routing.resolve → {provider, base, key, model, strategy, pool_id...}
 4. 落库：新建或校验会话 → 写入 user 消息 → 更新会话时间
 5. 组装上下文：_build_context（历史消息、知识库、资料库、记忆、技能、附件、联网）
-6. 钩子：pipeline.run("before_call")，允许改写 base/key/model（缓存、灰度）
+6. 钩子：pipeline.run("before_call")，允许改写 base/key/model（缓存、灰度），也可以改写 prompt（插件）；prompt 改了会重算 prompt_hash
 7. 返回 StreamingResponse(event_stream)：
    ├─ 准入控制 admission.enter(用户)  ← 全局信号量 + 每分钟限流
    ├─ 本地则 model_usage.begin(模型, 用户)  ← 切换保护
@@ -118,6 +118,14 @@ HTTP → CORS/安全头中间件 → 路由函数
 ```
 
 关键约束：**流一旦开始就无法改 HTTP 状态码**，所以准入拒绝、上游报错都只能以 `data: {"type":"error"}` 事件下发给前端，HTTP 仍是 200。这是排查"聊天没反应"类问题的前提知识。
+
+**插件扩展（P3-4，0.10.28.0）**
+
+- 载体：`plugins/<id>/plugin.json`（清单）+ 入口 py（默认 `plugin.py`，暴露 `register(api)`）。扫描两个位置：程序目录 `plugins/`（随版本分发）与数据目录 `plugins/`（自己放），同 id 先扫到的优先，最多 50 个。
+- 加载：`services/plugins.py` 用 `importlib.util.spec_from_file_location` 加载，把 `api.on(stage, fn)` 注册的函数包一层超时（2 秒）与错误记账后交给 `pipeline.register`；停用时从 `pipeline.HOOKS` 里按引用摘除 wrapper，不留残钩。
+- 开关：配置 `plugins_enabled`（默认 False）与 `plugins_enabled_ids`（列表）；总开关关闭时即使 id 在列表里也不 import 代码。启动时 `main.lifespan` 调 `plugins.boot()` 恢复。
+- 隔离边界：插件是管理员自己写的本机代码，无沙箱、无市场、无在线安装；异常/超时只进当轮 `hook_errors` 与插件 `last_error`，不打断对话。
+- 接口：`/api/admin/plugins`（GET 清单 + hooks 汇总）、`/refresh`、`/global`、`PATCH /{id}`，均要求管理员；控制台「插件」页对应这三个动作。
 
 ### 2.5 数据层
 

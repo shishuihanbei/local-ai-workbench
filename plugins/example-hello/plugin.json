@@ -1,0 +1,9 @@
+{
+  "id": "example-hello",
+  "name": "示例插件 · 追加一条回答规则",
+  "version": "0.1.0",
+  "author": "workbench",
+  "description": "最小可用示例：在 before_call 阶段给提示词末尾追加一句固定要求。默认不启用，启用后回答末尾会多一句要点总结。",
+  "entry": "plugin.py",
+  "hooks": ["before_call"]
+}

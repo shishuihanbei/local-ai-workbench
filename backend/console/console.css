@@ -2729,3 +2729,20 @@ html[data-theme="dark"] .model-spec span {
 html[data-theme="dark"] .attention-item { background: rgba(255, 255, 255, .04); }
 html[data-theme="dark"] .attention-item.warn { background: rgba(240, 112, 102, .14); }
 
+/* ---- 插件面板（0.10.28.0） ---- */
+.plugins-list { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 18px; }
+.plugin-card { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.plugin-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.plugin-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.plugin-card-head b { font-size: 14px; }
+.plugin-card-head .mono { color: var(--muted); font-size: 12px; }
+.plugin-card-desc { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.plugin-card-meta { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+.plugin-card-meta code, .plugin-hook-line code { padding: 1px 6px; border-radius: 6px; background: var(--line-soft); font-size: 11px; }
+.plugin-empty { padding: 22px 16px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 13px; text-align: center; }
+.plugins-hooks { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 8px; }
+.plugin-hook-line { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.plugin-hook-line em { font-style: normal; font-weight: 700; color: var(--text); }
+html[data-theme="dark"] .plugin-card { background: rgba(255, 255, 255, .03); }
+
+

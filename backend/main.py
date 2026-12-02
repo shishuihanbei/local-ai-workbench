@@ -33,7 +33,7 @@ from .db import init_db, close_shared
 from .routers import (admin, apikeys, auth, auth_admin, branding, chat, cluster, collab, database, engines,
                       files, front as front_admin, i18n, kb,
                       library, memory,
-                      models, my_memory, onboarding, openai_api, ops, prompts as prompt_admin, system,
+                      models, my_memory, onboarding, openai_api, ops, plugins, prompts as prompt_admin, system,
                       update, upload_admin, users, workbench)
 
 LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -97,6 +97,15 @@ async def lifespan(app: FastAPI):
     except Exception:
         log.exception("登录方式密钥迁移失败，仍可按明文兼容读取")
     logbus.start()
+    try:
+        from .services import plugins as plugin_host
+        plugin_host.boot()
+        st = plugin_host.state()
+        loaded = [i["id"] for i in st["items"] if i.get("loaded")]
+        log.info("插件骨架：扫描 %s 个，已加载 %s 个%s", len(st["items"]), len(loaded),
+                 f"（{'、'.join(loaded)}）" if loaded else "")
+    except Exception:
+        log.exception("插件初始化失败，按未启用处理")
     try:
         from .services import cluster
         cluster.start_monitor()
@@ -323,7 +332,7 @@ for r in (auth.router, auth_admin.router, branding.router, users.router, chat.ro
           front_admin.router, front_admin.admin_router,
           engines.router,
           collab.router, collab.admin_router, workbench.router, upload_admin.router,
-          onboarding.router, update.router, i18n.router):
+          onboarding.router, update.router, i18n.router, plugins.router):
     app.include_router(r)
 
 
@@ -346,7 +355,7 @@ async def meta():
         "error_codes": f"/api/{API_VERSION}/errors/codes",
         "features": ["chat", "models", "kb", "memory", "tts", "tunnel", "users", "audit",
                      "api_keys", "openai_api", "cluster", "workbench", "scheduled_tasks",
-                     "generated_files"],
+                     "generated_files", "plugins"],
         "token_auth": True,
     }
 

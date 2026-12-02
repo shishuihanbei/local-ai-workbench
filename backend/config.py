@@ -81,6 +81,8 @@ DEFAULTS: dict[str, Any] = {
     "kb_embedding_model": "",           # 平台上的 embedding 模型 id
     "kb_vector_store": "sqlite",        # 检索存储：sqlite（默认）；qdrant / chroma 为预留适配器
     "app_locale": "zh-CN",              # 界面语言：zh-CN（默认）/ en；缺译回退中文
+    "plugins_enabled": False,           # 插件总开关；关闭时任何插件代码都不加载
+    "plugins_enabled_ids": [],          # 单独启用的插件 id 列表（总开关关闭时无效）
     "library_enabled": False,          # 总资料库默认关闭
     "library_max_chars": 12000,        # 一次对话最多带入的资料库正文字数
     "library_max_docs": 10,            # 一次对话最多选择 10 篇资料

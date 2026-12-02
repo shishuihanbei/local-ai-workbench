@@ -1,6 +1,6 @@
 # 本地 AI 工作台
 
-> 当前版本 **0.10.27.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
+> 当前版本 **0.10.28.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
 
 单进程部署：FastAPI 后端 + 用户前端 + 管理控制台 + OpenAI 兼容 API。模型在本机运行，对话记录存本机 SQLite，不经过云端。
 
@@ -14,6 +14,7 @@
 
 - **本地模型托管是后台一等公民**：下载、加载、切换保护、中断续传、下载进度、引擎检测都在控制台完成，不依赖 Ollama 外挂；装了外部平台也能自动读 `/v1/models` 并接入。
 - **给团队用的治理**：用户 / 部门 / 管理员角色权限 / 每人每日每月 Token 配额 / 公开与小队对话分享 / 操作审计 / 内容安全，都在同一套后台里。
+- **插件骨架（可自己扩展）**：`plugins/` 下放一个子目录就是插件，`plugin.json` 声明、`plugin.py` 注册钩子，可挂到 `before_render` / `before_call` / `after_call` 三个阶段；`before_call` 改提示词会真的生效。总开关和单个开关都打开才加载代码，插件报错或超时（2 秒）只记日志、不打断对话。控制台「插件」页可看清单、加载状态与钩子占用。
 - **一键起步**：Windows 双击 `start.bat`，NAS 上 `docker compose up -d`，首次启动自动初始化管理员，不用先装 Python 再配环境。
 
 控制台六个面板的巡览（约 12 秒，真实截图，非演示动画）：

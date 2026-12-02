@@ -1,5 +1,20 @@
 # 更新日志
 
+## 0.10.28.0 — 2026-12-02
+
+### 插件化扩展骨架（P3-4）
+- `backend/pipeline.py` 的三个钩子（`before_render` / `before_call` / `after_call`）从空壳变成真能用的扩展点：新增 `backend/services/plugins.py`，扫 `plugins/` 与数据目录 `plugins/` 两个位置，读 `plugin.json` 清单，用 `importlib` 从入口文件加载，把 `register(api)` 里声明的函数挂到对应阶段。
+- 双重开关：`plugins_enabled`（默认关闭）+ `plugins_enabled_ids`（单独启用的 id 列表）。任一不满足就不 import 插件代码；停用后会把注册的 wrapper 从 hooks 列表里摘掉，提示词立刻恢复原样。
+- 插件异常与超时只记进当轮 `ctx["hook_errors"]` 与该插件自己的 `last_error`（单次执行 2 秒上限），对话照常返回；`pipeline.run` 改为遍历 hooks 的副本，避免插件在运行中被停用时列表被改坏。
+- `chat_run` 在 `before_call` 之后回读 `ctx["prompt"]`：插件改提示词现在真的生效，改过才重算 `prompt_hash`，没改保持原哈希，调用记录里能看出是否被改过。
+- 接口：`GET /api/admin/plugins`（清单 + 钩子占用 + 超时值）、`POST /api/admin/plugins/refresh`（重扫）、`POST /api/admin/plugins/global`（总开关）、`PATCH /api/admin/plugins/{id}`（单个启停，未知 id 404）。启停与重扫都写审计。
+- 控制台新增「插件」页：总开关、重新扫描、每个插件的说明/版本/声明的钩子/加载状态/最近错误与启停按钮，底部「钩子占用」按三个阶段显示当前挂了几个、分别是谁。
+- 随版本带一个示例插件 `plugins/example-hello`（默认不启用）：启用后在回答末尾追加一句要点总结，用来现场验证「钩子真的接进了主链路」。同目录 `plugins/README.md` 写清清单字段与三个阶段能改什么。
+- 明确不做：插件市场、在线安装、重型低代码；插件就是管理员自己放的本机代码，信任边界等同管理员，没有沙箱隔离。
+
+### 验收
+- 726 passed / 2 skipped（新增 15 例：示例清单可扫、非法 id / 缺入口 / 未知钩子报错、同 id 先扫到的优先、总开关关着时单个开关不生效、加载后钩子生效且提示词被改写、停用后钩子摘干净、装配抛错不留残钩、钩子异常被吞并记 last_error、慢钩子超时、钩子占用汇总、清单端点默认关闭、总开关与单个启停闭环、未知插件 404、未登录拒绝、重扫端点、chat_run 回读提示词、前端接线）。
+
 ## 0.10.27.0 — 2026-12-02
 
 ### 更新通道不再依赖 GitHub Release
