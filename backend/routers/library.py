@@ -4,10 +4,14 @@ from __future__ import annotations
 import json
 import time
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from ..errors import (
+    error, LIBRARY_BACKUP_INVALID, LIBRARY_CONTENT_REQUIRED,
+    LIBRARY_DOC_NOT_FOUND, LIBRARY_QUOTA_EXCEEDED,
+)
 from ..config import load_config, save_config
 from ..db import audit, execute, fetch_one
 from ..security import admin_user, current_user
@@ -53,7 +57,7 @@ async def _ensure_personal_room(user_id: int) -> None:
         "SELECT COUNT(*) c FROM kb_docs WHERE module='library' AND scope='personal' AND user_id=?",
         (user_id,))
     if int((total or {}).get("c", 0)) >= MAX_PERSONAL_DOCS:
-        raise HTTPException(400, f"个人资料库最多 {MAX_PERSONAL_DOCS} 篇，请先删掉不用的")
+        raise error(400, f"个人资料库最多 {MAX_PERSONAL_DOCS} 篇，请先删掉不用的", LIBRARY_QUOTA_EXCEEDED)
 
 
 # ------------------------------------------------------------------ 总库 / 管理
@@ -78,7 +82,7 @@ async def add_text(title: str = Form(...), content: str = Form(...),
                                     scope="global", module="library",
                                     folder=folder, tags=tags)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise error(400, str(e), LIBRARY_CONTENT_REQUIRED)
     await audit(user, "library.add", title, f"{res['chunks']} 段")
     return res
 
@@ -98,7 +102,7 @@ async def upload(file: UploadFile = File(...), folder: str = Form(""), tags: str
 async def organize(doc_id: int, body: OrganizeDoc, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT id,title FROM kb_docs WHERE id=? AND module='library'", (doc_id,))
     if not row:
-        raise HTTPException(404, "资料不存在")
+        raise error(404, "资料不存在", LIBRARY_DOC_NOT_FOUND)
     await kb.update_metadata(doc_id, title=body.title, folder=body.folder, tags=body.tags)
     await audit(user, "library.organize", row["title"],
                 f"id={doc_id},folder={body.folder or ''},tags={body.tags or ''}")
@@ -109,7 +113,7 @@ async def organize(doc_id: int, body: OrganizeDoc, user: dict = Depends(admin_us
 async def document_detail(doc_id: int, user: dict = Depends(admin_user)):
     doc = await kb.get_document(doc_id, module="library")
     if not doc:
-        raise HTTPException(404, "资料不存在")
+        raise error(404, "资料不存在", LIBRARY_DOC_NOT_FOUND)
     return doc
 
 
@@ -118,7 +122,7 @@ async def delete(doc_id: int, user: dict = Depends(admin_user)):
     row = await fetch_one(
         "SELECT title,scope,user_id FROM kb_docs WHERE id=? AND module='library'", (doc_id,))
     if not row:
-        raise HTTPException(404, "资料不存在")
+        raise error(404, "资料不存在", LIBRARY_DOC_NOT_FOUND)
     await kb.delete_document(doc_id)
     await audit(user, "library.delete", row["title"],
                 f"scope={row['scope']} user={row['user_id']}")
@@ -140,21 +144,21 @@ async def export_backup(user: dict = Depends(admin_user)):
 async def restore_backup(file: UploadFile = File(...), user: dict = Depends(admin_user)):
     name = file.filename or "library-backup.json"
     if not name.lower().endswith(".json"):
-        raise HTTPException(400, "只支持资料库 JSON 备份文件")
+        raise error(400, "只支持资料库 JSON 备份文件", LIBRARY_BACKUP_INVALID)
     raw = await file.read()
     if len(raw) > 16 * 1024 * 1024:
-        raise HTTPException(400, "备份文件过大（上限 16MB）")
+        raise error(400, "备份文件过大（上限 16MB）", LIBRARY_BACKUP_INVALID)
     try:
         payload = json.loads(raw.decode("utf-8-sig"))
     except Exception:
-        raise HTTPException(400, "备份文件不是合法的 UTF-8 JSON")
+        raise error(400, "备份文件不是合法的 UTF-8 JSON", LIBRARY_BACKUP_INVALID)
     if not isinstance(payload, dict) or payload.get("format") != "workbench-library-backup":
-        raise HTTPException(400, "不是本工作台导出的资料库备份")
+        raise error(400, "不是本工作台导出的资料库备份", LIBRARY_BACKUP_INVALID)
     docs = payload.get("docs")
     if not isinstance(docs, list) or not docs:
-        raise HTTPException(400, "备份里没有资料")
+        raise error(400, "备份里没有资料", LIBRARY_BACKUP_INVALID)
     if len(docs) > 500:
-        raise HTTPException(400, "单次最多恢复 500 篇资料")
+        raise error(400, "单次最多恢复 500 篇资料", LIBRARY_BACKUP_INVALID)
 
     added = skipped = failed = 0
     errors: list[str] = []
@@ -287,7 +291,7 @@ async def my_add_text(title: str = Form(...), content: str = Form(...),
                                     scope="personal", module="library",
                                     folder=folder, tags=tags)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise error(400, str(e), LIBRARY_CONTENT_REQUIRED)
     await audit(user, "library.my.add", title, f"{res['chunks']} 段")
     return res
 
@@ -310,7 +314,7 @@ async def my_organize(doc_id: int, body: OrganizeDoc, user: dict = Depends(curre
         "SELECT title FROM kb_docs WHERE id=? AND module='library' "
         "AND scope='personal' AND user_id=?", (doc_id, user["id"]))
     if not row:
-        raise HTTPException(404, "个人资料不存在")
+        raise error(404, "个人资料不存在", LIBRARY_DOC_NOT_FOUND)
     await kb.update_metadata(doc_id, title=body.title, folder=body.folder, tags=body.tags)
     await audit(user, "library.my.organize", row["title"],
                 f"id={doc_id},folder={body.folder or ''},tags={body.tags or ''}")
@@ -329,13 +333,13 @@ async def my_search(q: str = "", user: dict = Depends(current_user)):
 async def my_document(doc_id: int, user: dict = Depends(current_user)):
     doc = await kb.get_document(doc_id, module="library")
     if not doc:
-        raise HTTPException(404, "资料不存在")
+        raise error(404, "资料不存在", LIBRARY_DOC_NOT_FOUND)
     state = await library.user_state(user["id"], load_config())
     if doc["scope"] == "personal":
         if int(doc["user_id"] or 0) != user["id"]:
-            raise HTTPException(404, "资料不存在")
+            raise error(404, "资料不存在", LIBRARY_DOC_NOT_FOUND)
     elif not (state["global_enabled"] and state["use_global"]):
-        raise HTTPException(404, "资料不存在")
+        raise error(404, "资料不存在", LIBRARY_DOC_NOT_FOUND)
     return doc
 
 
@@ -345,7 +349,7 @@ async def my_delete(doc_id: int, user: dict = Depends(current_user)):
         "SELECT title FROM kb_docs WHERE id=? AND module='library' "
         "AND scope='personal' AND user_id=?", (doc_id, user["id"]))
     if not row:
-        raise HTTPException(404, "个人资料不存在")
+        raise error(404, "个人资料不存在", LIBRARY_DOC_NOT_FOUND)
     await kb.delete_document(doc_id)
     await audit(user, "library.my.delete", row["title"], f"id={doc_id}")
     return {"ok": True}

@@ -1,9 +1,10 @@
 """用户自助长期记忆：只看和操作自己的条目。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from ..errors import error, MEMORY_CONTENT_REQUIRED, MEMORY_NOT_FOUND
 from ..config import load_config
 from ..db import audit, fetch_one
 from ..security import current_user
@@ -55,7 +56,7 @@ async def toggle(body: ToggleBody, user: dict = Depends(current_user)):
 async def add_item(body: AddBody, user: dict = Depends(current_user)):
     got = await memory.add(user["id"], body.content, kind=body.kind, source="manual")
     if not got:
-        raise HTTPException(400, "内容太短或为空")
+        raise error(400, "内容太短或为空", MEMORY_CONTENT_REQUIRED)
     await audit(user, "memory.my.add", detail=body.content[:60])
     return {"ok": True, "item": got}
 
@@ -65,10 +66,10 @@ async def edit_item(memory_id: int, body: UpdateBody, user: dict = Depends(curre
     row = await fetch_one(
         "SELECT id FROM memories WHERE id=? AND user_id=?", (memory_id, user["id"]))
     if not row:
-        raise HTTPException(404, "记忆不存在")
+        raise error(404, "记忆不存在", MEMORY_NOT_FOUND)
     got = await memory.update(memory_id, body.content, body.kind)
     if not got:
-        raise HTTPException(400, "内容太短或为空")
+        raise error(400, "内容太短或为空", MEMORY_CONTENT_REQUIRED)
     await audit(user, "memory.my.update", target=str(memory_id))
     return {"ok": True, "item": got}
 
@@ -78,7 +79,7 @@ async def delete_item(memory_id: int, user: dict = Depends(current_user)):
     row = await fetch_one(
         "SELECT id FROM memories WHERE id=? AND user_id=?", (memory_id, user["id"]))
     if not row:
-        raise HTTPException(404, "记忆不存在")
+        raise error(404, "记忆不存在", MEMORY_NOT_FOUND)
     await memory.delete(memory_id)
     await audit(user, "memory.my.delete", target=str(memory_id))
     return {"ok": True}

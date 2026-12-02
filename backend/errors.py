@@ -85,6 +85,17 @@ KB_BACKUP_INVALID = "kb_backup_invalid"
 KB_SEGMENT_NOT_FOUND = "kb_segment_not_found"
 EMBEDDING_UNAVAILABLE = "embedding_unavailable"
 
+# 资料库
+LIBRARY_DOC_NOT_FOUND = "library_doc_not_found"
+LIBRARY_QUOTA_EXCEEDED = "library_quota_exceeded"
+LIBRARY_CONTENT_REQUIRED = "library_content_required"
+LIBRARY_BACKUP_INVALID = "library_backup_invalid"
+
+# 记忆
+MEMORY_NOT_FOUND = "memory_not_found"
+MEMORY_CONTENT_REQUIRED = "memory_content_required"
+USER_NOT_FOUND = "user_not_found"
+
 
 class APIError(HTTPException):
     """带错误码的 HTTPException。
@@ -171,6 +182,13 @@ CODE_LABELS: dict[str, str] = {
     "kb_backup_invalid": "知识库备份文件不合法",
     "kb_segment_not_found": "原文段落不存在",
     "embedding_unavailable": "所选向量模型不可用",
+    "library_doc_not_found": "资料不存在",
+    "library_quota_exceeded": "个人资料库篇数已到上限",
+    "library_content_required": "资料标题或正文为空",
+    "library_backup_invalid": "资料库备份文件不合法",
+    "memory_not_found": "记忆不存在",
+    "memory_content_required": "记忆内容太短或为空",
+    "user_not_found": "用户不存在",
     "error": "未分类错误",
 }
 
@@ -186,6 +204,8 @@ BUSINESS_CODES = (
     KB_DOC_NOT_FOUND, KB_QUOTA_EXCEEDED, KB_EXTRACT_FAILED, KB_IMPORT_FAILED,
     KB_CONTENT_REQUIRED, KB_TITLE_REQUIRED, KB_BACKUP_INVALID,
     KB_SEGMENT_NOT_FOUND, EMBEDDING_UNAVAILABLE,
+    LIBRARY_DOC_NOT_FOUND, LIBRARY_QUOTA_EXCEEDED, LIBRARY_CONTENT_REQUIRED,
+    LIBRARY_BACKUP_INVALID, MEMORY_NOT_FOUND, MEMORY_CONTENT_REQUIRED, USER_NOT_FOUND,
 )
 
 

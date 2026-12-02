@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.10.31.0 — 2026-12-02
+
+### 错误契约续（P2-E7）：资料库 / 长期记忆
+- `backend/errors.py` 再补 7 个业务码：资料库 `library_doc_not_found` / `library_quota_exceeded` / `library_content_required` / `library_backup_invalid`，记忆 `memory_not_found` / `memory_content_required`，外加通用 `user_not_found`；标签与 `/api/v1/errors/codes` 同步。
+- `backend/routers/library.py`（17 处）、`memory.py`（4 处）、`my_memory.py`（4 处）全部换成 `error(...业务码...)`；状态码与中文文案不变，三文件不再出现直接 `HTTPException`。
+- 控制台按新码做了三处真实分支：资料详情取不到时（`library_doc_not_found`）关掉空面板、刷新列表并提示「这篇资料已经不在了」；手动加记忆内容太短（`memory_content_required`）在输入框下就地提示，不弹红 toast；删记忆发现已不存在（`memory_not_found`）时清掉确认态、刷新列表再提示。
+
+### 验收
+- 757 passed / 2 skipped（新增 10 例：三路由无 HTTPException、7 个新码有标签、资料详情/整理/删除 404、备份后缀与坏 JSON、资料正文为空与个人库配额、个人资料 404、记忆目标用户 404 与空内容、后台/个人删除记忆 404、前端三处按码分支）。
+
 ## 0.10.30.0 — 2026-12-02
 
 ### 错误契约收紧（P2-E7）：聊天 / 附件 / 知识库改用业务码

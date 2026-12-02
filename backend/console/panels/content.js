@@ -1116,7 +1116,19 @@ async function uploadLibFile(file) {
 }
 
 async function viewLibDocument(id) {
-  const d = await api(`/api/library/doc/${encodeURIComponent(id)}`);
+  let d;
+  try {
+    d = await api(`/api/library/doc/${encodeURIComponent(id)}`);
+  } catch (e) {
+    // 文档刚被删/归档时按业务码回到列表，别只弹一句红字让人对着空面板
+    if (e.code === "library_doc_not_found") {
+      closeLibDocument();
+      libNotice("这篇资料已经不在了，列表已刷新。", true);
+      await loadLibraryPage();
+      return;
+    }
+    throw e;
+  }
   $("libDocTitle").textContent = d.title || "未命名资料";
   const personal = (d.scope || "global") === "personal";
   const cls = [d.folder ? `文件夹：${d.folder}` : "", d.tags ? `标签：${d.tags}` : ""].filter(Boolean).join(" · ");
@@ -1301,7 +1313,15 @@ async function addMemory() {
   const uid = Number($("memoryUser").value);
   if (!content) throw new Error("先写一句要记住的内容");
   if (!uid) throw new Error("先选择账号");
-  await api("/api/admin/memory/items", { method: "POST", body: JSON.stringify({ content, user_id: uid }) });
+  try {
+    await api("/api/admin/memory/items", { method: "POST", body: JSON.stringify({ content, user_id: uid }) });
+  } catch (e) {
+    if (e.code === "memory_content_required") {
+      $("memoryAddHint").textContent = "内容太短或为空：写清楚一句完整的话再保存。";
+      return;
+    }
+    throw e;
+  }
   $("memoryInput").value = "";
   await loadMemoryPage();
   $("memoryAddHint").textContent = "已添加。下一条消息开始生效；重复内容会自动合并，不会重复占位。";
@@ -1314,7 +1334,17 @@ async function deleteMemory(id) {
     $("memoryAddHint").textContent = "再点一次“确认删除”才会真正删除这条记忆。";
     return;
   }
-  await api("/api/admin/memory/items/" + encodeURIComponent(id), { method: "DELETE" });
+  try {
+    await api("/api/admin/memory/items/" + encodeURIComponent(id), { method: "DELETE" });
+  } catch (e) {
+    if (e.code === "memory_not_found") {
+      S.memoryPendingDelete = null;
+      await loadMemoryPage();
+      $("memoryAddHint").textContent = "这条记忆已经被删掉了，列表已刷新。";
+      return;
+    }
+    throw e;
+  }
   S.memoryPendingDelete = null;
   await loadMemoryPage();
   $("memoryAddHint").textContent = "已删除，下一轮对话不再使用这条记忆。";
