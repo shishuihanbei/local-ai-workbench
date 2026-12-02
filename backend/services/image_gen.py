@@ -101,6 +101,14 @@ DEFAULTS: dict[str, Any] = {
     "tool": "",
 }
 
+FREE_TIER = ("comfyui", "sdwebui", "custom")
+for _row in PRESETS:
+    _row.setdefault("tier", "free" if _row["id"] in FREE_TIER else "paid")
+
+COMPLEX_WORDS = ("细节", "写实", "电影感", "光影", "构图", "多人", "复杂", "4k", "8k", "超清",
+                 "厚涂", "海报", "分镜", "特写", "质感")
+MAX_SERVICES = 12
+
 
 def current(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """读配置。整份 cfg、或 save() 返回的扁平配置，都认。"""
@@ -125,16 +133,127 @@ def _tail(key: str) -> str:
     return key[-4:] if len(key) >= 8 else ""
 
 
+def _raw(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """统一的「读原始配置」入口：整份 cfg、扁平 cfg、缺省取磁盘，都收敛到 image_gen 这一块。"""
+    if isinstance(cfg, dict) and isinstance(cfg.get("image_gen"), dict):
+        return dict(cfg["image_gen"])
+    if isinstance(cfg, dict) and "provider" in cfg:
+        flat = {k: cfg[k] for k in DEFAULTS if k in cfg}
+        for extra in ("services", "mode", "fixed_id"):
+            if extra in cfg:
+                flat[extra] = cfg[extra]
+        return flat
+    cfg = cfg if isinstance(cfg, dict) else load_config()
+    block = cfg.get("image_gen") if isinstance(cfg.get("image_gen"), dict) else {}
+    return dict(block)
+
+
 def public(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
-    """给控制台的视图：Key 只回「有没有 + 尾四位」，其余字段全给，附服务预设。"""
+    """给控制台的视图：Key 只回「有没有 + 尾四位」，服务池逐条打码。"""
     out = current(cfg)
+    raw = _raw(cfg)
     key = str(out.pop("api_key", "") or "")
     out["api_key_set"] = bool(key)
     out["api_key_tail"] = _tail(key)
     out["presets"] = PRESETS
     out["labels"] = dict(PROVIDER_LABEL)
     out["workflow_hint"] = WORKFLOW_HINT
+    out["mode"] = "fixed" if str(raw.get("mode") or "") == "fixed" else "auto"
+    out["fixed_id"] = str(raw.get("fixed_id") or "")
+    out["services"] = []
+    for row in services(cfg):
+        masked = {k: v for k, v in row.items() if k != "api_key"}
+        masked["api_key_set"] = bool(row.get("api_key"))
+        masked["api_key_tail"] = _tail(row.get("api_key") or "")
+        out["services"].append(masked)
     return out
+
+
+def services(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """服务池：旧配置只要顶层字段，自动折成一条，不需要手动迁移。"""
+    raw = _raw(cfg)
+    rows = raw.get("services")
+    if not isinstance(rows, list) or not rows:
+        base = {**DEFAULTS, **{k: raw[k] for k in DEFAULTS if k in raw}}
+        base["id"] = "svc-main"
+        base["name"] = PROVIDER_LABEL.get(base["provider"], base["provider"])
+        base["tier"] = preset_of(base["provider"]).get("tier") or "paid"
+        base["enabled"] = True
+        base["priority"] = 1
+        rows = [base]
+    out: list[dict[str, Any]] = []
+    for idx, item in enumerate(rows[:MAX_SERVICES]):
+        if not isinstance(item, dict):
+            continue
+        out.append(_norm_service(item, idx))
+    return out
+
+
+def _norm_service(item: dict[str, Any], idx: int) -> dict[str, Any]:
+    prov = str(item.get("provider") or "openai").lower()
+    if prov not in PROVIDERS:
+        prov = "openai"
+    row: dict[str, Any] = {
+        "id": str(item.get("id") or f"svc{idx + 1}")[:32],
+        "name": str(item.get("name") or PROVIDER_LABEL[prov])[:40],
+        "provider": prov,
+        "tier": str(item.get("tier") or preset_of(prov).get("tier") or "paid"),
+        "enabled": bool(item.get("enabled", True)),
+        "priority": int(item.get("priority") or idx + 1),
+    }
+    for k in DEFAULTS:
+        if k == "provider":
+            continue
+        row[k] = item[k] if k in item and item[k] is not None else DEFAULTS[k]
+    try:
+        row["steps"] = max(1, min(150, int(row.get("steps") or 20)))
+        row["timeout"] = max(10, min(300, int(row.get("timeout") or 90)))
+    except Exception:
+        row.update({"steps": 20, "timeout": 90})
+    row["api_key"] = str(row.get("api_key") or "")
+    row["base_url"] = str(row.get("base_url") or "").strip().rstrip("/")
+    return row
+
+
+def complexity(prompt: str, *, size: str = "") -> str:
+    """描述复杂度：够长 / 出现质感构图类词 / 大尺寸，任两条即视为「值得上好模型」。"""
+    score = 0
+    text = str(prompt or "").lower()
+    if len(text) >= 40:
+        score += 1
+    hits = sum(1 for w in COMPLEX_WORDS if w in text)
+    if hits >= 2:
+        score += 2
+    elif hits == 1:
+        score += 1
+    width, height = _size_pair(size)
+    if max(width, height) >= 2048:
+        score += 1
+    return "complex" if score >= 2 else "simple"
+
+
+def route(prompt: str, *, size: str = "", cfg: dict[str, Any] | None = None,
+          service_id: str = "") -> dict[str, Any]:
+    """排好这次该依次试哪些服务：自动模式按复杂度分层，同类里按优先级。"""
+    raw = _raw(cfg)
+    rows = services(cfg)
+    live = [s for s in rows if s.get("enabled")]
+    if not live:
+        return {"level": "simple", "mode": "auto", "order": [],
+                "reason": "服务池里没有启用的服务，先去控制台加一条并打开开关"}
+    level = complexity(prompt, size=size)
+    fixed = str(service_id or raw.get("fixed_id") or "")
+    if str(raw.get("mode") or "") == "fixed" and fixed:
+        head = [s for s in live if s["id"] == fixed]
+        if head:
+            rest = [s for s in live if s["id"] != fixed]
+            return {"level": "fixed", "mode": "fixed", "order": head + rest,
+                    "reason": f"固定使用「{head[0]['name']}」，失败会自动换下一条"}
+    want = "free" if level == "simple" else "paid"
+    ordered = sorted(live, key=lambda s: (0 if s.get("tier") == want else 1, int(s.get("priority") or 99)))
+    reason = ("描述较简单，先用免费/本地服务，失败再换云端" if level == "simple"
+              else "描述较复杂（长描述 / 光影质感 / 大尺寸），优先用云端高质量服务")
+    return {"level": level, "mode": "auto", "order": ordered, "reason": reason}
 
 
 def preset_of(provider: str) -> dict[str, Any]:
@@ -144,43 +263,94 @@ def preset_of(provider: str) -> dict[str, Any]:
     return PRESETS[0]
 
 
-def save(patch: dict[str, Any]) -> dict[str, Any]:
-    """保存配置。Key 不传＝保持不变，api_key_clear 才是清除。"""
-    cfg = load_config()
-    cur = current(cfg)
-    next_cfg = {**cur}
-    for k in DEFAULTS:
-        if k in patch and patch[k] is not None:
-            next_cfg[k] = patch[k]
-    if patch.get("api_key_clear"):
-        next_cfg["api_key"] = ""
-    elif str(patch.get("api_key") or "").strip():
-        next_cfg["api_key"] = str(patch["api_key"]).strip()
-    if next_cfg["provider"] not in PROVIDERS:
+def _validate(row: dict[str, Any]) -> dict[str, Any]:
+    """单条服务保存前的硬校验。"""
+    prov = row["provider"]
+    if prov not in PROVIDERS:
         raise ValueError("生图服务只能是 " + " / ".join(PROVIDERS))
-    try:
-        next_cfg["steps"] = max(1, min(150, int(next_cfg.get("steps") or 20)))
-        next_cfg["timeout"] = max(10, min(300, int(next_cfg.get("timeout") or 90)))
-    except Exception as exc:
-        raise ValueError("步数或超时不是整数") from exc
-    next_cfg["base_url"] = str(next_cfg.get("base_url") or "").strip().rstrip("/")
-    next_cfg["workflow"] = str(next_cfg.get("workflow") or "").strip()
-    if next_cfg["provider"] != "custom":
-        if not next_cfg["base_url"].startswith(("http://", "https://")):
-            raise ValueError("接口地址要以 http:// 或 https:// 开头")
-    if next_cfg["provider"] == "custom" and not str(next_cfg.get("tool") or "").strip():
-        raise ValueError("选自定义工具时要把工具名填上")
-    if next_cfg["workflow"]:
+    if prov != "custom":
+        if not str(row.get("base_url") or "").startswith(("http://", "https://")):
+            raise ValueError(f"「{row.get('name') or prov}」的接口地址要以 http:// 或 https:// 开头")
+    workflow = str(row.get("workflow") or "").strip()
+    if workflow:
         try:
-            json.loads(custom_tools._fill(next_cfg["workflow"], {
+            json.loads(custom_tools._fill(workflow, {
                 "prompt": "x", "negative": "", "width": "512", "height": "512",
-                "steps": "20", "ckpt": next_cfg.get("ckpt") or "",
+                "steps": "20", "ckpt": row.get("ckpt") or "",
             }))
         except Exception as exc:
-            raise ValueError("ComfyUI 工作流不是合法 JSON") from exc
-    cfg["image_gen"] = {k: next_cfg[k] for k in DEFAULTS}
+            raise ValueError(f"「{row.get('name') or prov}」的 ComfyUI 工作流不是合法 JSON") from exc
+    row["workflow"] = workflow
+    if prov == "custom" and not str(row.get("tool") or "").strip():
+        raise ValueError(f"「{row.get('name') or '自定义工具'}」要填自定义工具名")
+    return row
+
+
+def save(patch: dict[str, Any]) -> dict[str, Any]:
+    """保存配置：既能改顶层字段（作用于服务池第一条），也能整池提交（services + mode/fixed_id）。
+    每条服务的 Key：不传＝保持，传新值＝覆盖，api_key_clear＝清除。
+    """
+    cfg = load_config()
+    raw = _raw(cfg)
+    rows = services(cfg)
+    bad = "生图服务只能是 " + " / ".join(PROVIDERS)
+    prov = str(patch.get("provider") or "").strip().lower()
+    if prov and prov not in PROVIDERS:
+        raise ValueError(bad)
+
+    if isinstance(patch.get("services"), list):
+        old = {row["id"]: row for row in rows}
+        fresh: list[dict[str, Any]] = []
+        for idx, item in enumerate(patch["services"][:MAX_SERVICES]):
+            if not isinstance(item, dict):
+                continue
+            base = dict(old.get(str(item.get("id") or ""), {}))
+            merged = {**base, **{k: v for k, v in item.items() if v is not None}}
+            if str(merged.get("provider") or "").strip().lower() not in PROVIDERS:
+                raise ValueError(bad)
+            if item.get("api_key_clear"):
+                merged["api_key"] = ""
+            elif str(item.get("api_key") or "").strip():
+                merged["api_key"] = str(item["api_key"]).strip()
+            merged["priority"] = idx + 1
+            fresh.append(_norm_service(merged, idx))
+        if not fresh:
+            raise ValueError("至少要留一条服务")
+        rows = fresh
+
+    mode = "fixed" if str(patch.get("mode") or raw.get("mode") or "") == "fixed" else "auto"
+    fixed_id = str(patch.get("fixed_id") if patch.get("fixed_id") is not None
+                   else raw.get("fixed_id") or "")
+    ids = {row["id"] for row in rows}
+    if mode == "fixed" and fixed_id not in ids:
+        fixed_id = rows[0]["id"]
+    if mode != "fixed":
+        fixed_id = ""
+
+    # 顶层单条字段改「当前主用」那条：固定模式＝指定那条，自动模式＝第一条
+    if any(k in patch for k in DEFAULTS):
+        idx = next((i for i, r in enumerate(rows) if r["id"] == fixed_id), 0) if fixed_id else 0
+        target = dict(rows[idx])
+        for key in DEFAULTS:
+            if key in patch and patch[key] is not None:
+                target[key] = patch[key]
+        if patch.get("api_key_clear"):
+            target["api_key"] = ""
+        elif str(patch.get("api_key") or "").strip():
+            target["api_key"] = str(patch["api_key"]).strip()
+        rows[idx] = _norm_service(target, idx)
+
+    for idx, row in enumerate(rows):
+        row["priority"] = idx + 1
+        _validate(row)
+
+    primary = next((r for r in rows if r["id"] == fixed_id), None) or next(
+        (r for r in rows if r.get("enabled")), rows[0])
+    block = {key: primary[key] for key in DEFAULTS}
+    block.update({"services": rows, "mode": mode, "fixed_id": fixed_id})
+    cfg["image_gen"] = block
     save_config(cfg)
-    return next_cfg
+    return {**block}
 
 
 def _size_pair(size: str) -> tuple[int, int]:
@@ -248,8 +418,49 @@ async def generate(prompt: str, *, negative: str = "", size: str = "",
                    provider: str = "", base_url: str = "", model: str = "",
                    steps: int = 0, ckpt: str = "", timeout: int = 0,
                    api_key: str = "", workflow: str = "", tool: str = "",
-                   cfg: dict[str, Any] | None = None) -> dict[str, Any]:
-    """按引擎分流并统一返回：ok / images / provider / dur_ms / error / text。"""
+                   cfg: dict[str, Any] | None = None, service_id: str = "") -> dict[str, Any]:
+    """对外唯一入口：显式指定 provider 就单条跑；没指定就按服务池自动调度。"""
+    prompt = (prompt or "").strip()
+    if not prompt:
+        return {"ok": False, "provider": "", "images": [], "dur_ms": 0,
+                "error": "画面描述不能为空", "text": "画面描述不能为空"}
+    if provider:
+        return await _generate_one(prompt, negative=negative, size=size, provider=provider,
+                                   base_url=base_url, model=model, steps=steps, ckpt=ckpt,
+                                   timeout=timeout, api_key=api_key, workflow=workflow,
+                                   tool=tool, cfg=cfg)
+    plan = route(prompt, size=size, cfg=cfg, service_id=service_id)
+    if not plan["order"]:
+        msg = plan["reason"]
+        return {"ok": False, "provider": "", "images": [], "dur_ms": 0, "error": msg,
+                "text": msg, "route": plan, "attempts": []}
+    attempts: list[str] = []
+    for item in plan["order"]:
+        result = await _generate_one(
+            prompt, negative=negative or str(item.get("negative") or ""),
+            size=size or str(item.get("size") or ""), provider=item["provider"],
+            base_url=str(item.get("base_url") or ""), model=str(item.get("model") or ""),
+            steps=steps or int(item.get("steps") or 0), ckpt=str(item.get("ckpt") or ""),
+            timeout=timeout or int(item.get("timeout") or 0),
+            api_key=str(item.get("api_key") or ""), workflow=str(item.get("workflow") or ""),
+            tool=str(item.get("tool") or ""), cfg=cfg)
+        if result.get("ok"):
+            result["service"] = {"id": item["id"], "name": item["name"],
+                                 "provider": item["provider"], "tier": item["tier"]}
+            result["route"] = {"level": plan["level"], "reason": plan["reason"]}
+            return result
+        attempts.append(f"{item['name']}：{result.get('error') or '失败'}")
+    msg = "所有生图服务都没成功 —— " + "；".join(attempts)[:400]
+    return {"ok": False, "provider": "", "images": [], "dur_ms": 0,
+            "error": msg, "text": msg, "route": plan, "attempts": attempts}
+
+
+async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
+                        provider: str = "", base_url: str = "", model: str = "",
+                        steps: int = 0, ckpt: str = "", timeout: int = 0,
+                        api_key: str = "", workflow: str = "", tool: str = "",
+                        cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """单条服务的执行体：按引擎分流并统一返回：ok / images / provider / dur_ms / error / text。"""
     base_cfg = current(cfg)
     prov = (provider or base_cfg["provider"]).lower()
     if prov not in PROVIDERS:

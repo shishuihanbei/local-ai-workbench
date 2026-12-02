@@ -120,6 +120,16 @@ DEFAULTS: dict[str, Any] = {
     "body_template": "",
 }
 
+# 免费/付费分层：自动调度时「简单描述走免费、复杂描述走付费」
+FREE_TIER = ("comfyui", "sdwebui", "custom")
+for _row in PRESETS:
+    _row.setdefault("tier", "free" if _row["id"] in FREE_TIER else "paid")
+
+# 复杂度词表：出现这些词就当成「值得上更贵的模型」
+COMPLEX_WORDS = ("分镜", "多镜头", "电影", "运镜", "转场", "特写", "细节", "写实", "慢动作",
+                 "叙事", "剧情", "特效", "4k", "8k", "超清", "史诗", "镜头推")
+MAX_SERVICES = 12
+
 POLL_INTERVAL = 4.0
 WORKFLOW_HINT = (
     "在 ComfyUI 里搭好工作流后用「Save (API Format)」导出，把 JSON 粘到这里。"
@@ -150,19 +160,135 @@ def _mask(value: str) -> str:
     return "•" * 6 + value[-4:] if len(value) > 8 else "•" * len(value)
 
 
+def _raw(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """统一的「读原始配置」入口：整份 cfg、扁平 cfg、缺省取磁盘，都收敛到 video_gen 这一块。"""
+    if isinstance(cfg, dict) and isinstance(cfg.get("video_gen"), dict):
+        return dict(cfg["video_gen"])
+    if isinstance(cfg, dict) and "provider" in cfg:
+        flat = {k: cfg[k] for k in DEFAULTS if k in cfg}
+        for extra in ("services", "mode", "fixed_id"):
+            if extra in cfg:
+                flat[extra] = cfg[extra]
+        return flat
+    cfg = cfg if isinstance(cfg, dict) else load_config()
+    block = cfg.get("video_gen") if isinstance(cfg.get("video_gen"), dict) else {}
+    return dict(block)
+
+
 def public(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
-    """给接口/控制台看的配置：密钥只留尾号，其余原样。"""
+    """给接口/控制台看的配置：密钥只留尾号，其余原样；服务池逐条打码。"""
     out = current(cfg)
+    raw = _raw(cfg)
     for key in SECRET_FIELDS:
-        raw = out.get(key) or ""
+        raw_key = out.get(key) or ""
         out[key] = ""
-        out[f"{key}_set"] = bool(raw)
-        out[f"{key}_tail"] = _mask(raw)[-4:] if raw else ""
+        out[f"{key}_set"] = bool(raw_key)
+        out[f"{key}_tail"] = _mask(raw_key)[-4:] if raw_key else ""
     out["provider"] = out["provider"] if out["provider"] in PROVIDERS else "ark"
     out["presets"] = presets()
     out["labels"] = dict(PROVIDER_LABEL)
     out["workflow_hint"] = WORKFLOW_HINT
+    out["mode"] = "fixed" if str(raw.get("mode") or "") == "fixed" else "auto"
+    out["fixed_id"] = str(raw.get("fixed_id") or "")
+    out["services"] = []
+    for row in services(cfg):
+        masked = {k: v for k, v in row.items() if k != "api_key"}
+        masked["api_key_set"] = bool(row.get("api_key"))
+        masked["api_key_tail"] = _mask(row.get("api_key") or "")[-4:] if row.get("api_key") else ""
+        out["services"].append(masked)
     return out
+
+
+def services(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """服务池：旧配置（只有顶层一堆字段）自动折成一条，不需要手动迁移。"""
+    raw = _raw(cfg)
+    rows = raw.get("services")
+    if not isinstance(rows, list) or not rows:
+        base = {**DEFAULTS, **{k: raw[k] for k in DEFAULTS if k in raw}}
+        base["id"] = "svc-main"
+        base["name"] = PROVIDER_LABEL.get(base["provider"], base["provider"])
+        base["tier"] = preset_of(base["provider"]).get("tier") or "paid"
+        base["enabled"] = True
+        base["priority"] = 1
+        rows = [base]
+    out: list[dict[str, Any]] = []
+    for idx, item in enumerate(rows[:MAX_SERVICES]):
+        if not isinstance(item, dict):
+            continue
+        out.append(_norm_service(item, idx))
+    return out or []
+
+
+def _norm_service(item: dict[str, Any], idx: int) -> dict[str, Any]:
+    prov = str(item.get("provider") or "ark").lower()
+    if prov not in PROVIDERS:
+        prov = "ark"
+    row: dict[str, Any] = {
+        "id": str(item.get("id") or f"svc{idx + 1}")[:32],
+        "name": str(item.get("name") or PROVIDER_LABEL[prov])[:40],
+        "provider": prov,
+        "tier": str(item.get("tier") or preset_of(prov).get("tier") or "paid"),
+        "enabled": bool(item.get("enabled", True)),
+        "priority": int(item.get("priority") or idx + 1),
+    }
+    for k in DEFAULTS:
+        if k == "provider":
+            continue
+        row[k] = item[k] if k in item and item[k] is not None else DEFAULTS[k]
+    try:
+        row["seconds"] = max(1, min(60, int(row.get("seconds") or 5)))
+        row["fps"] = max(6, min(60, int(row.get("fps") or 24)))
+        row["timeout"] = max(30, min(1800, int(row.get("timeout") or 300)))
+    except Exception:
+        row.update({"seconds": 5, "fps": 24, "timeout": 300})
+    row["api_key"] = str(row.get("api_key") or "")
+    row["base_url"] = str(row.get("base_url") or "").strip().rstrip("/")
+    return row
+
+
+def complexity(prompt: str, *, seconds: int = 0, size: str = "") -> str:
+    """描述复杂度的透明规则：够长 / 出现运镜叙事类词 / 长时长 / 高分辨率，综合打分。"""
+    score = 0
+    text = str(prompt or "").lower()
+    if len(text) >= 60:
+        score += 1
+    hits = sum(1 for w in COMPLEX_WORDS if w in text)
+    if hits >= 2:
+        score += 2
+    elif hits == 1:
+        score += 1
+    if int(seconds or 0) >= 10:
+        score += 1
+    width, height = _size_pair(size)
+    if max(width, height) >= 1920:
+        score += 1
+    return "complex" if score >= 2 else "simple"
+
+
+def route(prompt: str, *, seconds: int = 0, size: str = "", cfg: dict[str, Any] | None = None,
+          service_id: str = "") -> dict[str, Any]:
+    """排好这次该依次试哪些服务：自动模式按复杂度选层，同类里按优先级。"""
+    raw = _raw(cfg)
+    rows = services(cfg)
+    live = [s for s in rows if s.get("enabled")]
+    if not live:
+        return {"level": "simple", "mode": "auto", "order": [],
+                "reason": "服务池里没有启用的服务，先去控制台加一条并打开开关"}
+    level = complexity(prompt, seconds=seconds, size=size)
+    fixed = str(service_id or raw.get("fixed_id") or "")
+    if str(raw.get("mode") or "") == "fixed" and fixed:
+        head = [s for s in live if s["id"] == fixed]
+        if head:
+            rest = [s for s in live if s["id"] != fixed]
+            return {"level": "fixed", "mode": "fixed", "order": head + rest,
+                    "reason": f"固定使用「{head[0]['name']}」，失败会自动换下一条"}
+    want = "free" if level == "simple" else "paid"
+    ordered = sorted(live, key=lambda s: (0 if s.get("tier") == want else 1, int(s.get("priority") or 99)))
+    if level == "simple":
+        reason = "描述较简单，先用免费/本地服务，失败再换云端"
+    else:
+        reason = "描述较复杂（长描述 / 运镜叙事 / 长时长 / 高分辨率），优先用云端高质量服务"
+    return {"level": level, "mode": "auto", "order": ordered, "reason": reason}
 
 
 def current(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -187,50 +313,101 @@ def current(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     return out
 
 
-def save(patch: dict[str, Any]) -> dict[str, Any]:
-    cfg = load_config()
-    cur = current(cfg)
-    next_cfg = {**cur}
-    for k in DEFAULTS:
-        if k in patch and patch[k] is not None:
-            next_cfg[k] = patch[k]
-    # 密钥：不传就是「保持不变」，传空串+clear 才是「删掉」
-    if patch.get("api_key_clear"):
-        next_cfg["api_key"] = ""
-    elif str(patch.get("api_key") or "").strip():
-        next_cfg["api_key"] = str(patch["api_key"]).strip()
-    if next_cfg["provider"] not in PROVIDERS:
+def _validate(row: dict[str, Any]) -> dict[str, Any]:
+    """单条服务保存前的硬校验：地址、工作流、模板都在这里挡住，别等出片时才报错。"""
+    prov = row["provider"]
+    if prov not in PROVIDERS:
         raise ValueError("视频服务只能是：" + " / ".join(PROVIDERS))
-    try:
-        next_cfg["seconds"] = max(1, min(60, int(next_cfg.get("seconds") or 5)))
-        next_cfg["fps"] = max(6, min(60, int(next_cfg.get("fps") or 24)))
-        next_cfg["timeout"] = max(30, min(1800, int(next_cfg.get("timeout") or 300)))
-    except Exception as exc:
-        raise ValueError("时长 / 帧率 / 超时必须是整数") from exc
-    next_cfg["base_url"] = str(next_cfg.get("base_url") or "").strip().rstrip("/")
-    if next_cfg["provider"] in ("openai", "comfyui", "ark", "generic") and not str(
-            next_cfg["base_url"]).startswith(("http://", "https://")):
-        raise ValueError("接口地址要以 http:// 或 https:// 开头")
-    workflow = str(next_cfg.get("workflow") or "").strip()
+    base = str(row.get("base_url") or "").strip().rstrip("/")
+    if prov != "custom" and not base.startswith(("http://", "https://")):
+        raise ValueError(f"「{row.get('name') or prov}」的接口地址要以 http:// 或 https:// 开头")
+    workflow = str(row.get("workflow") or "").strip()
     if workflow:
         try:
             json.loads(custom_tools._fill(workflow, {"prompt": "x", "negative": "", "width": "512",
                                                      "height": "512", "seconds": "5", "fps": "24",
                                                      "seed": "0"}))
         except Exception as exc:
-            raise ValueError("工作流模板不是合法 JSON（占位符替换后仍解析失败）") from exc
-    next_cfg["workflow"] = workflow
-    template = str(next_cfg.get("body_template") or "").strip()
+            raise ValueError(f"「{row.get('name') or prov}」的工作流不是合法 JSON") from exc
+    row["workflow"] = workflow
+    template = str(row.get("body_template") or "").strip()
     if template:
         try:
-            json.loads(custom_tools._fill(template, {"prompt": "x", "seconds": "5", "size": "1280x720",
-                                                     "model": "m"}))
+            json.loads(custom_tools._fill(template, {"prompt": "x", "seconds": "5",
+                                                     "size": "1280x720", "model": "m"}))
         except Exception as exc:
-            raise ValueError("请求体模板不是合法 JSON（占位符替换后仍解析失败）") from exc
-    next_cfg["body_template"] = template
-    cfg["video_gen"] = {k: next_cfg[k] for k in DEFAULTS}
+            raise ValueError(f"「{row.get('name') or prov}」的请求体模板不是合法 JSON") from exc
+    row["body_template"] = template
+    return row
+
+
+def save(patch: dict[str, Any]) -> dict[str, Any]:
+    """保存配置。支持两种写法：
+    1) 旧写法：顶层一堆字段（作用于服务池第一条）；
+    2) 新写法：`services` 列表 + `mode` / `fixed_id`。
+    每条服务的 Key：不传＝保持不变，传新值＝覆盖，`api_key_clear`＝清除。
+    """
+    cfg = load_config()
+    raw = _raw(cfg)
+    rows = services(cfg)
+    bad = "视频服务只能是 " + " / ".join(PROVIDERS)
+    prov = str(patch.get("provider") or "").strip().lower()
+    if prov and prov not in PROVIDERS:
+        raise ValueError(bad)
+
+    if isinstance(patch.get("services"), list):
+        old = {row["id"]: row for row in rows}
+        fresh: list[dict[str, Any]] = []
+        for idx, item in enumerate(patch["services"][:MAX_SERVICES]):
+            if not isinstance(item, dict):
+                continue
+            base = dict(old.get(str(item.get("id") or ""), {}))
+            merged = {**base, **{k: v for k, v in item.items() if v is not None}}
+            if str(merged.get("provider") or "").strip().lower() not in PROVIDERS:
+                raise ValueError(bad)
+            if item.get("api_key_clear"):
+                merged["api_key"] = ""
+            elif str(item.get("api_key") or "").strip():
+                merged["api_key"] = str(item["api_key"]).strip()
+            merged["priority"] = idx + 1
+            fresh.append(_norm_service(merged, idx))
+        if not fresh:
+            raise ValueError("至少要留一条服务")
+        rows = fresh
+
+    mode = "fixed" if str(patch.get("mode") or raw.get("mode") or "") == "fixed" else "auto"
+    fixed_id = str(patch.get("fixed_id") if patch.get("fixed_id") is not None
+                   else raw.get("fixed_id") or "")
+    ids = {row["id"] for row in rows}
+    if mode == "fixed" and fixed_id not in ids:
+        fixed_id = rows[0]["id"]
+    if mode != "fixed":
+        fixed_id = ""
+
+    # 旧写法（顶层单条字段）改的是「当前主用」那条：固定模式＝指定那条，自动模式＝第一条
+    if any(k in patch for k in DEFAULTS):
+        idx = next((i for i, r in enumerate(rows) if r["id"] == fixed_id), 0) if fixed_id else 0
+        target = dict(rows[idx])
+        for key in DEFAULTS:
+            if key in patch and patch[key] is not None:
+                target[key] = patch[key]
+        if patch.get("api_key_clear"):
+            target["api_key"] = ""
+        elif str(patch.get("api_key") or "").strip():
+            target["api_key"] = str(patch["api_key"]).strip()
+        rows[idx] = _norm_service(target, idx)
+
+    for idx, row in enumerate(rows):
+        row["priority"] = idx + 1
+        _validate(row)
+
+    primary = next((r for r in rows if r["id"] == fixed_id), None) or next(
+        (r for r in rows if r.get("enabled")), rows[0])
+    block = {key: primary[key] for key in DEFAULTS}
+    block.update({"services": rows, "mode": mode, "fixed_id": fixed_id})
+    cfg["video_gen"] = block
     save_config(cfg)
-    return next_cfg
+    return {**block}
 
 
 def _videos_url(base: str) -> str:
@@ -452,8 +629,65 @@ async def generate(prompt: str, *, negative: str = "", size: str = "", seconds: 
                    timeout: int = 0, workflow: str = "", tool: str = "", api_key: str = "",
                    submit_path: str = "", poll_path: str = "", body_template: str = "",
                    image: str = "", cfg: dict[str, Any] | None = None,
-                   on_progress: Progress = None) -> dict[str, Any]:
-    """统一入口：返回 {ok, provider, media, dur_ms, text, error}，media 是统一媒体条目。"""
+                   on_progress: Progress = None, service_id: str = "") -> dict[str, Any]:
+    """对外唯一入口：显式指定 provider 就单条跑；没指定就按服务池自动调度。
+
+    自动调度的语义：按 `route()` 给出的顺序依次尝试，第一个成功就返回；
+    全失败才把每一条的错误拼起来给用户看，不做静默降级。
+    """
+    prompt = (prompt or "").strip()
+    if not prompt:
+        return {"ok": False, "provider": "", "media": [], "dur_ms": 0,
+                "error": "画面描述不能为空", "text": "画面描述不能为空"}
+    if provider:
+        return await _generate_one(
+            prompt, negative=negative, size=size, seconds=seconds, fps=fps,
+            provider=provider, base_url=base_url, model=model, timeout=timeout,
+            workflow=workflow, tool=tool, api_key=api_key, submit_path=submit_path,
+            poll_path=poll_path, body_template=body_template, image=image,
+            cfg=cfg, on_progress=on_progress)
+    plan = route(prompt, seconds=seconds, size=size, cfg=cfg, service_id=service_id)
+    if not plan["order"]:
+        msg = plan["reason"]
+        return {"ok": False, "provider": "", "media": [], "dur_ms": 0, "error": msg,
+                "text": msg, "route": plan, "attempts": []}
+    attempts: list[str] = []
+    started = time.monotonic()
+    for item in plan["order"]:
+        if on_progress:
+            on_progress(6, f"尝试「{item['name']}」")
+        result = await _generate_one(
+            prompt, negative=negative or str(item.get("negative") or ""),
+            size=size or str(item.get("size") or ""), seconds=seconds or int(item.get("seconds") or 0),
+            fps=fps or int(item.get("fps") or 0), provider=item["provider"],
+            base_url=str(item.get("base_url") or ""), model=str(item.get("model") or ""),
+            timeout=timeout or int(item.get("timeout") or 0),
+            workflow=str(item.get("workflow") or ""), tool=str(item.get("tool") or ""),
+            api_key=str(item.get("api_key") or ""),
+            submit_path=str(item.get("submit_path") or ""),
+            poll_path=str(item.get("poll_path") or ""),
+            body_template=str(item.get("body_template") or ""),
+            image=image, cfg=cfg, on_progress=on_progress)
+        if result.get("ok"):
+            result["service"] = {"id": item["id"], "name": item["name"],
+                                 "provider": item["provider"], "tier": item["tier"]}
+            result["route"] = {"level": plan["level"], "reason": plan["reason"]}
+            for media_item in result.get("media") or []:
+                media_item.setdefault("meta", {})["service"] = item["name"]
+            return result
+        attempts.append(f"{item['name']}：{result.get('error') or '失败'}")
+    msg = "所有视频服务都没成功 —— " + "；".join(attempts)[:400]
+    return {"ok": False, "provider": "", "media": [], "dur_ms": int((time.monotonic() - started) * 1000),
+            "error": msg, "text": msg, "route": plan, "attempts": attempts}
+
+
+async def _generate_one(prompt: str, *, negative: str = "", size: str = "", seconds: int = 0,
+                        fps: int = 0, provider: str = "", base_url: str = "", model: str = "",
+                        timeout: int = 0, workflow: str = "", tool: str = "", api_key: str = "",
+                        submit_path: str = "", poll_path: str = "", body_template: str = "",
+                        image: str = "", cfg: dict[str, Any] | None = None,
+                        on_progress: Progress = None) -> dict[str, Any]:
+    """单条服务的执行体：返回 {ok, provider, media, dur_ms, text, error}，media 是统一媒体条目。"""
     base_cfg = current(cfg)
     prov = (provider or base_cfg["provider"]).lower()
     if prov not in PROVIDERS:

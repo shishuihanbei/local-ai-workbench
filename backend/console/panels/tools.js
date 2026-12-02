@@ -494,29 +494,203 @@ if (mcpDeleteBtn) mcpDeleteBtn.addEventListener("click", () => deleteMcpServer()
 const mcpNewBtn = $("newMcp");
 if (mcpNewBtn) mcpNewBtn.addEventListener("click", () => blankMcpForm());
 
-/* ---------------- 生图接口 ---------------- */
+
+/* ---------------- 服务池（0.11.3.0）：多条 API 并存 + 自动调度 ---------------- */
 let IMG_CONFIG = {};
 let IMG_CLEAR_KEY = false;
+let IMG_EDIT = "";
+let VID_CONFIG = {};
+let VID_CLEAR_KEY = false;
+let VID_EDIT = "";
+let ROUTE_TIMER = null;
 
-function imgPreset(id) {
-  return (IMG_CONFIG.presets || []).find((p) => p.id === (id || IMG_CONFIG.provider)) || {};
+function poolCfg(kind) { return kind === "img" ? IMG_CONFIG : VID_CONFIG; }
+function poolRows(kind) {
+  const rows = poolCfg(kind).services;
+  return Array.isArray(rows) ? rows : [];
+}
+function poolEdit(kind) { return kind === "img" ? IMG_EDIT : VID_EDIT; }
+function poolSetEdit(kind, id) { if (kind === "img") IMG_EDIT = id; else VID_EDIT = id; }
+function poolEl(kind, name) { return $(kind === "img" ? "img" + name : "vid" + name); }
+function poolVal(kind, name) {
+  const el = poolEl(kind, name);
+  return el ? String(el.value || "").trim() : "";
+}
+function poolRaw(kind, name) {
+  const el = poolEl(kind, name);
+  return el ? String(el.value || "") : "";
+}
+function poolFind(kind, id) {
+  return poolRows(kind).find((s) => s.id === (id || poolEdit(kind))) || {};
+}
+function poolTail(row) {
+  return row && row.api_key_set && row.api_key_tail ? `（尾号 ${row.api_key_tail}）` : "";
+}
+function poolPlain(row) {
+  const out = { ...row };
+  ["api_key", "api_key_set", "api_key_tail", "api_key_clear"].forEach((k) => { delete out[k]; });
+  return out;
+}
+function poolPreset(kind, id) {
+  return (poolCfg(kind).presets || []).find((p) => p.id === id) || {};
+}
+function poolNewId() { return "svc-" + Math.random().toString(36).slice(2, 7); }
+
+function renderPool(kind) {
+  const box = poolEl(kind, "Pool");
+  if (!box) return;
+  const cfg = poolCfg(kind);
+  const rows = poolRows(kind);
+  const edit = poolEdit(kind);
+  const labels = cfg.labels || {};
+  box.innerHTML = rows.length
+    ? rows.map((s, i) => `<div class="svc-row${s.id === edit ? " active" : ""}">
+        <span class="svc-name" data-svc-edit="${kind}:${esc(s.id)}" title="点一下编辑这条">${esc(s.name || s.provider)}</span>
+        <span class="svc-kind">${esc(labels[s.provider] || s.provider)}</span>
+        <span class="svc-tier ${esc(s.tier || "paid")}">${s.tier === "free" ? "免费/本地" : "按量付费"}</span>
+        <span class="svc-kind">${s.api_key_set ? "Key" + esc(poolTail(s)) : (s.provider === "comfyui" || s.provider === "sdwebui" ? "不用 Key" : "没填 Key")}</span>
+        <label class="checkline"><input type="checkbox" data-svc-on="${kind}:${esc(s.id)}"${s.enabled !== false ? " checked" : ""}> 启用</label>
+        <span class="svc-ops">
+          <button class="btn small" data-svc-up="${kind}:${esc(s.id)}"${i === 0 ? " disabled" : ""}>↑</button>
+          <button class="btn small" data-svc-down="${kind}:${esc(s.id)}"${i === rows.length - 1 ? " disabled" : ""}>↓</button>
+          <button class="btn small" data-svc-del="${kind}:${esc(s.id)}">删除</button>
+        </span>
+      </div>`).join("")
+    : '<div class="hint">还没有服务：点下面「+ 加一条服务」挑一种接进来</div>';
+  const sel = poolEl(kind, "Fixed");
+  if (sel) {
+    sel.innerHTML = rows.map((s) => `<option value="${esc(s.id)}">${esc(s.name || s.provider)}</option>`).join("");
+    sel.value = cfg.fixed_id && rows.some((s) => s.id === cfg.fixed_id) ? cfg.fixed_id : (rows[0] ? rows[0].id : "");
+    sel.disabled = (cfg.mode || "auto") !== "fixed";
+  }
+  document.querySelectorAll(`input[name="${kind}Mode"]`).forEach((el) => {
+    el.checked = el.value === (cfg.mode || "auto");
+  });
+  const nameEl = poolEl(kind, "EditName");
+  const cur = poolFind(kind, edit);
+  if (nameEl) nameEl.textContent = cur.id ? `正在编辑：${cur.name || cur.provider}` : "";
 }
 
-function renderImagePresets() {
-  const box = $("imgPresets");
+function renderPoolPresets(kind) {
+  const box = poolEl(kind, "Presets");
   if (!box) return;
-  const list = IMG_CONFIG.presets || [];
-  const cur = IMG_CONFIG.provider || "openai";
-  box.innerHTML = list.map((p) => `<button type="button" class="vid-preset${p.id === cur ? " active" : ""}"
-      data-img-preset="${esc(p.id)}">
-      <b>${esc(p.label)}</b>
-      <span>${esc(p.tagline || "")}</span>
-      <i>${esc(p.cost || "")}</i>
+  box.innerHTML = (poolCfg(kind).presets || []).map((p) => `<button type="button" class="vid-preset"
+      data-svc-add="${kind}:${esc(p.id)}">
+      <b>${esc(p.label)}</b><span>${esc(p.tagline || "")}</span><i>${esc(p.cost || "")}</i>
     </button>`).join("");
 }
 
+async function refreshPoolRoute(kind) {
+  const hint = poolEl(kind, "RouteHint");
+  if (!hint) return;
+  const prompt = poolVal(kind, "Prompt");
+  if (!prompt) { hint.textContent = ""; return; }
+  const body = { kind: kind === "img" ? "image" : "video", prompt,
+    size: poolVal(kind, "Size"),
+    seconds: Number(poolVal("vid", "Seconds") || 0) };
+  try {
+    const r = await api("/api/media/route/preview", { method: "POST", body: JSON.stringify(body) });
+    const first = (r.order || [])[0];
+    hint.textContent = first
+      ? `这次会先用「${first.name}」（${r.level === "complex" ? "复杂" : "简单"}：${r.reason}）`
+      : r.reason;
+  } catch (e) { hint.textContent = ""; }
+}
+
+function queuePoolRoute(kind) {
+  clearTimeout(ROUTE_TIMER);
+  ROUTE_TIMER = setTimeout(() => { refreshPoolRoute(kind).catch(() => {}); }, 400);
+}
+
+async function savePool(kind, item) {
+  const rows = poolRows(kind).map((s) => (s.id === item.id ? item : poolPlain(s)));
+  if (!rows.length) throw new Error("至少留一条服务");
+  const cfg = poolCfg(kind);
+  const body = { services: rows, mode: cfg.mode || "auto", fixed_id: cfg.fixed_id || "" };
+  if (kind === "img") {
+    const r = await api("/api/admin/image/config", { method: "POST", body: JSON.stringify(body) });
+    IMG_CLEAR_KEY = false;
+    fillImageForm(r.config || {});
+    return "生图服务池已保存";
+  }
+  const r = await api("/api/media/config", { method: "POST", body: JSON.stringify({ video: body }) });
+  VID_CLEAR_KEY = false;
+  fillVideoForm(r.video || {});
+  return "视频服务池已保存";
+}
+
+function addPoolService(kind, prov) {
+  const preset = poolPreset(kind, prov);
+  const id = poolNewId();
+  const common = { id, provider: prov, name: preset.label || prov, tier: preset.tier || "paid",
+    enabled: true, base_url: preset.base_url || "", model: "" };
+  const row = kind === "img"
+    ? { ...common, size: "1024x1024", steps: 20, timeout: 90, ckpt: "", negative: "", tool: "", workflow: "" }
+    : { ...common, size: "1280x720", seconds: 5, fps: 24, timeout: 300, negative: "",
+        tool: "", workflow: "", submit_path: "", poll_path: "", body_template: "" };
+  poolCfg(kind).services = [...poolRows(kind), row];
+  poolSetEdit(kind, id);
+  if (kind === "img") IMG_CLEAR_KEY = false; else VID_CLEAR_KEY = false;
+  const box = poolEl(kind, "Presets");
+  if (box) box.hidden = true;
+  if (kind === "img") fillImageEditor(row); else fillVideoEditor(row);
+  renderPool(kind);
+  uiToast("加了一条新服务：填好参数后点保存");
+}
+
+async function poolRowOp(kind, op, id) {
+  const cfg = poolCfg(kind);
+  const rows = poolRows(kind).slice();
+  if (op === "edit") {
+    poolSetEdit(kind, id);
+    if (kind === "img") fillImageEditor(poolFind(kind, id)); else fillVideoEditor(poolFind(kind, id));
+    renderPool(kind);
+    return;
+  }
+  if (op === "del") {
+    if (rows.length <= 1) { uiToast("至少要留一条服务", "bad"); return; }
+    const name = poolFind(kind, id).name || id;
+    if (!confirm(`删掉「${name}」？`)) return;
+    cfg.services = rows.filter((s) => s.id !== id);
+    if (poolEdit(kind) === id) poolSetEdit(kind, cfg.services[0].id);
+  }
+  if (op === "up" || op === "down") {
+    const i = rows.findIndex((s) => s.id === id);
+    const j = i + (op === "up" ? -1 : 1);
+    if (i < 0 || j < 0 || j >= rows.length) return;
+    const next = rows.slice();
+    const [x] = next.splice(i, 1);
+    next.splice(j, 0, x);
+    cfg.services = next;
+  }
+  const item = kind === "img" ? imgItemFromForm() : videoItemFromForm();
+  uiToast(await savePool(kind, item));
+}
+
+async function poolToggle(kind, id, on) {
+  const cfg = poolCfg(kind);
+  cfg.services = poolRows(kind).map((s) => (s.id === id ? { ...s, enabled: on } : s));
+  const item = kind === "img" ? imgItemFromForm() : videoItemFromForm();
+  uiToast(await savePool(kind, item));
+}
+
+async function poolSetMode(kind) {
+  const cfg = poolCfg(kind);
+  const hit = document.querySelector(`input[name="${kind}Mode"]:checked`);
+  cfg.mode = hit ? hit.value : "auto";
+  const sel = poolEl(kind, "Fixed");
+  if (cfg.mode === "fixed" && sel && sel.value) cfg.fixed_id = sel.value;
+  if (cfg.mode !== "fixed") cfg.fixed_id = "";
+  const item = kind === "img" ? imgItemFromForm() : videoItemFromForm();
+  uiToast(await savePool(kind, item));
+}
+
+/* ---------------- 生图接口 ---------------- */
+function imgPreset(id) { return poolPreset("img", id || poolFind("img").provider); }
+
 function syncImageFields() {
-  const prov = IMG_CONFIG.provider || "openai";
+  const row = poolFind("img");
+  const prov = row.provider || "openai";
   const preset = imgPreset(prov);
   const need = new Set(preset.need || []);
   const opt = new Set(preset.optional || []);
@@ -544,91 +718,94 @@ function syncImageFields() {
     if (preset.key_url) $("imgKeyLink").href = preset.key_url;
   }
   if ($("imgKeyState")) {
-    const tail = IMG_CONFIG.api_key_tail || "";
-    $("imgKeyState").textContent = IMG_CONFIG.api_key_set
-      ? `已保存 Key${tail ? `（尾号 ${tail}）` : ""}，这里留空＝不改动`
+    $("imgKeyState").textContent = row.api_key_set
+      ? `已保存 Key${poolTail(row)}，这里留空＝不改动`
       : showKey ? "还没填 Key（服务不需要就留空）" : "这个服务不需要 Key";
   }
-  if ($("imgClearKey")) $("imgClearKey").hidden = !IMG_CONFIG.api_key_set;
+  if ($("imgClearKey")) $("imgClearKey").hidden = !row.api_key_set;
 }
 
-function selectImageProvider(id) {
-  if (!id) return;
-  IMG_CONFIG.provider = id;
-  const preset = imgPreset(id);
-  if ($("imgBase") && preset.base_url) $("imgBase").value = preset.base_url;
-  renderImagePresets();
+function fillImageEditor(row) {
+  row = row || {};
+  if ($("imgBase")) $("imgBase").value = row.base_url || "";
+  if ($("imgModel")) $("imgModel").value = row.model || "";
+  if ($("imgKey")) $("imgKey").value = "";
+  if ($("imgSize")) $("imgSize").value = row.size || "1024x1024";
+  if ($("imgSteps")) $("imgSteps").value = String(Number(row.steps) || 20);
+  if ($("imgTimeout")) $("imgTimeout").value = String(Number(row.timeout) || 90);
+  if ($("imgCkpt")) $("imgCkpt").value = row.ckpt || "";
+  if ($("imgNegative")) $("imgNegative").value = row.negative || "";
+  if ($("imgTool")) $("imgTool").value = row.tool || "";
+  if ($("imgWorkflow")) $("imgWorkflow").value = row.workflow || "";
+  IMG_CLEAR_KEY = false;
   syncImageFields();
 }
 
 function fillImageForm(cfg) {
   IMG_CONFIG = cfg || {};
-  if (!$("imgPresets") && !$("imgProvider")) return;
-  if ($("imgProvider")) $("imgProvider").value = cfg.provider || "openai";
-  if ($("imgBase")) $("imgBase").value = cfg.base_url || "";
-  if ($("imgModel")) $("imgModel").value = cfg.model || "";
-  if ($("imgKey")) $("imgKey").value = "";
-  if ($("imgSize")) $("imgSize").value = cfg.size || "1024x1024";
-  if ($("imgSteps")) $("imgSteps").value = String(Number(cfg.steps) || 20);
-  if ($("imgTimeout")) $("imgTimeout").value = String(Number(cfg.timeout) || 90);
-  if ($("imgCkpt")) $("imgCkpt").value = cfg.ckpt || "";
-  if ($("imgNegative")) $("imgNegative").value = cfg.negative || "";
-  if ($("imgTool")) $("imgTool").value = cfg.tool || "";
-  if ($("imgWorkflow")) $("imgWorkflow").value = cfg.workflow || "";
-  renderImagePresets();
-  syncImageFields();
+  if (!$("imgPool") && !$("imgPresets") && !$("imgProvider")) return;
+  const rows = poolRows("img");
+  if (!IMG_EDIT || !rows.some((s) => s.id === IMG_EDIT)) IMG_EDIT = rows[0] ? rows[0].id : "";
+  renderPoolPresets("img");
+  const box = $("imgPresets");
+  if (box) box.hidden = true;
+  renderPool("img");
+  fillImageEditor(poolFind("img"));
   if ($("imageHint")) {
-    const prov = cfg.provider || "openai";
-    const label = (cfg.labels || {})[prov] || prov;
-    $("imageHint").textContent = `当前：${label}${cfg.model ? ` · ${cfg.model}` : ""}`
-      + `${cfg.base_url ? ` · ${cfg.base_url}` : ""} · ${cfg.size || ""}`;
+    const fixed = poolFind("img", IMG_CONFIG.fixed_id);
+    const mode = IMG_CONFIG.mode === "fixed"
+      ? `固定用「${fixed.name || fixed.provider || "第一条"}」` : "自动调度：简单走免费、复杂走云端";
+    $("imageHint").textContent = rows.length
+      ? `${rows.length} 条服务 · ${mode}` : "还没配置服务";
   }
 }
 
 async function loadImageConfig() {
-  if (!$("imgPresets") && !$("imgProvider")) return;
+  if (!$("imgPool") && !$("imgPresets") && !$("imgProvider")) return;
   const d = await api("/api/admin/image/config");
   fillImageForm(d.config || {});
 }
 
-function imagePayload() {
-  const image = {
-    provider: IMG_CONFIG.provider || "openai",
-    base_url: ($("imgBase") ? $("imgBase").value : "").trim(),
-    model: ($("imgModel") ? $("imgModel").value : "").trim(),
-    size: ($("imgSize") ? $("imgSize").value : "").trim() || "1024x1024",
-    steps: Number($("imgSteps") ? $("imgSteps").value : 0) || 20,
-    timeout: Number($("imgTimeout") ? $("imgTimeout").value : 0) || 90,
-    ckpt: ($("imgCkpt") ? $("imgCkpt").value : "").trim(),
-    negative: $("imgNegative") ? $("imgNegative").value : "",
-    tool: ($("imgTool") ? $("imgTool").value : "").trim(),
-    workflow: $("imgWorkflow") ? $("imgWorkflow").value : "",
-  };
-  const key = $("imgKey") ? $("imgKey").value.trim() : "";
-  if (key) image.api_key = key;
-  if (IMG_CLEAR_KEY) image.api_key_clear = true;
-  return image;
+function imgItemFromForm() {
+  const base = poolFind("img");
+  const item = { ...poolPlain(base),
+    id: IMG_EDIT || base.id || poolNewId(),
+    provider: base.provider || "openai",
+    name: base.name || "",
+    tier: base.tier || "",
+    enabled: base.enabled !== false,
+    base_url: poolVal("img", "Base"),
+    model: poolVal("img", "Model"),
+    size: poolVal("img", "Size") || "1024x1024",
+    steps: Number(poolVal("img", "Steps")) || 20,
+    timeout: Number(poolVal("img", "Timeout")) || 90,
+    ckpt: poolVal("img", "Ckpt"),
+    negative: poolRaw("img", "Negative"),
+    tool: poolVal("img", "Tool"),
+    workflow: poolRaw("img", "Workflow") };
+  const key = poolVal("img", "Key");
+  if (key) item.api_key = key;
+  if (IMG_CLEAR_KEY) item.api_key_clear = true;
+  return item;
 }
 
 async function saveImageConfig() {
-  const image = imagePayload();
-  const r = await api("/api/admin/image/config", { method: "POST", body: JSON.stringify(image) });
-  IMG_CLEAR_KEY = false;
-  fillImageForm(r.config || image);
-  uiToast("生图配置已保存");
+  const item = imgItemFromForm();
+  uiToast(await savePool("img", item));
 }
 
 async function runImageProbe() {
   const box = $("imagePreview");
-  const prov = IMG_CONFIG.provider || "openai";
+  const row = poolFind("img");
   box.innerHTML = '<div class="hint">正在测试连接…（不会消耗生成额度）</div>';
   const r = await api("/api/admin/image/probe", {
     method: "POST",
     body: JSON.stringify({
-      provider: prov,
-      base_url: ($("imgBase") ? $("imgBase").value : "").trim(),
-      api_key: $("imgKey") ? $("imgKey").value.trim() : "",
-      tool: ($("imgTool") ? $("imgTool").value : "").trim(),
+      provider: row.provider || "openai",
+      base_url: poolVal("img", "Base"),
+      api_key: poolVal("img", "Key"),
+      tool: poolVal("img", "Tool"),
+      service_id: row.id || "",
     }),
   });
   const icon = r.ok ? "✅" : "⚠️";
@@ -636,17 +813,13 @@ async function runImageProbe() {
 }
 
 async function runImage() {
-  const prompt = ($("imgPrompt").value || "").trim();
+  const prompt = poolVal("img", "Prompt");
   if (!prompt) throw new Error("先写画面描述");
   $("imagePreview").innerHTML = '<span class="hint">生成中… ComfyUI / SD 可能要几十秒</span>';
-  const image = imagePayload();
+  const image = imgItemFromForm();
   delete image.api_key_clear;
-  const body = {
-    ...image,
-    prompt,
-    negative: $("imgNegative") ? $("imgNegative").value : "",
-  };
-  if (!body.base_url && image.provider !== "custom") body.base_url = "";
+  const body = { ...image, prompt, negative: poolRaw("img", "Negative") };
+  ["id", "name", "tier", "enabled", "services", "mode", "fixed_id"].forEach((k) => { delete body[k]; });
   const r = await api("/api/admin/image/generate", { method: "POST", body: JSON.stringify(body) });
   const head = `<div class="hint">${r.ok ? "✅" : "❌"} ${esc(r.text || r.error || "")}</div>`;
   const imgs = (r.images || []).slice(0, 4)
@@ -655,29 +828,13 @@ async function runImage() {
   if (r.ok) uiToast("生成成功");
 }
 
+
 /* ---------------- 视频生成 ---------------- */
-let VID_CONFIG = {};
-let VID_CLEAR_KEY = false;
-
-function vidPreset(id) {
-  return (VID_CONFIG.presets || []).find((p) => p.id === (id || VID_CONFIG.provider)) || {};
-}
-
-function renderVideoPresets() {
-  const box = $("vidPresets");
-  if (!box) return;
-  const list = VID_CONFIG.presets || [];
-  const cur = VID_CONFIG.provider || "ark";
-  box.innerHTML = list.map((p) => `<button type="button" class="vid-preset${p.id === cur ? " active" : ""}"
-      data-vid-preset="${esc(p.id)}">
-      <b>${esc(p.label)}</b>
-      <span>${esc(p.tagline || "")}</span>
-      <i>${esc(p.cost || "")}</i>
-    </button>`).join("");
-}
+function vidPreset(id) { return poolPreset("vid", id || poolFind("vid").provider); }
 
 function syncVideoFields() {
-  const prov = VID_CONFIG.provider || "ark";
+  const row = poolFind("vid");
+  const prov = row.provider || "ark";
   const preset = vidPreset(prov);
   const need = new Set(preset.need || []);
   const opt = new Set(preset.optional || []);
@@ -689,14 +846,9 @@ function syncVideoFields() {
   if ($("vidModelField")) $("vidModelField").hidden = !showModel;
   if ($("vidBaseLabel")) {
     $("vidBaseLabel").textContent = prov === "comfyui" ? "ComfyUI 地址"
-      : prov === "generic" ? "服务地址" : "接口地址";
+      : prov === "openai" ? "接口地址（OpenAI 兼容）" : "接口地址";
   }
-  const modelLabel = $("vidModelField") ? $("vidModelField").querySelector("span") : null;
-  if (modelLabel) {
-    modelLabel.textContent = prov === "ark" ? "模型 ID（方舟「模型广场」里复制）"
-      : prov === "comfyui" ? "模型名（可空）" : "模型 ID（可空）";
-  }
-  document.querySelectorAll(".vid-only").forEach((el) => {
+  document.querySelectorAll(".vid-only[data-prov]").forEach((el) => {
     el.hidden = el.dataset.prov !== prov;
   });
   const steps = preset.steps || [];
@@ -710,107 +862,112 @@ function syncVideoFields() {
     if (preset.key_url) $("vidKeyLink").href = preset.key_url;
   }
   if ($("vidKeyState")) {
-    const tail = VID_CONFIG.api_key_tail || "";
-    $("vidKeyState").textContent = VID_CONFIG.api_key_set
-      ? `已保存 Key${tail ? `（尾号 ${tail}）` : ""}，这里留空＝不改动` : "还没填 Key";
+    $("vidKeyState").textContent = row.api_key_set
+      ? `已保存 Key${poolTail(row)}，这里留空＝不改动`
+      : showKey ? "还没填 Key" : "这个服务不需要 Key";
   }
-  if ($("vidClearKey")) $("vidClearKey").hidden = !VID_CONFIG.api_key_set;
+  if ($("vidClearKey")) $("vidClearKey").hidden = !row.api_key_set;
 }
 
-function selectVideoProvider(id) {
-  if (!id) return;
-  VID_CONFIG.provider = id;
-  const preset = vidPreset(id);
-  if ($("vidBase") && preset.base_url) $("vidBase").value = preset.base_url;
-  renderVideoPresets();
+function fillVideoEditor(row) {
+  row = row || {};
+  if ($("vidBase")) $("vidBase").value = row.base_url || "";
+  if ($("vidModel")) $("vidModel").value = row.model || "";
+  if ($("vidKey")) $("vidKey").value = "";
+  if ($("vidSize")) $("vidSize").value = row.size || "1280x720";
+  if ($("vidSeconds")) $("vidSeconds").value = String(Number(row.seconds) || 5);
+  if ($("vidFps")) $("vidFps").value = String(Number(row.fps) || 24);
+  if ($("vidTimeout")) $("vidTimeout").value = String(Number(row.timeout) || 300);
+  if ($("vidTool")) $("vidTool").value = row.tool || "";
+  if ($("vidWorkflow")) $("vidWorkflow").value = row.workflow || "";
+  if ($("vidNegative")) $("vidNegative").value = row.negative || "";
+  if ($("vidSubmitPath")) $("vidSubmitPath").value = row.submit_path || "";
+  if ($("vidPollPath")) $("vidPollPath").value = row.poll_path || "";
+  if ($("vidBodyTemplate")) $("vidBodyTemplate").value = row.body_template || "";
+  VID_CLEAR_KEY = false;
   syncVideoFields();
 }
 
 function fillVideoForm(cfg) {
   VID_CONFIG = cfg || {};
-  if (!$("vidProvider") && !$("vidPresets")) return;
-  if ($("vidBase")) $("vidBase").value = cfg.base_url || "";
-  if ($("vidModel")) $("vidModel").value = cfg.model || "";
-  if ($("vidKey")) $("vidKey").value = "";
-  if ($("vidSize")) $("vidSize").value = cfg.size || "1280x720";
-  if ($("vidSeconds")) $("vidSeconds").value = String(Number(cfg.seconds) || 5);
-  if ($("vidFps")) $("vidFps").value = String(Number(cfg.fps) || 24);
-  if ($("vidTimeout")) $("vidTimeout").value = String(Number(cfg.timeout) || 300);
-  if ($("vidTool")) $("vidTool").value = cfg.tool || "";
-  if ($("vidWorkflow")) $("vidWorkflow").value = cfg.workflow || "";
-  if ($("vidSubmitPath")) $("vidSubmitPath").value = cfg.submit_path || "";
-  if ($("vidPollPath")) $("vidPollPath").value = cfg.poll_path || "";
-  if ($("vidBodyTemplate")) $("vidBodyTemplate").value = cfg.body_template || "";
-  renderVideoPresets();
-  syncVideoFields();
+  if (!$("vidPool") && !$("vidPresets")) return;
+  const rows = poolRows("vid");
+  if (!VID_EDIT || !rows.some((s) => s.id === VID_EDIT)) VID_EDIT = rows[0] ? rows[0].id : "";
+  renderPoolPresets("vid");
+  const box = $("vidPresets");
+  if (box) box.hidden = true;
+  renderPool("vid");
+  fillVideoEditor(poolFind("vid"));
   if ($("videoHint")) {
-    const prov = cfg.provider || "ark";
-    const label = (cfg.labels || {})[prov] || prov;
-    $("videoHint").textContent = `当前：${label}${cfg.model ? ` · ${cfg.model}` : ""}`
-      + `${cfg.base_url ? ` · ${cfg.base_url}` : ""} · ${cfg.size || ""}`;
+    const fixed = poolFind("vid", VID_CONFIG.fixed_id);
+    const mode = VID_CONFIG.mode === "fixed"
+      ? `固定用「${fixed.name || fixed.provider || "第一条"}」` : "自动调度：简单走免费、复杂走云端";
+    $("videoHint").textContent = rows.length
+      ? `${rows.length} 条服务 · ${mode}` : "还没配置服务";
   }
+  queuePoolRoute("vid");
 }
 
 async function loadVideoConfig() {
-  if (!$("vidPresets")) return;
+  if (!$("vidPool") && !$("vidPresets")) return;
   const d = await api("/api/media/config");
   fillVideoForm(d.video || {});
 }
 
-function videoPayload() {
-  const video = {
-    provider: VID_CONFIG.provider || "ark",
-    base_url: $("vidBase").value.trim(),
-    model: $("vidModel").value.trim(),
-    size: $("vidSize").value.trim() || "1280x720",
-    seconds: Number($("vidSeconds").value) || 5,
-    fps: Number($("vidFps").value) || 24,
-    timeout: Number($("vidTimeout").value) || 300,
-    tool: $("vidTool").value.trim(),
-    workflow: $("vidWorkflow").value,
-    submit_path: $("vidSubmitPath").value.trim(),
-    poll_path: $("vidPollPath").value.trim(),
-    body_template: $("vidBodyTemplate").value,
-  };
-  const key = $("vidKey").value.trim();
-  if (key) video.api_key = key;
-  if (VID_CLEAR_KEY) video.api_key_clear = true;
-  return video;
+function videoItemFromForm() {
+  const base = poolFind("vid");
+  const item = { ...poolPlain(base),
+    id: VID_EDIT || base.id || poolNewId(),
+    provider: base.provider || "ark",
+    name: base.name || "",
+    tier: base.tier || "",
+    enabled: base.enabled !== false,
+    base_url: poolVal("vid", "Base"),
+    model: poolVal("vid", "Model"),
+    size: poolVal("vid", "Size") || "1280x720",
+    seconds: Number(poolVal("vid", "Seconds")) || 5,
+    fps: Number(poolVal("vid", "Fps")) || 24,
+    timeout: Number(poolVal("vid", "Timeout")) || 300,
+    tool: poolVal("vid", "Tool"),
+    workflow: poolRaw("vid", "Workflow"),
+    negative: $("vidNegative") ? poolRaw("vid", "Negative") : (base.negative || ""),
+    submit_path: poolVal("vid", "SubmitPath"),
+    poll_path: poolVal("vid", "PollPath"),
+    body_template: poolRaw("vid", "BodyTemplate") };
+  const key = poolVal("vid", "Key");
+  if (key) item.api_key = key;
+  if (VID_CLEAR_KEY) item.api_key_clear = true;
+  return item;
 }
 
 async function saveVideoConfig() {
-  const video = videoPayload();
-  const r = await api("/api/media/config", { method: "POST", body: JSON.stringify({ video }) });
-  VID_CLEAR_KEY = false;
-  fillVideoForm(r.video || video);
-  uiToast("视频配置已保存");
+  const item = videoItemFromForm();
+  uiToast(await savePool("vid", item));
 }
 
 async function runVideoProbe() {
   const box = $("videoPreview");
-  const prov = VID_CONFIG.provider || "ark";
-  const key = $("vidKey").value.trim() || "";
+  const row = poolFind("vid");
   box.innerHTML = '<div class="hint">正在测试连接…（不会消耗生成额度）</div>';
   const r = await api("/api/media/video/probe", {
     method: "POST",
     body: JSON.stringify({
-      provider: prov,
-      base_url: $("vidBase").value.trim(),
-      api_key: key,
-      model: $("vidModel").value.trim(),
-      tool: $("vidTool").value.trim(),
+      provider: row.provider || "ark",
+      base_url: poolVal("vid", "Base"),
+      api_key: poolVal("vid", "Key"),
+      model: poolVal("vid", "Model"),
+      tool: poolVal("vid", "Tool"),
+      service_id: row.id || "",
     }),
   });
   const icon = r.ok ? "✅" : "⚠️";
   box.innerHTML = `<div class="hint">${icon} ${esc(r.message || "")}${r.hint ? `<br><small>${esc(r.hint)}</small>` : ""}</div>`;
 }
 
-/* 试跑是异步任务：卡片里跑进度条，结束再换播放器，跟对话里看到的一致 */
 function watchVideoJob(jobId, box) {
   const started = Date.now();
   const tick = async () => {
-    if (!document.body.contains(box)) return;
-    let job = null;
+    let job;
     try {
       job = await api(`/api/media/jobs/${jobId}`);
     } catch (e) {
@@ -839,11 +996,12 @@ function watchVideoJob(jobId, box) {
 }
 
 async function runVideoTest() {
-  const prompt = ($("vidPrompt").value || "").trim();
+  const prompt = poolVal("vid", "Prompt");
   if (!prompt) throw new Error("先写画面描述");
   const box = $("videoPreview");
   box.innerHTML = '<div class="hint">提交任务…</div>';
-  const v = videoPayload();
+  const v = videoItemFromForm();
+  delete v.api_key_clear;
   const body = {
     prompt,
     provider: v.provider,
@@ -856,9 +1014,11 @@ async function runVideoTest() {
     timeout: v.timeout,
     tool: v.tool,
     workflow: v.workflow,
+    negative: v.negative || "",
     submit_path: v.submit_path,
     poll_path: v.poll_path,
     body_template: v.body_template,
+    service_id: v.id,
   };
   const job = await api("/api/media/video/test", { method: "POST", body: JSON.stringify(body) });
   watchVideoJob(job.id, box);
@@ -994,28 +1154,63 @@ async function deleteMedia(id) {
   await loadMediaLibrary();
 }
 
+
 document.addEventListener("click", (ev) => {
   if (ev.target.closest("#saveImage")) saveImageConfig().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#generateImage")) runImage().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#refreshImage")) loadImageConfig().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#probeImage")) runImageProbe().catch((e) => uiToast(e.message, "bad"));
-  const imgPresetBtn = ev.target.closest("[data-img-preset]");
-  if (imgPresetBtn) selectImageProvider(imgPresetBtn.dataset.imgPreset);
+  if (ev.target.closest("#imgAdd")) {
+    const box = $("imgPresets");
+    if (box) box.hidden = !box.hidden;
+  }
   if (ev.target.closest("#imgClearKey")) {
     IMG_CLEAR_KEY = true;
-    $("imgKey").value = "";
+    if ($("imgKey")) $("imgKey").value = "";
     uiToast("点「保存配置」后才会真正清除");
   }
   if (ev.target.closest("#saveVideo")) saveVideoConfig().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#testVideo")) runVideoTest().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#refreshVideo")) loadVideoConfig().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#probeVideo")) runVideoProbe().catch((e) => uiToast(e.message, "bad"));
-  const presetBtn = ev.target.closest("[data-vid-preset]");
-  if (presetBtn) selectVideoProvider(presetBtn.dataset.vidPreset);
+  if (ev.target.closest("#vidAdd")) {
+    const box = $("vidPresets");
+    if (box) box.hidden = !box.hidden;
+  }
   if (ev.target.closest("#vidClearKey")) {
     VID_CLEAR_KEY = true;
-    $("vidKey").value = "";
+    if ($("vidKey")) $("vidKey").value = "";
     uiToast("点「保存配置」后才会真正清除");
+  }
+  const addBtn = ev.target.closest("[data-svc-add]");
+  if (addBtn) {
+    const [kind, prov] = String(addBtn.dataset.svcAdd || "").split(":");
+    if (kind && prov) addPoolService(kind, prov);
+  }
+  const editBtn = ev.target.closest("[data-svc-edit]");
+  if (editBtn) {
+    const [kind, id] = String(editBtn.dataset.svcEdit || "").split(":");
+    if (kind && id) poolRowOp(kind, "edit", id).catch((e) => uiToast(e.message, "bad"));
+  }
+  const upBtn = ev.target.closest("[data-svc-up]");
+  if (upBtn) {
+    const [kind, id] = String(upBtn.dataset.svcUp || "").split(":");
+    if (kind && id) poolRowOp(kind, "up", id).catch((e) => uiToast(e.message, "bad"));
+  }
+  const downBtn = ev.target.closest("[data-svc-down]");
+  if (downBtn) {
+    const [kind, id] = String(downBtn.dataset.svcDown || "").split(":");
+    if (kind && id) poolRowOp(kind, "down", id).catch((e) => uiToast(e.message, "bad"));
+  }
+  const delPool = ev.target.closest("[data-svc-del]");
+  if (delPool) {
+    const [kind, id] = String(delPool.dataset.svcDel || "").split(":");
+    if (kind && id) poolRowOp(kind, "del", id).catch((e) => uiToast(e.message, "bad"));
+  }
+  const onPool = ev.target.closest("[data-svc-on]");
+  if (onPool) {
+    const [kind, id] = String(onPool.dataset.svcOn || "").split(":");
+    if (kind && id) poolToggle(kind, id, onPool.checked).catch((e) => uiToast(e.message, "bad"));
   }
   if (ev.target.closest("#ffRedetect")) loadFfmpeg().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#ffInstall")) installFfmpeg().catch((e) => uiToast(e.message, "bad"));
@@ -1032,7 +1227,31 @@ document.addEventListener("click", (ev) => {
   }
 });
 
-/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
-Object.assign(window, { loadToolsAdmin, loadVideoConfig, loadMediaLibrary, loadFfmpeg });
+document.addEventListener("change", (ev) => {
+  const hit = ev.target.closest('input[name="imgMode"], input[name="vidMode"]');
+  if (hit) {
+    poolSetMode(hit.name === "imgMode" ? "img" : "vid").catch((e) => uiToast(e.message, "bad"));
+    return;
+  }
+  const sel = ev.target.closest("#imgFixed, #vidFixed");
+  if (sel) {
+    const kind = sel.id === "imgFixed" ? "img" : "vid";
+    poolCfg(kind).fixed_id = sel.value;
+    poolSetMode(kind).catch((e) => uiToast(e.message, "bad"));
+  }
+});
 
-export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imagePayload, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, probeMcp, readMcpForm, readToolForm, renderFfmpeg, renderImagePresets, renderVideoPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, selectImageProvider, selectVideoProvider, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoPayload };
+document.addEventListener("input", (ev) => {
+  if (ev.target.closest("#imgPrompt")) queuePoolRoute("img");
+  if (ev.target.closest("#vidPrompt") || ev.target.closest("#vidSeconds") || ev.target.closest("#vidSize")) {
+    queuePoolRoute("vid");
+  }
+  if (ev.target.closest("#imgSize")) queuePoolRoute("img");
+});
+
+
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { loadToolsAdmin, loadVideoConfig, loadImageConfig, loadMediaLibrary, loadFfmpeg,
+  addPoolService, renderPool, refreshPoolRoute });
+
+export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, addPoolService, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imgItemFromForm, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, loadVideoConfig, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, poolRowOp, poolSetMode, poolToggle, probeMcp, readMcpForm, readToolForm, refreshPoolRoute, renderFfmpeg, renderPool, renderPoolPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoItemFromForm };

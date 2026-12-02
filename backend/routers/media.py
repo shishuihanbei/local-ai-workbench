@@ -109,6 +109,7 @@ async def test_video(body: dict, user: dict = Depends(admin_user)):
     job = gen_jobs.submit("video",
                           _video_runner(user, 0, {
                               "provider": body.get("provider"),
+                              "service_id": body.get("service_id"),
                               "base_url": body.get("base_url"),
                               "model": body.get("model"),
                               "api_key": body.get("api_key"),
@@ -262,15 +263,37 @@ async def providers(user: dict = Depends(current_user)):
 @router.post("/video/probe")
 async def probe_video(body: dict, user: dict = Depends(admin_user)):
     """「测试连接」：只探活不生成，省得用户为了验证配置白烧一次额度。"""
+    key = str(body.get("api_key") or "")
+    service_id = str(body.get("service_id") or "")
+    if not key and service_id:
+        row = next((s for s in video_gen.services() if s["id"] == service_id), None)
+        key = str((row or {}).get("api_key") or "")
     result = await video_gen.probe(
         str(body.get("provider") or ""),
         base_url=str(body.get("base_url") or ""),
-        api_key=str(body.get("api_key") or ""),
+        api_key=key,
         model=str(body.get("model") or ""),
         tool=str(body.get("tool") or ""))
     await audit(user, "media.video_probe", "视频服务探活",
                 f"provider={body.get('provider')} ok={result.get('ok')}")
     return result
+
+
+@router.post("/route/preview")
+async def route_preview(body: dict, user: dict = Depends(admin_user)):
+    """给控制台看「这次会用哪条服务」：只解释调度，不生成。"""
+    kind = str(body.get("kind") or "video").strip().lower()
+    prompt = str(body.get("prompt") or "")
+    size = str(body.get("size") or "")
+    seconds = int(body.get("seconds") or 0)
+    service_id = str(body.get("service_id") or "")
+    if kind == "image":
+        plan = image_gen.route(prompt, size=size, service_id=service_id)
+    else:
+        plan = video_gen.route(prompt, seconds=seconds, size=size, service_id=service_id)
+    return {"kind": kind, "level": plan["level"], "mode": plan["mode"], "reason": plan["reason"],
+            "order": [{"id": s["id"], "name": s["name"], "provider": s["provider"],
+                       "tier": s["tier"]} for s in plan["order"]]}
 
 
 @router.get("/ffmpeg")

@@ -2298,11 +2298,24 @@ ollama pull qwen2.5:7b
     <section class="panel" id="imagePanel">
       <div class="panel-head">
         <h2>生图接口</h2>
-        <span class="hint">一个入口接四种服务：选好服务、填上 Key 就能出图，不用改代码</span>
+        <span class="hint">可以同时挂多条服务：简单描述走免费、复杂描述走云端，失败自动换下一条</span>
         <div class="row-actions"><button class="btn small" id="refreshImage">刷新</button></div>
       </div>
 
-      <div class="vid-presets" id="imgPresets"></div>
+      <div class="svc-pool" id="imgPool"></div>
+      <div class="svc-route">
+        <label class="svc-mode"><input type="radio" name="imgMode" value="auto"> 自动调度（按描述复杂度挑）</label>
+        <label class="svc-mode"><input type="radio" name="imgMode" value="fixed"> 固定用
+          <select id="imgFixed"></select>
+        </label>
+        <span class="hint" id="imgRouteHint"></span>
+      </div>
+      <div class="svc-bar">
+        <button class="btn small" id="imgAdd">+ 加一条服务</button>
+        <span class="hint" id="imgEditName"></span>
+      </div>
+
+      <div class="vid-presets" id="imgPresets" hidden></div>
       <div class="vid-guide" id="imgGuide"></div>
 
       <div class="form-grid vid-main">
@@ -2363,11 +2376,24 @@ ollama pull qwen2.5:7b
     <section class="panel" id="videoPanel">
       <div class="panel-head">
         <h2>视频生成</h2>
-        <span class="hint">一个入口接五种服务：选好服务、填上 Key 就能出片，不用改代码</span>
+        <span class="hint">可以同时挂多条服务：简单描述走免费、复杂描述走云端，失败自动换下一条</span>
         <div class="row-actions"><button class="btn small" id="refreshVideo">刷新</button></div>
       </div>
 
-      <div class="vid-presets" id="vidPresets"></div>
+      <div class="svc-pool" id="vidPool"></div>
+      <div class="svc-route">
+        <label class="svc-mode"><input type="radio" name="vidMode" value="auto"> 自动调度（按描述复杂度挑）</label>
+        <label class="svc-mode"><input type="radio" name="vidMode" value="fixed"> 固定用
+          <select id="vidFixed"></select>
+        </label>
+        <span class="hint" id="vidRouteHint"></span>
+      </div>
+      <div class="svc-bar">
+        <button class="btn small" id="vidAdd">+ 加一条服务</button>
+        <span class="hint" id="vidEditName"></span>
+      </div>
+
+      <div class="vid-presets" id="vidPresets" hidden></div>
       <div class="vid-guide" id="vidGuide"></div>
 
       <div class="form-grid vid-main">

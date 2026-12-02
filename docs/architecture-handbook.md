@@ -1175,6 +1175,33 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - `custom` 分支必须填 `tool`，`save()` 直接拒绝空工具名。
 - 控制台接口：`GET/POST /api/admin/image/config`（回 public）、`POST /api/admin/image/probe`、`POST /api/admin/image/generate`；`/api/media/config` 的 `image` 段也走 `public()`，`/api/media/providers` 带 `image.presets`。
 
+#### H.3 服务池与自动调度（0.11.3.0）
+
+`video_gen` / `image_gen` 的配置块从单条扩成池，同一套结构：
+
+```jsonc
+{
+  "mode": "auto | fixed",          // 自动按复杂度挑 / 固定用某条
+  "fixed_id": "svc-xxxxx",         // mode=fixed 时生效
+  "services": [                    // 最多 12 条，每条字段与旧单条一致 + id/name/enabled/priority
+    {"id": "svc-main", "name": "…", "provider": "ark", "tier": "paid",
+     "base_url": "…", "model": "…", "api_key": "…", "enabled": true, "priority": 1}
+  ],
+  // 以下是「当前主用那条」的镜像字段，给旧调用方与界面继续用
+  "provider": "ark", "base_url": "…", "api_key": "…"
+}
+```
+
+硬约定：
+
+- **旧配置零迁移**：只有顶层字段时 `services()` 自动折成一条 `svc-main`；读路径永远拿得到至少一条。
+- **复杂度可见**：`complexity()` 是纯函数、规则透明（长度 / 关键词 / 时长或尺寸），≥2 分判 `complex`；不猜、不调模型。
+- **调度可解释**：`route()` 返回 `{level, mode, order, reason}`，`order` 是这次会依次尝试的服务；`auto` 下简单走 `free` 层（comfyui / sdwebui / custom）、复杂走 `paid` 层（ark / openai / generic），同层按 `priority`；`fixed` 把头一条置前，其余仍作兜底。
+- **失败自动换**：`generate()` 是调度层，`_generate_one()` 是单条执行体；首个成功即返回并在结果上写 `service` / `route`，全失败把每条错误拼成一句。显式传 `provider` 直通单条，行为与 0.11.2.0 一致。
+- **逐条 Key**：`services[]` 里每条独立 `api_key`；保存时「不传＝保持 / 传值＝覆盖 / `api_key_clear`＝清除」；`public()` 对每条只回 `api_key_set` + `api_key_tail`。
+- **顶层字段指向主用那条**：旧写法（只传 `provider` / `base_url` / …）改的是「`fixed` 指定那条，否则第一条」，避免出现「改了但没生效」。
+- **接口**：`/api/media/config`（video 段）与 `/api/admin/image/config` 都接受 `services` / `mode` / `fixed_id`；新增 `POST /api/media/route/preview` 只解释不生成；`/api/media/video/test` 与两侧探活透传 `service_id`，Key 留空时用该条已存的 Key。
+
 （文档结束）
 
 

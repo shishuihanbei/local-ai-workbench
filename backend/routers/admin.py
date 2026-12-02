@@ -1598,6 +1598,9 @@ class ImageConfig(BaseModel):
     workflow: str | None = Field(default=None, max_length=20000)
     tool: str | None = Field(default=None, max_length=32)
     timeout: int | None = Field(default=None, ge=10, le=300)
+    services: list[dict[str, Any]] | None = None
+    mode: str | None = Field(default=None, max_length=10)
+    fixed_id: str | None = Field(default=None, max_length=32)
 
 
 class ImageRun(BaseModel):
@@ -1612,6 +1615,7 @@ class ImageRun(BaseModel):
     ckpt: str = Field(default="", max_length=200)
     workflow: str = Field(default="", max_length=20000)
     tool: str = Field(default="", max_length=32)
+    service_id: str = Field(default="", max_length=32)
     timeout: int = Field(default=0, ge=0, le=300)
 
 
@@ -1620,6 +1624,7 @@ class ImageProbe(BaseModel):
     base_url: str = Field(default="", max_length=600)
     api_key: str = Field(default="", max_length=200)
     tool: str = Field(default="", max_length=32)
+    service_id: str = Field(default="", max_length=32)
     timeout: int = Field(default=0, ge=0, le=60)
 
 
@@ -1645,8 +1650,12 @@ async def set_image_config(body: ImageConfig, user: dict = Depends(admin_user)):
 @router.post("/image/probe")
 async def probe_image(body: ImageProbe, user: dict = Depends(admin_user)):
     """只探活、不出图，不烧额度。"""
+    key = body.api_key
+    if not key and body.service_id:
+        row = next((s for s in image_gen.services() if s["id"] == body.service_id), None)
+        key = (row or {}).get("api_key") or ""
     result = await image_gen.probe(body.provider, base_url=body.base_url,
-                                   api_key=body.api_key, tool=body.tool,
+                                   api_key=key, tool=body.tool,
                                    timeout=body.timeout or 20)
     await audit(user, "image.probe", body.provider or "",
                 f"ok={result.get('ok')} status={result.get('status')}")
@@ -1660,7 +1669,7 @@ async def run_image(body: ImageRun, user: dict = Depends(admin_user)):
         body.prompt, negative=body.negative, size=body.size, provider=body.provider,
         base_url=body.base_url, model=body.model, steps=body.steps, ckpt=body.ckpt,
         api_key=body.api_key, workflow=body.workflow, tool=body.tool,
-        timeout=body.timeout)
+        service_id=body.service_id, timeout=body.timeout)
     await audit(user, "image.generate", result.get("provider") or "",
                 f"ok={result.get('ok')} images={len(result.get('images') or [])} "
                 f"dur={result.get('dur_ms')}ms")
