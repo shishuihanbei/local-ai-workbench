@@ -10,6 +10,10 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
+from ..errors import (
+    error, AUDIO_NOT_FOUND, CONVERSATION_NOT_FOUND, FEEDBACK_TARGET_INVALID,
+    MESSAGE_NOT_FOUND, MESSAGE_ROLE_INVALID, TTS_FAILED,
+)
 from .. import pipeline
 from ..application import chat_run
 from ..application.schemas import (BatchDeleteBody, ChatBody, ConversationBody,
@@ -47,7 +51,7 @@ async def chat_context(cid: int | None = None, draft: str = "",
         row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?",
                               (cid, user["id"]))
         if not row:
-            raise HTTPException(404, "会话不存在")
+            raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)
         rows = await fetch_all(
             "SELECT role,content FROM messages WHERE conversation_id=? "
             "AND role IN ('user','assistant') ORDER BY id DESC LIMIT 20", (cid,))
@@ -112,7 +116,7 @@ async def batch_delete_conversations(body: BatchDeleteBody, user: dict = Depends
 async def patch_conversation(cid: int, body: ConversationBody, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT * FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
-        raise HTTPException(404, "会话不存在")
+        raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)
     if body.title is not None:
         await execute("UPDATE conversations SET title=? WHERE id=?", (body.title[:120], cid))
     if body.system_prompt is not None:
@@ -127,7 +131,7 @@ async def patch_conversation(cid: int, body: ConversationBody, user: dict = Depe
 async def delete_conversation(cid: int, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
-        raise HTTPException(404, "会话不存在")
+        raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)
     await execute("DELETE FROM conversations WHERE id=?", (cid,))
     return {"ok": True}
 
@@ -136,7 +140,7 @@ async def delete_conversation(cid: int, user: dict = Depends(current_user)):
 async def messages(cid: int, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT * FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
-        raise HTTPException(404, "会话不存在")
+        raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)
     rows = await fetch_all(
         "SELECT id,role,content,reasoning,tokens,meta,created_at FROM messages "
         "WHERE conversation_id=? ORDER BY id", (cid,))
@@ -163,7 +167,7 @@ async def messages(cid: int, user: dict = Depends(current_user)):
 async def clear_messages(cid: int, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
-        raise HTTPException(404, "会话不存在")
+        raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)
     await execute("DELETE FROM messages WHERE conversation_id=?", (cid,))
     return {"ok": True}
 
@@ -173,13 +177,13 @@ async def truncate_messages(cid: int, body: TruncateBody, user: dict = Depends(c
     """编辑重发：删掉这条消息以及它后面的全部内容，再由前端重新发送。"""
     row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
-        raise HTTPException(404, "会话不存在")
+        raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)
     hit = await fetch_one(
         "SELECT id,role FROM messages WHERE id=? AND conversation_id=?", (body.message_id, cid))
     if not hit:
-        raise HTTPException(404, "消息不存在")
+        raise error(404, "消息不存在", MESSAGE_NOT_FOUND)
     if hit["role"] != "user":
-        raise HTTPException(400, "只能从用户消息处重发")
+        raise error(400, "只能从用户消息处重发", MESSAGE_ROLE_INVALID)
     await execute("DELETE FROM messages WHERE conversation_id=? AND id>=?", (cid, body.message_id))
     return {"ok": True, "deleted_from": body.message_id}
 
@@ -193,9 +197,9 @@ async def feedback_message(message_id: int, body: FeedbackBody,
         "JOIN conversations c ON c.id=m.conversation_id "
         "WHERE m.id=?", (message_id,))
     if not hit or int(hit["user_id"]) != int(user["id"]):
-        raise HTTPException(404, "消息不存在")
+        raise error(404, "消息不存在", MESSAGE_NOT_FOUND)
     if hit["role"] != "assistant":
-        raise HTTPException(400, "只能对助手消息反馈")
+        raise error(400, "只能对助手消息反馈", FEEDBACK_TARGET_INVALID)
     now = time.time()
     score = int(body.score)
     if score == 0:
@@ -223,7 +227,7 @@ async def chat_tts(body: TTSBody, user: dict = Depends(current_user)):
     try:
         return await tts.synthesize(body.text, body.voice)
     except Exception as e:
-        raise HTTPException(400, str(e))
+        raise error(400, str(e), TTS_FAILED)
 
 
 @router.get("/tts/audio/{name}")
@@ -236,10 +240,10 @@ async def get_audio(name: str, request: Request, token: str | None = None):
         except HTTPException:
             user = None
     if not user:
-        raise HTTPException(401, "未登录或令牌已失效")
+        raise error(401, "未登录或令牌已失效", "unauthorized")
     p = tts.audio_path(name)
     if not p:
-        raise HTTPException(404, "音频不存在")
+        raise error(404, "音频不存在", AUDIO_NOT_FOUND)
     return FileResponse(p, media_type="audio/mpeg")
 
 

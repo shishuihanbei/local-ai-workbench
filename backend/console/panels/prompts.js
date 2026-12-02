@@ -206,7 +206,7 @@ async function selectPrompt(key, force = false) {
     $("promptEditor").hidden = false;
   } catch (e) {
     uiToast(e.message, "bad");
-    if (String(e.message).includes("不存在")) showPromptEmpty();
+    if (e.code === "not_found" || e.status === 404) showPromptEmpty();
   }
 }
 

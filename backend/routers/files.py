@@ -5,9 +5,13 @@ from pathlib import Path
 import re
 import time
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
+from ..errors import (
+    error, FILE_CLEANED, FILE_EMPTY, FILE_EXPIRED, FILE_INVALID, FILE_NOT_FOUND,
+    FILE_PROCESS_FAILED, IMAGE_NOT_FOUND,
+)
 from ..config import EXPORT_DIR, TOOL_IMAGE_DIR, UPLOAD_DIR
 from ..db import audit, fetch_all, fetch_one
 from ..security import current_user
@@ -22,10 +26,10 @@ TOOL_IMAGE_NAME_RE = re.compile(r"^[a-f0-9]{40}\.(png|jpg|webp|gif|bmp|avif)$")
 async def tool_image(name: str, user: dict = Depends(current_user)):
     """自定义工具生成/缓存的图片。名字是内容哈希，只能读不能列，也不需要额外权限。"""
     if not TOOL_IMAGE_NAME_RE.match(name):
-        raise HTTPException(404, "图片不存在")
+        raise error(404, "图片不存在", IMAGE_NOT_FOUND)
     path = TOOL_IMAGE_DIR / name
     if not path.is_file():
-        raise HTTPException(404, "图片不存在")
+        raise error(404, "图片不存在", IMAGE_NOT_FOUND)
     return FileResponse(path, headers={
         "Cache-Control": "private, max-age=86400",
         "X-Content-Type-Options": "nosniff",
@@ -36,13 +40,13 @@ async def tool_image(name: str, user: dict = Depends(current_user)):
 async def upload(file: UploadFile = File(...), user: dict = Depends(current_user)):
     raw = await file.read()
     if not raw:
-        raise HTTPException(400, "文件是空的")
+        raise error(400, "文件是空的", FILE_EMPTY)
     try:
         row = await attachments.save(user["id"], file.filename or "未命名", file.content_type or "", raw)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise error(400, str(e), FILE_INVALID)
     except Exception as e:
-        raise HTTPException(400, f"文件处理失败：{e}")
+        raise error(400, f"文件处理失败：{e}", FILE_PROCESS_FAILED)
     full = await attachments.get(user["id"], row["id"])
     try:
         imported = await library.import_chat_upload(
@@ -62,17 +66,17 @@ async def upload(file: UploadFile = File(...), user: dict = Depends(current_user
 async def download(file_id: int, user: dict = Depends(current_user)):
     row = await attachments.get(user["id"], file_id)
     if not row:
-        raise HTTPException(404, "文件不存在")
+        raise error(404, "文件不存在", FILE_NOT_FOUND)
     path = UPLOAD_DIR / str(row["stored_name"])
     if not path.exists():
-        raise HTTPException(404, "文件已清理")
+        raise error(404, "文件已清理", FILE_CLEANED)
     return FileResponse(path, filename=row["name"], media_type=row.get("mime") or None)
 
 
 @router.delete("/{file_id}")
 async def remove(file_id: int, user: dict = Depends(current_user)):
     if not await attachments.delete(user["id"], file_id):
-        raise HTTPException(404, "文件不存在")
+        raise error(404, "文件不存在", FILE_NOT_FOUND)
     return {"ok": True}
 
 
@@ -81,16 +85,16 @@ async def _generated(user: dict, file_id: int) -> tuple[dict, Path]:
         "SELECT id,user_id,name,kind,stored_name,mime,size,expires_at,deleted_at "
         "FROM generated_files WHERE id=? AND user_id=?", (file_id, user["id"]))
     if not row:
-        raise HTTPException(404, "文件不存在")
+        raise error(404, "文件不存在", FILE_NOT_FOUND)
     status = retention.expiry_fields(row.get("expires_at"), row.get("deleted_at") or 0)
     if status["cleaned"]:
-        raise HTTPException(410, f"文件 {status['deleted_text'] or '已'} 自动清理，请重新生成")
+        raise error(410, f"文件 {status['deleted_text'] or '已'} 自动清理，请重新生成", FILE_EXPIRED)
     if status["expired"]:
-        raise HTTPException(410, f"文件已于 {status['expires_text'] or '到期时间'} 到期，请重新生成")
+        raise error(410, f"文件已于 {status['expires_text'] or '到期时间'} 到期，请重新生成", FILE_EXPIRED)
     stored = Path(str(row["stored_name"] or "")).name
     path = EXPORT_DIR / stored
     if not stored or not path.exists():
-        raise HTTPException(404, "文件已清理，请重新生成")
+        raise error(404, "文件已清理，请重新生成", FILE_CLEANED)
     return row, path
 
 

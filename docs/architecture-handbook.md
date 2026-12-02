@@ -596,7 +596,7 @@ stop.ps1 → git pull → start.ps1 -NoBrowser → /api/health → 打开控制�
 | T3 | 单写者数据层 | 共享连接 + `asyncio.Lock`，SQLite WAL | 无法多实例；长事务会阻塞所有请求 | 抽 repository，迁移 PG 后去掉全局锁 |
 | T4 | 业务规则下沉到路由 | `chat.py` 770 行内直接拼 SQL、判配额 | 换库/换表结构要改 HTTP 层 | 引入 `application/` 用例层 |
 | T5 | 权限语义分散 | `role` + `admin_roles.permissions` + `allowed_models` + 4 个 kb/library 开关 | 新增权限容易漏配，行为难预测 | 收敛成单一 `Permission` 枚举 + 一张 `user_permissions` |
-| T6 | 错误契约不统一 | 部分返回 `{code}` 事件，部分抛 `HTTPException(detail=str)` | 前端只能靠文案判断 | **已解决（0.8.3.0）**：`backend/errors.py` + 全局处理器补齐 `code`（见 4.4 / 附录 F）；剩余是把 333 处 `HTTPException` 逐步换成 `APIError` 以细化业务码 |
+| T6 | 错误契约不统一 | 部分返回 `{code}` 事件，部分抛 `HTTPException(detail=str)` | 前端只能靠文案判断 | **已解决（0.8.3.0 补 `code`；0.10.30.0 把聊天/附件/知识库细化到业务码、前端改按 `code` 分支）**：`backend/errors.py` + 全局处理器（见 4.4 / 附录 F）；其余路由仍可继续细化 |
 | T7 | 无 API 版本化 | 333 个操作平铺在 266 条路径 | 破坏性变更无法灰度、第三方接入会断 | 新能力走 `/api/v2`，旧端点加兼容层 |
 | T8 | 本地模型串行 | `services/llama.py` 单进程托管 | 100 人并发时队列化严重 | 短期靠准入限流；中期接算力池/外部 vLLM |
 | T9 | 前端零自动化测试 | `tests/` 全为后端用例 | 回归靠人工截图 | **已解决（0.8.3.0+）**：三层兜底——`tests/test_pages_smoke.py` 断言每个入口页引用的 js/css 可达；CI `frontend` job 做 `node --check` 与「每个脚本仍被某页引用」；`tests/test_e2e_smoke.py` 用 Playwright 真点 5 条路径（登录 / 发消息收流式回复 / 设置抽屉切分区 / 控制台登录并改品牌 / 分享页只读），任一条 console 报错即失败，CI `e2e` job 跑 |
@@ -943,6 +943,35 @@ app/
 | `invalid_api_key` | 401 | `/v1/*` Key 无效 | 提示检查 Key |
 | `not_local` | 403 | 远程访问"打开文件夹" | 隐藏该按钮 |
 | `confirm_required` | 409 | 破坏性操作需二次确认 | 弹确认条 |
+
+0.10.30.0 起聊天、附件、知识库的错误细化到能直接分支的码（状态码与文案不变）：
+
+| code | 状态码 | 触发点 |
+| --- | --- | --- |
+| `file_too_large` | 400/413 | 上传/压缩包超过大小上限 |
+| `file_type_unsupported` | 400 | 后缀不在白名单 |
+| `file_empty` | 400 | 空文件 |
+| `file_invalid` | 400 | 附件解析器判定内容不合要求 |
+| `file_process_failed` | 400 | 附件保存/解析抛未知异常 |
+| `file_not_found` | 404 | 附件或生成文件记录不存在 |
+| `file_cleaned` | 404 | 记录在但磁盘文件已被清理 |
+| `file_expired` | 410 | 生成文件到期或自动清理 |
+| `image_not_found` | 404 | 工具生成图片名不合法或文件不在 |
+| `conversation_not_found` | 404 | 会话不存在或不属于当前用户 |
+| `message_not_found` | 404 | 消息不存在 |
+| `message_role_invalid` | 400 | 编辑重发只能从用户消息开始 |
+| `feedback_target_invalid` | 400 | 只能对助手回答反馈 |
+| `tts_failed` | 400 | 语音合成失败（`detail` 带原因） |
+| `audio_not_found` | 404 | 朗读音频文件不在 |
+| `kb_doc_not_found` | 404 | 知识库文档不存在 |
+| `kb_quota_exceeded` | 400 | 个人知识库篇数到上限 |
+| `kb_extract_failed` | 400 | 编码识别或正文提取失败 |
+| `kb_import_failed` | 400 | URL 抓取 / ZIP 解析失败 |
+| `kb_content_required` | 400 | 正文为空或切块预览没内容 |
+| `kb_title_required` | 400 | 改名时标题为空 |
+| `kb_backup_invalid` | 400 | 备份格式 / 编码 / 结构不合法 |
+| `kb_segment_not_found` | 404 | 引用段落不存在 |
+| `embedding_unavailable` | 400 | 所选向量模型当前不可用 |
 
 新增错误时优先 `raise APIError(status, message, code, extra={...})`；不确定就用普通 `HTTPException`，默认码仍然可用。
 

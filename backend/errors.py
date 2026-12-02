@@ -5,7 +5,8 @@
 约定：
 - HTTP 响应体至少包含 `code`；同时保留 `detail` 作为人类可读中文消息（前端直接显示）。
 - 已有的结构化错误（如模型切换占用）保持原样 body，不再多包一层，由全局处理器补齐 `code`。
-- 没有显式指定 `code` 的 338 处 `HTTPException` 也能拿到稳定码，靠的是状态码默认映射。
+- 没有显式指定 `code` 的 `HTTPException` 也能拿到稳定码，靠的是状态码默认映射；
+  新增或修改接口时优先写业务码，别再靠默认码兜底。
 
 新增错误时优先：
 
@@ -53,6 +54,36 @@ INVALID_API_KEY = "invalid_api_key"
 CONFIRM_REQUIRED = "confirm_required"
 NOT_LOCAL = "not_local"
 PROVIDER_DISABLED = "provider_disabled"
+
+# 文件与附件
+FILE_TOO_LARGE = "file_too_large"
+FILE_TYPE_UNSUPPORTED = "file_type_unsupported"
+FILE_EMPTY = "file_empty"
+FILE_INVALID = "file_invalid"
+FILE_PROCESS_FAILED = "file_process_failed"
+FILE_NOT_FOUND = "file_not_found"
+FILE_CLEANED = "file_cleaned"
+FILE_EXPIRED = "file_expired"
+IMAGE_NOT_FOUND = "image_not_found"
+
+# 对话
+CONVERSATION_NOT_FOUND = "conversation_not_found"
+MESSAGE_NOT_FOUND = "message_not_found"
+MESSAGE_ROLE_INVALID = "message_role_invalid"
+FEEDBACK_TARGET_INVALID = "feedback_target_invalid"
+TTS_FAILED = "tts_failed"
+AUDIO_NOT_FOUND = "audio_not_found"
+
+# 知识库
+KB_DOC_NOT_FOUND = "kb_doc_not_found"
+KB_QUOTA_EXCEEDED = "kb_quota_exceeded"
+KB_EXTRACT_FAILED = "kb_extract_failed"
+KB_IMPORT_FAILED = "kb_import_failed"
+KB_CONTENT_REQUIRED = "kb_content_required"
+KB_TITLE_REQUIRED = "kb_title_required"
+KB_BACKUP_INVALID = "kb_backup_invalid"
+KB_SEGMENT_NOT_FOUND = "kb_segment_not_found"
+EMBEDDING_UNAVAILABLE = "embedding_unavailable"
 
 
 class APIError(HTTPException):
@@ -116,6 +147,30 @@ CODE_LABELS: dict[str, str] = {
     "confirm_required": "需要二次确认",
     "not_local": "该接口只在本机可用",
     "provider_disabled": "所用供应商或算力池已停用",
+    "file_too_large": "文件超过大小上限",
+    "file_type_unsupported": "不支持这种文件类型",
+    "file_empty": "文件内容为空",
+    "file_invalid": "文件不符合要求",
+    "file_process_failed": "文件处理失败",
+    "file_not_found": "文件不存在",
+    "file_cleaned": "文件已被清理",
+    "file_expired": "文件已过期或被自动清理",
+    "image_not_found": "图片不存在",
+    "conversation_not_found": "会话不存在",
+    "message_not_found": "消息不存在",
+    "message_role_invalid": "这条消息不支持该操作",
+    "feedback_target_invalid": "只能对助手回答反馈",
+    "tts_failed": "语音合成失败",
+    "audio_not_found": "音频不存在",
+    "kb_doc_not_found": "知识库文档不存在",
+    "kb_quota_exceeded": "知识库文档数已到上限",
+    "kb_extract_failed": "正文提取失败",
+    "kb_import_failed": "知识库导入失败",
+    "kb_content_required": "正文或标题不能为空",
+    "kb_title_required": "标题不能为空",
+    "kb_backup_invalid": "知识库备份文件不合法",
+    "kb_segment_not_found": "原文段落不存在",
+    "embedding_unavailable": "所选向量模型不可用",
     "error": "未分类错误",
 }
 
@@ -124,6 +179,13 @@ BUSINESS_CODES = (
     INVALID_CREDENTIALS, ACCOUNT_LOCKED, ACCOUNT_DISABLED, REGISTER_CLOSED,
     RATE_LIMITED, QUOTA_EXCEEDED, MODEL_BUSY, MODEL_NOT_ALLOWED,
     INVALID_API_KEY, CONFIRM_REQUIRED, NOT_LOCAL, PROVIDER_DISABLED,
+    FILE_TOO_LARGE, FILE_TYPE_UNSUPPORTED, FILE_EMPTY, FILE_INVALID,
+    FILE_PROCESS_FAILED, FILE_NOT_FOUND, FILE_CLEANED, FILE_EXPIRED, IMAGE_NOT_FOUND,
+    CONVERSATION_NOT_FOUND, MESSAGE_NOT_FOUND, MESSAGE_ROLE_INVALID,
+    FEEDBACK_TARGET_INVALID, TTS_FAILED, AUDIO_NOT_FOUND,
+    KB_DOC_NOT_FOUND, KB_QUOTA_EXCEEDED, KB_EXTRACT_FAILED, KB_IMPORT_FAILED,
+    KB_CONTENT_REQUIRED, KB_TITLE_REQUIRED, KB_BACKUP_INVALID,
+    KB_SEGMENT_NOT_FOUND, EMBEDDING_UNAVAILABLE,
 )
 
 

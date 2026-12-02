@@ -1,5 +1,16 @@
 # 更新日志
 
+## 0.10.30.0 — 2026-12-02
+
+### 错误契约收紧（P2-E7）：聊天 / 附件 / 知识库改用业务码
+- `backend/errors.py` 新增 24 个业务码与中文标签（`/api/v1/errors/codes` 自动收录，`CODE_LABELS` 同步补全）：文件域 9 个（过大 / 类型不支持 / 空文件 / 格式不合要求 / 处理失败 / 不存在 / 已清理 / 已过期 / 图片不存在）、对话域 6 个（会话 / 消息不存在、消息角色不对、反馈对象不对、TTS 失败、音频不存在）、知识库域 9 个（文档不存在 / 篇数上限 / 正文提取失败 / 导入失败 / 正文为空 / 标题为空 / 备份不合法 / 段落不存在 / 向量模型不可用）。
+- `backend/routers/chat.py`（13 处）、`files.py`（12 处）、`kb.py`（28 处）的 `HTTPException(detail=str)` 全部换成 `error(status, 原文案, 业务码)`：状态码和中文文案保持原样，`detail` 仍是字符串，老前端读法不破；`chat.py` 里 TTS 音频接口的 401 统一写 `unauthorized`。
+- 控制台提示词页不再靠中文判断：`panels/prompts.js` 的 `String(e.message).includes("不存在")` 改成 `e.code === "not_found" || e.status === 404`（`shared/api.js` 本来就把响应里的 `code` 挂到 Error 上），改后端文案不会再把「提示词不存在」的空态打丢。
+- `backend/errors.py` 文件头那句「338 处 HTTPException」改成不写死数字，避免再次过时。
+
+### 验收
+- 747 passed / 2 skipped（新增 12 例：三路由不再直接抛 HTTPException、24 个新码都有标签且无重复、catalog 输出带 label、error() 的 code/extra、会话 404、消息不存在与角色不对、反馈对象不对、空附件 / 附件不存在、工具图名不合法、KB 后缀 / 文档 404 / 重建需确认 / 备份不合法、个人库配额与空标题、前端按 code 分支）。
+
 ## 0.10.29.0 — 2026-12-02
 
 ### 插件收口：权限、诊断、来源可见

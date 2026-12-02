@@ -4,10 +4,15 @@ from __future__ import annotations
 import json
 import time
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from ..errors import (
+    error, CONFIRM_REQUIRED, EMBEDDING_UNAVAILABLE, FILE_TOO_LARGE, FILE_TYPE_UNSUPPORTED,
+    KB_BACKUP_INVALID, KB_CONTENT_REQUIRED, KB_DOC_NOT_FOUND, KB_EXTRACT_FAILED,
+    KB_IMPORT_FAILED, KB_QUOTA_EXCEEDED, KB_SEGMENT_NOT_FOUND, KB_TITLE_REQUIRED,
+)
 from ..config import load_config, save_config
 from ..db import audit, execute, fetch_all, fetch_one
 from ..security import admin_user, current_user
@@ -43,10 +48,10 @@ async def _read_upload(file: UploadFile) -> tuple[str, str]:
     name = file.filename or "未命名"
     suffix = name.rsplit(".", 1)[-1].lower() if "." in name else "txt"
     if suffix not in ALLOWED_SUFFIX:
-        raise HTTPException(400, f"暂不支持 .{suffix}，请转成 docx/pdf/xlsx/图片等常见格式后再传")
+        raise error(400, f"暂不支持 .{suffix}，请转成 docx/pdf/xlsx/图片等常见格式后再传", FILE_TYPE_UNSUPPORTED)
     raw = await file.read()
     if len(raw) > attachments.MAX_BYTES:
-        raise HTTPException(400, "文件过大（上限 20MB）")
+        raise error(400, "文件过大（上限 20MB）", FILE_TOO_LARGE)
     if suffix in DOC_SUFFIX or suffix in IMAGE_SUFFIX:
         text = await executor.run_blocking(attachments.extract_text, name, suffix, raw)
     else:
@@ -58,9 +63,9 @@ async def _read_upload(file: UploadFile) -> tuple[str, str]:
             except Exception:
                 continue
         if text is None:
-            raise HTTPException(400, "无法识别文件编码")
+            raise error(400, "无法识别文件编码", KB_EXTRACT_FAILED)
     if not (text or "").strip():
-        raise HTTPException(400, "未能提取正文：图片需有清晰文字；扫描版 PDF 请确认文字层或改用图片上传")
+        raise error(400, "未能提取正文：图片需有清晰文字；扫描版 PDF 请确认文字层或改用图片上传", KB_EXTRACT_FAILED)
     return name, text
 
 
@@ -68,7 +73,7 @@ async def _ensure_personal_room(user_id: int) -> None:
     total = await fetch_one(
         "SELECT COUNT(*) c FROM kb_docs WHERE module='kb' AND scope='personal' AND user_id=?", (user_id,))
     if int((total or {}).get("c", 0)) >= MAX_PERSONAL_DOCS:
-        raise HTTPException(400, f"个人知识库最多 {MAX_PERSONAL_DOCS} 篇，请先删掉不用的")
+        raise error(400, f"个人知识库最多 {MAX_PERSONAL_DOCS} 篇，请先删掉不用的", KB_QUOTA_EXCEEDED)
 
 
 # ------------------------------------------------------------------ 公共库（仅管理员）
@@ -89,7 +94,7 @@ async def add_text(title: str = Form(...), content: str = Form(...),
     try:
         res = await kb.add_document(user["id"], title, "manual", content, scope="global")
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise error(400, str(e), KB_CONTENT_REQUIRED)
     await audit(user, "kb.add", title, f"{res['chunks']} 段")
     return res
 
@@ -111,7 +116,7 @@ async def _import_url(url: str, title: str, owner_id: int, scope: str) -> dict:
     try:
         got = await kb_ingest.fetch_url_text(url)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), KB_IMPORT_FAILED)
     name = (title or "").strip()[:200] or got["title"]
     res = await kb.add_document(owner_id, name, got["final_url"], got["text"], scope=scope)
     return {**res, "url": got["final_url"]}
@@ -122,7 +127,7 @@ async def _import_zip(raw: bytes, owner_id: int, scope: str,
     try:
         items = kb_ingest.extract_zip(raw)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), KB_IMPORT_FAILED)
     added = skipped = failed = 0
     docs: list[dict] = []
     errors: list[str] = []
@@ -164,7 +169,7 @@ async def import_zip(file: UploadFile = File(...), user: dict = Depends(admin_us
     """从 ZIP 导入：把压缩包里的文本文件逐篇入库，同名跳过。"""
     raw = await file.read()
     if len(raw) > kb_ingest.MAX_ZIP_BYTES:
-        raise HTTPException(400, "压缩包过大（上限 40MB）")
+        raise error(400, "压缩包过大（上限 40MB）", FILE_TOO_LARGE)
     res = await _import_zip(raw, user["id"], "global")
     await audit(user, "kb.import.zip", file.filename or "zip",
                 f"新增 {res['added']} / 跳过 {res['skipped']} / 失败 {res['failed']}")
@@ -175,7 +180,7 @@ async def import_zip(file: UploadFile = File(...), user: dict = Depends(admin_us
 async def document_detail(doc_id: int, user: dict = Depends(admin_user)):
     doc = await kb.get_document(doc_id)
     if not doc:
-        raise HTTPException(404, "文档不存在")
+        raise error(404, "文档不存在", KB_DOC_NOT_FOUND)
     return doc
 
 
@@ -183,7 +188,7 @@ async def document_detail(doc_id: int, user: dict = Depends(admin_user)):
 async def delete(doc_id: int, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT title,scope,user_id FROM kb_docs WHERE id=?", (doc_id,))
     if not row:
-        raise HTTPException(404, "文档不存在")
+        raise error(404, "文档不存在", KB_DOC_NOT_FOUND)
     await kb.delete_document(doc_id)
     await audit(user, "kb.delete", row["title"],
                 f"scope={row['scope']} user={row['user_id']}")
@@ -211,21 +216,21 @@ async def export_backup(user: dict = Depends(admin_user)):
 async def restore_backup(file: UploadFile = File(...), user: dict = Depends(admin_user)):
     name = file.filename or "kb-backup.json"
     if not name.lower().endswith(".json"):
-        raise HTTPException(400, "只支持知识库 JSON 备份文件")
+        raise error(400, "只支持知识库 JSON 备份文件", KB_BACKUP_INVALID)
     raw = await file.read()
     if len(raw) > 16 * 1024 * 1024:
-        raise HTTPException(400, "备份文件过大（上限 16MB）")
+        raise error(400, "备份文件过大（上限 16MB）", KB_BACKUP_INVALID)
     try:
         payload = json.loads(raw.decode("utf-8-sig"))
     except Exception:
-        raise HTTPException(400, "备份文件不是合法的 UTF-8 JSON")
+        raise error(400, "备份文件不是合法的 UTF-8 JSON", KB_BACKUP_INVALID)
     if not isinstance(payload, dict) or payload.get("format") != "workbench-kb-backup":
-        raise HTTPException(400, "不是本工作台导出的知识库备份")
+        raise error(400, "不是本工作台导出的知识库备份", KB_BACKUP_INVALID)
     docs = payload.get("docs")
     if not isinstance(docs, list) or not docs:
-        raise HTTPException(400, "备份里没有文档")
+        raise error(400, "备份里没有文档", KB_BACKUP_INVALID)
     if len(docs) > 500:
-        raise HTTPException(400, "单次最多恢复 500 篇文档")
+        raise error(400, "单次最多恢复 500 篇文档", KB_BACKUP_INVALID)
 
     added = skipped = failed = 0
     errors: list[str] = []
@@ -340,7 +345,7 @@ async def chunk_preview(body: ChunkPreviewBody, user: dict = Depends(admin_user)
     size = max(kb.CHUNK_MIN, min(kb.CHUNK_MAX, int(size)))
     text = (body.text or "").strip()
     if not text:
-        raise HTTPException(400, "请先粘贴一段正文")
+        raise error(400, "请先粘贴一段正文", KB_CONTENT_REQUIRED)
     chunks = kb.split_text(text[:200000], size)
     items = [{"index": i + 1, "chars": len(c), "text": c[:600]} for i, c in enumerate(chunks)]
     return {"size": size, "total": len(chunks), "chars": len(text[:200000]), "items": items}
@@ -356,7 +361,7 @@ async def search_preview(body: SearchPreviewBody, user: dict = Depends(admin_use
     """检索试验：返回命中块、命中方式、分数与整体耗时，方便调 top_k 和向量开关。"""
     query = (body.query or "").strip()
     if not query:
-        raise HTTPException(400, "请先输入要检索的问题")
+        raise error(400, "请先输入要检索的问题", KB_CONTENT_REQUIRED)
     cfg = load_config()
     top_k = body.top_k or int(cfg.get("kb_top_k") or 3)
     top_k = max(1, min(10, int(top_k)))
@@ -380,7 +385,7 @@ class RechunkBody(BaseModel):
 async def rechunk(body: RechunkBody, user: dict = Depends(admin_user)):
     """按新的切块字数重建全部文档的块：把现有块按顺序拼回原文再重切。"""
     if not body.confirm:
-        raise HTTPException(400, "需要确认后才会重建：这会替换所有知识库文档的分块")
+        raise error(400, "需要确认后才会重建：这会替换所有知识库文档的分块", CONFIRM_REQUIRED)
     cfg = load_config()
     size = kb.chunk_size(cfg)
     docs = await fetch_all("SELECT id,title FROM kb_docs ORDER BY id")
@@ -414,7 +419,7 @@ async def chunk_detail(chunk_id: int, user: dict = Depends(admin_user)):
     """回答里的引用点进来：管理员可看全部库的原文段落。"""
     data = await kb.chunk_view(chunk_id, user_id=user["id"], allow_all=True)
     if not data:
-        raise HTTPException(404, "原文段落不存在")
+        raise error(404, "原文段落不存在", KB_SEGMENT_NOT_FOUND)
     return data
 
 
@@ -438,7 +443,7 @@ async def settings(enabled: bool, top_k: int = 3, vector_enabled: bool = False,
         hit = next((x for x in options
                     if x["platform"] == platform and x["model"] == model), None)
         if not hit:
-            raise HTTPException(400, "所选向量模型当前不可用：请先启动对应平台并加载 embedding 模型，再刷新重试")
+            raise error(400, "所选向量模型当前不可用：请先启动对应平台并加载 embedding 模型，再刷新重试", EMBEDDING_UNAVAILABLE)
         cfg["kb_embedding_platform"] = platform
         cfg["kb_embedding_model"] = model
     cfg["kb_vector_rerank"] = bool(vector_enabled)
@@ -534,7 +539,7 @@ async def my_add_text(title: str = Form(...), content: str = Form(...),
     try:
         res = await kb.add_document(user["id"], title, "manual", content, scope="personal")
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise error(400, str(e), KB_CONTENT_REQUIRED)
     await audit(user, "kb.my.add", title, f"{res['chunks']} 段")
     return res
 
@@ -562,7 +567,7 @@ async def my_import_url(body: UrlBody, user: dict = Depends(current_user)):
 async def my_import_zip(file: UploadFile = File(...), user: dict = Depends(current_user)):
     raw = await file.read()
     if len(raw) > kb_ingest.MAX_ZIP_BYTES:
-        raise HTTPException(400, "压缩包过大（上限 40MB）")
+        raise error(400, "压缩包过大（上限 40MB）", FILE_TOO_LARGE)
     total = await fetch_one(
         "SELECT COUNT(*) c FROM kb_docs WHERE module='kb' AND scope='personal' AND user_id=?",
         (user["id"],))
@@ -585,7 +590,7 @@ async def my_chunk_detail(chunk_id: int, user: dict = Depends(current_user)):
     """个人库引用原文。公共库段落也允许看，别家个人库一律 404。"""
     data = await kb.chunk_view(chunk_id, user_id=user["id"], allow_all=False)
     if not data:
-        raise HTTPException(404, "原文段落不存在")
+        raise error(404, "原文段落不存在", KB_SEGMENT_NOT_FOUND)
     return data
 
 
@@ -596,10 +601,10 @@ async def my_rename(doc_id: int, title: str = Form(...),
         "SELECT id,title FROM kb_docs WHERE id=? AND scope='personal' AND user_id=?",
         (doc_id, user["id"]))
     if not row:
-        raise HTTPException(404, "个人文档不存在")
+        raise error(404, "个人文档不存在", KB_DOC_NOT_FOUND)
     clean = title.strip()[:200]
     if not clean:
-        raise HTTPException(400, "标题不能为空")
+        raise error(400, "标题不能为空", KB_TITLE_REQUIRED)
     await kb.rename_document(doc_id, clean)
     await audit(user, "kb.my.rename", row["title"], clean)
     return {"ok": True, "id": doc_id, "title": clean}
@@ -611,7 +616,7 @@ async def my_delete(doc_id: int, user: dict = Depends(current_user)):
         "SELECT title FROM kb_docs WHERE id=? AND scope='personal' AND user_id=?",
         (doc_id, user["id"]))
     if not row:
-        raise HTTPException(404, "个人文档不存在")
+        raise error(404, "个人文档不存在", KB_DOC_NOT_FOUND)
     await kb.delete_document(doc_id)
     await audit(user, "kb.my.delete", row["title"])
     return {"ok": True}
