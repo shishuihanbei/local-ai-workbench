@@ -1,6 +1,6 @@
 # 本地 AI 工作台
 
-> 当前版本 **0.10.1.26** · MIT · Docker 镜像与发布记录见 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
+> 当前版本 **0.10.27.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
 
 单进程部署：FastAPI 后端 + 用户前端 + 管理控制台 + OpenAI 兼容 API。模型在本机运行，对话记录存本机 SQLite，不经过云端。
 
@@ -129,7 +129,8 @@ docker run -d --name local-ai-workbench -p 9100:9100 \
 - **不只在 Windows**：Windows 用 WMI 让更新进程脱离服务进程树；Linux / macOS 用独立会话（`setsid`）启动执行器，再调用 `stop.sh` / `start.sh` 完成停止和重启。三种系统走同一套下载、校验、备份、替换、健康检查和回滚逻辑。
 - **只换程序代码**：`data`、`models`、`platforms`、`.venv`、`.git` 和数据库文件都不覆盖，账号、模型、平台配置和聊天记录保留。
 - **失败自动回滚**：更新前把程序代码压到 `data/updates/backups`；新版本启动失败或健康检查不过，自动恢复旧代码并重新启动，状态页写明原因，可点“重试”。
-- **权限要求**：只有管理员能点更新；页面每 10 分钟自动检查一次 GitHub Release，也可以随时手动检查。
+- **权限要求**：只有管理员能点更新；页面每 10 分钟自动检查一次，也可以随时手动检查。
+- **不依赖 GitHub Release**：检查时同时读 Releases 和 Tags 两路，谁版本更新用谁；只打 `git tag` 不发 Release 也能更新。Tag 名必须是 `v<版本号>`（如 `v0.10.27.0`），且与源码里 `backend/version.py` 的 `VERSION` 一致，否则更新包会被拒绝。
 - **Docker / NAS**：容器里不会替换自身代码，顶栏会显示“容器部署”并提示在宿主机拉新镜像、重建容器；`data/` 数据卷保持不变。也可以用 `WORKBENCH_IN_CONTAINER=1` 显式标记容器环境。
 - **更新日志**：`data/updates/apply.log`，状态记录在 `data/updates/status.json`；Windows 与 Linux/macOS 的脚本输出都按 UTF-8 记录，中文不再乱码。
 

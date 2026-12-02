@@ -1,4 +1,4 @@
-/* 控制台 · 版本更新：检查 GitHub Release、一键更新、重启后自动恢复 */
+/* 控制台 · 版本更新：检查 GitHub Release / Tag、一键更新、重启后自动恢复 */
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "./shared/api.js";
 import { uiToast, confirmInline, $ } from "./shared/dom.js";

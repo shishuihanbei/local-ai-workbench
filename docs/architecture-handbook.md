@@ -545,9 +545,9 @@ stop.ps1 → git pull → start.ps1 -NoBrowser → /api/health → 打开控制�
 **发布与镜像标签**
 
 - 产品版本是四段（`0.8.3.0`），**不是合法 semver**（semver 只认 `X.Y.Z`）。镜像版本标签因此不能依赖 `type=semver`，要用 `type=ref,event=tag` 让 tag 名原样成为镜像标签（`v0.8.3.0`）；两条 `type=semver` 保留给未来可能出现的三段 tag。
-- 发布顺序：`git tag -a vX.Y.Z.W` → `git push origin vX.Y.Z.W` → `gh release create vX.Y.Z.W --notes-file …`。打 tag 会同时触发 Docker 工作流的 smoke 和多架构推送。
+- 发布顺序：`git tag -a vX.Y.Z.W` → `git push origin vX.Y.Z.W`。**Tag 本身就是发布口径**：控制台更新检查同时读 Releases 与 Tags，只打 tag 不发 Release 也能更新到新版本；Release 仅用于附更新说明（`gh release create` 可选）。打 tag 会同时触发 Docker 工作流的 smoke 和多架构推送。
 - `latest` 只在 `main` 分支构建时打，release 不覆盖它。
-- tag 打错要挪回：删本地与远端 tag → 在新提交上重建 → `gh release edit <tag> --draft=false`（删 tag 那一刻 release 会变成 draft）。
+- tag 打错要挪回：删本地与远端 tag → 在新提交上重建；若之前建过 release，再 `gh release edit <tag> --draft=false`（删 tag 那一刻 release 会变成 draft）。
 
 ### 6.5 需求到上线的固定节奏
 

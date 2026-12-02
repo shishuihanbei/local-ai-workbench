@@ -1,5 +1,17 @@
 # 更新日志
 
+## 0.10.27.0 — 2026-12-02
+
+### 更新通道不再依赖 GitHub Release
+- 以前检查更新只读 `/releases`，仓库里最后一个 Release 是 `v0.10.1.28`，所以即使代码已经推进到 0.10.26.0，控制台永远显示「已是最新」，别的机器也拿不到新版本。
+- 现在同时读 Releases 与 Tags 两路并合并：同一个 tag 两边都有时以 Release 为准（保留更新说明），没建 Release 的 tag 也能直接更新；Tag 名必须是 `v<版本号>` 形式，非版本 tag（如 `backup-2026`）忽略。
+- 下载地址仍是 `archive/refs/tags/<tag>.zip`，与是否发 Release 无关；解压后照旧校验包内 `backend/version.py` 的版本必须与 tag 一致，不一致直接拒绝，不会装错版本。
+- 只有两路都取不到时才报错，错误信息里分别写 Release 与 Tag 的失败原因（限流、超时、直连与加速都不通）。
+- 发版口径随之简化：`git tag -a vX.Y.Z.W && git push origin vX.Y.Z.W` 即完成发布；`gh release create` 变成可选，只用来附更新说明。README 与架构手册已同步。
+
+### 验收
+- 711 passed / 2 skipped（新增 8 例：Tag 伪 Release 结构、非版本 tag 过滤、Release 为空回落 Tag、同 tag 时 Release 优先、仅 Tag 时旧版本识别为可更新、同版本不算更新、两路都挂时错误信息、Release 接口挂掉仍走 Tag）。
+
 ## 0.10.26.0 — 2026-12-02
 
 ### 国际化骨架（P3-3）

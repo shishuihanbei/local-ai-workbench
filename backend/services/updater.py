@@ -1,7 +1,8 @@
-"""控制台一键更新：检查 GitHub Release、下载源码包、备份并交给独立进程替换代码。
+"""控制台一键更新：检查 GitHub Release / Tag、下载源码包、备份并交给独立进程替换代码。
 
 设计约束：
 - 只从固定的 GitHub 仓库取版本，不接受用户传入任意下载地址。
+- 版本来源两路：Release（带更新说明）与 Tag（只需打 tag 就能发版），两者取版本更新者。
 - 更新包只替换程序代码；data / models / platforms / .venv 永远不动。
 - 真正替换代码时当前服务会被停止，所以由独立 runner 进程完成复制和重启；
   更新进度写到 data/updates/status.json，重启后控制台还能读到结果。
@@ -26,6 +27,9 @@ from . import installer
 
 REPO = "shishuihanbei/local-ai-workbench"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
+# 没有建 Release 也能更新：Tag 列表同样能拿到源码包地址（archive/refs/tags/<tag>.zip）。
+TAGS_API = f"https://api.github.com/repos/{REPO}/tags?per_page=100"
+_VERSION_TAG_RE = re.compile(r"^v?\d+(?:\.\d+){1,3}$", re.I)
 
 UPDATES_DIR = DATA_DIR / "updates"
 BACKUP_DIR = UPDATES_DIR / "backups"
@@ -97,7 +101,7 @@ def _pick_latest(releases: list[dict]) -> dict | None:
         if rel.get("draft") or rel.get("prerelease"):
             continue
         tag = str(rel.get("tag_name") or "")
-        if not tag or not re.search(r"\d", tag):
+        if not tag or not _VERSION_TAG_RE.match(tag):
             continue
         usable.append((version_key(tag), rel))
     return max(usable, key=lambda item: item[0])[1] if usable else None
@@ -116,19 +120,74 @@ def _release_info(rel: dict | None) -> dict | None:
         "html_url": rel.get("html_url") or "",
         "zip_url": rel.get("zipball_url") or f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
         "download_url": f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
+        "source": rel.get("source") or "release",
     }
 
 
+def _tag_as_release(tag: dict) -> dict | None:
+    """把 Git Tag 伪装成 Release 结构：不建 Release 也能走同一条更新链路。"""
+    name = str(tag.get("name") or "")
+    if not _VERSION_TAG_RE.match(name):
+        return None
+    sha = str((tag.get("commit") or {}).get("sha") or "")
+    return {
+        "tag_name": name,
+        "name": name,
+        "draft": False,
+        "prerelease": False,
+        "zipball_url": tag.get("zipball_url")
+        or f"https://github.com/{REPO}/archive/refs/tags/{name}.zip",
+        "html_url": f"https://github.com/{REPO}/commit/{sha}"
+        if sha else f"https://github.com/{REPO}/releases",
+        "body": "",
+        "published_at": "",
+        "source": "tag",
+    }
+
+
+async def _fetch_tags() -> list[dict]:
+    """取全部版本 Tag（最多 300 个，按 100 一页翻）。"""
+    items: list[dict] = []
+    for page in range(1, 4):
+        data = await installer.fetch_json(f"{TAGS_API}&page={page}")
+        if not isinstance(data, list) or not data:
+            break
+        items.extend(data)
+        if len(data) < 100:
+            break
+    return items
+
+
 async def _fetch_releases(force: bool = False) -> list[dict]:
+    """Release 与 Tag 两路合并：有 Release 用它（带更新说明），没有就用 Tag。"""
     global _CHECK_CACHE
     now = time.time()
     if not force and _CHECK_CACHE[1] and now - _CHECK_CACHE[0] < _CHECK_TTL:
         return list((_CHECK_CACHE[1] or {}).get("releases") or [])
-    data = await installer.fetch_json(RELEASES_API)
-    if not isinstance(data, list):
-        raise UpdateError("GitHub 返回的 Release 列表格式不对")
-    _CHECK_CACHE = (now, {"releases": data})
-    return data
+    merged: dict[str, dict] = {}
+    errors: list[str] = []
+    try:
+        data = await installer.fetch_json(RELEASES_API)
+        if not isinstance(data, list):
+            raise UpdateError("GitHub 返回的 Release 列表格式不对")
+        for rel in data:
+            key = str(rel.get("tag_name") or "").lower()
+            if key:
+                merged[key] = {**rel, "source": "release"}
+    except Exception as exc:
+        errors.append(f"Release：{exc}")
+    try:
+        for tag in await _fetch_tags():
+            rel = _tag_as_release(tag)
+            if not rel:
+                continue
+            merged.setdefault(rel["tag_name"].lower(), rel)  # 已有 Release 时以 Release 为准
+    except Exception as exc:
+        errors.append(f"Tag：{exc}")
+    if not merged:
+        raise UpdateError("GitHub 没有返回 Release 或 Tag：" + "；".join(errors))
+    _CHECK_CACHE = (now, {"releases": list(merged.values())})
+    return list(merged.values())
 
 
 async def check_for_update(force: bool = False) -> dict:
