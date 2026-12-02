@@ -496,57 +496,157 @@ if (mcpNewBtn) mcpNewBtn.addEventListener("click", () => blankMcpForm());
 
 /* ---------------- 生图接口 ---------------- */
 let IMG_CONFIG = {};
+let IMG_CLEAR_KEY = false;
+
+function imgPreset(id) {
+  return (IMG_CONFIG.presets || []).find((p) => p.id === (id || IMG_CONFIG.provider)) || {};
+}
+
+function renderImagePresets() {
+  const box = $("imgPresets");
+  if (!box) return;
+  const list = IMG_CONFIG.presets || [];
+  const cur = IMG_CONFIG.provider || "openai";
+  box.innerHTML = list.map((p) => `<button type="button" class="vid-preset${p.id === cur ? " active" : ""}"
+      data-img-preset="${esc(p.id)}">
+      <b>${esc(p.label)}</b>
+      <span>${esc(p.tagline || "")}</span>
+      <i>${esc(p.cost || "")}</i>
+    </button>`).join("");
+}
+
+function syncImageFields() {
+  const prov = IMG_CONFIG.provider || "openai";
+  const preset = imgPreset(prov);
+  const need = new Set(preset.need || []);
+  const opt = new Set(preset.optional || []);
+  const showKey = need.has("api_key") || opt.has("api_key");
+  const showBase = need.has("base_url") || prov === "openai";
+  const showModel = prov === "openai";
+  if ($("imgKeyField")) $("imgKeyField").hidden = !showKey;
+  if ($("imgBaseField")) $("imgBaseField").hidden = !showBase;
+  if ($("imgModelField")) $("imgModelField").hidden = !showModel;
+  if ($("imgBaseLabel")) {
+    $("imgBaseLabel").textContent = prov === "comfyui" ? "ComfyUI 地址"
+      : prov === "sdwebui" ? "WebUI 地址" : "接口地址";
+  }
+  document.querySelectorAll(".img-only[data-prov]").forEach((el) => {
+    el.hidden = el.dataset.prov !== prov;
+  });
+  const steps = preset.steps || [];
+  if ($("imgGuide")) {
+    $("imgGuide").innerHTML = steps.length
+      ? `<b>${esc(preset.label || "")}</b> · ${esc(preset.cost || "")}
+         <ol>${steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : "";
+  }
+  if ($("imgKeyLink")) {
+    $("imgKeyLink").hidden = !preset.key_url;
+    if (preset.key_url) $("imgKeyLink").href = preset.key_url;
+  }
+  if ($("imgKeyState")) {
+    const tail = IMG_CONFIG.api_key_tail || "";
+    $("imgKeyState").textContent = IMG_CONFIG.api_key_set
+      ? `已保存 Key${tail ? `（尾号 ${tail}）` : ""}，这里留空＝不改动`
+      : showKey ? "还没填 Key（服务不需要就留空）" : "这个服务不需要 Key";
+  }
+  if ($("imgClearKey")) $("imgClearKey").hidden = !IMG_CONFIG.api_key_set;
+}
+
+function selectImageProvider(id) {
+  if (!id) return;
+  IMG_CONFIG.provider = id;
+  const preset = imgPreset(id);
+  if ($("imgBase") && preset.base_url) $("imgBase").value = preset.base_url;
+  renderImagePresets();
+  syncImageFields();
+}
 
 function fillImageForm(cfg) {
   IMG_CONFIG = cfg || {};
-  $("imgProvider").value = cfg.provider || "openai";
-  $("imgBase").value = cfg.base_url || "";
-  $("imgModel").value = cfg.model || "";
-  $("imgSize").value = cfg.size || "1024x1024";
-  $("imgSteps").value = String(Number(cfg.steps) || 20);
-  $("imgCkpt").value = cfg.ckpt || "";
-  $("imgTimeout").value = String(Number(cfg.timeout) || 90);
-  $("imgNegative").value = cfg.negative || "";
-  $("imageHint").textContent = `当前：${cfg.provider || "openai"} · ${cfg.base_url || "未填地址"} · ${cfg.size || ""}`;
+  if (!$("imgPresets") && !$("imgProvider")) return;
+  if ($("imgProvider")) $("imgProvider").value = cfg.provider || "openai";
+  if ($("imgBase")) $("imgBase").value = cfg.base_url || "";
+  if ($("imgModel")) $("imgModel").value = cfg.model || "";
+  if ($("imgKey")) $("imgKey").value = "";
+  if ($("imgSize")) $("imgSize").value = cfg.size || "1024x1024";
+  if ($("imgSteps")) $("imgSteps").value = String(Number(cfg.steps) || 20);
+  if ($("imgTimeout")) $("imgTimeout").value = String(Number(cfg.timeout) || 90);
+  if ($("imgCkpt")) $("imgCkpt").value = cfg.ckpt || "";
+  if ($("imgNegative")) $("imgNegative").value = cfg.negative || "";
+  if ($("imgTool")) $("imgTool").value = cfg.tool || "";
+  if ($("imgWorkflow")) $("imgWorkflow").value = cfg.workflow || "";
+  renderImagePresets();
+  syncImageFields();
+  if ($("imageHint")) {
+    const prov = cfg.provider || "openai";
+    const label = (cfg.labels || {})[prov] || prov;
+    $("imageHint").textContent = `当前：${label}${cfg.model ? ` · ${cfg.model}` : ""}`
+      + `${cfg.base_url ? ` · ${cfg.base_url}` : ""} · ${cfg.size || ""}`;
+  }
 }
 
 async function loadImageConfig() {
-  if (!$("imgProvider")) return;
+  if (!$("imgPresets") && !$("imgProvider")) return;
   const d = await api("/api/admin/image/config");
   fillImageForm(d.config || {});
 }
 
-async function saveImageConfig() {
-  const body = {
-    provider: $("imgProvider").value,
-    base_url: $("imgBase").value.trim(),
-    model: $("imgModel").value.trim(),
-    size: $("imgSize").value.trim() || "1024x1024",
-    steps: Number($("imgSteps").value) || 20,
-    ckpt: $("imgCkpt").value.trim(),
-    timeout: Number($("imgTimeout").value) || 90,
-    negative: $("imgNegative").value,
+function imagePayload() {
+  const image = {
+    provider: IMG_CONFIG.provider || "openai",
+    base_url: ($("imgBase") ? $("imgBase").value : "").trim(),
+    model: ($("imgModel") ? $("imgModel").value : "").trim(),
+    size: ($("imgSize") ? $("imgSize").value : "").trim() || "1024x1024",
+    steps: Number($("imgSteps") ? $("imgSteps").value : 0) || 20,
+    timeout: Number($("imgTimeout") ? $("imgTimeout").value : 0) || 90,
+    ckpt: ($("imgCkpt") ? $("imgCkpt").value : "").trim(),
+    negative: $("imgNegative") ? $("imgNegative").value : "",
+    tool: ($("imgTool") ? $("imgTool").value : "").trim(),
+    workflow: $("imgWorkflow") ? $("imgWorkflow").value : "",
   };
-  const r = await api("/api/admin/image/config", { method: "POST", body: JSON.stringify(body) });
-  fillImageForm(r.config || body);
+  const key = $("imgKey") ? $("imgKey").value.trim() : "";
+  if (key) image.api_key = key;
+  if (IMG_CLEAR_KEY) image.api_key_clear = true;
+  return image;
+}
+
+async function saveImageConfig() {
+  const image = imagePayload();
+  const r = await api("/api/admin/image/config", { method: "POST", body: JSON.stringify(image) });
+  IMG_CLEAR_KEY = false;
+  fillImageForm(r.config || image);
   uiToast("生图配置已保存");
+}
+
+async function runImageProbe() {
+  const box = $("imagePreview");
+  const prov = IMG_CONFIG.provider || "openai";
+  box.innerHTML = '<div class="hint">正在测试连接…（不会消耗生成额度）</div>';
+  const r = await api("/api/admin/image/probe", {
+    method: "POST",
+    body: JSON.stringify({
+      provider: prov,
+      base_url: ($("imgBase") ? $("imgBase").value : "").trim(),
+      api_key: $("imgKey") ? $("imgKey").value.trim() : "",
+      tool: ($("imgTool") ? $("imgTool").value : "").trim(),
+    }),
+  });
+  const icon = r.ok ? "✅" : "⚠️";
+  box.innerHTML = `<div class="hint">${icon} ${esc(r.message || "")}${r.hint ? `<br><small>${esc(r.hint)}</small>` : ""}</div>`;
 }
 
 async function runImage() {
   const prompt = ($("imgPrompt").value || "").trim();
   if (!prompt) throw new Error("先写画面描述");
   $("imagePreview").innerHTML = '<span class="hint">生成中… ComfyUI / SD 可能要几十秒</span>';
+  const image = imagePayload();
+  delete image.api_key_clear;
   const body = {
+    ...image,
     prompt,
-    negative: $("imgNegative").value,
-    size: $("imgSize").value.trim(),
-    provider: $("imgProvider").value,
-    base_url: $("imgBase").value.trim(),
-    model: $("imgModel").value.trim(),
-    steps: Number($("imgSteps").value) || 0,
-    ckpt: $("imgCkpt").value.trim(),
-    timeout: Number($("imgTimeout").value) || 0,
+    negative: $("imgNegative") ? $("imgNegative").value : "",
   };
+  if (!body.base_url && image.provider !== "custom") body.base_url = "";
   const r = await api("/api/admin/image/generate", { method: "POST", body: JSON.stringify(body) });
   const head = `<div class="hint">${r.ok ? "✅" : "❌"} ${esc(r.text || r.error || "")}</div>`;
   const imgs = (r.images || []).slice(0, 4)
@@ -898,6 +998,14 @@ document.addEventListener("click", (ev) => {
   if (ev.target.closest("#saveImage")) saveImageConfig().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#generateImage")) runImage().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#refreshImage")) loadImageConfig().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#probeImage")) runImageProbe().catch((e) => uiToast(e.message, "bad"));
+  const imgPresetBtn = ev.target.closest("[data-img-preset]");
+  if (imgPresetBtn) selectImageProvider(imgPresetBtn.dataset.imgPreset);
+  if (ev.target.closest("#imgClearKey")) {
+    IMG_CLEAR_KEY = true;
+    $("imgKey").value = "";
+    uiToast("点「保存配置」后才会真正清除");
+  }
   if (ev.target.closest("#saveVideo")) saveVideoConfig().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#testVideo")) runVideoTest().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#refreshVideo")) loadVideoConfig().catch((e) => uiToast(e.message, "bad"));
@@ -927,4 +1035,4 @@ document.addEventListener("click", (ev) => {
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
 Object.assign(window, { loadToolsAdmin, loadVideoConfig, loadMediaLibrary, loadFfmpeg });
 
-export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, probeMcp, readMcpForm, readToolForm, renderFfmpeg, renderVideoPresets, roleLabel, runImage, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, selectVideoProvider, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoPayload };
+export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imagePayload, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, probeMcp, readMcpForm, readToolForm, renderFfmpeg, renderImagePresets, renderVideoPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, selectImageProvider, selectVideoProvider, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoPayload };

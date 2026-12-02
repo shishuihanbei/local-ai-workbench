@@ -1156,6 +1156,25 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 
 配置落盘补丁：`backend/config.py` 的顶层 `DEFAULTS` 增加了 `image_gen` / `video_gen` / `media_tools` 三个占位键。`save_config()` 只写白名单里的键，缺了这三个，生成服务的配置会「保存成功但重启即丢」——0.11.0.0 存在这个问题，0.11.1.0 修掉。
 
+#### H.2 生图归一（0.11.2.0）
+
+`backend/services/image_gen.py` 与 `video_gen` 同构：provider 差异沉在模块内，上层只调 `generate()`。
+
+| provider | 提交 | 取图 | 鉴权 |
+|---|---|---|---|
+| `openai` | `POST {base}/v1/images/generations` | `data[].url` 或 `data[].b64_json` | `api_key` → `upstream.json_headers` |
+| `comfyui` | `POST {base}/prompt` | 轮询 `/history` → `/view` | 可选 `api_key` |
+| `sdwebui` | `POST {base}/sdapi/v1/txt2img` | `images[]`（base64） | 可选 `api_key` |
+| `custom` | 复用自定义工具 `call()` | 只收 `type=image` 的产出 | 由工具自己决定 |
+
+硬约定：
+
+- `public()` 只回 `api_key_set` + `api_key_tail`；`save()` 里空 Key＝保持，`api_key_clear` 才清除。
+- `probe()` 只探活、不出图：`openai` 探 `/v1/models`、`comfyui` 探 `/system_stats`、`sdwebui` 探 `/sdapi/v1/options`、`custom` 查存在且启用。
+- ComfyUI 的 `workflow` 留空走内置文生图模板；填了就按 `{{prompt}} {{negative}} {{width}} {{height}} {{steps}} {{ckpt}}` 替换后解析，保存前校验 JSON。
+- `custom` 分支必须填 `tool`，`save()` 直接拒绝空工具名。
+- 控制台接口：`GET/POST /api/admin/image/config`（回 public）、`POST /api/admin/image/probe`、`POST /api/admin/image/generate`；`/api/media/config` 的 `image` 段也走 `public()`，`/api/media/providers` 带 `image.presets`。
+
 （文档结束）
 
 

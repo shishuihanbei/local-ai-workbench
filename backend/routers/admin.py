@@ -1589,10 +1589,14 @@ class ImageConfig(BaseModel):
     provider: str | None = Field(default=None, max_length=20)
     base_url: str | None = Field(default=None, max_length=600)
     model: str | None = Field(default=None, max_length=120)
+    api_key: str | None = Field(default=None, max_length=200)
+    api_key_clear: bool | None = None
     size: str | None = Field(default=None, max_length=20)
     steps: int | None = Field(default=None, ge=1, le=150)
     negative: str | None = Field(default=None, max_length=800)
     ckpt: str | None = Field(default=None, max_length=200)
+    workflow: str | None = Field(default=None, max_length=20000)
+    tool: str | None = Field(default=None, max_length=32)
     timeout: int | None = Field(default=None, ge=10, le=300)
 
 
@@ -1603,14 +1607,26 @@ class ImageRun(BaseModel):
     provider: str = Field(default="", max_length=20)
     base_url: str = Field(default="", max_length=600)
     model: str = Field(default="", max_length=120)
+    api_key: str = Field(default="", max_length=200)
     steps: int = Field(default=0, ge=0, le=150)
     ckpt: str = Field(default="", max_length=200)
+    workflow: str = Field(default="", max_length=20000)
+    tool: str = Field(default="", max_length=32)
     timeout: int = Field(default=0, ge=0, le=300)
+
+
+class ImageProbe(BaseModel):
+    provider: str = Field(default="", max_length=20)
+    base_url: str = Field(default="", max_length=600)
+    api_key: str = Field(default="", max_length=200)
+    tool: str = Field(default="", max_length=32)
+    timeout: int = Field(default=0, ge=0, le=60)
 
 
 @router.get("/image/config")
 async def get_image_config(user: dict = Depends(admin_user)):
-    return {"config": image_gen.current(load_config()),
+    """控制台生图面板：Key 只回尾四位，附四张服务卡片。"""
+    return {"config": image_gen.public(load_config()),
             "providers": [{"id": p, "label": image_gen.PROVIDER_LABEL[p]} for p in image_gen.PROVIDERS]}
 
 
@@ -1623,7 +1639,18 @@ async def set_image_config(body: ImageConfig, user: dict = Depends(admin_user)):
         raise error(400, str(exc), IMAGE_CONFIG_INVALID)
     await audit(user, "image.config", cfg["provider"],
                 f"{cfg['base_url']} model={cfg['model']} size={cfg['size']}")
-    return {"ok": True, "config": cfg}
+    return {"ok": True, "config": image_gen.public(cfg)}
+
+
+@router.post("/image/probe")
+async def probe_image(body: ImageProbe, user: dict = Depends(admin_user)):
+    """只探活、不出图，不烧额度。"""
+    result = await image_gen.probe(body.provider, base_url=body.base_url,
+                                   api_key=body.api_key, tool=body.tool,
+                                   timeout=body.timeout or 20)
+    await audit(user, "image.probe", body.provider or "",
+                f"ok={result.get('ok')} status={result.get('status')}")
+    return result
 
 
 @router.post("/image/generate")
@@ -1632,6 +1659,7 @@ async def run_image(body: ImageRun, user: dict = Depends(admin_user)):
     result = await image_gen.generate(
         body.prompt, negative=body.negative, size=body.size, provider=body.provider,
         base_url=body.base_url, model=body.model, steps=body.steps, ckpt=body.ckpt,
+        api_key=body.api_key, workflow=body.workflow, tool=body.tool,
         timeout=body.timeout)
     await audit(user, "image.generate", result.get("provider") or "",
                 f"ok={result.get('ok')} images={len(result.get('images') or [])} "

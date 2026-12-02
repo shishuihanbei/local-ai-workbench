@@ -2295,28 +2295,67 @@ ollama pull qwen2.5:7b
         <pre class="tool-test-out" id="mcpCallOut">还没有试跑</pre>
       </div>
     </section>
-    <section class="panel">
+    <section class="panel" id="imagePanel">
       <div class="panel-head">
         <h2>生图接口</h2>
-        <span class="hint">OpenAI Images / ComfyUI / SD WebUI 统一到一处；保存后试跑，图片落到本机再回填</span>
+        <span class="hint">一个入口接四种服务：选好服务、填上 Key 就能出图，不用改代码</span>
         <div class="row-actions"><button class="btn small" id="refreshImage">刷新</button></div>
       </div>
+
+      <div class="vid-presets" id="imgPresets"></div>
+      <div class="vid-guide" id="imgGuide"></div>
+
+      <div class="form-grid vid-main">
+        <label class="vid-field" id="imgKeyField"><span>API Key</span>
+          <input id="imgKey" type="password" placeholder="粘贴服务商给的 Key" autocomplete="off" maxlength="200">
+        </label>
+        <label class="vid-field" id="imgBaseField"><span id="imgBaseLabel">服务地址</span>
+          <input id="imgBase" placeholder="http://127.0.0.1:8188" maxlength="600">
+        </label>
+        <label class="vid-field" id="imgModelField"><span>模型名</span>
+          <input id="imgModel" placeholder="不确定就留空" maxlength="120">
+        </label>
+      </div>
+      <div class="vid-inline">
+        <span class="hint" id="imgKeyState"></span>
+        <a class="vid-link" id="imgKeyLink" target="_blank" rel="noopener" hidden>去获取 Key →</a>
+        <button class="btn small" id="imgClearKey" hidden>清除已存 Key</button>
+      </div>
+
+      <details class="vid-adv" id="imgAdvanced">
+        <summary>高级设置 · 一般不用动</summary>
+        <div class="form-grid">
+          <label class="vid-field"><span>尺寸</span>
+            <input id="imgSize" placeholder="1024x1024" maxlength="20">
+          </label>
+          <label class="vid-field"><span>步数</span>
+            <input id="imgSteps" type="number" min="1" max="150" step="1" placeholder="20">
+          </label>
+          <label class="vid-field"><span>超时（秒）</span>
+            <input id="imgTimeout" type="number" min="10" max="300" step="1" placeholder="90">
+          </label>
+          <label class="vid-field"><span>ckpt（本机引擎用）</span>
+            <input id="imgCkpt" placeholder="sd_xl_base_1.0.safetensors" maxlength="200">
+          </label>
+          <label class="vid-field img-only" data-prov="custom"><span>自定义工具名</span>
+            <input id="imgTool" placeholder="txt2img" maxlength="32">
+          </label>
+          <label class="vid-field vid-wide"><span>反向提示词（本机引擎用，可空）</span>
+            <textarea id="imgNegative" rows="2" placeholder="不想要的元素"></textarea>
+          </label>
+          <label class="vid-field vid-wide img-only" data-prov="comfyui"><span>ComfyUI 工作流（Save API Format 导出，可空）</span>
+            <textarea id="imgWorkflow" rows="4" placeholder="留空就用内置文生图工作流；占位符 {{prompt}} {{negative}} {{width}} {{height}} {{steps}} {{ckpt}}"></textarea>
+          </label>
+        </div>
+      </details>
+
       <div class="form-grid">
-        <select id="imgProvider" aria-label="生图引擎">
-          <option value="openai">OpenAI Images 兼容</option>
-          <option value="comfyui">ComfyUI</option>
-          <option value="sdwebui">Stable Diffusion WebUI</option>
-        </select>
-        <input id="imgBase" placeholder="接口地址，例如 http://127.0.0.1:3080" maxlength="600">
-        <input id="imgModel" placeholder="模型名（OpenAI 兼容用，可空）" maxlength="120">
-        <input id="imgSize" placeholder="尺寸，例如 1024x1024" maxlength="20">
-        <input id="imgSteps" type="number" min="1" max="150" step="1" placeholder="步数，默认 20">
-        <input id="imgCkpt" placeholder="ComfyUI 的 ckpt 文件名" maxlength="200">
-        <input id="imgTimeout" type="number" min="10" max="300" step="1" placeholder="超时秒数，默认 90">
-        <button class="btn primary" id="saveImage">保存配置</button>
-        <textarea id="imgPrompt" rows="3" placeholder="试跑用的画面描述，例如：一只橘猫趴在窗台上，午后阳光"></textarea>
-        <textarea id="imgNegative" rows="2" placeholder="反向提示词（ComfyUI / SD WebUI 用，可空）"></textarea>
-        <button class="btn" id="generateImage">试跑生成</button>
+        <textarea id="imgPrompt" class="vid-wide" rows="3" placeholder="试跑用的画面描述，例如：一只橘猫趴在窗台上，午后阳光"></textarea>
+        <div class="vid-actions">
+          <button class="btn primary" id="saveImage">保存配置</button>
+          <button class="btn" id="probeImage">测试连接</button>
+          <button class="btn" id="generateImage">试跑生成</button>
+        </div>
       </div>
       <span class="hint" id="imageHint">当前没有保存过生图配置</span>
       <div class="img-preview" id="imagePreview"></div>

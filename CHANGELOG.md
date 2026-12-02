@@ -1,5 +1,25 @@
 # 更新日志
 
+## 0.11.2.0 — 2026-12-02
+
+### 生图也对齐成一套统一入口（和视频同一套做法）
+
+- **四张服务卡片**：`image_gen` 从三引擎扩到四种（`openai` OpenAI Images 兼容 / `comfyui` 本地工作流 / `sdwebui` SD WebUI / `custom` 自定义工具），每张带一句话说明、价格标签和三步引导，控制台点卡片就选好，不用记概念。
+- **终于能填 Key 了**：原先 OpenAI 兼容分支完全不带鉴权，接中转站/官方一律 401；现在 `api_key` 存在本机配置，`/api/admin/image/config` 只回「有没有 + 尾四位」，保存留空＝保持，`api_key_clear` 才清除，试跑可带临时 Key 不落库。
+- **测试连接**：新增 `POST /api/admin/image/probe`，OpenAI 兼容探 `/v1/models`、ComfyUI 探 `/system_stats`、SD WebUI 探 `/sdapi/v1/options`；200/401-403/404/405 分别给人话提示，自定义工具只查存在且启用。不出图、不烧额度。
+- **ComfyUI 自定义工作流**：`workflow` 留空走内置文生图模板；粘「Save (API Format)」导出的 JSON 也可，占位符 `{{prompt}} {{negative}} {{width}} {{height}} {{steps}} {{ckpt}}`，保存前校验 JSON 合法性。
+- **自定义工具出图**：`custom` 分支复用「自定义工具」登记过的 HTTP 工具，产出类型为图片的地址统一缓存到本机再返回。
+- **配置落盘**：`image_gen` 早在 0.11.1.0 补进 `DEFAULTS` 白名单，本批起 Key 与工作流也一并持久化；`current()` 同时认整份 cfg 与 `save()` 返回的扁平配置。
+
+### 控制台
+
+- 「生图接口」面板与视频面板完全同构：服务卡片 → Key（password，留空＝不改，附获取入口）→ 高级折叠（尺寸 / 步数 / 超时 / ckpt / 反向提示词 / 自定义工具名 / ComfyUI 工作流，按所选服务自动显隐）→ 描述 + 保存 / 测试连接 / 试跑。
+
+### 验收
+
+- 全量 pytest：853 passed / 2 skipped（新增 `tests/test_p11_2_image.py` 19 例：预设完整性、Key 掩码与保留/清除、扁平配置、非法 provider、custom 必填工具、坏工作流拒绝、占位符替换、探活本地校验、接口面）。同步把旧断言 `id="imgProvider"` 改成 `id="imgPresets"`。
+- 手工验收：控制台生图面板四卡片 + Key + 高级折叠、`/api/admin/image/config` 不回明文 Key、`/api/media/config` 的 image 段走 public、`/api/media/providers` 带 image presets。
+
 ## 0.11.1.0 — 2026-12-02
 
 ### 视频统一入口：一套 API 接五种服务

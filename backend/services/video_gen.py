@@ -685,7 +685,7 @@ async def probe(provider: str, *, base_url: str = "", api_key: str = "", model: 
         url = base
     headers = upstream.auth_header(api_key)
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=8, read=max(10, timeout)),
+        async with httpx.AsyncClient(timeout=httpx.Timeout(max(10, timeout), connect=8),
                                      follow_redirects=True) as client:
             resp = await client.get(url, headers=headers)
         code = resp.status_code

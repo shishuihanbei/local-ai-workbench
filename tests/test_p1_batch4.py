@@ -210,7 +210,7 @@ def test_dashboard_shape(client, admin_token):
 
 def test_console_tokens_for_014():
     html = (ROOT / "backend" / "console" / "index.html").read_text(encoding="utf-8")
-    for token in ('id="mcpRows"', 'id="probeMcp"', 'id="imgProvider"',
+    for token in ('id="mcpRows"', 'id="probeMcp"', 'id="imgPresets"',
                   'id="dashCards"', 'id="dashSeriesRows"', 'id="dashDays"'):
         assert token in html, token
     js = (ROOT / "backend" / "console" / "panels" / "tools.js").read_text(encoding="utf-8")

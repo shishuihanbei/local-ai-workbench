@@ -33,8 +33,7 @@ async def _record(entry: dict, user: dict, conversation_id: int = 0) -> dict:
 async def get_config(user: dict = Depends(admin_user)):
     """控制台「生成服务」面板：图片/视频两套引擎配置一次给全，密钥只回尾号。"""
     return {
-        "image": {**image_gen.current(), "providers": list(image_gen.PROVIDERS),
-                  "labels": dict(image_gen.PROVIDER_LABEL)},
+        "image": image_gen.public(),
         "video": video_gen.public(),
     }
 
@@ -254,7 +253,8 @@ async def providers(user: dict = Depends(current_user)):
     return {
         "video": {"providers": list(video_gen.PROVIDERS), "labels": dict(video_gen.PROVIDER_LABEL),
                   "presets": video_gen.presets()},
-        "image": {"providers": list(image_gen.PROVIDERS), "labels": dict(image_gen.PROVIDER_LABEL)},
+        "image": {"providers": list(image_gen.PROVIDERS), "labels": dict(image_gen.PROVIDER_LABEL),
+                  "presets": image_gen.PRESETS},
         "audio": {"voices": [{"group": g, "value": v, "name": n} for g, v, n in tts.VOICES]},
     }
 
