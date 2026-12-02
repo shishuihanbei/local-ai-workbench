@@ -7,9 +7,12 @@ import time
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from ..errors import (
+    PLUGIN_UNSUPPORTED, SCHEDULED_TASK_NOT_FOUND, SHORTCUT_INVALID, SKILL_UNAVAILABLE, TASK_CONFLICT, TASK_RULE_INVALID, TASK_TIME_INVALID, TASK_TIME_PASSED, WORKBENCH_NOT_FOUND, WORKBENCH_SHARE_EXPIRED, WORKBENCH_SHARE_NOT_FOUND, error,
+)
 from ..db import execute, fetch_all, fetch_one
 from ..security import current_user
 from ..services import docgen, prompts, scheduler, skills
@@ -94,37 +97,37 @@ def _parse_run_at(value: str | None) -> float | None:
 def _clean(body: TaskBody) -> dict[str, Any]:
     frequency = str(body.frequency or "once").strip().lower()
     if frequency not in scheduler.FREQUENCIES:
-        raise HTTPException(400, "不支持的重复方式")
+        raise error(400, "不支持的重复方式", TASK_RULE_INVALID)
     mode = str(body.trigger_mode or "schedule").strip().lower()
     if mode not in scheduler.TRIGGER_MODES:
-        raise HTTPException(400, "不支持的触发方式")
+        raise error(400, "不支持的触发方式", TASK_RULE_INVALID)
     event_key = str(body.event_key or "").strip()
     if mode == "event" and event_key not in scheduler.EVENT_LABELS:
-        raise HTTPException(400, "不支持的事件类型")
+        raise error(400, "不支持的事件类型", TASK_RULE_INVALID)
     condition = str(body.condition or "").strip()
     if mode == "condition" and len(condition) < 4:
-        raise HTTPException(400, "条件触发需要写清判断条件")
+        raise error(400, "条件触发需要写清判断条件", TASK_RULE_INVALID)
     channel = str(body.notify_channel or "").strip().lower()
     if channel not in ("", "webhook"):
-        raise HTTPException(400, "不支持的结果投递渠道")
+        raise error(400, "不支持的结果投递渠道", TASK_RULE_INVALID)
     notify_url = str(body.notify_url or "").strip()
     notify_format = str(body.notify_format or "json").strip().lower()
     if notify_format not in scheduler.NOTIFY_FORMATS:
-        raise HTTPException(400, "不支持的投递格式")
+        raise error(400, "不支持的投递格式", TASK_RULE_INVALID)
     notify_on = str(body.notify_on or "ok").strip().lower()
     if notify_on not in ("ok", "always"):
-        raise HTTPException(400, "投递时机只能是成功时或每次都发")
+        raise error(400, "投递时机只能是成功时或每次都发", TASK_RULE_INVALID)
     if channel == "webhook" and not scheduler.valid_notify_url(notify_url):
-        raise HTTPException(400, "投递地址需要是完整的 http/https 链接")
+        raise error(400, "投递地址需要是完整的 http/https 链接", TASK_RULE_INVALID)
     weekdays = scheduler._parse_weekdays(body.weekdays)
     day = max(1, min(31, int(body.day_of_month or 1)))
     hh, mm = scheduler._parse_hhmm(body.time_of_day)
     run_at = _parse_run_at(body.run_at)
     if mode != "event" and frequency == "once":
         if not run_at:
-            raise HTTPException(400, "一次性任务需要选择执行时间")
+            raise error(400, "一次性任务需要选择执行时间", TASK_TIME_INVALID)
         if run_at <= time.time() + 60:
-            raise HTTPException(400, "执行时间需要晚于当前时间至少 1 分钟")
+            raise error(400, "执行时间需要晚于当前时间至少 1 分钟", TASK_TIME_INVALID)
     fmt = docgen.normalize_format(body.output_format)
     return {
         "title": body.title.strip(),
@@ -166,14 +169,14 @@ def _clean_template(body: TemplateBody) -> dict[str, Any]:
         if not label and not text:
             continue
         if not label or not text:
-            raise HTTPException(400, "每个快捷按钮都需要名称和提示词")
+            raise error(400, "每个快捷按钮都需要名称和提示词", SHORTCUT_INVALID)
         quick.append({
             "label": label,
             "text": text,
             "format": docgen.normalize_format(item.format) or "",
         })
     if not quick:
-        raise HTTPException(400, "至少保留一个快捷按钮")
+        raise error(400, "至少保留一个快捷按钮", SHORTCUT_INVALID)
     skills_list: list[str] = []
     for raw in ([body.skill_id] + list(body.skills or [])):
         sid = str(raw or "").strip()
@@ -181,12 +184,12 @@ def _clean_template(body: TemplateBody) -> dict[str, Any]:
             skills_list.append(sid)
     for sid in skills_list:
         if not skills.get(sid):
-            raise HTTPException(400, "选择的技能不存在或已停用")
+            raise error(400, "选择的技能不存在或已停用", SKILL_UNAVAILABLE)
     skill_id = skills_list[0] if skills_list else ""
     plugins = sorted({str(p).strip() for p in (body.plugins or []) if str(p).strip()})
     unknown = [p for p in plugins if p not in PLUGIN_IDS]
     if unknown:
-        raise HTTPException(400, "包含不支持的插件：" + ", ".join(unknown))
+        raise error(400, "包含不支持的插件：" + ", ".join(unknown), PLUGIN_UNSUPPORTED)
     return {
         "name": body.name.strip(),
         "icon": (body.icon or "🧩").strip()[:8] or "🧩",
@@ -288,7 +291,7 @@ async def update_template(template_id: int, body: TemplateBody, user: dict = Dep
     row = await fetch_one("SELECT id FROM workbench_templates WHERE id=? AND user_id=?",
                           (template_id, int(user["id"])))
     if not row:
-        raise HTTPException(404, "工作台不存在")
+        raise error(404, "工作台不存在", WORKBENCH_NOT_FOUND)
     data = _clean_template(body)
     await execute(
         "UPDATE workbench_templates SET name=?,icon=?,description=?,quick_json=?,skill_id=?,"
@@ -305,7 +308,7 @@ async def delete_template(template_id: int, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT id FROM workbench_templates WHERE id=? AND user_id=?",
                           (template_id, int(user["id"])))
     if not row:
-        raise HTTPException(404, "工作台不存在")
+        raise error(404, "工作台不存在", WORKBENCH_NOT_FOUND)
     await execute("DELETE FROM workbench_templates WHERE id=?", (template_id,))
     await execute(
         "UPDATE workbench_active SET template_key='',updated_at=? "
@@ -335,10 +338,10 @@ async def read_template_share(token: str):
     row = await fetch_one(
         "SELECT * FROM workbench_shares WHERE token=? AND enabled=1", (token,))
     if not row:
-        raise HTTPException(404, "这个工作台分享不存在或已撤销")
+        raise error(404, "这个工作台分享不存在或已撤销", WORKBENCH_SHARE_NOT_FOUND)
     expires_at = row.get("expires_at")
     if expires_at and float(expires_at) < time.time():
-        raise HTTPException(404, "这个工作台分享已过期")
+        raise error(404, "这个工作台分享已过期", WORKBENCH_SHARE_EXPIRED)
     await execute("UPDATE workbench_shares SET view_count=view_count+1 WHERE id=?", (row["id"],))
     data = _public_template({
         "id": row["id"], "name": row["title"], "icon": row["icon"],
@@ -415,7 +418,7 @@ async def create_task(body: TaskBody, user: dict = Depends(current_user)):
     data = _clean(body)
     nxt = _next_for(data)
     if data["enabled"] and data["trigger_mode"] != "event" and not nxt:
-        raise HTTPException(400, "这个时间已经过去，请重新选择")
+        raise error(400, "这个时间已经过去，请重新选择", TASK_TIME_INVALID)
     now = time.time()
     tid = await execute(
         "INSERT INTO scheduled_tasks(user_id,title,prompt,goal,trigger_mode,event_key,event_filter,"
@@ -438,11 +441,11 @@ async def update_task(task_id: int, body: TaskBody, user: dict = Depends(current
     row = await fetch_one("SELECT * FROM scheduled_tasks WHERE id=? AND user_id=?",
                           (task_id, int(user["id"])))
     if not row:
-        raise HTTPException(404, "任务不存在")
+        raise error(404, "任务不存在", SCHEDULED_TASK_NOT_FOUND)
     data = _clean(body)
     nxt = _next_for(data)
     if data["enabled"] and data["trigger_mode"] != "event" and not nxt:
-        raise HTTPException(400, "这个时间已经过去，请重新选择")
+        raise error(400, "这个时间已经过去，请重新选择", TASK_TIME_INVALID)
     now = time.time()
     # 目标被改写后旧档案就是干扰项，直接清空，让任务从新目标重新积累。
     reset_memory = 1 if str(row.get("prompt") or "").strip() != data["prompt"] else 0
@@ -467,12 +470,12 @@ async def toggle_task(task_id: int, body: ToggleBody, user: dict = Depends(curre
     row = await fetch_one("SELECT * FROM scheduled_tasks WHERE id=? AND user_id=?",
                           (task_id, int(user["id"])))
     if not row:
-        raise HTTPException(404, "任务不存在")
+        raise error(404, "任务不存在", SCHEDULED_TASK_NOT_FOUND)
     enabled = 1 if body.enabled else 0
     mode = str(row.get("trigger_mode") or "schedule")
     nxt = _next_for({**row, "trigger_mode": mode}) if enabled else None
     if enabled and mode != "event" and not nxt:
-        raise HTTPException(400, "任务时间已过，请先编辑时间")
+        raise error(400, "任务时间已过，请先编辑时间", TASK_TIME_PASSED)
     await execute(
         "UPDATE scheduled_tasks SET enabled=?,next_run_at=?,updated_at=? WHERE id=?",
         (enabled, nxt, time.time(), task_id))
@@ -485,7 +488,7 @@ async def delete_task(task_id: int, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT id FROM scheduled_tasks WHERE id=? AND user_id=?",
                           (task_id, int(user["id"])))
     if not row:
-        raise HTTPException(404, "任务不存在")
+        raise error(404, "任务不存在", SCHEDULED_TASK_NOT_FOUND)
     await execute("DELETE FROM task_runs WHERE task_id=?", (task_id,))
     await execute("DELETE FROM scheduled_tasks WHERE id=?", (task_id,))
     return {"ok": True}
@@ -502,11 +505,11 @@ async def run_task(task_id: int, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT * FROM scheduled_tasks WHERE id=? AND user_id=?",
                           (task_id, int(user["id"])))
     if not row:
-        raise HTTPException(404, "任务不存在")
+        raise error(404, "任务不存在", SCHEDULED_TASK_NOT_FOUND)
     try:
         run_id = await scheduler.queue_task(row, "manual")
     except RuntimeError as e:
-        raise HTTPException(409, str(e))
+        raise error(409, str(e), TASK_CONFLICT)
     return {"ok": True, "run_id": run_id}
 
 
@@ -515,7 +518,7 @@ async def task_runs(task_id: int, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT id FROM scheduled_tasks WHERE id=? AND user_id=?",
                           (task_id, int(user["id"])))
     if not row:
-        raise HTTPException(404, "任务不存在")
+        raise error(404, "任务不存在", SCHEDULED_TASK_NOT_FOUND)
     rows = await fetch_all(
         "SELECT * FROM task_runs WHERE task_id=? ORDER BY id DESC LIMIT 30", (task_id,))
     return {"items": [scheduler.public_run(r) for r in rows]}

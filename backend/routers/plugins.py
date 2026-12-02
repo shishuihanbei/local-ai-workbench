@@ -1,9 +1,12 @@
 """插件管理接口：清单、开关、重扫、当前钩子占用。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from ..errors import (
+    PLUGIN_NOT_FOUND, error,
+)
 from ..db import audit
 from ..security import admin_user
 from ..services import plugins
@@ -48,7 +51,7 @@ async def toggle(plugin_id: str, body: PluginBody, user: dict = Depends(admin_us
     try:
         data = plugins.set_enabled(plugin_id, body.enabled)
     except KeyError as exc:
-        raise HTTPException(404, "插件不存在") from exc
+        raise error(404, "插件不存在", PLUGIN_NOT_FOUND) from exc
     data["hooks"] = plugins.hooks_summary()
     await audit(user, "plugins.toggle", target=plugin_id,
                 detail="on" if body.enabled else "off")

@@ -222,6 +222,69 @@ DIALOG_NOT_SHARED = "dialog_not_shared"
 SHARE_INVALID = "share_invalid"
 SHARE_NOT_ACCESSIBLE = "share_not_accessible"
 
+# 工作台 / 自动化 / 快捷按钮
+TASK_RULE_INVALID = "task_rule_invalid"
+TASK_TIME_INVALID = "task_time_invalid"
+SHORTCUT_INVALID = "shortcut_invalid"
+SKILL_UNAVAILABLE = "skill_unavailable"
+PLUGIN_UNSUPPORTED = "plugin_unsupported"
+WORKBENCH_NOT_FOUND = "workbench_not_found"
+WORKBENCH_SHARE_NOT_FOUND = "workbench_share_not_found"
+WORKBENCH_SHARE_EXPIRED = "workbench_share_expired"
+SCHEDULED_TASK_NOT_FOUND = "scheduled_task_not_found"
+TASK_TIME_PASSED = "task_time_passed"
+TASK_CONFLICT = "task_conflict"
+
+# 提示词资产
+PROMPT_NOT_FOUND = "prompt_not_found"
+PROMPT_ASSET_INVALID = "prompt_asset_invalid"
+AGENT_PROMPT_READONLY = "agent_prompt_readonly"
+PROMPT_NO_DEFAULT = "prompt_no_default"
+PROMPT_VERSION_UNSUPPORTED = "prompt_version_unsupported"
+PROMPT_VERSION_NOT_FOUND = "prompt_version_not_found"
+
+# 内网穿透
+TUNNEL_CONFIG_INVALID = "tunnel_config_invalid"
+TUNNEL_UNKNOWN_PROVIDER = "tunnel_unknown_provider"
+TUNNEL_MODE_INVALID = "tunnel_mode_invalid"
+TUNNEL_TARGET_INVALID = "tunnel_target_invalid"
+TUNNEL_START_FAILED = "tunnel_start_failed"
+
+# 附件解析 / 附件
+UPLOAD_TASK_NOT_FOUND = "upload_task_not_found"
+UPLOAD_PENDING_EMPTY = "upload_pending_empty"
+UPLOAD_CONFLICT = "upload_conflict"
+UPLOAD_PARSE_FAILED = "upload_parse_failed"
+ATTACHMENT_NOT_FOUND = "attachment_not_found"
+ATTACHMENT_SOURCE_MISSING = "attachment_source_missing"
+
+# 更新
+UPDATE_CHECK_FAILED = "update_check_failed"
+UPDATE_NO_SKIPPABLE = "update_no_skippable"
+UPDATE_CONFLICT = "update_conflict"
+UPDATE_NO_RELEASE = "update_no_release"
+
+# 数据库 / 迁移
+DB_MIGRATION_INVALID = "db_migration_invalid"
+DB_EXPORT_ONLY = "db_export_only"
+DB_MIGRATION_RUNNING = "db_migration_running"
+DB_MIGRATION_PRECHECK_FAILED = "db_migration_precheck_failed"
+DB_MIGRATION_TASK_NOT_FOUND = "db_migration_task_not_found"
+
+# 前台图标 / 算力池 / 引擎 / 密钥 / 插件 / 初始化 / 语言 / Logo
+FRONT_ICON_INVALID = "front_icon_invalid"
+FRONT_ICON_NOT_FOUND = "front_icon_not_found"
+CLUSTER_NODE_INVALID = "cluster_node_invalid"
+CLUSTER_NODE_NOT_FOUND = "cluster_node_not_found"
+ENGINE_UNKNOWN = "engine_unknown"
+ENGINE_CONFIG_INVALID = "engine_config_invalid"
+APIKEY_INVALID = "apikey_invalid"
+APIKEY_NOT_FOUND = "apikey_not_found"
+PLUGIN_NOT_FOUND = "plugin_not_found"
+ONBOARDING_START_FAILED = "onboarding_start_failed"
+LANGUAGE_UNSUPPORTED = "language_unsupported"
+LOGO_NOT_UPLOADED = "logo_not_uploaded"
+
 
 class APIError(HTTPException):
     """带错误码的 HTTPException。
@@ -425,6 +488,55 @@ CODE_LABELS: dict[str, str] = {
     "dialog_not_shared": "这段对话还没共享到小队",
     "share_invalid": "分享条件不满足",
     "share_not_accessible": "分享不存在、已失效或无权访问",
+    "task_rule_invalid": "自动化规则校验不通过",
+    "task_time_invalid": "任务时间不合法",
+    "shortcut_invalid": "快捷按钮配置不合法",
+    "skill_unavailable": "技能不存在或已停用",
+    "plugin_unsupported": "包含不支持的插件",
+    "workbench_not_found": "工作台不存在",
+    "workbench_share_not_found": "工作台分享不存在或已撤销",
+    "workbench_share_expired": "工作台分享已过期",
+    "scheduled_task_not_found": "定时任务不存在",
+    "task_time_passed": "任务时间已过",
+    "task_conflict": "定时任务冲突",
+    "prompt_not_found": "提示词不存在",
+    "prompt_asset_invalid": "无效的提示词资产编号",
+    "agent_prompt_readonly": "智能体提示词请在智能体页编辑",
+    "prompt_no_default": "该资产没有可恢复的默认值",
+    "prompt_version_unsupported": "该资产暂不支持版本恢复",
+    "prompt_version_not_found": "提示词版本不存在",
+    "tunnel_config_invalid": "穿透配置不合法",
+    "tunnel_unknown_provider": "未知穿透方案",
+    "tunnel_mode_invalid": "穿透模式不合法",
+    "tunnel_target_invalid": "穿透目标不合法",
+    "tunnel_start_failed": "穿透启动或下载失败",
+    "upload_task_not_found": "解析任务不存在或服务已重启",
+    "upload_pending_empty": "没有待解析的附件",
+    "upload_conflict": "附件解析冲突",
+    "upload_parse_failed": "附件解析失败",
+    "attachment_not_found": "附件不存在",
+    "attachment_source_missing": "原文件已丢失",
+    "update_check_failed": "检查更新失败",
+    "update_no_skippable": "还没有可跳过的版本",
+    "update_conflict": "更新版本状态冲突",
+    "update_no_release": "没有可用的 Release",
+    "db_migration_invalid": "数据库迁移参数不合法",
+    "db_export_only": "SQL 脚本仅用于导出，不支持外部反向导入",
+    "db_migration_running": "已有迁移任务在运行",
+    "db_migration_precheck_failed": "迁移检查未通过",
+    "db_migration_task_not_found": "迁移任务不存在或服务已重启",
+    "front_icon_invalid": "前台图标不合法",
+    "front_icon_not_found": "前台图标不存在",
+    "cluster_node_invalid": "算力池节点配置不合法",
+    "cluster_node_not_found": "算力池节点不存在",
+    "engine_unknown": "未知的独立引擎",
+    "engine_config_invalid": "引擎配置不合法",
+    "apikey_invalid": "API 密钥配置不合法",
+    "apikey_not_found": "密钥不存在或无权操作",
+    "plugin_not_found": "插件不存在",
+    "onboarding_start_failed": "部署向导启动失败",
+    "language_unsupported": "不支持的界面语言",
+    "logo_not_uploaded": "尚未上传 Logo",
     "error": "未分类错误",
 }
 
@@ -472,6 +584,55 @@ BUSINESS_CODES = (
     MEMBER_ROLE_INVALID, SQUAD_OWNER_PROTECTED, NOTICE_NOT_FOUND, TICKET_NOT_FOUND,
     TICKET_ASSIGNEE_NOT_FOUND, SHARE_NOT_FOUND, SQUAD_FORBIDDEN, SHARE_NOT_OWNED,
     DIALOG_NOT_SHARED, SHARE_INVALID, SHARE_NOT_ACCESSIBLE,
+    TASK_RULE_INVALID,
+    TASK_TIME_INVALID,
+    SHORTCUT_INVALID,
+    SKILL_UNAVAILABLE,
+    PLUGIN_UNSUPPORTED,
+    WORKBENCH_NOT_FOUND,
+    WORKBENCH_SHARE_NOT_FOUND,
+    WORKBENCH_SHARE_EXPIRED,
+    SCHEDULED_TASK_NOT_FOUND,
+    TASK_TIME_PASSED,
+    TASK_CONFLICT,
+    PROMPT_NOT_FOUND,
+    PROMPT_ASSET_INVALID,
+    AGENT_PROMPT_READONLY,
+    PROMPT_NO_DEFAULT,
+    PROMPT_VERSION_UNSUPPORTED,
+    PROMPT_VERSION_NOT_FOUND,
+    TUNNEL_CONFIG_INVALID,
+    TUNNEL_UNKNOWN_PROVIDER,
+    TUNNEL_MODE_INVALID,
+    TUNNEL_TARGET_INVALID,
+    TUNNEL_START_FAILED,
+    UPLOAD_TASK_NOT_FOUND,
+    UPLOAD_PENDING_EMPTY,
+    UPLOAD_CONFLICT,
+    UPLOAD_PARSE_FAILED,
+    ATTACHMENT_NOT_FOUND,
+    ATTACHMENT_SOURCE_MISSING,
+    UPDATE_CHECK_FAILED,
+    UPDATE_NO_SKIPPABLE,
+    UPDATE_CONFLICT,
+    UPDATE_NO_RELEASE,
+    DB_MIGRATION_INVALID,
+    DB_EXPORT_ONLY,
+    DB_MIGRATION_RUNNING,
+    DB_MIGRATION_PRECHECK_FAILED,
+    DB_MIGRATION_TASK_NOT_FOUND,
+    FRONT_ICON_INVALID,
+    FRONT_ICON_NOT_FOUND,
+    CLUSTER_NODE_INVALID,
+    CLUSTER_NODE_NOT_FOUND,
+    ENGINE_UNKNOWN,
+    ENGINE_CONFIG_INVALID,
+    APIKEY_INVALID,
+    APIKEY_NOT_FOUND,
+    PLUGIN_NOT_FOUND,
+    ONBOARDING_START_FAILED,
+    LANGUAGE_UNSUPPORTED,
+    LOGO_NOT_UPLOADED,
 )
 
 

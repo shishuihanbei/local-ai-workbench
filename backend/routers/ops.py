@@ -1,9 +1,12 @@
 """网络：内网穿透。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from ..errors import (
+    TUNNEL_CONFIG_INVALID, TUNNEL_MODE_INVALID, TUNNEL_START_FAILED, TUNNEL_TARGET_INVALID, TUNNEL_UNKNOWN_PROVIDER, error,
+)
 from ..db import audit
 from ..security import admin_user
 from ..services.tunnel import download_cloudflared, tunnel
@@ -51,7 +54,7 @@ async def tunnel_set_provider(body: TunnelProviderBody, user: dict = Depends(adm
     try:
         data = tunnel_catalog.set_provider(body.provider)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise error(400, str(e), TUNNEL_CONFIG_INVALID)
     await audit(user, "tunnel.provider", body.provider)
     return {"ok": True, **data}
 
@@ -60,7 +63,7 @@ async def tunnel_set_provider(body: TunnelProviderBody, user: dict = Depends(adm
 async def tunnel_speedtest(body: TunnelSpeedBody, user: dict = Depends(admin_user)):
     pid = body.provider or "all"
     if pid not in ("all", "auto") and pid not in tunnel_catalog.provider_ids():
-        raise HTTPException(400, "未知穿透方案")
+        raise error(400, "未知穿透方案", TUNNEL_UNKNOWN_PROVIDER)
     data = await tunnel_catalog.run_tests("all" if pid in ("all", "auto") else pid)
     await audit(user, "tunnel.speedtest", pid)
     return {"ok": True, **data}
@@ -69,9 +72,9 @@ async def tunnel_speedtest(body: TunnelSpeedBody, user: dict = Depends(admin_use
 @router.post("/tunnel/start")
 async def tunnel_start(body: TunnelBody, user: dict = Depends(admin_user)):
     if body.mode not in ("quick", "token"):
-        raise HTTPException(400, "模式只能是 quick 或 token")
+        raise error(400, "模式只能是 quick 或 token", TUNNEL_MODE_INVALID)
     if body.target and body.target not in ("panel", "api", "frontend"):
-        raise HTTPException(400, "穿透目标只能是管理控制台、模型 API 或本地前端")
+        raise error(400, "穿透目标只能是管理控制台、模型 API 或本地前端", TUNNEL_TARGET_INVALID)
     from ..config import load_config, save_config
     cfg = load_config()
     if body.target:
@@ -89,7 +92,7 @@ async def tunnel_start(body: TunnelBody, user: dict = Depends(admin_user)):
     ok, msg = tunnel.start(body.mode, body.token)
     await audit(user, "tunnel.start", body.mode, msg, "ok" if ok else "fail")
     if not ok:
-        raise HTTPException(400, msg)
+        raise error(400, msg, TUNNEL_START_FAILED)
     return {"ok": True, "msg": msg, "status": tunnel.status()}
 
 
@@ -105,7 +108,7 @@ async def tunnel_download(user: dict = Depends(admin_user)):
     res = await download_cloudflared()
     await audit(user, "tunnel.download", detail=res.get("msg", ""), status="ok" if res.get("ok") else "fail")
     if not res.get("ok"):
-        raise HTTPException(400, res.get("msg", "下载失败"))
+        raise error(400, res.get("msg", "下载失败"), TUNNEL_START_FAILED)
     return res
 
 
@@ -114,7 +117,7 @@ async def tunnel_install_client(body: TunnelInstallBody, user: dict = Depends(ad
     """按方案下载或安装客户端；网络条件类方案直接告知需自备条件。"""
     pid = (body.provider or "").strip()
     if pid not in tunnel_catalog.provider_ids():
-        raise HTTPException(400, "未知穿透方案")
+        raise error(400, "未知穿透方案", TUNNEL_UNKNOWN_PROVIDER)
     before = tunnel_catalog.provider_state(pid)
     if before.get("installed"):
         return {"ok": True, "stage": "installed", "msg": "本机已安装，可直接选用", "state": before}
@@ -198,7 +201,7 @@ async def frp_start(body: FrpStartBody, user: dict = Depends(admin_user)):
     ok, msg = frp.client.start()
     await audit(user, "tunnel.frp.start", detail=msg, status="ok" if ok else "fail")
     if not ok:
-        raise HTTPException(400, msg)
+        raise error(400, msg, TUNNEL_START_FAILED)
     return {"ok": True, "msg": msg, "status": frp.client.status()}
 
 

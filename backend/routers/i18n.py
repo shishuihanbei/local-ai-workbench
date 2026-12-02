@@ -1,9 +1,12 @@
 """国际化骨架接口：读可用语言与目录，管理员可切换界面语言。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from ..errors import (
+    LANGUAGE_UNSUPPORTED, error,
+)
 from ..config import load_config, save_config
 from ..db import audit
 from ..security import admin_user
@@ -32,7 +35,7 @@ class LocaleBody(BaseModel):
 async def set_locale(body: LocaleBody, user: dict = Depends(admin_user)):
     code = i18n.resolve(body.locale)
     if code is None:
-        raise HTTPException(400, "不支持的界面语言")
+        raise error(400, "不支持的界面语言", LANGUAGE_UNSUPPORTED)
     cfg = load_config()
     cfg["app_locale"] = code
     save_config(cfg)

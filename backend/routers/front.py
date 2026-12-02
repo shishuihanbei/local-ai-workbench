@@ -6,9 +6,12 @@ import binascii
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from ..errors import (
+    FRONT_ICON_INVALID, FRONT_ICON_NOT_FOUND, error,
+)
 from ..db import audit
 from ..security import admin_user, current_user
 from ..services import front_features
@@ -61,7 +64,7 @@ async def put_front_catalog(body: SaveBody, user: dict[str, Any] = Depends(admin
     try:
         data = await front_features.save_features(items, username=user.get("username") or "")
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise error(422, str(exc), FRONT_ICON_INVALID)
     changed = []
     for x in data["items"]:
         old = before.get(x["key"], {})
@@ -85,13 +88,13 @@ async def get_front_icons(user: dict[str, Any] = Depends(admin_user)):
 async def post_front_icon(body: IconBody, user: dict[str, Any] = Depends(admin_user)):
     match = _DATA_URL_RE.match(body.data)
     if not match:
-        raise HTTPException(status_code=422, detail="图标必须是 PNG、JPEG、WebP 或 SVG 的 data URL")
+        raise error(422, "图标必须是 PNG、JPEG、WebP 或 SVG 的 data URL", FRONT_ICON_INVALID)
     try:
         raw = base64.b64decode(body.data.split(",", 1)[1], validate=True)
     except (binascii.Error, ValueError):
-        raise HTTPException(status_code=422, detail="图标数据不是有效的 base64")
+        raise error(422, "图标数据不是有效的 base64", FRONT_ICON_INVALID)
     if len(raw) > _MAX_ICON_BYTES:
-        raise HTTPException(status_code=422, detail="图标超过 160KB，请压缩后再上传")
+        raise error(422, "图标超过 160KB，请压缩后再上传", FRONT_ICON_INVALID)
     mime = "image/svg+xml" if "svg" in match.group(1).lower() else f"image/{match.group(1).lower()}"
     icon = await front_features.add_icon(body.name.strip(), mime, body.data,
                                          username=user.get("username") or "")
@@ -103,6 +106,6 @@ async def post_front_icon(body: IconBody, user: dict[str, Any] = Depends(admin_u
 async def delete_front_icon(icon_id: int, user: dict[str, Any] = Depends(admin_user)):
     ok = await front_features.delete_icon(icon_id)
     if not ok:
-        raise HTTPException(status_code=404, detail="图标不存在")
+        raise error(404, "图标不存在", FRONT_ICON_NOT_FOUND)
     await audit(user, "front_icons.delete", f"icon:{icon_id}")
     return {"ok": True, "icons": (await front_features.catalog())["icons"]}

@@ -7,10 +7,13 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from ..errors import (
+    DB_EXPORT_ONLY, DB_MIGRATION_INVALID, DB_MIGRATION_PRECHECK_FAILED, DB_MIGRATION_RUNNING, DB_MIGRATION_TASK_NOT_FOUND, error,
+)
 from ..db import audit
 from ..security import admin_user
 from ..services import database_admin as dba, executor
@@ -80,7 +83,7 @@ class ConfirmTableBody(BaseModel):
 
 def _raise(exc: Exception) -> None:
     if isinstance(exc, dba.DBAdminError):
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), DB_MIGRATION_INVALID)
     raise exc
 
 
@@ -270,7 +273,7 @@ async def backup(connection: str = "local", user: dict = Depends(admin_user)):
 async def export_sql(connection: str = "local", target_engine: str = "mysql",
                      user: dict = Depends(admin_user)):
     if connection != "local":
-        raise HTTPException(400, "SQL 脚本用于把当前工作台数据导出，暂不从外部连接反向导出")
+        raise error(400, "SQL 脚本用于把当前工作台数据导出，暂不从外部连接反向导出", DB_EXPORT_ONLY)
     try:
         path = await executor.run_blocking(dba.export_sql_script, connection, target_engine)
     except Exception as exc:
@@ -394,14 +397,14 @@ async def migration_preflight(body: MigrateBody, user: dict = Depends(admin_user
 async def start_migration(body: MigrateBody, user: dict = Depends(admin_user)):
     global _ACTIVE_JOB
     if _ACTIVE_JOB and _ACTIVE_JOB in _JOBS and _JOBS[_ACTIVE_JOB].get("status") == "running":
-        raise HTTPException(409, "已有迁移任务在运行，请等它完成或失败后再试")
+        raise error(409, "已有迁移任务在运行，请等它完成或失败后再试", DB_MIGRATION_RUNNING)
     try:
         pre = await executor.run_blocking(
             dba.preflight_migration, body.connection_id, body.create_database, body.overwrite)
         if not pre.get("ok"):
-            raise HTTPException(400, pre.get("error") or "迁移检查未通过")
+            raise error(400, pre.get("error") or "迁移检查未通过", DB_MIGRATION_PRECHECK_FAILED)
         if not pre.get("ready"):
-            raise HTTPException(400, pre.get("message") or "目标库已有同名表，请先勾选覆盖")
+            raise error(400, pre.get("message") or "目标库已有同名表，请先勾选覆盖", DB_MIGRATION_PRECHECK_FAILED)
     except HTTPException:
         raise
     except Exception as exc:
@@ -425,7 +428,7 @@ async def start_migration(body: MigrateBody, user: dict = Depends(admin_user)):
 async def migration_status(job_id: str, user: dict = Depends(admin_user)):
     job = _JOBS.get(job_id)
     if not job:
-        raise HTTPException(404, "迁移任务不存在或服务已重启")
+        raise error(404, "迁移任务不存在或服务已重启", DB_MIGRATION_TASK_NOT_FOUND)
     return job
 
 

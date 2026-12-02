@@ -4,10 +4,13 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from ..errors import (
+    ATTACHMENT_NOT_FOUND, ATTACHMENT_SOURCE_MISSING, UPLOAD_CONFLICT, UPLOAD_PARSE_FAILED, UPLOAD_PENDING_EMPTY, UPLOAD_TASK_NOT_FOUND, error,
+)
 from ..config import UPLOAD_DIR
 from ..db import audit, fetch_all, fetch_one
 from ..security import admin_user
@@ -100,7 +103,7 @@ async def engine(user: dict = Depends(admin_user)):
 async def job_status(job_id: str, user: dict = Depends(admin_user)):
     job = parse_jobs.get(job_id)
     if not job:
-        raise HTTPException(404, "解析任务不存在或服务已重启")
+        raise error(404, "解析任务不存在或服务已重启", UPLOAD_TASK_NOT_FOUND)
     return job
 
 
@@ -118,13 +121,13 @@ async def reparse(body: ReparseBody, user: dict = Depends(admin_user)):
                 "SELECT id FROM uploads ORDER BY id DESC LIMIT ?", (limit,))
         ids = [int(r["id"]) for r in rows]
     if not ids:
-        raise HTTPException(400, "没有待解析的附件")
+        raise error(400, "没有待解析的附件", UPLOAD_PENDING_EMPTY)
     try:
         job = parse_jobs.start(ids)
     except parse_jobs.JobBusy as e:
-        raise HTTPException(409, str(e))
+        raise error(409, str(e), UPLOAD_CONFLICT)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise error(400, str(e), UPLOAD_PARSE_FAILED)
     await audit(user, "uploads.reparse", detail=f"附件 {len(ids)} 个，任务 {job['id']}")
     return job
 
@@ -135,7 +138,7 @@ async def attachment_text(file_id: int, user: dict = Depends(admin_user)):
         "SELECT id,name,kind,text_content,parse_error,parsed_at,parse_ms "
         "FROM uploads WHERE id=?", (file_id,))
     if not row:
-        raise HTTPException(404, "附件不存在")
+        raise error(404, "附件不存在", ATTACHMENT_NOT_FOUND)
     text = str(row.get("text_content") or "")
     return {"id": int(row["id"]), "name": row.get("name") or "", "kind": row.get("kind") or "",
             "text": text[:attachments.MAX_TEXT], "chars": len(text),
@@ -148,9 +151,9 @@ async def attachment_text(file_id: int, user: dict = Depends(admin_user)):
 async def attachment_file(file_id: int, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT name,stored_name FROM uploads WHERE id=?", (file_id,))
     if not row:
-        raise HTTPException(404, "附件不存在")
+        raise error(404, "附件不存在", ATTACHMENT_NOT_FOUND)
     stored = Path(str(row.get("stored_name") or "")).name
     path = (UPLOAD_DIR / stored).resolve()
     if not path.exists() or path.parent != UPLOAD_DIR.resolve():
-        raise HTTPException(404, "原文件已丢失")
+        raise error(404, "原文件已丢失", ATTACHMENT_SOURCE_MISSING)
     return FileResponse(path, filename=str(row.get("name") or stored))

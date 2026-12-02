@@ -1,5 +1,14 @@
 # 更新日志
 
+## 0.10.35.0 — 2026-12-02
+
+### 错误契约收口（P2-E7）：剩余小路由全量换业务码
+- `backend/errors.py` 再补 49 个业务码与中文标签：工作台自动化/定时任务/快捷按钮/分享 11 个，提示词资产 7 个，内网穿透 5 个，附件解析与附件 6 个，更新 4 个，数据库迁移 5 个，前台图标/算力池/独立引擎/密钥/插件/初始化/语言/Logo 11 个。
+- 14 个小路由（`workbench` `prompts` `ops` `upload_admin` `update` `database` `front` `cluster` `engines` `apikeys` `plugins` `onboarding` `i18n` `branding`）约 85 处裸抛全部换成 `error(...业务码...)`；状态码与中文文案不变，这些文件不再直接抛 `HTTPException`（`models.py` 仍保留 2 处 detail 为 dict 的 `model_busy` 结构化抛错）。
+
+### 验收
+- 全量 pytest 通过（新增 9 例：14 路由无裸抛、49 个新码进目录且有标签、提示词/节点/密钥/插件/工作台分享/Logo/语言等接口实测 code）。
+
 ## 0.10.34.0 — 2026-12-02
 
 ### 错误契约续（P2-E7）：管理面与协作域

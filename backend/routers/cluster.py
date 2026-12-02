@@ -4,9 +4,12 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from ..errors import (
+    CLUSTER_NODE_INVALID, CLUSTER_NODE_NOT_FOUND, error,
+)
 from ..db import audit
 from ..security import admin_user
 from ..services import cluster, secrets_store
@@ -112,7 +115,7 @@ async def add_node(body: NodeBody, user: dict = Depends(admin_user)):
             weight=body.weight, max_concurrency=body.max_concurrency,
             note=body.note, enabled=body.enabled)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), CLUSTER_NODE_INVALID)
     node = await fetch_one_public(node_id)
     await audit(user, "cluster.node.add", detail=body.name)
     return {"ok": True, "node": node}
@@ -123,7 +126,7 @@ async def edit_node(node_id: int, body: NodePatch, user: dict = Depends(admin_us
     try:
         await cluster.update_node(node_id, body.model_dump(exclude_none=True))
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), CLUSTER_NODE_INVALID)
     await audit(user, "cluster.node.edit", target=str(node_id))
     return {"ok": True, "node": await fetch_one_public(node_id)}
 
@@ -139,7 +142,7 @@ async def remove_node(node_id: int, user: dict = Depends(admin_user)):
 async def test_node(node_id: int, user: dict = Depends(admin_user)):
     node = await fetch_node(node_id)
     if not node:
-        raise HTTPException(404, "节点不存在")
+        raise error(404, "节点不存在", CLUSTER_NODE_NOT_FOUND)
     result = await cluster.refresh_node(node)
     return result
 
@@ -158,7 +161,7 @@ async def add_pool(body: PoolBody, user: dict = Depends(admin_user)):
             retries=body.retries, note=body.note,
             members=[m.model_dump() for m in body.members])
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), CLUSTER_NODE_INVALID)
     pools = await cluster.list_pools()
     pool = next((p for p in pools if p["id"] == pool_id), None)
     await audit(user, "cluster.pool.add", detail=body.name)
@@ -173,7 +176,7 @@ async def edit_pool(pool_id: int, body: PoolPatch, user: dict = Depends(admin_us
     try:
         await cluster.update_pool(pool_id, data)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), CLUSTER_NODE_INVALID)
     pools = await cluster.list_pools()
     pool = next((p for p in pools if p["id"] == pool_id), None)
     await audit(user, "cluster.pool.edit", target=str(pool_id))

@@ -3,9 +3,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
+from ..errors import (
+    APIKEY_INVALID, APIKEY_NOT_FOUND, error,
+)
 from ..config import load_config
 from ..db import audit
 from ..security import current_user
@@ -85,7 +88,7 @@ async def create_api_key(body: KeyBody, user: dict = Depends(current_user)):
     try:
         token, item = await apikeys.create(user, body.name)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise error(400, str(e), APIKEY_INVALID)
     await audit(user, "api_key.create", target=item.get("masked", ""), detail=item.get("name", ""))
     return {"key": token, "item": item,
             "warning": "这串 Key 只显示一次，请立即复制保存；关闭后将无法再次查看。"}
@@ -95,6 +98,6 @@ async def create_api_key(body: KeyBody, user: dict = Depends(current_user)):
 async def revoke_api_key(key_id: int, user: dict = Depends(current_user)):
     ok = await apikeys.revoke(user, key_id)
     if not ok:
-        raise HTTPException(404, "密钥不存在或无权操作")
+        raise error(404, "密钥不存在或无权操作", APIKEY_NOT_FOUND)
     await audit(user, "api_key.revoke", target=str(key_id))
     return {"ok": True}

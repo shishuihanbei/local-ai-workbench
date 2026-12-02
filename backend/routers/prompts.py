@@ -5,9 +5,12 @@ import json
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from ..errors import (
+    AGENT_NOT_FOUND, AGENT_PROMPT_READONLY, PROMPT_ASSET_INVALID, PROMPT_NOT_FOUND, PROMPT_NO_DEFAULT, PROMPT_REQUIRED, PROMPT_VERSION_NOT_FOUND, PROMPT_VERSION_UNSUPPORTED, SKILL_NOT_FOUND, error,
+)
 from ..config import load_config, save_config
 from ..db import audit, execute, fetch_all, fetch_one
 from ..security import admin_user
@@ -180,7 +183,7 @@ async def get_prompt(key: str, user: dict = Depends(admin_user)):
         sid = _int_suffix(key)
         row = await fetch_one("SELECT * FROM custom_skills WHERE id=?", (sid,))
         if not row:
-            raise HTTPException(404, "技能不存在")
+            raise error(404, "技能不存在", SKILL_NOT_FOUND)
         item = _custom_asset(row, [])
         item["versions"] = []
         return item
@@ -188,13 +191,13 @@ async def get_prompt(key: str, user: dict = Depends(admin_user)):
         aid = _int_suffix(key)
         row = await fetch_one("SELECT * FROM agents WHERE id=?", (aid,))
         if not row:
-            raise HTTPException(404, "智能体不存在")
+            raise error(404, "智能体不存在", AGENT_NOT_FOUND)
         item = _agent_asset(row)
         item["versions"] = []
         return item
     item = await prompts.get_asset(key)
     if not item:
-        raise HTTPException(404, "提示词不存在")
+        raise error(404, "提示词不存在", PROMPT_NOT_FOUND)
     again = [x for x in await prompts.list_assets() if x["key"] == key]
     if again:
         item = {**item, **again[0]}
@@ -207,19 +210,19 @@ def _int_suffix(key: str) -> int:
     try:
         return int(key.rsplit(".", 1)[1])
     except Exception:
-        raise HTTPException(400, "无效的资产编号")
+        raise error(400, "无效的资产编号", PROMPT_ASSET_INVALID)
 
 
 @router.put("/{key}")
 async def save_prompt(key: str, body: PromptBody, user: dict = Depends(admin_user)):
     content = body.content.strip()
     if not content:
-        raise HTTPException(400, "提示词不能为空")
+        raise error(400, "提示词不能为空", PROMPT_REQUIRED)
     if key.startswith("custom_skill."):
         sid = _int_suffix(key)
         row = await fetch_one("SELECT * FROM custom_skills WHERE id=?", (sid,))
         if not row:
-            raise HTTPException(404, "技能不存在")
+            raise error(404, "技能不存在", SKILL_NOT_FOUND)
         await execute(
             "UPDATE custom_skills SET prompt=?,enabled=?,updated_at=? WHERE id=?",
             (content, int(row["enabled"] if body.enabled is None else body.enabled),
@@ -228,11 +231,11 @@ async def save_prompt(key: str, body: PromptBody, user: dict = Depends(admin_use
         await audit(user, "prompt.update", key, "自定义技能提示词")
         return {"ok": True, "revision": prompts.revision(), "asset": await get_prompt(key, user)}
     if key.startswith("agent."):
-        raise HTTPException(400, "智能体提示词请在智能体页编辑")
+        raise error(400, "智能体提示词请在智能体页编辑", AGENT_PROMPT_READONLY)
     try:
         result = await prompts.save_asset(key, content, body.enabled, user, body.note)
     except KeyError:
-        raise HTTPException(404, "提示词不存在")
+        raise error(404, "提示词不存在", PROMPT_NOT_FOUND)
     if key == "core.system":
         cfg = load_config()
         cfg["system_prompt"] = content
@@ -244,11 +247,11 @@ async def save_prompt(key: str, body: PromptBody, user: dict = Depends(admin_use
 @router.post("/{key}/reset")
 async def reset_prompt(key: str, user: dict = Depends(admin_user)):
     if key.startswith(("custom_skill.", "agent.")):
-        raise HTTPException(400, "该资产没有可恢复的默认值")
+        raise error(400, "该资产没有可恢复的默认值", PROMPT_NO_DEFAULT)
     try:
         result = await prompts.reset_asset(key, user)
     except KeyError:
-        raise HTTPException(404, "提示词不存在")
+        raise error(404, "提示词不存在", PROMPT_NOT_FOUND)
     if key == "core.system":
         cfg = load_config()
         cfg["system_prompt"] = result["asset"]["content"]
@@ -267,11 +270,11 @@ async def prompt_versions(key: str, user: dict = Depends(admin_user)):
 @router.post("/{key}/restore/{version}")
 async def restore_prompt(key: str, version: int, user: dict = Depends(admin_user)):
     if key.startswith(("custom_skill.", "agent.")):
-        raise HTTPException(400, "该资产暂不支持版本恢复")
+        raise error(400, "该资产暂不支持版本恢复", PROMPT_VERSION_UNSUPPORTED)
     try:
         result = await prompts.restore_version(key, version, user)
     except KeyError:
-        raise HTTPException(404, "版本不存在")
+        raise error(404, "版本不存在", PROMPT_VERSION_NOT_FOUND)
     if key == "core.system":
         cfg = load_config()
         cfg["system_prompt"] = result["asset"]["content"]
