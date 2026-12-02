@@ -11,11 +11,11 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from ..errors import (
-    ACCOUNT_DISABLED,
-    INVALID_CREDENTIALS,
-    RATE_LIMITED,
-    REGISTER_CLOSED,
-    APIError,
+    ACCOUNT_DISABLED, ALREADY_INITIALIZED, APIError, AUTH_PROVIDER_NOT_ENABLED,
+    AUTH_PROVIDER_NOT_READY, AUTH_PROVIDER_UNSUPPORTED, CSRF_INVALID,
+    IDENTITY_ALREADY_BOUND, INVALID_CREDENTIALS, OTP_CHANNEL_INVALID, OTP_CODE_INVALID,
+    OTP_SEND_FAILED, OTP_TARGET_NOT_BOUND, PASSWORD_INCORRECT, PASSWORD_UNACCEPTABLE,
+    RATE_LIMITED, REGISTER_CLOSED, SYSTEM_NOT_INITIALIZED, USERNAME_TAKEN, error,
 )
 
 from ..db import audit, execute, fetch_all, fetch_one
@@ -158,7 +158,7 @@ async def _oauth_create_user(provider: str, identity: dict) -> int:
     if not load_config().get("allow_register"):
         raise APIError(403, "管理员未开放自助注册，第三方账号无法自动创建", REGISTER_CLOSED)
     if not await fetch_one("SELECT id FROM users WHERE role='admin' AND disabled=0"):
-        raise HTTPException(409, "系统还没有管理员")
+        raise error(409, "系统还没有管理员", SYSTEM_NOT_INITIALIZED)
     base = _oauth_username(provider, identity["display_name"], identity["provider_uid"])
     username = base
     n = 1
@@ -183,12 +183,12 @@ async def _oauth_create_user(provider: str, identity: dict) -> int:
 async def oauth_start(provider: str, request: Request):
     provider = provider.strip().lower()
     if provider not in ("qq", "wechat"):
-        raise HTTPException(404, "不支持的第三方登录")
+        raise error(404, "不支持的第三方登录", AUTH_PROVIDER_UNSUPPORTED)
     item = auth_providers.public_item(provider)
     if not item.get("enabled"):
-        raise HTTPException(501, f"{item['label']} 登录接口已预留，配置后启用")
+        raise error(501, f"{item['label']} 登录接口已预留，配置后启用", AUTH_PROVIDER_NOT_ENABLED)
     if not item.get("ready"):
-        raise HTTPException(501, f"{item['label']} 登录配置不完整，请填 client/app id、secret 和回调地址")
+        raise error(501, f"{item['label']} 登录配置不完整，请填 client/app id、secret 和回调地址", AUTH_PROVIDER_NOT_READY)
     state = auth_providers.make_state(provider)
     fallback = (netinfo.origin(request) or str(request.base_url).rstrip("/")) + f"/api/auth/oauth/{provider}/callback"
     return RedirectResponse(auth_providers.oauth_authorize_url(provider, state, fallback), status_code=302)
@@ -199,7 +199,7 @@ async def oauth_callback(provider: str, request: Request, code: str = "", state:
                          error: str = "", error_description: str = ""):
     provider = provider.strip().lower()
     if provider not in ("qq", "wechat"):
-        raise HTTPException(404, "不支持的第三方登录")
+        raise error(404, "不支持的第三方登录", AUTH_PROVIDER_UNSUPPORTED)
     if error:
         return _oauth_redirect(request, False, error_description or error)
     if not auth_providers.verify_state(provider, state):
@@ -248,13 +248,13 @@ async def send_otp_code(body: OtpSendBody, request: Request):
     """发送手机号 / 邮箱验证码。"""
     channel = body.channel.strip().lower()
     if channel not in ("phone", "email"):
-        raise HTTPException(400, "channel 只能是 phone 或 email")
+        raise error(400, "channel 只能是 phone 或 email", OTP_CHANNEL_INVALID)
     try:
         result = await otp.send(channel, body.target)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), OTP_SEND_FAILED)
     except Exception as exc:
-        raise HTTPException(400, f"验证码发送失败：{str(exc)[:160]}")
+        raise error(400, f"验证码发送失败：{str(exc)[:160]}", OTP_SEND_FAILED)
     await audit({"username": body.target[-6:]}, f"auth.{channel}.otp.send",
                 target=channel, ip=client_ip(request))
     return result
@@ -265,17 +265,17 @@ async def login_with_otp(body: OtpLoginBody, request: Request, response: Respons
     """手机号 / 邮箱验证码登录。"""
     channel = body.channel.strip().lower()
     if channel not in ("phone", "email"):
-        raise HTTPException(400, "channel 只能是 phone 或 email")
+        raise error(400, "channel 只能是 phone 或 email", OTP_CHANNEL_INVALID)
     item = auth_providers.public_item(channel)
     if not item.get("enabled") or not item.get("ready"):
-        raise HTTPException(501, f"{item['label']}登录尚未启用，请联系管理员")
+        raise error(501, f"{item['label']}登录尚未启用，请联系管理员", AUTH_PROVIDER_NOT_ENABLED)
     ok, message = otp.verify(channel, body.target, body.code)
     if not ok:
-        raise HTTPException(400, message)
+        raise error(400, message, OTP_CODE_INVALID)
     target = otp.normalize(channel, body.target)
     row = await auth_identity.resolve_identity(channel, target)
     if not row:
-        raise HTTPException(404, f"该{item['label']}还没有绑定账号，请先注册或让管理员绑定")
+        raise error(404, f"该{item['label']}还没有绑定账号，请先注册或让管理员绑定", OTP_TARGET_NOT_BOUND)
     if row["disabled"]:
         raise APIError(403, "账号已被禁用", ACCOUNT_DISABLED)
     await auth_identity.touch_identity(int(row["id"]))
@@ -312,21 +312,21 @@ async def register_with_otp(body: OtpRegisterBody, request: Request, response: R
     """手机号 / 邮箱验证码注册。"""
     channel = body.channel.strip().lower()
     if channel not in ("phone", "email"):
-        raise HTTPException(400, "channel 只能是 phone 或 email")
+        raise error(400, "channel 只能是 phone 或 email", OTP_CHANNEL_INVALID)
     cfg = load_config()
     if not cfg.get("allow_register"):
-        raise HTTPException(403, "管理员未开放自助注册")
+        raise error(403, "管理员未开放自助注册", REGISTER_CLOSED)
     item = auth_providers.public_item(channel)
     if not item.get("enabled") or not item.get("ready"):
-        raise HTTPException(501, f"{item['label']}注册尚未启用，请联系管理员")
+        raise error(501, f"{item['label']}注册尚未启用，请联系管理员", AUTH_PROVIDER_NOT_ENABLED)
     ok, message = otp.verify(channel, body.target, body.code)
     if not ok:
-        raise HTTPException(400, message)
+        raise error(400, message, OTP_CODE_INVALID)
     target = otp.normalize(channel, body.target)
     if await auth_identity.resolve_identity(channel, target):
-        raise HTTPException(409, f"该{item['label']}已经绑定账号，请直接登录")
+        raise error(409, f"该{item['label']}已经绑定账号，请直接登录", IDENTITY_ALREADY_BOUND)
     if not await fetch_one("SELECT id FROM users WHERE role='admin' AND disabled=0"):
-        raise HTTPException(409, "系统还没有管理员")
+        raise error(409, "系统还没有管理员", SYSTEM_NOT_INITIALIZED)
     base = _otp_username(channel, target, body.username)
     username = base
     n = 1
@@ -359,17 +359,17 @@ async def bind_identity(body: OtpBindBody, request: Request, user: dict = Depend
     """给当前账号绑定手机号或邮箱。"""
     channel = body.channel.strip().lower()
     if channel not in ("phone", "email"):
-        raise HTTPException(400, "channel 只能是 phone 或 email")
+        raise error(400, "channel 只能是 phone 或 email", OTP_CHANNEL_INVALID)
     item = auth_providers.public_item(channel)
     if not item.get("enabled") or not item.get("ready"):
-        raise HTTPException(501, f"{item['label']}绑定尚未启用，请联系管理员")
+        raise error(501, f"{item['label']}绑定尚未启用，请联系管理员", AUTH_PROVIDER_NOT_ENABLED)
     ok, message = otp.verify(channel, body.target, body.code)
     if not ok:
-        raise HTTPException(400, message)
+        raise error(400, message, OTP_CODE_INVALID)
     target = otp.normalize(channel, body.target)
     row = await auth_identity.resolve_identity(channel, target)
     if row and int(row["user_id"]) != int(user["id"]):
-        raise HTTPException(409, f"该{item['label']}已经绑定了其他账号")
+        raise error(409, f"该{item['label']}已经绑定了其他账号", IDENTITY_ALREADY_BOUND)
     if not row:
         await auth_identity.link_identity(int(user["id"]), channel, target, target)
     await audit(user, f"auth.{channel}.bind", target=channel, ip=client_ip(request))
@@ -380,10 +380,10 @@ async def bind_identity(body: OtpBindBody, request: Request, user: dict = Depend
 async def setup(body: SetupBody, request: Request, response: Response):
     users = await fetch_one("SELECT COUNT(*) c FROM users")
     if users and users["c"]:
-        raise HTTPException(400, "系统已完成初始化")
+        raise error(400, "系统已完成初始化", ALREADY_INITIALIZED)
     problem = password_problem(body.password)
     if problem:
-        raise HTTPException(400, problem)
+        raise error(400, problem, PASSWORD_UNACCEPTABLE)
     uid = await execute(
         "INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,?,?)",
         (body.username.strip(), hash_password(body.password), "admin", time.time()))
@@ -403,19 +403,19 @@ async def setup(body: SetupBody, request: Request, response: Response):
 async def register(body: RegisterBody, request: Request, response: Response):
     cfg = load_config()
     if not cfg.get("allow_register"):
-        raise HTTPException(403, "管理员未开放自助注册")
+        raise error(403, "管理员未开放自助注册", REGISTER_CLOSED)
     if not await fetch_one("SELECT id FROM users WHERE role='admin' AND disabled=0"):
-        raise HTTPException(409, "系统还没有管理员，请先在控制台初始化管理员")
+        raise error(409, "系统还没有管理员，请先在控制台初始化管理员", SYSTEM_NOT_INITIALIZED)
     ip = client_ip(request)
     wait = _register_gate(ip)
     if wait:
         raise APIError(429, f"注册太频繁，请 {wait} 秒后再试", RATE_LIMITED, extra={"retry_after": wait})
     username = body.username.strip()
     if await fetch_one("SELECT id FROM users WHERE lower(username)=lower(?)", (username,)):
-        raise HTTPException(409, "用户名已被占用")
+        raise error(409, "用户名已被占用", USERNAME_TAKEN)
     problem = password_problem(body.password)
     if problem:
-        raise HTTPException(400, problem)
+        raise error(400, problem, PASSWORD_UNACCEPTABLE)
     # 新用户默认拿到全部本地模型；第三方 API 模型由管理员按需分配
     local = await fetch_all("SELECT key FROM models ORDER BY sort,key")
     allowed = access.normalize([r["key"] for r in local])
@@ -470,7 +470,7 @@ async def login(body: LoginBody, request: Request, response: Response):
 async def logout(request: Request, response: Response, user: dict = Depends(current_user)):
     csrf_ok = check_csrf(request, request.cookies.get(CSRF_COOKIE), request.headers.get("x-csrf-token"))
     if not csrf_ok:
-        raise HTTPException(403, "CSRF 校验失败")
+        raise error(403, "CSRF 校验失败", CSRF_INVALID)
     await revoke_session(user["sid"])
     response.delete_cookie(SESSION_COOKIE, path="/")
     response.delete_cookie(CSRF_COOKIE, path="/")
@@ -489,13 +489,13 @@ async def me(user: dict = Depends(current_user)):
 async def change_password(body: ChangePwBody, request: Request, user: dict = Depends(current_user)):
     csrf_ok = check_csrf(request, request.cookies.get(CSRF_COOKIE), request.headers.get("x-csrf-token"))
     if not csrf_ok:
-        raise HTTPException(403, "CSRF 校验失败")
+        raise error(403, "CSRF 校验失败", CSRF_INVALID)
     row = await fetch_one("SELECT password_hash FROM users WHERE id=?", (user["id"],))
     if not row or not verify_password(body.old_password, row["password_hash"]):
-        raise HTTPException(400, "原密码不正确")
+        raise error(400, "原密码不正确", PASSWORD_INCORRECT)
     problem = password_problem(body.new_password)
     if problem:
-        raise HTTPException(400, problem)
+        raise error(400, problem, PASSWORD_UNACCEPTABLE)
     await execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(body.new_password), user["id"]))
     await revoke_user_sessions(user["id"], keep_sid=user["sid"])
     await audit(user, "auth.password", detail="修改密码", ip=client_ip(request))

@@ -596,7 +596,7 @@ stop.ps1 → git pull → start.ps1 -NoBrowser → /api/health → 打开控制�
 | T3 | 单写者数据层 | 共享连接 + `asyncio.Lock`，SQLite WAL | 无法多实例；长事务会阻塞所有请求 | 抽 repository，迁移 PG 后去掉全局锁 |
 | T4 | 业务规则下沉到路由 | `chat.py` 770 行内直接拼 SQL、判配额 | 换库/换表结构要改 HTTP 层 | 引入 `application/` 用例层 |
 | T5 | 权限语义分散 | `role` + `admin_roles.permissions` + `allowed_models` + 4 个 kb/library 开关 | 新增权限容易漏配，行为难预测 | 收敛成单一 `Permission` 枚举 + 一张 `user_permissions` |
-| T6 | 错误契约不统一 | 部分返回 `{code}` 事件，部分抛 `HTTPException(detail=str)` | 前端只能靠文案判断 | **已解决（0.8.3.0 补 `code`；0.10.30.0–0.10.31.0 把聊天/附件/知识库/资料库/记忆细化到业务码、前端按 `code` 分支）**：`backend/errors.py` + 全局处理器（见 4.4 / 附录 F）；其余路由仍可继续细化 |
+| T6 | 错误契约不统一 | 部分返回 `{code}` 事件，部分抛 `HTTPException(detail=str)` | 前端只能靠文案判断 | **已解决（0.8.3.0 补 `code`；0.10.30.0–0.10.32.0 把聊天/附件/知识库/资料库/记忆/认证/用户管理细化到业务码、前端按 `code` 分支）**：`backend/errors.py` + 全局处理器（见 4.4 / 附录 F）；其余路由仍可继续细化 |
 | T7 | 无 API 版本化 | 333 个操作平铺在 266 条路径 | 破坏性变更无法灰度、第三方接入会断 | 新能力走 `/api/v2`，旧端点加兼容层 |
 | T8 | 本地模型串行 | `services/llama.py` 单进程托管 | 100 人并发时队列化严重 | 短期靠准入限流；中期接算力池/外部 vLLM |
 | T9 | 前端零自动化测试 | `tests/` 全为后端用例 | 回归靠人工截图 | **已解决（0.8.3.0+）**：三层兜底——`tests/test_pages_smoke.py` 断言每个入口页引用的 js/css 可达；CI `frontend` job 做 `node --check` 与「每个脚本仍被某页引用」；`tests/test_e2e_smoke.py` 用 Playwright 真点 5 条路径（登录 / 发消息收流式回复 / 设置抽屉切分区 / 控制台登录并改品牌 / 分享页只读），任一条 console 报错即失败，CI `e2e` job 跑 |
@@ -984,6 +984,43 @@ app/
 | `memory_not_found` | 404 | 记忆条目不存在（含后台删、个人删） |
 | `memory_content_required` | 400 | 记忆内容太短或为空 |
 | `user_not_found` | 404 | 指定的账号不存在 |
+
+0.10.32.0 把认证、登录方式配置与用户管理补齐：
+
+| code | 状态码 | 触发点 |
+| --- | --- | --- |
+| `system_not_initialized` | 409 | 还没建管理员就尝试登录 / 取登录方式 |
+| `already_initialized` | 400 | 已有管理员时再次初始化 |
+| `auth_provider_unsupported` | 404 | 第三方登录渠道不认识（用户侧与后台保存都算） |
+| `auth_provider_not_enabled` | 501 | 渠道预留但未启用（登录 / 注册 / 绑定） |
+| `auth_provider_not_ready` | 501 | 渠道启用但配置不完整 |
+| `auth_provider_config_incomplete` | 400 | 保存 / 测试时必填项缺失或密钥解不开 |
+| `otp_channel_invalid` | 400 | 验证码渠道不是 phone / email |
+| `otp_send_failed` | 400 | 短信 / 邮件发送失败 |
+| `otp_code_invalid` | 400 | 验证码错误或过期 |
+| `otp_target_not_bound` | 404 | 该手机号 / 邮箱还没绑账号 |
+| `otp_test_target_required` | 400 | 后台测试前没填手机号 / 邮箱 |
+| `otp_test_failed` | 400 | 后台测试发送失败 |
+| `identity_already_bound` | 409 | 该第三方账号 / 手机 / 邮箱已被绑定 |
+| `username_taken` | 400 | 用户名被占用（注册与后台建用户共用） |
+| `password_unacceptable` | 400 | 密码不满足强度要求 |
+| `password_incorrect` | 400 | 改密码时原密码不对 |
+| `csrf_invalid` | 403 | 写操作缺 CSRF（Bearer 调用不受影响） |
+| `user_group_not_found` | 404/400 | 用户组不存在 |
+| `admin_role_not_found` | 404/400 | 管理员角色不存在 |
+| `department_not_found` | 400 | 上级部门不存在 |
+| `department_cycle` | 400 | 部门挂到自己或自己的下级 |
+| `permission_invalid` | 400 | 权限项不认识 |
+| `user_role_invalid` | 400 | 角色只能是 admin / user |
+| `last_admin_required` | 400 | 不能删 / 降级最后一个管理员 |
+| `admin_role_for_user_denied` | 400 | 普通用户不能绑管理员角色 |
+| `self_operation_denied` | 400 | 不能禁用 / 删除自己 |
+| `user_group_name_taken` | 400 | 用户组重名 |
+| `admin_role_name_taken` | 400 | 管理员角色重名 |
+| `admin_role_name_required` | 400 | 角色名称为空 |
+| `admin_role_in_use` | 400 | 还有管理员绑着这个角色，不能删 |
+| `permission_required` | 400 | 新建 / 修改角色时一项权限都没勾 |
+| `default_role_invalid` | 400 | 批量导入的默认角色非法 |
 
 新增错误时优先 `raise APIError(status, message, code, extra={...})`；不确定就用普通 `HTTPException`，默认码仍然可用。
 

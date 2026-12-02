@@ -661,7 +661,12 @@ $("loginForm").addEventListener("submit", async (ev) => {
       body: JSON.stringify({ username: $("u").value.trim(), password: $("p").value }),
     });
     const d = await r.json();
-    if (!r.ok) throw new Error(errorMessage(d, S.setupMode ? "初始化失败" : "登录失败"));
+    if (!r.ok) {
+      const err = new Error(errorMessage(d, S.setupMode ? "初始化失败" : "登录失败"));
+      err.status = r.status;
+      err.code = (d && d.code) || "";
+      throw err;
+    }
     if (d.access_token) localStorage.setItem(TOKEN_KEY, d.access_token);
     S.cookieSession = true;
     saveConsoleUser($("u").value.trim());
@@ -675,7 +680,11 @@ $("loginForm").addEventListener("submit", async (ev) => {
       S.localClient = !!la.local;
     } catch { S.localClient = true; }
     await switchTab(initialTab());
-  } catch (e) { $("alert").textContent = e.message; }
+  } catch (e) {
+    // 初始化页是并发打开时，别人已经建好管理员：直接切回登录，别让人对着报错反复试
+    if (e.code === "already_initialized") { S.setupMode = false; location.reload(); return; }
+    $("alert").textContent = e.message;
+  }
   finally { btn.disabled = false; }
 });
 

@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.10.32.0 — 2026-12-02
+
+### 错误契约续（P2-E7）：认证 / 登录方式配置 / 用户管理
+- `backend/errors.py` 再补 32 个业务码与中文标签：登录注册 18 个（`system_not_initialized` / `already_initialized` / `auth_provider_unsupported` / `auth_provider_not_enabled` / `auth_provider_not_ready` / `auth_provider_config_incomplete` / `otp_channel_invalid` / `otp_send_failed` / `otp_code_invalid` / `otp_target_not_bound` / `otp_test_target_required` / `otp_test_failed` / `identity_already_bound` / `username_taken` / `password_unacceptable` / `password_incorrect` / `csrf_invalid`），用户与权限管理 14 个（用户组 / 管理员角色 / 部门 / 权限项 / 角色非法 / 最后一个管理员 / 自操作 / 重名 / 角色占用 / 默认角色等）。
+- `backend/routers/auth.py`（32 处）、`auth_admin.py`（9 处）、`users.py`（32 处）全部换成 `error(...业务码...)`；状态码与中文文案不变，三个路由不再直接抛 `HTTPException`（`auth.py` 仅保留 `except HTTPException` 用于兼容第三方回调异常）。
+- 初始化页不再只认文案：`session.js` 把响应 `code` 挂到错误对象上，初始化时若命中 `already_initialized`（并发打开、别人已建好管理员）自动切回登录态并刷新，不再让人对着「系统已完成初始化」反复试。
+
+### 验收
+- 766 passed / 2 skipped（新增 9 例：三路由无直接 HTTPException、32 个新码有标签且进目录、初始化重复调用与错密与旧密码错、第三方登录不支持与 OTP 渠道非法与通道未启用、登录方式保存/测试缺配置、建用户重名/非法角色/弱密码、禁用自己与删不存在用户、用户组与管理员角色重名/空权限/删除 404、前端按码切登录）。
+
 ## 0.10.31.0 — 2026-12-02
 
 ### 错误契约续（P2-E7）：资料库 / 长期记忆

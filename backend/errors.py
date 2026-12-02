@@ -96,6 +96,42 @@ MEMORY_NOT_FOUND = "memory_not_found"
 MEMORY_CONTENT_REQUIRED = "memory_content_required"
 USER_NOT_FOUND = "user_not_found"
 
+# 登录 / 注册
+SYSTEM_NOT_INITIALIZED = "system_not_initialized"
+ALREADY_INITIALIZED = "already_initialized"
+AUTH_PROVIDER_UNSUPPORTED = "auth_provider_unsupported"
+AUTH_PROVIDER_NOT_ENABLED = "auth_provider_not_enabled"
+AUTH_PROVIDER_NOT_READY = "auth_provider_not_ready"
+AUTH_PROVIDER_CONFIG_INCOMPLETE = "auth_provider_config_incomplete"
+OTP_CHANNEL_INVALID = "otp_channel_invalid"
+OTP_SEND_FAILED = "otp_send_failed"
+OTP_CODE_INVALID = "otp_code_invalid"
+OTP_TARGET_NOT_BOUND = "otp_target_not_bound"
+OTP_TEST_TARGET_REQUIRED = "otp_test_target_required"
+OTP_TEST_FAILED = "otp_test_failed"
+IDENTITY_ALREADY_BOUND = "identity_already_bound"
+USERNAME_TAKEN = "username_taken"
+PASSWORD_UNACCEPTABLE = "password_unacceptable"
+PASSWORD_INCORRECT = "password_incorrect"
+CSRF_INVALID = "csrf_invalid"
+
+# 用户与权限管理
+USER_GROUP_NOT_FOUND = "user_group_not_found"
+ADMIN_ROLE_NOT_FOUND = "admin_role_not_found"
+DEPARTMENT_NOT_FOUND = "department_not_found"
+DEPARTMENT_CYCLE = "department_cycle"
+PERMISSION_INVALID = "permission_invalid"
+USER_ROLE_INVALID = "user_role_invalid"
+LAST_ADMIN_REQUIRED = "last_admin_required"
+ADMIN_ROLE_FOR_USER_DENIED = "admin_role_for_user_denied"
+SELF_OPERATION_DENIED = "self_operation_denied"
+USER_GROUP_NAME_TAKEN = "user_group_name_taken"
+ADMIN_ROLE_NAME_TAKEN = "admin_role_name_taken"
+ADMIN_ROLE_NAME_REQUIRED = "admin_role_name_required"
+ADMIN_ROLE_IN_USE = "admin_role_in_use"
+PERMISSION_REQUIRED = "permission_required"
+DEFAULT_ROLE_INVALID = "default_role_invalid"
+
 
 class APIError(HTTPException):
     """带错误码的 HTTPException。
@@ -189,6 +225,38 @@ CODE_LABELS: dict[str, str] = {
     "memory_not_found": "记忆不存在",
     "memory_content_required": "记忆内容太短或为空",
     "user_not_found": "用户不存在",
+    "system_not_initialized": "系统还没有管理员",
+    "already_initialized": "系统已完成初始化",
+    "auth_provider_unsupported": "不支持这个登录方式",
+    "auth_provider_not_enabled": "该登录方式尚未启用",
+    "auth_provider_not_ready": "该登录方式配置不完整",
+    "auth_provider_config_incomplete": "登录配置不完整",
+    "otp_channel_invalid": "验证码渠道只能是手机号或邮箱",
+    "otp_send_failed": "验证码发送失败",
+    "otp_code_invalid": "验证码不对或已失效",
+    "otp_target_not_bound": "该手机号或邮箱还没有绑定账号",
+    "otp_test_target_required": "还没填测试接收号码或邮箱",
+    "otp_test_failed": "测试发送失败",
+    "identity_already_bound": "该手机号或邮箱已绑定账号",
+    "username_taken": "用户名已被占用",
+    "password_unacceptable": "密码不符合要求",
+    "password_incorrect": "密码不正确",
+    "csrf_invalid": "CSRF 校验失败，请刷新页面重试",
+    "user_group_not_found": "用户组不存在",
+    "admin_role_not_found": "管理员角色不存在",
+    "department_not_found": "部门不存在",
+    "department_cycle": "部门层级不能成环",
+    "permission_invalid": "权限项不存在",
+    "user_role_invalid": "角色不合法",
+    "last_admin_required": "至少要保留一个管理员",
+    "admin_role_for_user_denied": "普通用户不能绑定管理员角色",
+    "self_operation_denied": "不能对自己做这个操作",
+    "user_group_name_taken": "同名用户组已存在",
+    "admin_role_name_taken": "同名管理员角色已存在",
+    "admin_role_name_required": "角色名称不能为空",
+    "admin_role_in_use": "还有管理员绑定该角色",
+    "permission_required": "至少要勾选一项权限",
+    "default_role_invalid": "默认角色只能是 admin 或 user",
     "error": "未分类错误",
 }
 
@@ -206,6 +274,15 @@ BUSINESS_CODES = (
     KB_SEGMENT_NOT_FOUND, EMBEDDING_UNAVAILABLE,
     LIBRARY_DOC_NOT_FOUND, LIBRARY_QUOTA_EXCEEDED, LIBRARY_CONTENT_REQUIRED,
     LIBRARY_BACKUP_INVALID, MEMORY_NOT_FOUND, MEMORY_CONTENT_REQUIRED, USER_NOT_FOUND,
+    SYSTEM_NOT_INITIALIZED, ALREADY_INITIALIZED, AUTH_PROVIDER_UNSUPPORTED,
+    AUTH_PROVIDER_NOT_ENABLED, AUTH_PROVIDER_NOT_READY, AUTH_PROVIDER_CONFIG_INCOMPLETE,
+    OTP_CHANNEL_INVALID, OTP_SEND_FAILED, OTP_CODE_INVALID, OTP_TARGET_NOT_BOUND,
+    OTP_TEST_TARGET_REQUIRED, OTP_TEST_FAILED, IDENTITY_ALREADY_BOUND,
+    USERNAME_TAKEN, PASSWORD_UNACCEPTABLE, PASSWORD_INCORRECT, CSRF_INVALID,
+    USER_GROUP_NOT_FOUND, ADMIN_ROLE_NOT_FOUND, DEPARTMENT_NOT_FOUND, DEPARTMENT_CYCLE,
+    PERMISSION_INVALID, USER_ROLE_INVALID, LAST_ADMIN_REQUIRED,
+    ADMIN_ROLE_FOR_USER_DENIED, SELF_OPERATION_DENIED, USER_GROUP_NAME_TAKEN,
+    ADMIN_ROLE_NAME_TAKEN, ADMIN_ROLE_NAME_REQUIRED, ADMIN_ROLE_IN_USE, PERMISSION_REQUIRED, DEFAULT_ROLE_INVALID,
 )
 
 

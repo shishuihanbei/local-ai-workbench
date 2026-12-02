@@ -3,9 +3,13 @@ from __future__ import annotations
 
 import secrets as pysecrets
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
+from ..errors import (
+    error, AUTH_PROVIDER_CONFIG_INCOMPLETE, AUTH_PROVIDER_UNSUPPORTED,
+    OTP_TEST_FAILED, OTP_TEST_TARGET_REQUIRED,
+)
 from ..db import audit
 from ..security import admin_user
 from ..services import auth_config, auth_delivery, auth_providers, netinfo
@@ -31,11 +35,11 @@ async def save_provider(provider: str, body: dict, request: Request,
                         user: dict = Depends(admin_user)):
     provider = provider.strip().lower()
     if provider not in ("qq", "wechat", "phone", "email"):
-        raise HTTPException(404, "不支持这个登录方式")
+        raise error(404, "不支持这个登录方式", AUTH_PROVIDER_UNSUPPORTED)
     try:
         auth_config.save(provider, body)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), AUTH_PROVIDER_CONFIG_INCOMPLETE)
     base = netinfo.origin(request) or str(request.base_url).rstrip("/")
     item = auth_config.item(provider, base)
     await audit(user, f"auth_config.{provider}.save", target=provider,
@@ -50,32 +54,32 @@ async def test_provider(provider: str, body: TestBody, request: Request,
                         user: dict = Depends(admin_user)):
     provider = provider.strip().lower()
     if provider not in ("qq", "wechat", "phone", "email"):
-        raise HTTPException(404, "不支持这个登录方式")
+        raise error(404, "不支持这个登录方式", AUTH_PROVIDER_UNSUPPORTED)
     cfg = auth_providers.provider_settings(provider)
     if not auth_providers.configured(provider, cfg):
-        raise HTTPException(400, "配置不完整，先保存必填项再测试")
+        raise error(400, "配置不完整，先保存必填项再测试", AUTH_PROVIDER_CONFIG_INCOMPLETE)
 
     target = body.target.strip()
     if provider == "phone":
         if not auth_delivery.PHONE_RE.fullmatch(target):
-            raise HTTPException(400, "请填写要接收测试短信的手机号")
+            raise error(400, "请填写要接收测试短信的手机号", OTP_TEST_TARGET_REQUIRED)
         code = f"{pysecrets.randbelow(1_000_000):06d}"
         try:
             msg = await auth_delivery.send_sms(cfg, target, code)
         except auth_delivery.DeliveryError as exc:
-            raise HTTPException(400, str(exc))
+            raise error(400, str(exc), OTP_TEST_FAILED)
         await audit(user, "auth_config.phone.test", target=target[-4:], detail=msg)
         return {"ok": True, "msg": f"{msg}，测试验证码 {code}（不会保存用于登录）"}
     if provider == "email":
         if not auth_delivery.EMAIL_RE.fullmatch(target):
-            raise HTTPException(400, "请填写要接收测试邮件的邮箱")
+            raise error(400, "请填写要接收测试邮件的邮箱", OTP_TEST_TARGET_REQUIRED)
         code = f"{pysecrets.randbelow(1_000_000):06d}"
         text = (f"这是一封来自本地 AI 工作台的测试邮件。\n\n"
                 f"测试验证码：{code}\n\n收到说明 SMTP 配置可用，可以回控制台启用邮箱登录。")
         try:
             msg = await auth_delivery.send_email(cfg, target, "AI 工作台 SMTP 测试", text)
         except auth_delivery.DeliveryError as exc:
-            raise HTTPException(400, str(exc))
+            raise error(400, str(exc), OTP_TEST_FAILED)
         await audit(user, "auth_config.email.test", target=target, detail=msg)
         return {"ok": True, "msg": f"{msg}，测试验证码 {code}"}
 
@@ -90,6 +94,7 @@ async def clear_secret(provider: str, key: str, user: dict = Depends(admin_user)
     try:
         auth_config.clear_secret(provider, key)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), AUTH_PROVIDER_CONFIG_INCOMPLETE)
     await audit(user, f"auth_config.{provider}.clear_secret", target=key, detail="清除密钥")
     return {"ok": True}
+

@@ -7,9 +7,16 @@ import json
 import time
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
+from ..errors import (
+    error, ADMIN_ROLE_FOR_USER_DENIED, ADMIN_ROLE_IN_USE, ADMIN_ROLE_NAME_REQUIRED,
+    ADMIN_ROLE_NAME_TAKEN, ADMIN_ROLE_NOT_FOUND, DEFAULT_ROLE_INVALID, DEPARTMENT_CYCLE,
+    DEPARTMENT_NOT_FOUND, LAST_ADMIN_REQUIRED, PASSWORD_UNACCEPTABLE, PERMISSION_INVALID,
+    PERMISSION_REQUIRED, SELF_OPERATION_DENIED, USERNAME_TAKEN, USER_GROUP_NAME_TAKEN,
+    USER_GROUP_NOT_FOUND, USER_NOT_FOUND, USER_ROLE_INVALID,
+)
 from ..db import audit, execute, fetch_all, fetch_one
 from ..security import (PERMISSION_MODULES, admin_user, client_ip, hash_password,
                         password_problem, permission_catalog, permission_groups,
@@ -102,7 +109,7 @@ async def _check_group(group_id: int | None) -> int | None:
     if group_id is None:
         return None
     if not await fetch_one("SELECT id FROM user_groups WHERE id=?", (group_id,)):
-        raise HTTPException(400, "用户组不存在")
+        raise error(400, "用户组不存在", USER_GROUP_NOT_FOUND)
     return group_id
 
 
@@ -110,7 +117,7 @@ async def _check_role(role_id: int | None) -> int | None:
     if role_id is None:
         return None
     if not await fetch_one("SELECT id FROM admin_roles WHERE id=?", (role_id,)):
-        raise HTTPException(400, "管理员角色不存在")
+        raise error(400, "管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
     return role_id
 
 
@@ -118,10 +125,10 @@ async def _check_parent(parent_id: int | None, gid: int | None = None) -> int | 
     if parent_id is None:
         return None
     if not await fetch_one("SELECT id FROM user_groups WHERE id=?", (parent_id,)):
-        raise HTTPException(400, "上级部门不存在")
+        raise error(400, "上级部门不存在", DEPARTMENT_NOT_FOUND)
     if gid is not None:
         if parent_id == gid:
-            raise HTTPException(400, "上级部门不能是自己")
+            raise error(400, "上级部门不能是自己", DEPARTMENT_CYCLE)
         cur = parent_id
         seen = set()
         while cur:
@@ -129,7 +136,7 @@ async def _check_parent(parent_id: int | None, gid: int | None = None) -> int | 
                 break
             seen.add(cur)
             if cur == gid:
-                raise HTTPException(400, "不能把部门移动到自己的下级")
+                raise error(400, "不能把部门移动到自己的下级", DEPARTMENT_CYCLE)
             row = await fetch_one("SELECT parent_id FROM user_groups WHERE id=?", (cur,))
             cur = (row or {}).get("parent_id")
     return parent_id
@@ -139,14 +146,14 @@ async def _check_leader(leader_id: int | None) -> int | None:
     if leader_id is None:
         return None
     if not await fetch_one("SELECT id FROM users WHERE id=?", (leader_id,)):
-        raise HTTPException(400, "负责人账号不存在")
+        raise error(400, "负责人账号不存在", USER_NOT_FOUND)
     return leader_id
 
 
 def _clean_permissions(values: list[str]) -> list[str]:
     bad = [v for v in values if v not in PERMISSION_MODULES]
     if bad:
-        raise HTTPException(400, "权限项不存在：" + "、".join(bad[:5]))
+        raise error(400, "权限项不存在：" + "、".join(bad[:5]), PERMISSION_INVALID)
     return sorted(set(values))
 
 
@@ -182,12 +189,12 @@ async def list_users(admin: dict = Depends(admin_user)):
 @router.post("")
 async def create_user(body: UserBody, request: Request, admin: dict = Depends(admin_user)):
     if body.role not in ("admin", "user"):
-        raise HTTPException(400, "角色只能是 admin 或 user")
+        raise error(400, "角色只能是 admin 或 user", USER_ROLE_INVALID)
     problem = password_problem(body.password)
     if problem:
-        raise HTTPException(400, problem)
+        raise error(400, problem, PASSWORD_UNACCEPTABLE)
     if await fetch_one("SELECT id FROM users WHERE username=?", (body.username.strip(),)):
-        raise HTTPException(400, "用户名已存在")
+        raise error(400, "用户名已存在", USERNAME_TAKEN)
     group_id = await _check_group(body.group_id)
     role_id = await _check_role(body.admin_role_id) if body.role == "admin" else None
     uid = await execute(
@@ -206,17 +213,17 @@ async def create_user(body: UserBody, request: Request, admin: dict = Depends(ad
 async def patch_user(user_id: int, body: PatchBody, request: Request, admin: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM users WHERE id=?", (user_id,))
     if not row:
-        raise HTTPException(404, "用户不存在")
+        raise error(404, "用户不存在", USER_NOT_FOUND)
     fields = body.model_dump(exclude_unset=True)
     target_role = fields.get("role", row["role"])
     if target_role not in ("admin", "user"):
-        raise HTTPException(400, "角色非法")
+        raise error(400, "角色非法", USER_ROLE_INVALID)
     if row["role"] == "admin" and target_role != "admin":
         admins = await fetch_one("SELECT COUNT(*) c FROM users WHERE role='admin' AND disabled=0")
         if admins["c"] <= 1:
-            raise HTTPException(400, "至少要保留一个管理员")
+            raise error(400, "至少要保留一个管理员", LAST_ADMIN_REQUIRED)
     if target_role == "user" and fields.get("admin_role_id") is not None:
-        raise HTTPException(400, "普通用户不能绑定管理员角色")
+        raise error(400, "普通用户不能绑定管理员角色", ADMIN_ROLE_FOR_USER_DENIED)
 
     group_id = row.get("group_id")
     if "group_id" in fields:
@@ -231,7 +238,7 @@ async def patch_user(user_id: int, body: PatchBody, request: Request, admin: dic
                   (target_role, group_id, admin_role_id, user_id))
     if body.disabled is not None:
         if user_id == admin["id"] and body.disabled:
-            raise HTTPException(400, "不能禁用自己")
+            raise error(400, "不能禁用自己", SELF_OPERATION_DENIED)
         await execute("UPDATE users SET disabled=? WHERE id=?", (1 if body.disabled else 0, user_id))
         if body.disabled:
             await execute("UPDATE api_keys SET revoked=1 WHERE user_id=?", (user_id,))
@@ -239,7 +246,7 @@ async def patch_user(user_id: int, body: PatchBody, request: Request, admin: dic
     if body.new_password:
         problem = password_problem(body.new_password)
         if problem:
-            raise HTTPException(400, problem)
+            raise error(400, problem, PASSWORD_UNACCEPTABLE)
         await execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(body.new_password), user_id))
         await revoke_user_sessions(user_id)
     if body.allowed_models is not None:
@@ -257,14 +264,14 @@ async def patch_user(user_id: int, body: PatchBody, request: Request, admin: dic
 @router.delete("/{user_id}")
 async def delete_user(user_id: int, request: Request, admin: dict = Depends(admin_user)):
     if user_id == admin["id"]:
-        raise HTTPException(400, "不能删除自己")
+        raise error(400, "不能删除自己", SELF_OPERATION_DENIED)
     row = await fetch_one("SELECT username,role FROM users WHERE id=?", (user_id,))
     if not row:
-        raise HTTPException(404, "用户不存在")
+        raise error(404, "用户不存在", USER_NOT_FOUND)
     if row["role"] == "admin":
         admins = await fetch_one("SELECT COUNT(*) c FROM users WHERE role='admin' AND id<>?", (user_id,))
         if admins["c"] == 0:
-            raise HTTPException(400, "至少要保留一个管理员")
+            raise error(400, "至少要保留一个管理员", LAST_ADMIN_REQUIRED)
     await execute("UPDATE api_keys SET revoked=1 WHERE user_id=?", (user_id,))
     await revoke_user_sessions(user_id)
     await execute("UPDATE user_groups SET leader_id=NULL WHERE leader_id=?", (user_id,))
@@ -289,7 +296,7 @@ async def list_groups(admin: dict = Depends(admin_user)):
 async def create_group(body: GroupBody, request: Request, admin: dict = Depends(admin_user)):
     name = " ".join(body.name.split())
     if await fetch_one("SELECT id FROM user_groups WHERE name=?", (name,)):
-        raise HTTPException(400, "同名用户组已存在")
+        raise error(400, "同名用户组已存在", USER_GROUP_NAME_TAKEN)
     parent_id = await _check_parent(body.parent_id)
     leader_id = await _check_leader(body.leader_id)
     gid = await execute(
@@ -304,10 +311,10 @@ async def create_group(body: GroupBody, request: Request, admin: dict = Depends(
 async def patch_group(gid: int, body: GroupBody, request: Request, admin: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM user_groups WHERE id=?", (gid,))
     if not row:
-        raise HTTPException(404, "用户组不存在")
+        raise error(404, "用户组不存在", USER_GROUP_NOT_FOUND)
     name = " ".join(body.name.split())
     if await fetch_one("SELECT id FROM user_groups WHERE name=? AND id<>?", (name, gid)):
-        raise HTTPException(400, "同名用户组已存在")
+        raise error(400, "同名用户组已存在", USER_GROUP_NAME_TAKEN)
     parent_id = await _check_parent(body.parent_id, gid)
     leader_id = await _check_leader(body.leader_id)
     await execute(
@@ -322,7 +329,7 @@ async def patch_group(gid: int, body: GroupBody, request: Request, admin: dict =
 async def delete_group(gid: int, request: Request, admin: dict = Depends(admin_user)):
     row = await fetch_one("SELECT name FROM user_groups WHERE id=?", (gid,))
     if not row:
-        raise HTTPException(404, "用户组不存在")
+        raise error(404, "用户组不存在", USER_GROUP_NOT_FOUND)
     await execute("UPDATE users SET group_id=NULL WHERE group_id=?", (gid,))
     await execute("UPDATE user_groups SET parent_id=NULL WHERE parent_id=?", (gid,))
     await execute("DELETE FROM user_groups WHERE id=?", (gid,))
@@ -347,9 +354,9 @@ async def create_role(body: RoleBody, request: Request, admin: dict = Depends(ad
     name = " ".join(body.name.split())
     perms = _clean_permissions(body.permissions)
     if not perms:
-        raise HTTPException(400, "至少勾选一项权限")
+        raise error(400, "至少勾选一项权限", PERMISSION_REQUIRED)
     if await fetch_one("SELECT id FROM admin_roles WHERE name=?", (name,)):
-        raise HTTPException(400, "同名管理员角色已存在")
+        raise error(400, "同名管理员角色已存在", ADMIN_ROLE_NAME_TAKEN)
     rid = await execute(
         "INSERT INTO admin_roles(name,permissions,is_super,created_at) VALUES(?,?,0,?)",
         (name, json.dumps(perms, ensure_ascii=False), time.time()))
@@ -361,20 +368,20 @@ async def create_role(body: RoleBody, request: Request, admin: dict = Depends(ad
 async def patch_role(rid: int, body: RolePatch, request: Request, admin: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM admin_roles WHERE id=?", (rid,))
     if not row:
-        raise HTTPException(404, "管理员角色不存在")
+        raise error(404, "管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
     name = row["name"]
     data = body.model_dump(exclude_unset=True)
     if "name" in data:
         name = " ".join((data["name"] or "").split())
         if not name:
-            raise HTTPException(400, "角色名称不能为空")
+            raise error(400, "角色名称不能为空", ADMIN_ROLE_NAME_REQUIRED)
         if await fetch_one("SELECT id FROM admin_roles WHERE name=? AND id<>?", (name, rid)):
-            raise HTTPException(400, "同名管理员角色已存在")
+            raise error(400, "同名管理员角色已存在", ADMIN_ROLE_NAME_TAKEN)
         await execute("UPDATE admin_roles SET name=? WHERE id=?", (name, rid))
     if "permissions" in data:
         perms = _clean_permissions(data["permissions"] or [])
         if not perms:
-            raise HTTPException(400, "至少勾选一项权限")
+            raise error(400, "至少勾选一项权限", PERMISSION_REQUIRED)
         await execute("UPDATE admin_roles SET permissions=? WHERE id=?",
                       (json.dumps(perms, ensure_ascii=False), rid))
     await audit(admin, "admin_role.update", name, str(data)[:200], ip=client_ip(request))
@@ -385,10 +392,10 @@ async def patch_role(rid: int, body: RolePatch, request: Request, admin: dict = 
 async def delete_role(rid: int, request: Request, admin: dict = Depends(admin_user)):
     row = await fetch_one("SELECT name FROM admin_roles WHERE id=?", (rid,))
     if not row:
-        raise HTTPException(404, "管理员角色不存在")
+        raise error(404, "管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
     members = await fetch_one("SELECT COUNT(*) c FROM users WHERE admin_role_id=?", (rid,))
     if (members or {}).get("c", 0):
-        raise HTTPException(400, "还有管理员绑定该角色，请先在用户页移除")
+        raise error(400, "还有管理员绑定该角色，请先在用户页移除", ADMIN_ROLE_IN_USE)
     await execute("DELETE FROM admin_roles WHERE id=?", (rid,))
     await audit(admin, "admin_role.delete", row["name"], ip=client_ip(request))
     return {"ok": True}
@@ -422,7 +429,7 @@ def _csv_value(row: list[str], indexes: dict[str, int], key: str, fallback: int,
 async def import_users(body: ImportBody, request: Request, admin: dict = Depends(admin_user)):
     default_group = await _check_group(body.default_group_id)
     if body.default_role not in ("admin", "user"):
-        raise HTTPException(400, "默认角色只能是 admin 或 user")
+        raise error(400, "默认角色只能是 admin 或 user", DEFAULT_ROLE_INVALID)
     text = (body.text or "").replace("\r\n", "\n").replace("\r", "\n")
     rows = list(csv.reader(io.StringIO(text)))
     header_indexes: dict[str, int] = {}
