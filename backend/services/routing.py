@@ -8,6 +8,7 @@ import json
 
 from ..config import load_config
 from ..db import fetch_all, fetch_one
+from ..errors import PROVIDER_DISABLED
 from .. import ollama_tags
 from . import platform_models
 from .secrets_store import decrypt
@@ -15,6 +16,33 @@ from .secrets_store import decrypt
 
 async def _providers() -> list[dict]:
     return await fetch_all("SELECT * FROM providers WHERE enabled=1 ORDER BY id")
+
+
+async def _disabled_reason(model_name: str) -> str | None:
+    """请求的模型属于“已停用”的供应商或算力池时，给一句能看懂的原因。
+
+    以前这种情况会一路落到本机 llama.cpp，报出来的却是
+    `All connection attempts failed`——用户看不出是自己把供应商关了。
+    """
+    if not model_name:
+        return None
+    # 同名的本地模型优先：本地真有这个模型就不该被远端供应商状态挡住
+    if await fetch_one("SELECT key FROM models WHERE key=? OR alias=?", (model_name, model_name)):
+        return None
+    # 还有别的启用供应商挂着这个模型时，交给正常的手动命中逻辑走
+    for p in await fetch_all("SELECT models FROM providers WHERE enabled=1"):
+        if model_name in _models_of(p):
+            return None
+    for p in await fetch_all("SELECT name, models FROM providers WHERE enabled=0 ORDER BY id"):
+        if model_name in _models_of(p):
+            return (f"模型 {model_name} 属于供应商「{p['name']}」，它现在是停用状态。"
+                    f"到控制台「模型」页启用「{p['name']}」，或换一个能用的模型。")
+    pool = await fetch_one("SELECT name FROM cluster_pools WHERE name=? AND enabled=0",
+                           (model_name,))
+    if pool:
+        return (f"算力池「{pool['name']}」现在是停用状态，暂时不会派活。"
+                f"到控制台「算力」页启用它，或换一个模型。")
+    return None
 
 
 def _models_of(p: dict) -> list[str]:
@@ -43,6 +71,15 @@ async def resolve(body, cfg: dict | None = None, user: dict | None = None,
                 "price_in": 0.0,
                 "price_out": 0.0,
             }
+    if body.model:
+        # 模型名挂在“被关掉”的供应商/算力池上时必须明确报出来，不能静默改走本机。
+        # 这里要在“没有可用供应商就回落本地”之前判断，否则停用后只剩本机时永远发现不了。
+        why_disabled = await _disabled_reason(body.model)
+        if why_disabled:
+            return {"provider": "local", "provider_id": None, "pool": None, "strategy": "local",
+                    "base": "", "key": "", "model": body.model, "route_id": None, "fallback": [],
+                    "price_in": 0.0, "price_out": 0.0, "disabled": True,
+                    "code": PROVIDER_DISABLED, "reason": why_disabled}
     if cfg.get("smart_routing_enabled"):
         from . import smart_routing
         smart = await smart_routing.route(body, cfg, user=user, messages=messages)

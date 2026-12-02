@@ -52,6 +52,7 @@ MODEL_NOT_ALLOWED = "model_not_allowed"
 INVALID_API_KEY = "invalid_api_key"
 CONFIRM_REQUIRED = "confirm_required"
 NOT_LOCAL = "not_local"
+PROVIDER_DISABLED = "provider_disabled"
 
 
 class APIError(HTTPException):
@@ -114,6 +115,7 @@ CODE_LABELS: dict[str, str] = {
     "invalid_api_key": "API Key 无效",
     "confirm_required": "需要二次确认",
     "not_local": "该接口只在本机可用",
+    "provider_disabled": "所用供应商或算力池已停用",
     "error": "未分类错误",
 }
 
@@ -121,7 +123,7 @@ CODE_LABELS: dict[str, str] = {
 BUSINESS_CODES = (
     INVALID_CREDENTIALS, ACCOUNT_LOCKED, ACCOUNT_DISABLED, REGISTER_CLOSED,
     RATE_LIMITED, QUOTA_EXCEEDED, MODEL_BUSY, MODEL_NOT_ALLOWED,
-    INVALID_API_KEY, CONFIRM_REQUIRED, NOT_LOCAL,
+    INVALID_API_KEY, CONFIRM_REQUIRED, NOT_LOCAL, PROVIDER_DISABLED,
 )
 
 

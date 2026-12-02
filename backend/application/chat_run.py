@@ -476,7 +476,8 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
     body.message = guard["text"]
     decision = await routing.resolve(body, cfg, user=user)
     if decision.get("disabled"):
-        raise HTTPException(503, decision.get("reason") or "本地部署已关闭")
+        raise APIError(503, decision.get("reason") or "本地部署已关闭",
+                       decision.get("code") or None)
     local_decision = decision
     assist_target = await assist.target(cfg) if cfg.get("assist_enabled") else None
     cloud_direct = bool(assist_target and decision.get("provider_id")

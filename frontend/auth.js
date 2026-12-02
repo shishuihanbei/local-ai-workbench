@@ -415,8 +415,12 @@
       loadCollab().catch(() => {})]);
     const prefs = S.prefs;
     const prefModel = prefs.model && S.models.find((m) => m.key === prefs.model);
+    const prefUnavailable = prefs.model ? unavailableModel(prefs.model) : null;
     if (prefModel && modelRunnable(prefModel)) {
       setModel(prefModel.key, false);
+    } else if (prefUnavailable) {
+      /* 上次选的模型只是被停用了：保留他的选择并提示原因，不悄悄换掉、也不把换的结果记下来 */
+      setModel(prefUnavailable.key, false);
     } else {
       const fallback = S.models.find((m) => modelRunnable(m))
         || S.models.find((m) => m.downloaded !== false)

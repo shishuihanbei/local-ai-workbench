@@ -567,8 +567,10 @@ async def catalog(user: dict = Depends(current_user)):
             "pros": guide["pros"],
             "cons": guide["cons"],
         })
-    for pool in await fetch_all("SELECT name,note FROM cluster_pools WHERE enabled=1 ORDER BY id"):
+    for pool in await fetch_all(
+            "SELECT name,note,enabled FROM cluster_pools ORDER BY enabled DESC, id"):
         pool_name = str(pool.get("name") or "").strip()
+        pool_on = bool(int(pool.get("enabled") or 0))
         if not pool_name or any(m["key"] == pool_name for m in items):
             continue
         items.append({
@@ -579,13 +581,21 @@ async def catalog(user: dict = Depends(current_user)):
             "category": "text", "category_label": CATEGORY_LABELS["text"],
             "engine": "cluster", "installable": False, "homepage": "",
             "downloaded": True, "partial": False, "bytes": 0, "pct": 100,
-            "available": True, "loaded": True, "owned_by": "cluster", "download_url": "",
-            "advice": {"level": "good", "label": "算力池",
-                       "text": "由控制台「算力」页统一调度；单次请求仍在一台机器上运行"},
+            "available": pool_on, "enabled": pool_on, "loaded": True, "owned_by": "cluster", "download_url": "",
+            # 停用的池照样列出来，但明确说是停用，别让它看起来能选
+            "unavailable_reason": "" if pool_on else f"算力池「{pool_name}」已停用",
+            "advice": ({"level": "good", "label": "算力池",
+                        "text": "由控制台「算力」页统一调度；单次请求仍在一台机器上运行"}
+                       if pool_on else
+                       {"level": "warn", "label": "已停用",
+                        "text": f"算力池「{pool_name}」已停用，到控制台「算力」页启用后才能用"}),
         })
     # 第三方供应商的模型也要进前台目录，否则用户在控制台加了供应商，
     # 聊天页模型下拉里却永远选不到，只能去 API 层手写模型名。
-    for p in await fetch_all("SELECT * FROM providers WHERE enabled=1 ORDER BY id"):
+    # 已停用的供应商也列，但标成 available=false：用户能看见“它为什么不能用”，
+    # 而不是模型凭空消失、下一条消息悄悄跑到本机模型上。
+    for p in await fetch_all("SELECT * FROM providers ORDER BY enabled DESC, id"):
+        provider_on = bool(int(p.get("enabled") or 0))
         for name in [x.strip() for x in (p["models"] or "").split(",") if x.strip()]:
             if any(m["key"] == name for m in items):
                 continue
@@ -598,17 +608,23 @@ async def catalog(user: dict = Depends(current_user)):
                 "category": category, "category_label": CATEGORY_LABELS.get(category, category),
                 "engine": "provider", "installable": False, "homepage": "",
                 "engine_recommend": "第三方 API", "engine_recommend_key": "provider",
-                "engine_ready": True, "engine_package": "", "engine_gpu": False,
-                "engine_text": "云端接口已启用，不占本机显存",
+                "engine_ready": provider_on, "engine_package": "", "engine_gpu": False,
+                "engine_text": ("云端接口已启用，不占本机显存" if provider_on
+                                else f"供应商「{p['name']}」已停用"),
                 "downloaded": True, "partial": False, "bytes": 0, "pct": 100,
-                "available": True, "loaded": True, "owned_by": "api",
+                "available": provider_on, "enabled": provider_on, "loaded": True,
+                "owned_by": "api",
                 "download_method": "api",
                 "vision": is_vision,
                 "modalities": ["text", "image"] if is_vision else ["text"],
                 "platform_key": "provider", "source_platform": p["name"],
                 "download_url": "",
-                "advice": {"level": "good", "label": "第三方 API",
-                           "text": f"走 {p['name']} 的云端接口，不占本机显存，按供应商价格计费"},
+                "unavailable_reason": "" if provider_on else f"供应商「{p['name']}」已停用",
+                "advice": ({"level": "good", "label": "第三方 API",
+                            "text": f"走 {p['name']} 的云端接口，不占本机显存，按供应商价格计费"}
+                           if provider_on else
+                           {"level": "warn", "label": "供应商已停用",
+                            "text": f"供应商「{p['name']}」已停用，到控制台「模型」页启用后才能用"}),
             })
     if local_enabled:
         for platform_model in await platform_models.reachable(cfg):
@@ -633,6 +649,8 @@ async def catalog(user: dict = Depends(current_user)):
     visible = await access.filter_catalog(items, user)
     platform_counts: dict[str, int] = {}
     for m in visible:
+        if m.get("available") is False:
+            continue        # 停用的供应商/算力池不进“按平台筛选”的计数，免得看起来能用
         for k in (m.get("platform_keys") or ["other"]):
             platform_counts[k] = platform_counts.get(k, 0) + 1
     platform_filters = [{"key": "all", "label": "全部平台", "count": len(visible)}]

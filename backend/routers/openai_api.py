@@ -548,7 +548,7 @@ async def chat_completions(request: Request):
                                          user=user, messages=messages)
         if decision.get("disabled"):
             return _error(decision.get("reason") or "本地部署已关闭", 503, "server_error",
-                          "local_disabled")
+                          decision.get("code") or "local_disabled")
         if not decision.get("base"):
             return _error("未配置上游模型服务地址", 503, "server_error", "upstream_not_configured")
 

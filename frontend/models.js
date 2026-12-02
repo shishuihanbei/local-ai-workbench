@@ -29,13 +29,18 @@
     try {
       const d = await api("/api/models");
       S.localEnabled = d.local_enabled !== false;
-      S.models = (d.items || []).filter((m) =>
-        m.available !== false && m.downloaded !== false
-        && ["text", "code", "vision"].includes(m.category || "text")
-        && modelSelectable(m, d));
+      const usable = (m) => m.available !== false && m.downloaded !== false
+        && ["text", "code", "vision"].includes(m.category || "text");
+      S.models = (d.items || []).filter((m) => usable(m) && modelSelectable(m, d));
+      /* 供应商/算力池被停用后，模型还在目录里但标了 available=false：
+         留住它们，才能告诉用户“你选的那个为什么用不了”，而不是让它凭空消失。 */
+      S.modelsUnavailable = (d.items || []).filter((m) => m.available === false
+        && m.downloaded !== false
+        && ["text", "code", "vision"].includes(m.category || "text"));
       S.serverModel = S.localEnabled ? ((d.server && d.server.model) || "") : "";
     } catch {
       S.models = [];
+      S.modelsUnavailable = [];
     }
     try {
       const p = await api("/api/chat/presets");
@@ -62,30 +67,60 @@
   const AUTO_MODEL = "auto";
   const AUTO_LABEL = "自动 · 按任务";
 
+  function unavailableModel(key) {
+    return ((S.modelsUnavailable || []).find((m) => m.key === key)) || null;
+  }
+
+  /* 只在“选中的模型被停用”时提示一句；不弹横幅、也不悄悄改选别的模型。 */
+  function renderModelHint(off) {
+    const el = $("#modelHint");
+    if (!el) return;
+    if (!off) {
+      el.hidden = true;
+      el.textContent = "";
+      return;
+    }
+    el.hidden = false;
+    const reason = off.unavailable_reason || "供应商或算力池已停用";
+    /* 顶栏位置窄，这里只放最短的状态词；“谁停用了、怎么恢复”放进提示气泡和首页那句 */
+    el.textContent = reason.replace(/^.*?」/, "").trim() || reason;
+    el.title = `${off.label || off.key}（不可用）：${reason}。到控制台启用后即可继续用这个模型。`;
+  }
+
   function renderModelOptions() {
     const select = $("#modelSelect");
     const autoOpt = `<option value="${AUTO_MODEL}">${AUTO_LABEL}</option>`;
+    const current = (S.prefs && S.prefs.model) || "";
+    const off = current && current !== AUTO_MODEL ? unavailableModel(current) : null;
+    const offOpt = off
+      ? `<option value="${esc(off.key)}" data-unavailable="1">`
+        + `${esc(modelLabel(off))} · 不可用</option>`
+      : "";
     const modelOpts = S.models.map((m) => `<option value="${esc(m.key)}">${esc(modelLabel(m))}</option>`).join("");
-    select.innerHTML = modelOpts ? autoOpt + modelOpts : autoOpt + `<option value="">暂无可用模型</option>`;
-    let current = (S.prefs && S.prefs.model) || "";
+    select.innerHTML = (modelOpts || offOpt)
+      ? autoOpt + modelOpts + offOpt
+      : autoOpt + `<option value="">暂无可用模型</option>`;
     if (current === AUTO_MODEL) {
       select.value = AUTO_MODEL;
+    } else if (off) {
+      /* 用户存的那个模型只是被停用了：保持他的选择，并显式说明原因 */
+      select.value = off.key;
     } else {
       /* 用户存的模型只要还在列表里就照用，不再因为「它是轻量模型」就悄悄改选别的。 */
-      if (!current || !S.models.some((m) => m.key === current)) {
+      let pick = current;
+      if (!pick || !S.models.some((m) => m.key === pick)) {
         const fallback = S.models.find((m) => modelRunnable(m) && !m.light)
           || S.models.find((m) => modelRunnable(m))
           || S.models.find((m) => m.downloaded !== false && !m.light)
           || S.models.find((m) => m.downloaded !== false)
           || S.models[0];
-        current = (fallback && fallback.key) || S.serverModel || "";
+        pick = (fallback && fallback.key) || S.serverModel || "";
       }
-      if (current && S.models.some((m) => m.key === current)) {
-        select.value = current;
-      }
+      if (pick && S.models.some((m) => m.key === pick)) select.value = pick;
     }
     const selected = select.options[select.selectedIndex];
     select.title = selected ? selected.textContent : "";
+    renderModelHint(off);
     renderPresetOptions();
     if (typeof syncAgentModelLock === "function") syncAgentModelLock();
   }
@@ -146,14 +181,21 @@
       $("#modelSelect").value = AUTO_MODEL;
       if (persist) savePrefs({ model: AUTO_MODEL });
       $("#modelSelect").title = `自动 · 按任务：轻活沿用默认模型，重活挑你能用的最大模型`;
+      renderModelHint(null);
       updatePresetHint((S.presets || []).find((p) => p.slug === (S.prefs && S.prefs.preset)));
       if (typeof syncAgentModelLock === "function") syncAgentModelLock();
       updateWelcome();
       return;
     }
-    if (!S.models.some((m) => m.key === key)) return;
+    const off = unavailableModel(key);
+    /* 被停用的模型也允许“选中”，用来保住用户原来的选择并说明原因，不换别的 */
+    if (!off && !S.models.some((m) => m.key === key)) return;
     $("#modelSelect").value = key;
     if (persist) savePrefs({ model: key });
+    $("#modelSelect").title = off
+      ? `${off.label || off.key}（不可用：${off.unavailable_reason || "供应商或算力池已停用"}）`
+      : ($("#modelSelect").selectedOptions[0] || {}).textContent || key;
+    renderModelHint(off);
     const picked = S.models.find((m) => m.key === key);
     if (picked && picked.light) toast("轻量测试模型只适合短问答，复杂任务建议换更大的模型");
     updatePresetHint((S.presets || []).find((p) => p.slug === (S.prefs && S.prefs.preset)));
@@ -417,6 +459,14 @@
     renderWelcomeHome();
     const note = $("#welcomeNote");
     if (!note) return;
+    const prefKey = (S.prefs && S.prefs.model) || $("#modelSelect").value || "";
+    const off = prefKey && prefKey !== AUTO_MODEL ? unavailableModel(prefKey) : null;
+    if (off) {
+      /* 不是“没有模型”，而是“你选的那个被停用了”：把话说清楚 */
+      note.hidden = false;
+      note.textContent = `${off.label || off.key} 现在不可用：${off.unavailable_reason || "供应商或算力池已停用"}。启用后就能接着用它。`;
+      return;
+    }
     const m = selectedModel();
     if (m || modelIsAuto()) {
       note.textContent = "";
