@@ -2321,54 +2321,90 @@ ollama pull qwen2.5:7b
       <span class="hint" id="imageHint">当前没有保存过生图配置</span>
       <div class="img-preview" id="imagePreview"></div>
     </section>
-    <section class="panel">
+    <section class="panel" id="videoPanel">
       <div class="panel-head">
         <h2>视频生成</h2>
-        <span class="hint">OpenAI 兼容视频接口 / ComfyUI 工作流 / 自定义工具三选一；试跑走和对话同一套任务状态机</span>
+        <span class="hint">一个入口接五种服务：选好服务、填上 Key 就能出片，不用改代码</span>
+        <div class="row-actions"><button class="btn small" id="refreshVideo">刷新</button></div>
       </div>
-      <div class="form-grid">
-        <label class="vid-field"><span>引擎</span>
-          <select id="vidProvider" aria-label="视频引擎">
-            <option value="openai">OpenAI 兼容视频接口</option>
-            <option value="comfyui">ComfyUI 视频工作流</option>
-            <option value="custom">自定义工具</option>
-          </select>
+
+      <div class="vid-presets" id="vidPresets"></div>
+      <div class="vid-guide" id="vidGuide"></div>
+
+      <div class="form-grid vid-main">
+        <label class="vid-field" id="vidKeyField"><span>API Key</span>
+          <input id="vidKey" type="password" placeholder="粘贴服务商给的 Key" autocomplete="off" maxlength="200">
         </label>
-        <label class="vid-field"><span>接口地址</span>
+        <label class="vid-field" id="vidBaseField"><span id="vidBaseLabel">服务地址</span>
           <input id="vidBase" placeholder="http://127.0.0.1:8188" maxlength="600">
         </label>
-        <label class="vid-field"><span>模型名（可空）</span>
-          <input id="vidModel" placeholder="kling-v1 / seedance" maxlength="120">
+        <label class="vid-field" id="vidModelField"><span>模型 ID</span>
+          <input id="vidModel" placeholder="填服务商给的模型 ID" maxlength="120">
         </label>
-        <label class="vid-field"><span>分辨率</span>
-          <input id="vidSize" placeholder="1280x720" maxlength="20">
-        </label>
-        <label class="vid-field"><span>时长（秒）</span>
-          <input id="vidSeconds" type="number" min="1" max="60" step="1" placeholder="5">
-        </label>
-        <label class="vid-field"><span>帧率</span>
-          <input id="vidFps" type="number" min="6" max="60" step="1" placeholder="24">
-        </label>
-        <label class="vid-field"><span>超时（秒）</span>
-          <input id="vidTimeout" type="number" min="30" max="1800" step="1" placeholder="300">
-        </label>
-        <label class="vid-field"><span>自定义工具名（custom 引擎）</span>
-          <input id="vidTool" placeholder="kling_video" maxlength="32">
-        </label>
-        <label class="vid-field vid-wide"><span>ComfyUI 工作流（Save API Format 导出，可空）</span>
-          <textarea id="vidWorkflow" rows="4" placeholder="可用占位符 {{prompt}} {{negative}} {{width}} {{height}} {{seconds}} {{fps}} {{seed}}"></textarea>
-        </label>
-        <label class="vid-field vid-wide"><span>试跑用的画面描述</span>
-          <textarea id="vidPrompt" rows="3" placeholder="例如：黄昏海面上一艘小船的剪影，镜头缓慢前推"></textarea>
-        </label>
+      </div>
+      <div class="vid-inline">
+        <span class="hint" id="vidKeyState"></span>
+        <a class="vid-link" id="vidKeyLink" target="_blank" rel="noopener" hidden>去获取 Key →</a>
+        <button class="btn small" id="vidClearKey" hidden>清除已存 Key</button>
+      </div>
+
+      <details class="vid-adv" id="vidAdvanced">
+        <summary>高级设置 · 一般不用动</summary>
+        <div class="form-grid">
+          <label class="vid-field"><span>分辨率</span>
+            <input id="vidSize" placeholder="1280x720" maxlength="20">
+          </label>
+          <label class="vid-field"><span>时长（秒）</span>
+            <input id="vidSeconds" type="number" min="1" max="60" step="1" placeholder="5">
+          </label>
+          <label class="vid-field"><span>帧率</span>
+            <input id="vidFps" type="number" min="6" max="60" step="1" placeholder="24">
+          </label>
+          <label class="vid-field"><span>超时（秒）</span>
+            <input id="vidTimeout" type="number" min="30" max="1800" step="1" placeholder="300">
+          </label>
+          <label class="vid-field vid-only" data-prov="custom"><span>自定义工具名</span>
+            <input id="vidTool" placeholder="kling_video" maxlength="32">
+          </label>
+          <label class="vid-field vid-wide vid-only" data-prov="comfyui"><span>ComfyUI 工作流（Save API Format 导出）</span>
+            <textarea id="vidWorkflow" rows="4" placeholder="可用占位符 {{prompt}} {{negative}} {{width}} {{height}} {{seconds}} {{fps}} {{seed}}"></textarea>
+          </label>
+          <label class="vid-field vid-only" data-prov="generic"><span>提交路径</span>
+            <input id="vidSubmitPath" placeholder="/v1/video/create" maxlength="300">
+          </label>
+          <label class="vid-field vid-only" data-prov="generic"><span>轮询路径（含 {{task_id}}）</span>
+            <input id="vidPollPath" placeholder="/v1/video/query?id={{task_id}}" maxlength="300">
+          </label>
+          <label class="vid-field vid-wide vid-only" data-prov="generic"><span>请求体模板（JSON，可空）</span>
+            <textarea id="vidBodyTemplate" rows="3" placeholder='{"prompt":"{{prompt}}","model":"{{model}}","size":"{{size}}","seconds":{{seconds}}}'></textarea>
+          </label>
+        </div>
+      </details>
+
+      <div class="form-grid">
+        <textarea id="vidPrompt" class="vid-wide" rows="3" placeholder="试跑用的画面描述，例如：黄昏海面上一艘小船的剪影，镜头缓慢前推"></textarea>
         <div class="vid-actions">
           <button class="btn primary" id="saveVideo">保存配置</button>
+          <button class="btn" id="probeVideo">测试连接</button>
           <button class="btn" id="testVideo">试跑生成</button>
-          <button class="btn small" id="refreshVideo">刷新</button>
         </div>
       </div>
       <span class="hint" id="videoHint">当前没有保存过视频配置</span>
       <div class="img-preview" id="videoPreview"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>媒体工具</h2>
+        <span class="hint">FFmpeg 负责转码、分段拼接、抽封面；装上之后多段生成会自动合并成一条</span>
+        <div class="row-actions"><button class="btn small" id="ffRedetect">重新检测</button></div>
+      </div>
+      <div class="ff-state" id="ffState"><span class="hint">正在检测…</span></div>
+      <div class="form-grid">
+        <button class="btn primary" id="ffInstall">一键下载安装</button>
+        <input id="ffPath" placeholder="或填 ffmpeg.exe 的完整路径（指向目录也可以）" maxlength="600">
+        <button class="btn" id="ffPathSave">用这个路径</button>
+      </div>
+      <span class="hint" id="ffHint"></span>
     </section>
     <section class="panel">
       <div class="panel-head">

@@ -1129,6 +1129,33 @@ app/
 - 媒体条目在入库前统一 `stabilize()`（远程地址抓成本地长期地址），避免链接过期后消息变成死图；
 - 新错误码：`media_job_not_found` `media_job_not_retryable` `media_asset_not_found` `media_file_not_found` `media_kind_unsupported` `video_config_invalid` `media_generate_failed`。
 
+#### H.1 视频归一与 FFmpeg（0.11.1.0）
+
+0.11.1.0 把「视频引擎」从三选一扩成一套统一入口，差异全部下沉到 **provider 预设 + 协议方言**：
+
+| provider | 协议 | 用户要填什么 |
+| --- | --- | --- |
+| `ark` | `POST {base}/api/v3/contents/generations/tasks` → `GET .../tasks/{id}` | API Key + 模型 ID（方舟「模型广场」复制） |
+| `openai` | `POST {base}/v1/videos`（同步返地址或返 id 再轮询） | 接口地址（+ Key/模型，按服务商） |
+| `comfyui` | `POST {base}/prompt` → 轮询 `/history/{id}` | ComfyUI 地址 + 工作流 JSON |
+| `custom` | 复用 `custom_tools` 里登记的工具 | 工具名 |
+| `generic` | 自填提交/轮询路径 + JSON 请求体模板 | 提交路径、轮询路径（`{{task_id}}`）、模板 |
+
+几条硬约定：
+
+- `/api/media/video` 是唯一入口；`video_gen.generate()` 是唯一调用面，新增厂商只加方言，不改路由和前端。
+- 密钥只落本机配置，`/api/media/config` 回 `api_key_set` + 后四位；保存时留空＝保持，`api_key_clear` 才清除；试跑可带临时 Key 不落库。
+- 「测试连接」只探活不生成（ComfyUI `/system_stats`、OpenAI 兼容 `/models`、方舟 `/api/v3/models`），404/405 也视为「地址可达」，提示用户直接试跑。
+- 模型名不写死、不替换：方舟默认空，缺模型直接报错并指路，任务卡与素材库都记录实际使用的 provider + model。
+
+FFmpeg 收口（`backend/services/video_tools.py`）：
+
+- 探测顺序 `cfg["media_tools"]["ffmpeg_path"]` → `platforms/ffmpeg/` → PATH；没装时所有函数降级，只在条目 `meta.needs_ffmpeg` 打标记，不阻断出片。
+- `finalize()`：多段先各自规整（缩放补边 + 定帧率 + H.264）再 concat demuxer 拼接；webm/mov 转 mp4；用 `ffmpeg -i` 解析时长回填；抽第 1 秒一帧做 `preview`（前端 `<video poster>` 直接用）。
+- 安装：先试 PyPI 镜像里的 `imageio-ffmpeg` 自带二进制（国内最快），失败再直连 gyan.dev / BtbN；下载用 read timeout 防卡死，进度按已下载 MB 显示；装不上就提示手动放 `platforms/ffmpeg/ffmpeg.exe`，或用 `POST /api/media/ffmpeg/path` 指定路径。
+
+配置落盘补丁：`backend/config.py` 的顶层 `DEFAULTS` 增加了 `image_gen` / `video_gen` / `media_tools` 三个占位键。`save_config()` 只写白名单里的键，缺了这三个，生成服务的配置会「保存成功但重启即丢」——0.11.0.0 存在这个问题，0.11.1.0 修掉。
+
 （文档结束）
 
 

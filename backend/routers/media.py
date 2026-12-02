@@ -17,7 +17,7 @@ from ..errors import (
     MEDIA_JOB_NOT_FOUND, MEDIA_JOB_NOT_RETRYABLE, TTS_FAILED, VIDEO_CONFIG_INVALID,
 )
 from ..security import admin_user, current_user
-from ..services import gen_jobs, image_gen, media, tts, video_gen
+from ..services import gen_jobs, image_gen, media, tts, video_gen, video_tools
 
 router = APIRouter(prefix="/api/media", tags=["media"])
 
@@ -31,13 +31,11 @@ async def _record(entry: dict, user: dict, conversation_id: int = 0) -> dict:
 
 @router.get("/config")
 async def get_config(user: dict = Depends(admin_user)):
-    """控制台「生成服务」面板：图片/视频两套引擎配置一次给全，附上 provider 中文名。"""
+    """控制台「生成服务」面板：图片/视频两套引擎配置一次给全，密钥只回尾号。"""
     return {
         "image": {**image_gen.current(), "providers": list(image_gen.PROVIDERS),
                   "labels": dict(image_gen.PROVIDER_LABEL)},
-        "video": {**video_gen.current(), "providers": list(video_gen.PROVIDERS),
-                  "labels": dict(video_gen.PROVIDER_LABEL),
-                  "workflow_hint": video_gen.WORKFLOW_HINT},
+        "video": video_gen.public(),
     }
 
 
@@ -52,7 +50,7 @@ async def save_config(body: dict, user: dict = Depends(admin_user)):
             raise error(400, str(exc), VIDEO_CONFIG_INVALID)
     if isinstance(body.get("video"), dict):
         try:
-            out["video"] = video_gen.save(body["video"])
+            out["video"] = video_gen.public(video_gen.save(body["video"]))
         except ValueError as exc:
             raise error(400, str(exc), VIDEO_CONFIG_INVALID)
     if not out:
@@ -114,11 +112,15 @@ async def test_video(body: dict, user: dict = Depends(admin_user)):
                               "provider": body.get("provider"),
                               "base_url": body.get("base_url"),
                               "model": body.get("model"),
+                              "api_key": body.get("api_key"),
                               "size": body.get("size"),
                               "seconds": body.get("seconds"),
                               "fps": body.get("fps"),
                               "timeout": body.get("timeout"),
                               "workflow": body.get("workflow"),
+                              "submit_path": body.get("submit_path"),
+                              "poll_path": body.get("poll_path"),
+                              "body_template": body.get("body_template"),
                               "tool": body.get("tool")}),
                           prompt=prompt, provider=str(body.get("provider") or ""),
                           model=str(body.get("model") or ""),
@@ -250,7 +252,45 @@ async def media_file(name: str, user: dict = Depends(current_user)):
 async def providers(user: dict = Depends(current_user)):
     """给前端的参数抽屉用：有哪些引擎可选，不用管理员权限也能看到名单。"""
     return {
-        "video": {"providers": list(video_gen.PROVIDERS), "labels": dict(video_gen.PROVIDER_LABEL)},
+        "video": {"providers": list(video_gen.PROVIDERS), "labels": dict(video_gen.PROVIDER_LABEL),
+                  "presets": video_gen.presets()},
         "image": {"providers": list(image_gen.PROVIDERS), "labels": dict(image_gen.PROVIDER_LABEL)},
         "audio": {"voices": [{"group": g, "value": v, "name": n} for g, v, n in tts.VOICES]},
     }
+
+
+@router.post("/video/probe")
+async def probe_video(body: dict, user: dict = Depends(admin_user)):
+    """「测试连接」：只探活不生成，省得用户为了验证配置白烧一次额度。"""
+    result = await video_gen.probe(
+        str(body.get("provider") or ""),
+        base_url=str(body.get("base_url") or ""),
+        api_key=str(body.get("api_key") or ""),
+        model=str(body.get("model") or ""),
+        tool=str(body.get("tool") or ""))
+    await audit(user, "media.video_probe", "视频服务探活",
+                f"provider={body.get('provider')} ok={result.get('ok')}")
+    return result
+
+
+@router.get("/ffmpeg")
+async def ffmpeg_info(user: dict = Depends(admin_user)):
+    """媒体工具面板：FFmpeg 有没有、在哪、装到哪一步了。"""
+    return video_tools.info()
+
+
+@router.post("/ffmpeg/install")
+async def ffmpeg_install(user: dict = Depends(admin_user)):
+    """一键下载安装 FFmpeg（后台跑，进度用 GET /ffmpeg 轮询）。"""
+    out = await video_tools.install()
+    await audit(user, "media.ffmpeg_install", "安装 FFmpeg", "后台任务已启动")
+    return out
+
+
+@router.post("/ffmpeg/path")
+async def ffmpeg_path(body: dict, user: dict = Depends(admin_user)):
+    """手动指定 ffmpeg.exe（文件或目录都行），给不想自动下载的人留条路。"""
+    out = video_tools.save_config_path(str(body.get("path") or ""))
+    await audit(user, "media.ffmpeg_path", "指定 FFmpeg 路径", str(body.get("path") or "")[:120])
+    return out
+

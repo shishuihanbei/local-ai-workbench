@@ -1,5 +1,31 @@
 # 更新日志
 
+## 0.11.1.0 — 2026-12-02
+
+### 视频统一入口：一套 API 接五种服务
+- **服务预设**：`video_gen` 从三 provider 扩到五种（`comfyui` 本地工作流 / `ark` 火山方舟·即梦 Seedance / `openai` 兼容接口 / `custom` 自定义工具 / `generic` 通用 HTTP 轮询）。每种都带一句话说明、价格标签和三步操作说明，控制台按卡片选，不用记概念。
+- **新增方舟方言**：`POST {base}/api/v3/contents/generations/tasks` 提交、`GET .../tasks/{id}` 轮询，从 `content.video_url` 取片；模型 ID 不在代码里写死，缺了就明确提示去「模型广场」复制，不偷偷替换用户选的模型。
+- **新增通用方言（高级）**：自填提交路径、轮询路径（`{{task_id}}`）和 JSON 请求体模板（`{{prompt}} {{size}} {{seconds}} {{model}} {{width}} {{height}}`），任何「提交任务 → 拿 id → 轮询」的服务都能接进来；没填模板时退化成最朴素的 `{prompt,model,size,seconds}`。
+- **密钥管理**：视频 API Key 存在本机配置，`/api/media/config` 只回 `api_key_set` + 后四位；保存时留空即保持原 Key，`api_key_clear` 才是清除。试跑可以带临时 Key，不落库。
+- **测试连接（不烧额度）**：新增 `POST /api/media/video/probe`，ComfyUI 探 `/system_stats`、OpenAI 兼容探 `/models`、方舟探 `/api/v3/models`，200/401/403/404/405 分别给人话提示；自定义工具只查是否存在且启用。
+- **修复 0.11.0.0 隐藏缺陷**：`image_gen` / `video_gen` 的配置原先不会被 `save_config` 落盘（顶层 `DEFAULTS` 白名单里没有这两个键），重启即丢；本批补上 `image_gen` / `video_gen` / `media_tools` 三个白名单占位，配置现在真正持久化。
+- **接口面**：`/api/media/providers` 带 `presets`；`GET /api/media/config` 直接给全预设清单。
+
+### FFmpeg 工具层（转码 / 分段拼接 / 抽封面）
+- 新增 `backend/services/video_tools.py`：按「配置指定 → `platforms/ffmpeg` → PATH」探测 ffmpeg；`probe()` 解析时长与分辨率、`thumbnail()` 抽帧做封面、`normalize()` 统一转 H.264 mp4、`concat()` 多段先规整再拼。
+- **自动收口**：视频生成返回前走 `finalize()`——多段结果自动合并成一条 mp4，源容器不是 mp4（webm/mov 等）一律真转码成 H.264 mp4，`mime` 与文件名同步纠正成 `video/mp4` / `.mp4`，并抽一帧写进媒体条目的 `preview`（前端 `<video poster>` 直接生效）、回填准确时长。没装 FFmpeg 时安全降级，只在 `meta.needs_ffmpeg` 上标记，不影响出片。
+- **一键安装**：`POST /api/media/ffmpeg/install` 后台下载（BtbN / gyan.dev 两个源，失败自动换），解压出 `ffmpeg.exe` 放到 `platforms/ffmpeg`；`GET /api/media/ffmpeg` 给出进度、版本、路径；装不上时提示手动放文件，`POST /api/media/ffmpeg/path` 可指定任意路径。
+- **控制台新增「媒体工具」面板**：状态条（已就绪 / 安装进度 / 没检测到）、一键下载安装、重新检测、手动路径，装好后提示「多段自动合并」。
+
+### 控制台与前端
+- 「视频生成」面板重排为小白流程：① 选服务（卡片，带说明/价格/三步引导）→ ② 填 Key（password，标注「留空＝不改」，附获取入口）→ ③ 写描述、保存 / 测试连接 / 试跑；接口地址、分辨率、时长、帧率、超时、工作流、自定义工具、通用模板全部收进「高级设置」折叠，且按所选服务自动显隐。
+- 用户端 `/视频` 弹窗保持三项（描述 / 时长 / 比例），不暴露任何服务概念。
+
+### 验收
+- 全量 pytest：834 passed / 2 skipped（新增 `tests/test_p11_1_video.py` 22 例：预设完整性、Key 掩码与保留/清除、ark 与 generic 请求体、探活本地校验、FFmpeg 解析与降级、接口面）。
+- 手工验收：控制台视频面板（服务卡片 + Key + 高级折叠）、媒体工具面板（FFmpeg 状态）、接口 `/api/media/config` `/api/media/providers` `/api/media/ffmpeg` 全部 200，配置保存后重启仍在。
+- 端到端（本地 mock 视频服务）：`provider=openai` 走 `/v1/videos` 提交 → 轮询 → 下载 webm 源，经 FFmpeg 收口后产出 `video.mp4`（`mime=video/mp4`、`duration=3.0`、`preview=.jpg`、`meta.converted=true`），素材库可预览可下载。
+
 ## 0.11.0.0 — 2026-12-02
 
 ### 统一媒体生成层（3.4.4 从「生图接口归一」扩到图片 / 视频 / 音频 / 文件）

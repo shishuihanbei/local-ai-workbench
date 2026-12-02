@@ -164,6 +164,10 @@ DEFAULTS: dict[str, Any] = {
     "assist_allow_attachments": False,   # 带附件的请求是否允许上云（默认不允许）
     "assist_open_to_all": True,           # 补强模型对所有账号开放，不受单用户模型白名单限制
     "assist_sensitive_words": "",        # 额外敏感词，逗号分隔；命中只走本地
+    # 媒体生成引擎的配置快照由各自服务维护（这里只做「允许落盘」的白名单占位）
+    "image_gen": {},
+    "video_gen": {},
+    "media_tools": {},
 }
 
 _SECRET_FILE = DATA_DIR / "secret.key"

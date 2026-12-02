@@ -2767,6 +2767,79 @@ html[data-theme="dark"] .plugin-card { background: rgba(255, 255, 255, .03); }
 .vid-wide { grid-column: 1 / -1; }
 .vid-actions { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; }
 
+/* 视频服务卡片：一眼看清「选哪个、花不花钱、要填什么」 */
+.vid-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+  margin: 4px 0 14px;
+}
+.vid-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  text-align: left;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  cursor: pointer;
+  transition: border-color .15s, box-shadow .15s, transform .1s;
+}
+.vid-preset:hover { border-color: #c3cdf3; transform: translateY(-1px); }
+.vid-preset.active {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(79, 110, 247, .12);
+  background: linear-gradient(180deg, rgba(79, 110, 247, .06), transparent);
+}
+.vid-preset b { font-size: 13.5px; font-weight: 650; }
+.vid-preset span { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.vid-preset i { font-size: 11px; font-style: normal; color: #6b7ee0; background: rgba(79, 110, 247, .08);
+  padding: 2px 8px; border-radius: 999px; }
+.vid-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+  background: rgba(79, 110, 247, .05);
+  border: 1px dashed rgba(79, 110, 247, .25);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.vid-guide b { color: var(--text); font-weight: 600; }
+.vid-guide ol { margin: 2px 0 0 18px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.vid-inline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 12px; }
+.vid-link { font-size: 12px; color: var(--brand); text-decoration: none; }
+.vid-link:hover { text-decoration: underline; }
+.vid-adv { margin: 4px 0 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
+.vid-adv summary { cursor: pointer; font-size: 12.5px; color: var(--muted); user-select: none; }
+.vid-adv summary:hover { color: var(--text); }
+.vid-adv .form-grid { margin-top: 10px; }
+
+/* 媒体工具：FFmpeg 状态条 */
+.ff-state {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  margin-bottom: 10px;
+}
+.ff-state code { font-size: 12px; color: var(--muted); word-break: break-all; }
+.ff-state small { color: var(--muted); word-break: break-all; }
+.ff-ok { color: #16a34a; font-weight: 600; }
+.ff-busy { color: var(--brand); font-weight: 600; }
+.ff-bad { color: #dc2626; font-weight: 600; }
+.ff-warn { color: #b45309; font-weight: 600; }
+.ff-bar { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.ff-bar i { display: block; height: 100%; background: var(--brand); transition: width .3s; }
+
 /* 素材库：缩略图网格，视频/音频给静态图标，图片直接出缩略 */
 .media-lib {
   display: grid;

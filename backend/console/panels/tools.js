@@ -61,6 +61,9 @@ async function loadToolsAdmin() {
   if (typeof loadMediaLibrary === "function") {
     try { await loadMediaLibrary(); } catch (e) { /* 素材库读不到不影响主表 */ }
   }
+  if (typeof loadFfmpeg === "function") {
+    try { await loadFfmpeg(); } catch (e) { /* 媒体工具状态读不到不影响主表 */ }
+  }
 }
 
 async function loadToolTemplates() {
@@ -554,32 +557,109 @@ async function runImage() {
 
 /* ---------------- 视频生成 ---------------- */
 let VID_CONFIG = {};
+let VID_CLEAR_KEY = false;
+
+function vidPreset(id) {
+  return (VID_CONFIG.presets || []).find((p) => p.id === (id || VID_CONFIG.provider)) || {};
+}
+
+function renderVideoPresets() {
+  const box = $("vidPresets");
+  if (!box) return;
+  const list = VID_CONFIG.presets || [];
+  const cur = VID_CONFIG.provider || "ark";
+  box.innerHTML = list.map((p) => `<button type="button" class="vid-preset${p.id === cur ? " active" : ""}"
+      data-vid-preset="${esc(p.id)}">
+      <b>${esc(p.label)}</b>
+      <span>${esc(p.tagline || "")}</span>
+      <i>${esc(p.cost || "")}</i>
+    </button>`).join("");
+}
+
+function syncVideoFields() {
+  const prov = VID_CONFIG.provider || "ark";
+  const preset = vidPreset(prov);
+  const need = new Set(preset.need || []);
+  const opt = new Set(preset.optional || []);
+  const showKey = need.has("api_key") || opt.has("api_key");
+  const showBase = need.has("base_url") || prov === "openai" || prov === "generic";
+  const showModel = need.has("model") || opt.has("model") || prov === "comfyui";
+  if ($("vidKeyField")) $("vidKeyField").hidden = !showKey;
+  if ($("vidBaseField")) $("vidBaseField").hidden = !showBase;
+  if ($("vidModelField")) $("vidModelField").hidden = !showModel;
+  if ($("vidBaseLabel")) {
+    $("vidBaseLabel").textContent = prov === "comfyui" ? "ComfyUI 地址"
+      : prov === "generic" ? "服务地址" : "接口地址";
+  }
+  const modelLabel = $("vidModelField") ? $("vidModelField").querySelector("span") : null;
+  if (modelLabel) {
+    modelLabel.textContent = prov === "ark" ? "模型 ID（方舟「模型广场」里复制）"
+      : prov === "comfyui" ? "模型名（可空）" : "模型 ID（可空）";
+  }
+  document.querySelectorAll(".vid-only").forEach((el) => {
+    el.hidden = el.dataset.prov !== prov;
+  });
+  const steps = preset.steps || [];
+  if ($("vidGuide")) {
+    $("vidGuide").innerHTML = steps.length
+      ? `<b>${esc(preset.label || "")}</b> · ${esc(preset.cost || "")}
+         <ol>${steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : "";
+  }
+  if ($("vidKeyLink")) {
+    $("vidKeyLink").hidden = !preset.key_url;
+    if (preset.key_url) $("vidKeyLink").href = preset.key_url;
+  }
+  if ($("vidKeyState")) {
+    const tail = VID_CONFIG.api_key_tail || "";
+    $("vidKeyState").textContent = VID_CONFIG.api_key_set
+      ? `已保存 Key${tail ? `（尾号 ${tail}）` : ""}，这里留空＝不改动` : "还没填 Key";
+  }
+  if ($("vidClearKey")) $("vidClearKey").hidden = !VID_CONFIG.api_key_set;
+}
+
+function selectVideoProvider(id) {
+  if (!id) return;
+  VID_CONFIG.provider = id;
+  const preset = vidPreset(id);
+  if ($("vidBase") && preset.base_url) $("vidBase").value = preset.base_url;
+  renderVideoPresets();
+  syncVideoFields();
+}
 
 function fillVideoForm(cfg) {
   VID_CONFIG = cfg || {};
-  if (!$("vidProvider")) return;
-  $("vidProvider").value = cfg.provider || "openai";
-  $("vidBase").value = cfg.base_url || "";
-  $("vidModel").value = cfg.model || "";
-  $("vidSize").value = cfg.size || "1280x720";
-  $("vidSeconds").value = String(Number(cfg.seconds) || 5);
-  $("vidFps").value = String(Number(cfg.fps) || 24);
-  $("vidTimeout").value = String(Number(cfg.timeout) || 300);
-  $("vidTool").value = cfg.tool || "";
-  $("vidWorkflow").value = cfg.workflow || "";
-  $("videoHint").textContent = cfg.workflow_hint
-    || `当前：${cfg.provider || "openai"} · ${cfg.base_url || "未填地址"} · ${cfg.size || ""}`;
+  if (!$("vidProvider") && !$("vidPresets")) return;
+  if ($("vidBase")) $("vidBase").value = cfg.base_url || "";
+  if ($("vidModel")) $("vidModel").value = cfg.model || "";
+  if ($("vidKey")) $("vidKey").value = "";
+  if ($("vidSize")) $("vidSize").value = cfg.size || "1280x720";
+  if ($("vidSeconds")) $("vidSeconds").value = String(Number(cfg.seconds) || 5);
+  if ($("vidFps")) $("vidFps").value = String(Number(cfg.fps) || 24);
+  if ($("vidTimeout")) $("vidTimeout").value = String(Number(cfg.timeout) || 300);
+  if ($("vidTool")) $("vidTool").value = cfg.tool || "";
+  if ($("vidWorkflow")) $("vidWorkflow").value = cfg.workflow || "";
+  if ($("vidSubmitPath")) $("vidSubmitPath").value = cfg.submit_path || "";
+  if ($("vidPollPath")) $("vidPollPath").value = cfg.poll_path || "";
+  if ($("vidBodyTemplate")) $("vidBodyTemplate").value = cfg.body_template || "";
+  renderVideoPresets();
+  syncVideoFields();
+  if ($("videoHint")) {
+    const prov = cfg.provider || "ark";
+    const label = (cfg.labels || {})[prov] || prov;
+    $("videoHint").textContent = `当前：${label}${cfg.model ? ` · ${cfg.model}` : ""}`
+      + `${cfg.base_url ? ` · ${cfg.base_url}` : ""} · ${cfg.size || ""}`;
+  }
 }
 
 async function loadVideoConfig() {
-  if (!$("vidProvider")) return;
+  if (!$("vidPresets")) return;
   const d = await api("/api/media/config");
   fillVideoForm(d.video || {});
 }
 
-async function saveVideoConfig() {
+function videoPayload() {
   const video = {
-    provider: $("vidProvider").value,
+    provider: VID_CONFIG.provider || "ark",
     base_url: $("vidBase").value.trim(),
     model: $("vidModel").value.trim(),
     size: $("vidSize").value.trim() || "1280x720",
@@ -588,10 +668,41 @@ async function saveVideoConfig() {
     timeout: Number($("vidTimeout").value) || 300,
     tool: $("vidTool").value.trim(),
     workflow: $("vidWorkflow").value,
+    submit_path: $("vidSubmitPath").value.trim(),
+    poll_path: $("vidPollPath").value.trim(),
+    body_template: $("vidBodyTemplate").value,
   };
+  const key = $("vidKey").value.trim();
+  if (key) video.api_key = key;
+  if (VID_CLEAR_KEY) video.api_key_clear = true;
+  return video;
+}
+
+async function saveVideoConfig() {
+  const video = videoPayload();
   const r = await api("/api/media/config", { method: "POST", body: JSON.stringify({ video }) });
+  VID_CLEAR_KEY = false;
   fillVideoForm(r.video || video);
   uiToast("视频配置已保存");
+}
+
+async function runVideoProbe() {
+  const box = $("videoPreview");
+  const prov = VID_CONFIG.provider || "ark";
+  const key = $("vidKey").value.trim() || "";
+  box.innerHTML = '<div class="hint">正在测试连接…（不会消耗生成额度）</div>';
+  const r = await api("/api/media/video/probe", {
+    method: "POST",
+    body: JSON.stringify({
+      provider: prov,
+      base_url: $("vidBase").value.trim(),
+      api_key: key,
+      model: $("vidModel").value.trim(),
+      tool: $("vidTool").value.trim(),
+    }),
+  });
+  const icon = r.ok ? "✅" : "⚠️";
+  box.innerHTML = `<div class="hint">${icon} ${esc(r.message || "")}${r.hint ? `<br><small>${esc(r.hint)}</small>` : ""}</div>`;
 }
 
 /* 试跑是异步任务：卡片里跑进度条，结束再换播放器，跟对话里看到的一致 */
@@ -632,20 +743,95 @@ async function runVideoTest() {
   if (!prompt) throw new Error("先写画面描述");
   const box = $("videoPreview");
   box.innerHTML = '<div class="hint">提交任务…</div>';
+  const v = videoPayload();
   const body = {
     prompt,
-    provider: $("vidProvider").value,
-    base_url: $("vidBase").value.trim(),
-    model: $("vidModel").value.trim(),
-    size: $("vidSize").value.trim(),
-    seconds: Number($("vidSeconds").value) || 0,
-    fps: Number($("vidFps").value) || 0,
-    timeout: Number($("vidTimeout").value) || 0,
-    tool: $("vidTool").value.trim(),
-    workflow: $("vidWorkflow").value,
+    provider: v.provider,
+    base_url: v.base_url,
+    model: v.model,
+    api_key: v.api_key || "",
+    size: v.size,
+    seconds: v.seconds,
+    fps: v.fps,
+    timeout: v.timeout,
+    tool: v.tool,
+    workflow: v.workflow,
+    submit_path: v.submit_path,
+    poll_path: v.poll_path,
+    body_template: v.body_template,
   };
   const job = await api("/api/media/video/test", { method: "POST", body: JSON.stringify(body) });
   watchVideoJob(job.id, box);
+}
+
+/* ---------------- 媒体工具（FFmpeg） ---------------- */
+let FF_POLL = null;
+
+function renderFfmpeg(d) {
+  if (!$("ffState")) return;
+  const st = d.state || {};
+  if (d.available) {
+    $("ffState").innerHTML = `<span class="ff-ok">✔ 已就绪</span>
+      <code>${esc(d.version || d.path || "")}</code>
+      <small>${esc(d.path || "")}</small>`;
+    if ($("ffHint")) $("ffHint").textContent = "多段视频会自动合并成一条，非 mp4 会自动转成 mp4，并自动抽封面。";
+    if ($("ffInstall")) $("ffInstall").hidden = true;
+    return;
+  }
+  if ($("ffInstall")) $("ffInstall").hidden = false;
+  if (st.running) {
+    $("ffState").innerHTML = `<span class="ff-busy">正在安装 ${Number(st.progress) || 0}%</span>
+      <div class="ff-bar"><i style="width:${Math.max(2, Number(st.progress) || 0)}%"></i></div>
+      <small>${esc(st.stage || "准备中")}${st.source ? ` · ${esc(st.source)}` : ""}</small>`;
+  } else if (st.error) {
+    $("ffState").innerHTML = `<span class="ff-bad">⚠ 没装上</span><small>${esc(st.error)}</small>`;
+  } else {
+    $("ffState").innerHTML = '<span class="ff-warn">○ 没检测到 FFmpeg</span><small>装上之后才有转码 / 拼接 / 抽封面</small>';
+  }
+  if ($("ffHint")) {
+    $("ffHint").textContent = d.hint || `安装目录：${d.install_dir || ""}`;
+  }
+}
+
+async function loadFfmpeg() {
+  if (!$("ffState")) return;
+  try {
+    renderFfmpeg(await api("/api/media/ffmpeg"));
+  } catch (e) {
+    $("ffState").innerHTML = `<span class="ff-bad">读取失败</span><small>${esc(e.message || "")}</small>`;
+  }
+}
+
+function pollFfmpeg() {
+  if (FF_POLL) clearInterval(FF_POLL);
+  FF_POLL = setInterval(async () => {
+    try {
+      const d = await api("/api/media/ffmpeg");
+      renderFfmpeg(d);
+      if (!(d.state || {}).running) {
+        clearInterval(FF_POLL);
+        FF_POLL = null;
+        if (d.available) uiToast("FFmpeg 装好了");
+      }
+    } catch (e) {
+      clearInterval(FF_POLL);
+      FF_POLL = null;
+    }
+  }, 1500);
+}
+
+async function installFfmpeg() {
+  await api("/api/media/ffmpeg/install", { method: "POST", body: "{}" });
+  uiToast("开始下载 FFmpeg（约 100 MB，进度看这里）");
+  pollFfmpeg();
+}
+
+async function saveFfmpegPath() {
+  const path = $("ffPath").value.trim();
+  if (!path) throw new Error("先填 ffmpeg.exe 的路径");
+  const d = await api("/api/media/ffmpeg/path", { method: "POST", body: JSON.stringify({ path }) });
+  renderFfmpeg(d);
+  uiToast(d.available ? "路径已生效" : "这个路径里没找到 ffmpeg.exe");
 }
 
 /* ---------------- 素材库 ---------------- */
@@ -715,6 +901,17 @@ document.addEventListener("click", (ev) => {
   if (ev.target.closest("#saveVideo")) saveVideoConfig().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#testVideo")) runVideoTest().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#refreshVideo")) loadVideoConfig().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#probeVideo")) runVideoProbe().catch((e) => uiToast(e.message, "bad"));
+  const presetBtn = ev.target.closest("[data-vid-preset]");
+  if (presetBtn) selectVideoProvider(presetBtn.dataset.vidPreset);
+  if (ev.target.closest("#vidClearKey")) {
+    VID_CLEAR_KEY = true;
+    $("vidKey").value = "";
+    uiToast("点「保存配置」后才会真正清除");
+  }
+  if (ev.target.closest("#ffRedetect")) loadFfmpeg().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#ffInstall")) installFfmpeg().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#ffPathSave")) saveFfmpegPath().catch((e) => uiToast(e.message, "bad"));
   const star = ev.target.closest("[data-media-star]");
   if (star) {
     const on = !star.closest(".media-lib-item").classList.contains("starred");
@@ -728,6 +925,6 @@ document.addEventListener("click", (ev) => {
 });
 
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
-Object.assign(window, { loadToolsAdmin, loadVideoConfig, loadMediaLibrary });
+Object.assign(window, { loadToolsAdmin, loadVideoConfig, loadMediaLibrary, loadFfmpeg });
 
-export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, probeMcp, readMcpForm, readToolForm, roleLabel, runImage, saveImageConfig, saveMcp, saveTool, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName };
+export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, probeMcp, readMcpForm, readToolForm, renderFfmpeg, renderVideoPresets, roleLabel, runImage, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, selectVideoProvider, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoPayload };
