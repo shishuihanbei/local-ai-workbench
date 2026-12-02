@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from ..config import load_config, save_config
 from ..db import audit, execute, fetch_all, fetch_one
 from ..security import admin_user, current_user
-from ..services import attachments, executor, kb, kb_embed, kb_ingest
+from ..services import attachments, executor, kb, kb_embed, kb_ingest, vector_store
 
 router = APIRouter(prefix="/api/kb", tags=["kb"])
 my_router = APIRouter(prefix="/api/my/kb", tags=["my-kb"])
@@ -295,7 +295,14 @@ async def kb_tuning(user: dict = Depends(admin_user)):
             "开启向量重排时：候选块余弦相似度 0.65 + 关键词覆盖 0.35",
             "父子块开启时：命中一块后带上同文档相邻块，最多 900 字",
         ],
+        "store": vector_store.list_stores(cfg),
     }
+
+
+@router.get("/stores")
+async def kb_stores(user: dict = Depends(admin_user)):
+    """检索存储适配器清单：当前用哪个、哪些可用、哪些只是预留。"""
+    return vector_store.list_stores(load_config())
 
 
 class TuningBody(BaseModel):

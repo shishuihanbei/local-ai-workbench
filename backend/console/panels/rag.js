@@ -14,6 +14,15 @@ async function loadRagPanel() {
     + `${t.parent_context === false ? " · 父子块已关" : " · 父子块已开"}`;
   $("ragPipe").innerHTML = (t.pipeline || []).map((s, i) => `
     <li><span class="rag-step">${i + 1}</span><span>${esc(s)}</span></li>`).join("");
+  const store = t.store || { current: "sqlite", items: [] };
+  if ($("ragStores")) {
+    $("ragStores").innerHTML = store.items.map((s) => `
+      <div class="rag-store">
+        <span class="badge ${s.available ? "good" : "off"}">${esc(s.label)}</span>
+        <span class="hint">${esc(s.detail)}</span>
+        ${s.current ? '<span class="badge good">当前</span>' : ""}
+      </div>`).join("");
+  }
   S.rag = t;
 }
 

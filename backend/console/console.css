@@ -2583,6 +2583,9 @@ html[data-theme="dark"] {
   background: var(--brand); color: #fff; font-size: 11px; font-weight: 700;
 }
 .rag-sub { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.rag-stores { display: flex; flex-direction: column; gap: 7px; }
+.rag-store { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.rag-store .hint { color: var(--muted); }
 .rag-sub-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .rag-sub-head span:first-child { font-weight: 600; color: var(--text); }
 .rag-textarea {
