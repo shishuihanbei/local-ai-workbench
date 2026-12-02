@@ -168,6 +168,60 @@ MODEL_DOWNLOAD_ACTIVE = "model_download_active"
 MODEL_COPY_PRESENT = "model_copy_present"
 MODEL_REMOVE_FAILED = "model_remove_failed"
 
+# 管理面：审计 / 供应商 / 技能 / 敏感词 / 工具 / MCP / 图像
+AUDIT_RECORD_NOT_FOUND = "audit_record_not_found"
+TRACE_ID_REQUIRED = "trace_id_required"
+TRACE_NOT_FOUND = "trace_not_found"
+PROVIDER_NAME_TAKEN = "provider_name_taken"
+PROVIDER_NOT_FOUND = "provider_not_found"
+PROVIDER_NO_MODELS = "provider_no_models"
+PROVIDER_CONFIG_INVALID = "provider_config_invalid"
+SKILL_NAME_REQUIRED = "skill_name_required"
+SKILL_BUILTIN_DUP = "skill_builtin_dup"
+SKILL_ICON_INVALID = "skill_icon_invalid"
+SKILL_NAME_TAKEN = "skill_name_taken"
+SKILL_NOT_FOUND = "skill_not_found"
+CONTACT_EMAIL_INVALID = "contact_email_invalid"
+BRANDING_LOGO_INVALID = "branding_logo_invalid"
+SENSITIVE_WORD_REQUIRED = "sensitive_word_required"
+SENSITIVE_WORD_TOO_LONG = "sensitive_word_too_long"
+SENSITIVE_ACTION_INVALID = "sensitive_action_invalid"
+SENSITIVE_WORD_DUP = "sensitive_word_dup"
+SENSITIVE_WORD_NOT_FOUND = "sensitive_word_not_found"
+PROMPT_REQUIRED = "prompt_required"
+ASSISTANT_NOT_FOUND = "assistant_not_found"
+TOOL_CONFIG_INVALID = "tool_config_invalid"
+TOOL_NOT_FOUND = "tool_not_found"
+MCP_CONFIG_INVALID = "mcp_config_invalid"
+MCP_SERVER_NOT_FOUND = "mcp_server_not_found"
+MCP_CONNECT_FAILED = "mcp_connect_failed"
+IMAGE_CONFIG_INVALID = "image_config_invalid"
+
+# 协作：智能体 / 小队 / 公告 / 工单 / 对话分享
+FIELD_REQUIRED = "field_required"
+FIELD_TOO_LONG = "field_too_long"
+VISIBILITY_INVALID = "visibility_invalid"
+NOTICE_LEVEL_INVALID = "notice_level_invalid"
+TICKET_STATUS_INVALID = "ticket_status_invalid"
+TICKET_PRIORITY_INVALID = "ticket_priority_invalid"
+AGENT_NAME_TAKEN = "agent_name_taken"
+AGENT_NOT_FOUND = "agent_not_found"
+SQUAD_NAME_TAKEN = "squad_name_taken"
+SQUAD_OWNER_NOT_FOUND = "squad_owner_not_found"
+SQUAD_NOT_FOUND = "squad_not_found"
+MEMBER_NOT_FOUND = "member_not_found"
+MEMBER_ROLE_INVALID = "member_role_invalid"
+SQUAD_OWNER_PROTECTED = "squad_owner_protected"
+NOTICE_NOT_FOUND = "notice_not_found"
+TICKET_NOT_FOUND = "ticket_not_found"
+TICKET_ASSIGNEE_NOT_FOUND = "ticket_assignee_not_found"
+SHARE_NOT_FOUND = "share_not_found"
+SQUAD_FORBIDDEN = "squad_forbidden"
+SHARE_NOT_OWNED = "share_not_owned"
+DIALOG_NOT_SHARED = "dialog_not_shared"
+SHARE_INVALID = "share_invalid"
+SHARE_NOT_ACCESSIBLE = "share_not_accessible"
+
 
 class APIError(HTTPException):
     """带错误码的 HTTPException。
@@ -321,6 +375,56 @@ CODE_LABELS: dict[str, str] = {
     "model_download_active": "模型正在下载或拉取",
     "model_copy_present": "本地副本仍在",
     "model_remove_failed": "删除模型副本失败",
+    "audit_record_not_found": "调用记录不存在",
+    "trace_id_required": "缺少 trace_id",
+    "trace_not_found": "这条 trace 没有记录",
+    "provider_name_taken": "同名供应商已存在",
+    "provider_not_found": "供应商不存在",
+    "provider_no_models": "供应商还没有模型",
+    "provider_config_invalid": "供应商路由配置不是合法 JSON",
+    "skill_name_required": "技能名称不能为空",
+    "skill_builtin_dup": "技能名称与内置技能重复",
+    "skill_icon_invalid": "图标不在可选范围内",
+    "skill_name_taken": "同名技能已存在",
+    "skill_not_found": "自定义技能不存在",
+    "contact_email_invalid": "联系人邮箱格式不正确",
+    "branding_logo_invalid": "品牌标识图片不合法",
+    "sensitive_word_required": "敏感词不能为空",
+    "sensitive_word_too_long": "单个敏感词超长",
+    "sensitive_action_invalid": "敏感词动作不合法",
+    "sensitive_word_dup": "敏感词已在词库里",
+    "sensitive_word_not_found": "敏感词不存在",
+    "prompt_required": "提示词不能留空",
+    "assistant_not_found": "助手不存在",
+    "tool_config_invalid": "工具配置不合法",
+    "tool_not_found": "工具不存在",
+    "mcp_config_invalid": "MCP 服务器配置不合法",
+    "mcp_server_not_found": "MCP 服务器不存在",
+    "mcp_connect_failed": "MCP 服务器连接失败",
+    "image_config_invalid": "图像生成配置不合法",
+    "field_required": "字段不能为空",
+    "field_too_long": "字段超出长度限制",
+    "visibility_invalid": "可见范围取值不合法",
+    "notice_level_invalid": "公告级别取值不合法",
+    "ticket_status_invalid": "工单状态取值不合法",
+    "ticket_priority_invalid": "工单优先级取值不合法",
+    "agent_name_taken": "智能体名称已存在",
+    "agent_not_found": "智能体不存在",
+    "squad_name_taken": "小队名称已存在",
+    "squad_owner_not_found": "小队所有者不存在",
+    "squad_not_found": "小队不存在或不在小组内",
+    "member_not_found": "找不到这个成员",
+    "member_role_invalid": "成员角色取值不合法",
+    "squad_owner_protected": "不能移除小队所有者",
+    "notice_not_found": "公告不存在",
+    "ticket_not_found": "工单不存在",
+    "ticket_assignee_not_found": "指派的管理员不存在",
+    "share_not_found": "分享不存在",
+    "squad_forbidden": "只有小队长可以操作",
+    "share_not_owned": "只能操作自己的分享",
+    "dialog_not_shared": "这段对话还没共享到小队",
+    "share_invalid": "分享条件不满足",
+    "share_not_accessible": "分享不存在、已失效或无权访问",
     "error": "未分类错误",
 }
 
@@ -355,6 +459,19 @@ BUSINESS_CODES = (
     MODEL_CANCEL_NOT_SUPPORTED, LOCAL_DEPLOY_DISABLED, MODEL_STANDALONE_ENGINE,
     MODEL_START_FAILED, MODEL_TYPE_UNSUPPORTED, MODEL_FILE_TOO_LARGE,
     MODEL_DOWNLOAD_ACTIVE, MODEL_COPY_PRESENT, MODEL_REMOVE_FAILED,
+    AUDIT_RECORD_NOT_FOUND, TRACE_ID_REQUIRED, TRACE_NOT_FOUND, PROVIDER_NAME_TAKEN,
+    PROVIDER_NOT_FOUND, PROVIDER_NO_MODELS, PROVIDER_CONFIG_INVALID, SKILL_NAME_REQUIRED, SKILL_BUILTIN_DUP,
+    SKILL_ICON_INVALID, SKILL_NAME_TAKEN, SKILL_NOT_FOUND, CONTACT_EMAIL_INVALID,
+    BRANDING_LOGO_INVALID, SENSITIVE_WORD_REQUIRED, SENSITIVE_WORD_TOO_LONG,
+    SENSITIVE_ACTION_INVALID, SENSITIVE_WORD_DUP, SENSITIVE_WORD_NOT_FOUND, PROMPT_REQUIRED,
+    ASSISTANT_NOT_FOUND, TOOL_CONFIG_INVALID, TOOL_NOT_FOUND, MCP_CONFIG_INVALID,
+    MCP_SERVER_NOT_FOUND, MCP_CONNECT_FAILED, IMAGE_CONFIG_INVALID,
+    FIELD_REQUIRED, FIELD_TOO_LONG, VISIBILITY_INVALID, NOTICE_LEVEL_INVALID,
+    TICKET_STATUS_INVALID, TICKET_PRIORITY_INVALID, AGENT_NAME_TAKEN, AGENT_NOT_FOUND,
+    SQUAD_NAME_TAKEN, SQUAD_OWNER_NOT_FOUND, SQUAD_NOT_FOUND, MEMBER_NOT_FOUND,
+    MEMBER_ROLE_INVALID, SQUAD_OWNER_PROTECTED, NOTICE_NOT_FOUND, TICKET_NOT_FOUND,
+    TICKET_ASSIGNEE_NOT_FOUND, SHARE_NOT_FOUND, SQUAD_FORBIDDEN, SHARE_NOT_OWNED,
+    DIALOG_NOT_SHARED, SHARE_INVALID, SHARE_NOT_ACCESSIBLE,
 )
 
 

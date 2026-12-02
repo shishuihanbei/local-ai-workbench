@@ -5,9 +5,12 @@ import json
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
+from ..errors import (
+    FIELD_REQUIRED, FIELD_TOO_LONG, VISIBILITY_INVALID, NOTICE_LEVEL_INVALID, TICKET_STATUS_INVALID, TICKET_PRIORITY_INVALID, AGENT_NAME_TAKEN, AGENT_NOT_FOUND, SQUAD_NAME_TAKEN, SQUAD_OWNER_NOT_FOUND, SQUAD_NOT_FOUND, MEMBER_NOT_FOUND, MEMBER_ROLE_INVALID, SQUAD_OWNER_PROTECTED, NOTICE_NOT_FOUND, TICKET_NOT_FOUND, TICKET_ASSIGNEE_NOT_FOUND, SHARE_NOT_FOUND, SQUAD_FORBIDDEN, SHARE_NOT_OWNED, DIALOG_NOT_SHARED, SHARE_INVALID, SHARE_NOT_ACCESSIBLE, error,
+)
 from ..db import audit, execute, fetch_all, fetch_one
 from ..security import (SESSION_COOKIE, admin_user, current_user, session_user,
                         user_from_any_token)
@@ -29,9 +32,9 @@ async def optional_user(request: Request) -> dict[str, Any] | None:
 def _text(value: str, *, limit: int, label: str) -> str:
     value = (value or "").strip()
     if not value:
-        raise HTTPException(400, f"{label}不能为空")
+        raise error(400, f"{label}不能为空", FIELD_REQUIRED)
     if len(value) > limit:
-        raise HTTPException(400, f"{label}不能超过 {limit} 字")
+        raise error(400, f"{label}不能超过 {limit} 字", FIELD_TOO_LONG)
     return value
 
 
@@ -118,25 +121,25 @@ class ShareBody(BaseModel):
 
 def _check_visibility(value: str) -> str:
     if value not in collab.AGENT_VISIBILITIES:
-        raise HTTPException(400, "可见范围只能是 public、squad 或 private")
+        raise error(400, "可见范围只能是 public、squad 或 private", VISIBILITY_INVALID)
     return value
 
 
 def _check_level(value: str) -> str:
     if value not in collab.ANNOUNCEMENT_LEVELS:
-        raise HTTPException(400, "公告级别只能是 info、warning 或 important")
+        raise error(400, "公告级别只能是 info、warning 或 important", NOTICE_LEVEL_INVALID)
     return value
 
 
 def _check_ticket_status(value: str) -> str:
     if value not in collab.TICKET_STATUSES:
-        raise HTTPException(400, "工单状态只能是 open、processing、resolved 或 closed")
+        raise error(400, "工单状态只能是 open、processing、resolved 或 closed", TICKET_STATUS_INVALID)
     return value
 
 
 def _check_priority(value: str) -> str:
     if value not in collab.TICKET_PRIORITIES:
-        raise HTTPException(400, "优先级只能是 low、normal 或 high")
+        raise error(400, "优先级只能是 low、normal 或 high", TICKET_PRIORITY_INVALID)
     return value
 
 
@@ -158,7 +161,7 @@ async def create_agent(body: AgentBody, user: dict = Depends(admin_user)):
     name = _text(body.name, limit=60, label="智能体名称")
     visibility = _check_visibility(body.visibility)
     if await fetch_one("SELECT id FROM agents WHERE LOWER(name)=LOWER(?)", (name,)):
-        raise HTTPException(400, "这个智能体名称已经存在")
+        raise error(400, "这个智能体名称已经存在", AGENT_NAME_TAKEN)
     now = time.time()
     aid = await execute(
         "INSERT INTO agents(name,description,avatar,system_prompt,model,visibility,owner_id,"
@@ -174,7 +177,7 @@ async def create_agent(body: AgentBody, user: dict = Depends(admin_user)):
 async def patch_agent(aid: int, body: AgentPatch, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM agents WHERE id=?", (aid,))
     if not row:
-        raise HTTPException(404, "智能体不存在")
+        raise error(404, "智能体不存在", AGENT_NOT_FOUND)
     values: dict[str, Any] = {}
     for key, value in body.model_dump(exclude_none=True).items():
         if key == "visibility":
@@ -183,7 +186,7 @@ async def patch_agent(aid: int, body: AgentPatch, user: dict = Depends(admin_use
             name = _text(value, limit=60, label="智能体名称")
             dup = await fetch_one("SELECT id FROM agents WHERE LOWER(name)=LOWER(?) AND id<>?", (name, aid))
             if dup:
-                raise HTTPException(400, "这个智能体名称已经存在")
+                raise error(400, "这个智能体名称已经存在", AGENT_NAME_TAKEN)
             values[key] = name
         elif key in ("description", "avatar", "system_prompt", "model"):
             values[key] = (value or "").strip()
@@ -203,7 +206,7 @@ async def patch_agent(aid: int, body: AgentPatch, user: dict = Depends(admin_use
 async def delete_agent(aid: int, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT name FROM agents WHERE id=?", (aid,))
     if not row:
-        raise HTTPException(404, "智能体不存在")
+        raise error(404, "智能体不存在", AGENT_NOT_FOUND)
     await execute("DELETE FROM agents WHERE id=?", (aid,))
     await audit(user, "agent.delete", row["name"])
     return {"ok": True}
@@ -240,11 +243,11 @@ async def admin_squads(user: dict = Depends(admin_user)):
 async def create_squad(body: SquadBody, user: dict = Depends(admin_user)):
     name = _text(body.name, limit=60, label="小队名称")
     if await fetch_one("SELECT id FROM squads WHERE LOWER(name)=LOWER(?)", (name,)):
-        raise HTTPException(400, "这个小队名称已经存在")
+        raise error(400, "这个小队名称已经存在", SQUAD_NAME_TAKEN)
     owner_id = int(body.owner_id or user["id"])
     owner = await fetch_one("SELECT id,username FROM users WHERE id=?", (owner_id,))
     if not owner:
-        raise HTTPException(400, "小队所有者不存在")
+        raise error(400, "小队所有者不存在", SQUAD_OWNER_NOT_FOUND)
     now = time.time()
     sid = await execute(
         "INSERT INTO squads(name,description,owner_id,created_at,updated_at) VALUES(?,?,?,?,?)",
@@ -259,7 +262,7 @@ async def create_squad(body: SquadBody, user: dict = Depends(admin_user)):
 async def admin_squad_detail(sid: int, user: dict = Depends(admin_user)):
     data = await collab.squad_detail(sid, user)
     if not data:
-        raise HTTPException(404, "小队不存在")
+        raise error(404, "小队不存在", SQUAD_NOT_FOUND)
     return data
 
 
@@ -270,7 +273,7 @@ async def patch_squad(sid: int, body: SquadPatch, user: dict = Depends(admin_use
         name = _text(values["name"], limit=60, label="小队名称")
         dup = await fetch_one("SELECT id FROM squads WHERE LOWER(name)=LOWER(?) AND id<>?", (name, sid))
         if dup:
-            raise HTTPException(400, "这个小队名称已经存在")
+            raise error(400, "这个小队名称已经存在", SQUAD_NAME_TAKEN)
         values["name"] = name
     if values:
         values["updated_at"] = time.time()
@@ -283,7 +286,7 @@ async def patch_squad(sid: int, body: SquadPatch, user: dict = Depends(admin_use
 async def delete_squad(sid: int, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT name FROM squads WHERE id=?", (sid,))
     if not row:
-        raise HTTPException(404, "小队不存在")
+        raise error(404, "小队不存在", SQUAD_NOT_FOUND)
     await execute("DELETE FROM squads WHERE id=?", (sid,))
     await audit(user, "squad.delete", row["name"])
     return {"ok": True}
@@ -313,7 +316,7 @@ async def admin_remove_squad_agent(sid: int, aid: int, user: dict = Depends(admi
 async def _require_squad(sid: int, user: dict, *, allow_admin: bool = True) -> dict[str, Any]:
     squad = await collab.squad_for_user(sid, user, allow_admin=allow_admin)
     if not squad:
-        raise HTTPException(404, "小队不存在或你不在这个小组")
+        raise error(404, "小队不存在或你不在这个小组", SQUAD_NOT_FOUND)
     return squad
 
 
@@ -321,9 +324,9 @@ async def _add_squad_member(sid: int, body: MemberBody, user: dict) -> dict[str,
     await _require_squad(sid, user)
     target = await fetch_one("SELECT id,username FROM users WHERE username=?", (body.username.strip(),))
     if not target:
-        raise HTTPException(404, "找不到这个用户")
+        raise error(404, "找不到这个用户", MEMBER_NOT_FOUND)
     if body.role not in collab.SQUAD_ROLES:
-        raise HTTPException(400, "成员角色只能是 owner 或 member")
+        raise error(400, "成员角色只能是 owner 或 member", MEMBER_ROLE_INVALID)
     await execute(
         "INSERT OR REPLACE INTO squad_members(squad_id,user_id,role,joined_at) VALUES(?,?,?,?)",
         (sid, target["id"], body.role, time.time()))
@@ -334,7 +337,7 @@ async def _add_squad_member(sid: int, body: MemberBody, user: dict) -> dict[str,
 async def _remove_squad_member(sid: int, uid: int, user: dict) -> dict[str, Any]:
     squad = await _require_squad(sid, user)
     if int(uid) == int(squad["owner_id"]):
-        raise HTTPException(400, "不能移除小队所有者，请先转移或删除小队")
+        raise error(400, "不能移除小队所有者，请先转移或删除小队", SQUAD_OWNER_PROTECTED)
     await execute("DELETE FROM squad_members WHERE squad_id=? AND user_id=?", (sid, uid))
     return {"ok": True}
 
@@ -343,7 +346,7 @@ async def _add_squad_agent(sid: int, body: SquadAgentBody, user: dict) -> dict[s
     await _require_squad(sid, user)
     agent = await fetch_one("SELECT id,name FROM agents WHERE id=?", (body.agent_id,))
     if not agent:
-        raise HTTPException(404, "智能体不存在")
+        raise error(404, "智能体不存在", AGENT_NOT_FOUND)
     await execute("INSERT OR IGNORE INTO squad_agents(squad_id,agent_id,added_at) VALUES(?,?,?)",
                   (sid, body.agent_id, time.time()))
     return {"ok": True}
@@ -380,7 +383,7 @@ async def create_announcement(body: AnnouncementBody, user: dict = Depends(admin
 async def patch_announcement(aid: int, body: AnnouncementPatch, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT title FROM announcements WHERE id=?", (aid,))
     if not row:
-        raise HTTPException(404, "公告不存在")
+        raise error(404, "公告不存在", NOTICE_NOT_FOUND)
     values: dict[str, Any] = {}
     for key, value in body.model_dump(exclude_none=True).items():
         if key == "level":
@@ -401,7 +404,7 @@ async def patch_announcement(aid: int, body: AnnouncementPatch, user: dict = Dep
 async def delete_announcement(aid: int, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT title FROM announcements WHERE id=?", (aid,))
     if not row:
-        raise HTTPException(404, "公告不存在")
+        raise error(404, "公告不存在", NOTICE_NOT_FOUND)
     await execute("DELETE FROM announcements WHERE id=?", (aid,))
     await audit(user, "announcement.delete", row["title"])
     return {"ok": True}
@@ -440,7 +443,7 @@ async def _ticket_count(status: str) -> int:
 async def admin_ticket_detail(tid: int, user: dict = Depends(admin_user)):
     data = await collab.ticket_detail(tid, user)
     if not data:
-        raise HTTPException(404, "工单不存在")
+        raise error(404, "工单不存在", TICKET_NOT_FOUND)
     return data
 
 
@@ -448,7 +451,7 @@ async def admin_ticket_detail(tid: int, user: dict = Depends(admin_user)):
 async def patch_ticket(tid: int, body: TicketPatch, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM tickets WHERE id=?", (tid,))
     if not row:
-        raise HTTPException(404, "工单不存在")
+        raise error(404, "工单不存在", TICKET_NOT_FOUND)
     values: dict[str, Any] = {}
     if body.status is not None:
         values["status"] = _check_ticket_status(body.status)
@@ -457,7 +460,7 @@ async def patch_ticket(tid: int, body: TicketPatch, user: dict = Depends(admin_u
     if body.assignee_id is not None:
         assignee = await fetch_one("SELECT id,username FROM users WHERE id=?", (body.assignee_id,))
         if not assignee:
-            raise HTTPException(400, "指派的管理员不存在")
+            raise error(400, "指派的管理员不存在", TICKET_ASSIGNEE_NOT_FOUND)
         values["assignee_id"] = assignee["id"]
         values["assignee_name"] = assignee["username"]
     if values:
@@ -472,7 +475,7 @@ async def patch_ticket(tid: int, body: TicketPatch, user: dict = Depends(admin_u
 async def admin_reply_ticket(tid: int, body: TicketReply, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT title,status FROM tickets WHERE id=?", (tid,))
     if not row:
-        raise HTTPException(404, "工单不存在")
+        raise error(404, "工单不存在", TICKET_NOT_FOUND)
     now = time.time()
     await execute(
         "INSERT INTO ticket_messages(ticket_id,user_id,username,role,content,created_at) "
@@ -498,7 +501,7 @@ async def admin_shares(limit: int = Query(100, ge=1, le=300), user: dict = Depen
 async def admin_delete_share(share_id: int, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT title FROM conversation_shares WHERE id=?", (share_id,))
     if not row:
-        raise HTTPException(404, "分享不存在")
+        raise error(404, "分享不存在", SHARE_NOT_FOUND)
     await execute("DELETE FROM conversation_shares WHERE id=?", (share_id,))
     await audit(user, "share.delete", row["title"])
     return {"ok": True}
@@ -519,7 +522,7 @@ async def list_my_squads(user: dict = Depends(current_user)):
 async def create_my_squad(body: SquadBody, user: dict = Depends(current_user)):
     name = _text(body.name, limit=60, label="小队名称")
     if await fetch_one("SELECT id FROM squads WHERE LOWER(name)=LOWER(?)", (name,)):
-        raise HTTPException(400, "这个小队名称已经存在")
+        raise error(400, "这个小队名称已经存在", SQUAD_NAME_TAKEN)
     now = time.time()
     sid = await execute(
         "INSERT INTO squads(name,description,owner_id,created_at,updated_at) VALUES(?,?,?,?,?)",
@@ -533,7 +536,7 @@ async def create_my_squad(body: SquadBody, user: dict = Depends(current_user)):
 async def my_squad_detail(sid: int, user: dict = Depends(current_user)):
     data = await collab.squad_detail(sid, user)
     if not data:
-        raise HTTPException(404, "小队不存在或你不在这个小组")
+        raise error(404, "小队不存在或你不在这个小组", SQUAD_NOT_FOUND)
     return data
 
 
@@ -541,7 +544,7 @@ async def my_squad_detail(sid: int, user: dict = Depends(current_user)):
 async def patch_my_squad(sid: int, body: SquadPatch, user: dict = Depends(current_user)):
     squad = await _require_squad(sid, user, allow_admin=False)
     if squad["owner_id"] != user["id"]:
-        raise HTTPException(403, "只有小队长可以修改小队")
+        raise error(403, "只有小队长可以修改小队", SQUAD_FORBIDDEN)
     values = {k: (v or "").strip() for k, v in body.model_dump(exclude_none=True).items()}
     if values:
         values["updated_at"] = time.time()
@@ -554,7 +557,7 @@ async def patch_my_squad(sid: int, body: SquadPatch, user: dict = Depends(curren
 async def delete_my_squad(sid: int, user: dict = Depends(current_user)):
     squad = await _require_squad(sid, user, allow_admin=False)
     if squad["owner_id"] != user["id"]:
-        raise HTTPException(403, "只有小队长可以删除小队")
+        raise error(403, "只有小队长可以删除小队", SQUAD_FORBIDDEN)
     await execute("DELETE FROM squads WHERE id=?", (sid,))
     return {"ok": True}
 
@@ -563,7 +566,7 @@ async def delete_my_squad(sid: int, user: dict = Depends(current_user)):
 async def add_my_squad_member(sid: int, body: MemberBody, user: dict = Depends(current_user)):
     squad = await _require_squad(sid, user, allow_admin=False)
     if squad["owner_id"] != user["id"]:
-        raise HTTPException(403, "只有小队长可以添加成员")
+        raise error(403, "只有小队长可以添加成员", SQUAD_FORBIDDEN)
     return await _add_squad_member(sid, body, user)
 
 
@@ -571,7 +574,7 @@ async def add_my_squad_member(sid: int, body: MemberBody, user: dict = Depends(c
 async def remove_my_squad_member(sid: int, uid: int, user: dict = Depends(current_user)):
     squad = await _require_squad(sid, user, allow_admin=False)
     if squad["owner_id"] != user["id"]:
-        raise HTTPException(403, "只有小队长可以移除成员")
+        raise error(403, "只有小队长可以移除成员", SQUAD_FORBIDDEN)
     return await _remove_squad_member(sid, uid, user)
 
 
@@ -579,7 +582,7 @@ async def remove_my_squad_member(sid: int, uid: int, user: dict = Depends(curren
 async def add_my_squad_agent(sid: int, body: SquadAgentBody, user: dict = Depends(current_user)):
     squad = await _require_squad(sid, user, allow_admin=False)
     if squad["owner_id"] != user["id"]:
-        raise HTTPException(403, "只有小队长可以绑定智能体")
+        raise error(403, "只有小队长可以绑定智能体", SQUAD_FORBIDDEN)
     return await _add_squad_agent(sid, body, user)
 
 
@@ -587,7 +590,7 @@ async def add_my_squad_agent(sid: int, body: SquadAgentBody, user: dict = Depend
 async def remove_my_squad_agent(sid: int, aid: int, user: dict = Depends(current_user)):
     squad = await _require_squad(sid, user, allow_admin=False)
     if squad["owner_id"] != user["id"]:
-        raise HTTPException(403, "只有小队长可以解绑智能体")
+        raise error(403, "只有小队长可以解绑智能体", SQUAD_FORBIDDEN)
     await execute("DELETE FROM squad_agents WHERE squad_id=? AND agent_id=?", (sid, aid))
     return {"ok": True}
 
@@ -598,7 +601,7 @@ async def share_to_squad(sid: int, body: dict, user: dict = Depends(current_user
     cid = int(body.get("conversation_id") or 0)
     conv = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not conv:
-        raise HTTPException(404, "只能共享自己的对话")
+        raise error(404, "只能共享自己的对话", SHARE_NOT_OWNED)
     await execute("INSERT OR IGNORE INTO squad_conversations(squad_id,conversation_id,shared_by,created_at) "
                   "VALUES(?,?,?,?)", (sid, cid, user["id"], time.time()))
     await execute("UPDATE squads SET updated_at=? WHERE id=?", (time.time(), sid))
@@ -611,7 +614,7 @@ async def read_squad_conversation(sid: int, cid: int, user: dict = Depends(curre
     shared = await fetch_one(
         "SELECT 1 FROM squad_conversations WHERE squad_id=? AND conversation_id=?", (sid, cid))
     if not shared:
-        raise HTTPException(404, "这段对话还没有共享到小队")
+        raise error(404, "这段对话还没有共享到小队", DIALOG_NOT_SHARED)
     conv = await fetch_one("SELECT id,title,model,created_at,updated_at FROM conversations WHERE id=?", (cid,))
     messages = await fetch_all(
         "SELECT role,content,created_at FROM messages WHERE conversation_id=? AND role IN ('user','assistant') "
@@ -646,7 +649,7 @@ async def create_my_ticket(body: TicketCreate, user: dict = Depends(current_user
 async def my_ticket_detail(tid: int, user: dict = Depends(current_user)):
     data = await collab.ticket_detail(tid, user, allow_admin=False)
     if not data:
-        raise HTTPException(404, "工单不存在")
+        raise error(404, "工单不存在", TICKET_NOT_FOUND)
     return data
 
 
@@ -654,7 +657,7 @@ async def my_ticket_detail(tid: int, user: dict = Depends(current_user)):
 async def my_ticket_reply(tid: int, body: TicketReply, user: dict = Depends(current_user)):
     data = await collab.ticket_detail(tid, user, allow_admin=False)
     if not data:
-        raise HTTPException(404, "工单不存在")
+        raise error(404, "工单不存在", TICKET_NOT_FOUND)
     now = time.time()
     await execute(
         "INSERT INTO ticket_messages(ticket_id,user_id,username,role,content,created_at) "
@@ -671,7 +674,7 @@ async def create_share(cid: int, body: ShareBody, user: dict = Depends(current_u
         conversation_id=cid, user=user, visibility=body.visibility,
         squad_id=body.squad_id, expires_days=body.expires_days)
     if not share:
-        raise HTTPException(400, "无法分享：请确认对话属于你，且小队分享已选择自己的小队")
+        raise error(400, "无法分享：请确认对话属于你，且小队分享已选择自己的小队", SHARE_INVALID)
     return share
 
 
@@ -687,9 +690,9 @@ async def my_shares(user: dict = Depends(current_user)):
 async def delete_my_share(share_id: int, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT owner_id,title FROM conversation_shares WHERE id=?", (share_id,))
     if not row:
-        raise HTTPException(404, "分享不存在")
+        raise error(404, "分享不存在", SHARE_NOT_FOUND)
     if row["owner_id"] != user["id"] and user.get("role") != "admin":
-        raise HTTPException(403, "只能撤销自己的分享")
+        raise error(403, "只能撤销自己的分享", SHARE_NOT_OWNED)
     await execute("DELETE FROM conversation_shares WHERE id=?", (share_id,))
     return {"ok": True}
 
@@ -699,5 +702,5 @@ async def read_share(token: str, request: Request):
     user = await optional_user(request)
     data = await collab.read_share(token, user)
     if not data:
-        raise HTTPException(404, "分享不存在、已失效或无权访问")
+        raise error(404, "分享不存在、已失效或无权访问", SHARE_NOT_ACCESSIBLE)
     return data

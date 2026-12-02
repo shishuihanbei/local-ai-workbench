@@ -9,9 +9,12 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from pydantic import BaseModel, Field
 
+from ..errors import (
+    AUDIT_RECORD_NOT_FOUND, TRACE_ID_REQUIRED, TRACE_NOT_FOUND, PROVIDER_DISABLED, PROVIDER_NAME_TAKEN, PROVIDER_NOT_FOUND, PROVIDER_NO_MODELS, PROVIDER_CONFIG_INVALID, SKILL_NAME_REQUIRED, SKILL_BUILTIN_DUP, SKILL_ICON_INVALID, SKILL_NAME_TAKEN, SKILL_NOT_FOUND, CONTACT_EMAIL_INVALID, BRANDING_LOGO_INVALID, SENSITIVE_WORD_REQUIRED, SENSITIVE_WORD_TOO_LONG, SENSITIVE_ACTION_INVALID, SENSITIVE_WORD_DUP, SENSITIVE_WORD_NOT_FOUND, PROMPT_REQUIRED, ASSISTANT_NOT_FOUND, TOOL_CONFIG_INVALID, TOOL_NOT_FOUND, MCP_CONFIG_INVALID, MCP_SERVER_NOT_FOUND, MCP_CONNECT_FAILED, IMAGE_CONFIG_INVALID, error,
+)
 from ..db import MIGRATIONS, audit, execute, fetch_all, fetch_one
 from ..config import load_config, save_config
 from ..repo import observability
@@ -501,7 +504,7 @@ async def diagnose(user: dict = Depends(admin_user)):
 async def request_detail(rid: int, user: dict = Depends(admin_user)):
     detail = await observability.request_detail(rid)
     if not detail:
-        raise HTTPException(404, "记录不存在")
+        raise error(404, "记录不存在", AUDIT_RECORD_NOT_FOUND)
     return detail
 
 
@@ -510,10 +513,10 @@ async def trace_timeline(trace_id: str, user: dict = Depends(admin_user)):
     """把一条 trace 的请求、span、审计串成时间线（轻量编排视图）。"""
     tid = (trace_id or "").strip()[:64]
     if not tid:
-        raise HTTPException(400, "缺少 trace_id")
+        raise error(400, "缺少 trace_id", TRACE_ID_REQUIRED)
     req, spans, audits = await observability.trace_records(tid)
     if not req and not spans and not audits:
-        raise HTTPException(404, "这条 trace 没有记录，可能已被清理或还没有落到本机")
+        raise error(404, "这条 trace 没有记录，可能已被清理或还没有落到本机", TRACE_NOT_FOUND)
     t0 = float((req or {}).get("created_at") or (audits[0]["ts"] if audits else 0) or 0)
     events: list[dict[str, Any]] = []
     if req:
@@ -661,7 +664,7 @@ async def list_providers(user: dict = Depends(admin_user)):
 async def create_provider(body: ProviderBody, user: dict = Depends(admin_user)):
     exists = await fetch_one("SELECT id FROM providers WHERE name=?", (body.name,))
     if exists:
-        raise HTTPException(400, "同名供应商已存在")
+        raise error(400, "同名供应商已存在", PROVIDER_NAME_TAKEN)
     await execute(
         "INSERT INTO providers(name,kind,base_url,api_key,models,price_in,price_out,timeout,enabled,note,created_at) "
         "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -676,7 +679,7 @@ async def create_provider(body: ProviderBody, user: dict = Depends(admin_user)):
 async def update_provider(pid: int, body: ProviderPatch, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM providers WHERE id=?", (pid,))
     if not row:
-        raise HTTPException(404, "供应商不存在")
+        raise error(404, "供应商不存在", PROVIDER_NOT_FOUND)
     data = body.model_dump(exclude_none=True)
     if "models" in data:
         data["models"] = clean_model_list(data["models"])
@@ -767,7 +770,7 @@ async def providers_health(user: dict = Depends(admin_user)):
 async def test_provider(pid: int, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM providers WHERE id=?", (pid,))
     if not row:
-        raise HTTPException(404, "供应商不存在")
+        raise error(404, "供应商不存在", PROVIDER_NOT_FOUND)
     return await _probe_provider(row)
 
 
@@ -821,12 +824,12 @@ async def put_assist(body: AssistBody, user: dict = Depends(admin_user)):
     if body.provider_id:
         row = await fetch_one("SELECT * FROM providers WHERE id=?", (body.provider_id,))
         if not row:
-            raise HTTPException(404, "供应商不存在")
+            raise error(404, "供应商不存在", PROVIDER_NOT_FOUND)
         if not row["enabled"]:
-            raise HTTPException(400, "供应商已停用，请先启用")
+            raise error(400, "供应商已停用，请先启用", PROVIDER_DISABLED)
         models = [m.strip() for m in str(row["models"] or "").split(",") if m.strip()]
         if not body.model and not models:
-            raise HTTPException(400, "这个供应商还没有模型，请先到供应商页补齐")
+            raise error(400, "这个供应商还没有模型，请先到供应商页补齐", PROVIDER_NO_MODELS)
     cfg = load_config()
     cfg.update({
         "assist_enabled": bool(body.enabled),
@@ -869,7 +872,7 @@ async def create_route(body: RouteBody, user: dict = Depends(admin_user)):
     try:
         json.loads(body.model_map); json.loads(body.fallback)
     except Exception:
-        raise HTTPException(400, "model_map / fallback 必须是合法 JSON")
+        raise error(400, "model_map / fallback 必须是合法 JSON", PROVIDER_CONFIG_INVALID)
     await execute(
         "INSERT INTO routes(name,strategy,provider_id,model_map,fallback,enabled,note,created_at) "
         "VALUES(?,?,?,?,?,?,?,?)",
@@ -1006,15 +1009,15 @@ class SkillPatch(BaseModel):
 def _check_skill_name(name: str) -> str:
     value = " ".join(name.split())
     if not value:
-        raise HTTPException(400, "技能名称不能为空")
+        raise error(400, "技能名称不能为空", SKILL_NAME_REQUIRED)
     if value in {s["name"] for s in skills.SKILLS}:
-        raise HTTPException(400, "技能名称和内置技能重复")
+        raise error(400, "技能名称和内置技能重复", SKILL_BUILTIN_DUP)
     return value
 
 
 def _check_icon(icon: str) -> str:
     if icon not in SKILL_ICONS:
-        raise HTTPException(400, "图标不在可选范围内")
+        raise error(400, "图标不在可选范围内", SKILL_ICON_INVALID)
     return icon
 
 
@@ -1027,7 +1030,7 @@ async def list_skills(user: dict = Depends(admin_user)):
 async def create_skill(body: SkillBody, user: dict = Depends(admin_user)):
     name = _check_skill_name(body.name)
     if await fetch_one("SELECT id FROM custom_skills WHERE name=?", (name,)):
-        raise HTTPException(400, "同名技能已存在")
+        raise error(400, "同名技能已存在", SKILL_NAME_TAKEN)
     now = time.time()
     sid = await execute(
         "INSERT INTO custom_skills(name,hint,icon,prompt,enabled,sort,created_at,updated_at) "
@@ -1043,12 +1046,12 @@ async def create_skill(body: SkillBody, user: dict = Depends(admin_user)):
 async def patch_skill(sid: int, body: SkillPatch, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM custom_skills WHERE id=?", (sid,))
     if not row:
-        raise HTTPException(404, "自定义技能不存在")
+        raise error(404, "自定义技能不存在", SKILL_NOT_FOUND)
     data: dict[str, Any] = {}
     if body.name is not None:
         name = _check_skill_name(body.name)
         if await fetch_one("SELECT id FROM custom_skills WHERE name=? AND id<>?", (name, sid)):
-            raise HTTPException(400, "同名技能已存在")
+            raise error(400, "同名技能已存在", SKILL_NAME_TAKEN)
         data["name"] = name
     if body.hint is not None:
         data["hint"] = body.hint.strip()
@@ -1074,7 +1077,7 @@ async def patch_skill(sid: int, body: SkillPatch, user: dict = Depends(admin_use
 async def delete_skill(sid: int, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT name FROM custom_skills WHERE id=?", (sid,))
     if not row:
-        raise HTTPException(404, "自定义技能不存在")
+        raise error(404, "自定义技能不存在", SKILL_NOT_FOUND)
     await execute("DELETE FROM custom_skills WHERE id=?", (sid,))
     skills.reload_custom()
     await audit(user, "skill.delete", row["name"], f"id={sid}")
@@ -1097,7 +1100,7 @@ async def get_org(user: dict = Depends(admin_user)):
 async def put_org(body: OrgBody, user: dict = Depends(admin_user)):
     fields = body.model_dump(exclude_unset=True)
     if fields.get("org_contact_email") and "@" not in str(fields["org_contact_email"]):
-        raise HTTPException(400, "联系人邮箱格式不正确")
+        raise error(400, "联系人邮箱格式不正确", CONTACT_EMAIL_INVALID)
     cfg = load_config()
     for k, v in fields.items():
         if isinstance(v, str):
@@ -1123,7 +1126,7 @@ async def upload_org_logo(file: UploadFile = File(...), user: dict = Depends(adm
     try:
         result = branding.save_logo(raw)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise error(400, str(e), BRANDING_LOGO_INVALID)
     await audit(user, "org.logo", file.filename or "logo", f"size={len(raw)}")
     return {"ok": True, **result}
 
@@ -1167,9 +1170,9 @@ class WordBulkBody(BaseModel):
 def _word(value: str) -> str:
     word = " ".join((value or "").split())
     if not word:
-        raise HTTPException(400, "敏感词不能为空")
+        raise error(400, "敏感词不能为空", SENSITIVE_WORD_REQUIRED)
     if len(word) > 80:
-        raise HTTPException(400, "单个敏感词不能超过 80 字")
+        raise error(400, "单个敏感词不能超过 80 字", SENSITIVE_WORD_TOO_LONG)
     return word
 
 
@@ -1221,7 +1224,7 @@ async def put_moderation(body: ModerationBody, user: dict = Depends(admin_user))
     input_action = moderation.normalize_action(body.input_action, "")
     output_action = moderation.normalize_action(body.output_action, "")
     if not input_action or not output_action:
-        raise HTTPException(400, "动作只能是 block、replace 或 warn")
+        raise error(400, "动作只能是 block、replace 或 warn", SENSITIVE_ACTION_INVALID)
     cfg = load_config()
     cfg.update({
         "moderation_enabled": bool(body.enabled),
@@ -1242,7 +1245,7 @@ async def add_moderation_word(body: WordBody, user: dict = Depends(admin_user)):
     word = _word(body.word)
     exists = await fetch_one("SELECT id FROM sensitive_words WHERE LOWER(word)=LOWER(?)", (word,))
     if exists:
-        raise HTTPException(400, "这个敏感词已经在词库里")
+        raise error(400, "这个敏感词已经在词库里", SENSITIVE_WORD_DUP)
     await execute(
         "INSERT INTO sensitive_words(word,category,enabled,note,created_at) VALUES(?,?,?,?,?)",
         (word, body.category.strip(), 1 if body.enabled else 0, body.note.strip(), time.time()))
@@ -1277,14 +1280,14 @@ async def bulk_moderation_words(body: WordBulkBody, user: dict = Depends(admin_u
 async def patch_moderation_word(wid: int, body: WordPatch, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM sensitive_words WHERE id=?", (wid,))
     if not row:
-        raise HTTPException(404, "敏感词不存在")
+        raise error(404, "敏感词不存在", SENSITIVE_WORD_NOT_FOUND)
     values: dict[str, Any] = {}
     if body.word is not None:
         word = _word(body.word)
         dup = await fetch_one(
             "SELECT id FROM sensitive_words WHERE LOWER(word)=LOWER(?) AND id<>?", (word, wid))
         if dup:
-            raise HTTPException(400, "这个敏感词已经在词库里")
+            raise error(400, "这个敏感词已经在词库里", SENSITIVE_WORD_DUP)
         values["word"] = word
     if body.category is not None:
         values["category"] = body.category.strip()
@@ -1304,7 +1307,7 @@ async def patch_moderation_word(wid: int, body: WordPatch, user: dict = Depends(
 async def delete_moderation_word(wid: int, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT word FROM sensitive_words WHERE id=?", (wid,))
     if not row:
-        raise HTTPException(404, "敏感词不存在")
+        raise error(404, "敏感词不存在", SENSITIVE_WORD_NOT_FOUND)
     await execute("DELETE FROM sensitive_words WHERE id=?", (wid,))
     moderation.invalidate()
     await audit(user, "moderation.word.delete", row["word"])
@@ -1345,7 +1348,7 @@ async def patch_preset(slug: str, body: PresetPatch, user: dict = Depends(admin_
     if body.prompt is not None:
         prompt = body.prompt.strip()
         if not prompt:
-            raise HTTPException(400, "提示词不能留空")
+            raise error(400, "提示词不能留空", PROMPT_REQUIRED)
         patch["prompt"] = prompt
     if body.use_kb is not None:
         patch["use_kb"] = 1 if body.use_kb else 0
@@ -1357,7 +1360,7 @@ async def patch_preset(slug: str, body: PresetPatch, user: dict = Depends(admin_
         patch["sort"] = int(body.sort)
     row = await presets.update(slug, patch)
     if not row:
-        raise HTTPException(404, "助手不存在")
+        raise error(404, "助手不存在", ASSISTANT_NOT_FOUND)
     await audit(user, "preset.update", slug, "fields=" + ",".join(patch) if patch else "")
     return {"ok": True, "item": row}
 
@@ -1450,7 +1453,7 @@ async def create_tool(body: ToolBody, user: dict = Depends(admin_user)):
     try:
         row = await custom_tools.save_new(body.model_dump())
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), TOOL_CONFIG_INVALID)
     await audit(user, "tool.create", body.name, f"url={body.url}")
     return {"ok": True, "item": row}
 
@@ -1463,9 +1466,9 @@ async def patch_tool(tid: int, body: ToolPatch, user: dict = Depends(admin_user)
     try:
         row = await custom_tools.update(tid, patch)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), TOOL_CONFIG_INVALID)
     if not row:
-        raise HTTPException(404, "工具不存在")
+        raise error(404, "工具不存在", TOOL_NOT_FOUND)
     await audit(user, "tool.update", row["name"], "fields=" + ",".join(patch))
     return {"ok": True, "item": row}
 
@@ -1474,7 +1477,7 @@ async def patch_tool(tid: int, body: ToolPatch, user: dict = Depends(admin_user)
 async def delete_tool(tid: int, user: dict = Depends(admin_user)):
     row = await custom_tools.get_row(tid)
     if not row:
-        raise HTTPException(404, "工具不存在")
+        raise error(404, "工具不存在", TOOL_NOT_FOUND)
     await custom_tools.remove(tid)
     await audit(user, "tool.delete", row["name"])
     return {"ok": True}
@@ -1526,7 +1529,7 @@ async def create_mcp(body: McpBody, user: dict = Depends(admin_user)):
     try:
         row = await mcp_store.save_new(body.model_dump())
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), MCP_CONFIG_INVALID)
     await audit(user, "mcp.create", row["name"], f"{row['transport']} enabled={row['enabled']}")
     return {"ok": True, "item": row}
 
@@ -1537,9 +1540,9 @@ async def patch_mcp(sid: int, body: McpPatch, user: dict = Depends(admin_user)):
     try:
         row = await mcp_store.update(sid, patch)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), MCP_CONFIG_INVALID)
     if not row:
-        raise HTTPException(404, "MCP 服务器不存在")
+        raise error(404, "MCP 服务器不存在", MCP_SERVER_NOT_FOUND)
     await audit(user, "mcp.update", row["name"], "fields=" + ",".join(patch))
     return {"ok": True, "item": row}
 
@@ -1548,7 +1551,7 @@ async def patch_mcp(sid: int, body: McpPatch, user: dict = Depends(admin_user)):
 async def delete_mcp(sid: int, user: dict = Depends(admin_user)):
     row = await mcp_store.get_row(sid)
     if not row:
-        raise HTTPException(404, "MCP 服务器不存在")
+        raise error(404, "MCP 服务器不存在", MCP_SERVER_NOT_FOUND)
     await mcp_store.remove(sid)
     await audit(user, "mcp.delete", row["name"])
     return {"ok": True}
@@ -1558,13 +1561,13 @@ async def delete_mcp(sid: int, user: dict = Depends(admin_user)):
 async def probe_mcp(sid: int, user: dict = Depends(admin_user)):
     row = await mcp_store.get_row(sid)
     if not row:
-        raise HTTPException(404, "MCP 服务器不存在")
+        raise error(404, "MCP 服务器不存在", MCP_SERVER_NOT_FOUND)
     started = time.monotonic()
     try:
         tools = await mcp_client.probe(row)
     except Exception as exc:
         await audit(user, "mcp.probe", row["name"], f"error={str(exc)[:120]}")
-        raise HTTPException(400, f"连接失败：{str(exc)[:240]}")
+        raise error(400, f"连接失败：{str(exc)[:240]}", MCP_CONNECT_FAILED)
     dur = int((time.monotonic() - started) * 1000)
     await audit(user, "mcp.probe", row["name"], f"tools={len(tools)} dur={dur}ms")
     return {"ok": True, "tools": tools, "dur_ms": dur}
@@ -1574,7 +1577,7 @@ async def probe_mcp(sid: int, user: dict = Depends(admin_user)):
 async def call_mcp(sid: int, body: McpCall, user: dict = Depends(admin_user)):
     row = await mcp_store.get_row(sid)
     if not row:
-        raise HTTPException(404, "MCP 服务器不存在")
+        raise error(404, "MCP 服务器不存在", MCP_SERVER_NOT_FOUND)
     result = await mcp_client.call_tool(row, body.tool, body.arguments)
     await audit(user, "mcp.call", f"{row['name']}/{body.tool}",
                 f"ok={result.get('ok')} dur={result.get('dur_ms')}ms")
@@ -1617,7 +1620,7 @@ async def set_image_config(body: ImageConfig, user: dict = Depends(admin_user)):
     try:
         cfg = image_gen.save(patch)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise error(400, str(exc), IMAGE_CONFIG_INVALID)
     await audit(user, "image.config", cfg["provider"],
                 f"{cfg['base_url']} model={cfg['model']} size={cfg['size']}")
     return {"ok": True, "config": cfg}

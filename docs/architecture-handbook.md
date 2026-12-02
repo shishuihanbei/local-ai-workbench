@@ -596,7 +596,7 @@ stop.ps1 → git pull → start.ps1 -NoBrowser → /api/health → 打开控制�
 | T3 | 单写者数据层 | 共享连接 + `asyncio.Lock`，SQLite WAL | 无法多实例；长事务会阻塞所有请求 | 抽 repository，迁移 PG 后去掉全局锁 |
 | T4 | 业务规则下沉到路由 | `chat.py` 770 行内直接拼 SQL、判配额 | 换库/换表结构要改 HTTP 层 | 引入 `application/` 用例层 |
 | T5 | 权限语义分散 | `role` + `admin_roles.permissions` + `allowed_models` + 4 个 kb/library 开关 | 新增权限容易漏配，行为难预测 | 收敛成单一 `Permission` 枚举 + 一张 `user_permissions` |
-| T6 | 错误契约不统一 | 部分返回 `{code}` 事件，部分抛 `HTTPException(detail=str)` | 前端只能靠文案判断 | **已解决（0.8.3.0 补 `code`；0.10.30.0–0.10.33.0 把聊天/附件/知识库/资料库/记忆/认证/用户管理/系统/模型细化到业务码、前端按 `code` 分支）**：`backend/errors.py` + 全局处理器（见 4.4 / 附录 F）；其余路由仍可继续细化 |
+| T6 | 错误契约不统一 | 部分返回 `{code}` 事件，部分抛 `HTTPException(detail=str)` | 前端只能靠文案判断 | **已解决（0.8.3.0 补 `code`；0.10.30.0–0.10.34.0 把聊天/附件/知识库/资料库/记忆/认证/用户管理/系统/模型/管理面/协作细化到业务码、前端按 `code` 分支）**：`backend/errors.py` + 全局处理器（见 4.4 / 附录 F）；其余路由仍可继续细化 |
 | T7 | 无 API 版本化 | 333 个操作平铺在 266 条路径 | 破坏性变更无法灰度、第三方接入会断 | 新能力走 `/api/v2`，旧端点加兼容层 |
 | T8 | 本地模型串行 | `services/llama.py` 单进程托管 | 100 人并发时队列化严重 | 短期靠准入限流；中期接算力池/外部 vLLM |
 | T9 | 前端零自动化测试 | `tests/` 全为后端用例 | 回归靠人工截图 | **已解决（0.8.3.0+）**：三层兜底——`tests/test_pages_smoke.py` 断言每个入口页引用的 js/css 可达；CI `frontend` job 做 `node --check` 与「每个脚本仍被某页引用」；`tests/test_e2e_smoke.py` 用 Playwright 真点 5 条路径（登录 / 发消息收流式回复 / 设置抽屉切分区 / 控制台登录并改品牌 / 分享页只读），任一条 console 报错即失败，CI `e2e` job 跑 |
@@ -1054,6 +1054,27 @@ app/
 | `model_download_active` | 409 | 模型正在下载或拉取 |
 | `model_copy_present` | 409 | 本地副本仍在 |
 | `model_remove_failed` | 409 | 删除模型副本失败 |
+
+0.10.34.0 补齐管理面与协作域（节选，完整清单见 `/api/v1/errors/codes`）：
+
+| code | 状态码 | 触发点 |
+| --- | --- | --- |
+| `audit_record_not_found` | 404 | 调用记录不存在 |
+| `trace_not_found` | 404 | trace 没有记录 |
+| `provider_not_found` | 404 | 供应商不存在 |
+| `provider_disabled` | 400 | 供应商已停用 |
+| `skill_not_found` | 404 | 自定义技能不存在 |
+| `sensitive_word_not_found` | 404 | 敏感词不存在 |
+| `tool_not_found` | 404 | 工具不存在 |
+| `mcp_server_not_found` | 404 | MCP 服务器不存在 |
+| `agent_not_found` | 404 | 智能体不存在 |
+| `squad_not_found` | 404 | 小队不存在或不在小组内 |
+| `ticket_not_found` | 404 | 工单不存在 |
+| `notice_not_found` | 404 | 公告不存在 |
+| `share_not_found` | 404 | 分享不存在 |
+| `share_not_accessible` | 404 | 分享不存在、已失效或无权访问 |
+| `squad_forbidden` | 403 | 只有小队长可以操作 |
+| `share_not_owned` | 403/404 | 只能操作自己的分享 |
 
 新增错误时优先 `raise APIError(status, message, code, extra={...})`；不确定就用普通 `HTTPException`，默认码仍然可用。
 
