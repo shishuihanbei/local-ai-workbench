@@ -1,5 +1,20 @@
 # 更新日志
 
+## 0.12.2.0 — 2026-12-03
+
+### llama.cpp 按能力挑构建，层数自己算，放不下自己退
+
+- **构建矩阵**：`installer.asset_flavor()` 从资产名读后端，`resolve_build()` 决定装哪版——显式 `llama_build` 优先；`auto` 时 Intel 核显走 **SYCL**、NVIDIA/AMD 走 **Vulkan**、没卡走 **CPU**（CUDA 构建留 0.13，不拖 CUDART 体积）；`_pick_asset()` 按平台 + 架构 + 目标后端打分，cudart/rocm/hip/openvino/arm 一律降权，目标后端没有时退到 CPU 包而不是乱装。
+- **层数不再写死 0**：`LlamaServer._plan_layers()` 启动前按设备账本算层数（`gpu_memory.plan`），`gpu_policy=cpu` 直接 0 层；显式 `gpu_layers>0` 仍优先，老配置行为不变。
+- **失败自动降档**：`_layer_candidates()` 给出「全量 → 一半 → 0 层」序列，启动失败（进程退出/健康检查超时）自动降一档重试，最终退到纯 CPU 并把降档原因写进返回消息与状态，不再一次失败就放弃。
+- **启动日志可对账**：`llama.log` 每次启动都记完整命令行（含 `-ngl`），出问题能直接看到这次到底给了几层。
+- **控制台**：部署页 llama.cpp 一栏多一行「将安装：VULKAN 版（原因）」，装之前就知道会拿哪一版。
+
+### 验收
+
+- 全量 pytest：927 passed / 2 skipped（新增 `tests/test_p12_2_build.py` 21 例：后端识别、Vulkan/CPU/SYCL 选取、平台过滤、无目标后端退 CPU、auto 跟随设备、层数降档序列、CPU 策略、显式层数优先、启动命令含 `-ngl`）。
+- 顺手修：审计写库失败不再连累模型启动（之前 audit 表异常会让加载直接抛错）。
+
 ## 0.12.1.0 — 2026-12-03
 
 ### 核显不再被当成“无显卡”，推荐与界面按真实分账说话

@@ -1248,6 +1248,29 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - 接口顺序：`/api/system/hardware` 先 `_attach_devices()` 挂账本，再 `deploy_advice.advice(prof)`，保证推荐读到新账本。
 - 控制台：显存预算卡三段——可用预算 / 专用还是共享（实测或估算）/ 系统可用内存；同名同型号合并 `×N` 并注明各块独立；计划卡带计划设备名与独显/核显标记。
 
+#### H.6 构建矩阵、自动层数与降档回退（0.12.2.0）
+
+0.12.0/0.12.1 让设备"认得出、算得准"，0.12.2 让 llama.cpp 真正按这套结果装和跑。
+
+装哪一版（`backend/services/installer.py`）：
+
+| 场景 | 选择 | 理由 |
+|---|---|---|
+| `llama_build=cpu/vulkan/sycl` | 照配置 | 管理员显式指定优先 |
+| auto + Intel 核显（有 SYCL） | `sycl` | 核显共享内存，SYCL 比 Vulkan 稳 |
+| auto + NVIDIA / AMD（有 Vulkan） | `vulkan` | 本批不发 CUDA 构建，避免拖 CUDART |
+| auto + 无可用 GPU | `cpu` | 不赌 |
+
+- `asset_flavor(name)` 从资产名读后端（`win-vulkan-x64`、`win-sycl-x64`、`win-cuda-12.4-x64`、`win-cudart-…`），没后端词就是 CPU 包。
+- `_pick_asset(assets, system, build)` 打分：平台 + x64 + 目标后端加分，`cudart/rocm/hip/openvino/arm/s390` 与错误平台减分；目标后端不存在时 CPU 包只作兜底，绝不退到 CUDA 资产。
+
+跑几层（`backend/services/llama.py`）：
+
+- `_plan_layers(cfg, path)`：`gpu_policy=cpu` → 0；否则 `inference_devices.scan()` + `gpu_memory.plan()` 算层数；算不出来或显式 `gpu_layers>0` 时用配置值（老行为）。
+- `_launch()` 拼命令并记日志（含完整命令行与 `ngl`），审计写库失败不再中断启动。
+- `_layer_candidates(ngl)`：`[ngl, ngl//2, 0]` 去重单调递减；任一档启动失败（进程退出或 90s 健康检查超时）自动下一档，成功后返回消息里写"显存不足，已从 N 层降到 M 层"。
+- 控制台部署页 llama.cpp 栏展示「将安装：<后端> 版（原因）」，来自 `installer.status()["llama_build"]`。
+
 （文档结束）
 
 

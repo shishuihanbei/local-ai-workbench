@@ -174,10 +174,23 @@ function renderInstall(st) {
   const showLlama = !!llama.installed || !!st.install.running;
   if ($("installRow")) $("installRow").hidden = !showLlama;
   if ($("depsRow")) $("depsRow").hidden = !showLlama;
+  const build = st.llama_build || {};
+  const buildText = build.build
+    ? `将安装：${String(build.build).toUpperCase()} 版（${build.reason || ""}）`
+    : "";
+  // 没装的时候就先把“会装哪一版”摆出来，别等点下去才知道
+  if ($("buildInfo")) {
+    $("buildInfo").hidden = !buildText || !!llama.installed;
+    $("buildInfo").textContent = buildText;
+  }
+  const buildLine = build.build
+    ? `<div class="mono">将安装：${esc(String(build.build).toUpperCase())} 版（${esc(build.reason || "")}）</div>`
+    : "";
   $("installInfo").innerHTML = `
     <div class="status-line"><span class="dot ${llama.installed ? "on" : ""}"></span>
       <b>${llama.installed ? "llama.cpp 备用已就绪" : "llama.cpp 备用安装中"}</b></div>
     <div class="mono">${esc(llama.installed ? (llama.path + (llama.version ? " · " + cleanVersion(llama.version) : "")) : "安装后会写入 " + llama.llama_dir)}</div>
+    ${buildLine}
     <div class="mono">模型目录：${esc(st.models_dir)} ${st.models_dir_exists ? "（存在）" : "（不存在，会自动创建）"}</div>`;
 
   $("installBtn").hidden = !!llama.installed || !st.supported;

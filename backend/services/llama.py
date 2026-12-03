@@ -46,6 +46,19 @@ def _choose_port(preferred: int) -> int | None:
     return None
 
 
+def _layer_candidates(ngl: int) -> list[int]:
+    """层数降档序列：全量 → 一半 → 纯 CPU，去重且单调不增。
+
+    显存是"预算"不是"容量"，实测可能仍 OOM；宁可自动降档，也不要一次失败就放弃。
+    """
+    ngl = max(int(ngl), 0)
+    seq: list[int] = []
+    for value in (ngl, ngl // 2, 0):
+        if value not in seq:
+            seq.append(value)
+    return seq
+
+
 class LlamaServer:
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
@@ -157,36 +170,88 @@ class LlamaServer:
         if port != preferred:
             cfg["upstream_port"] = port
         port_note = f"（端口 {preferred} 不可用，已改用 {port}）" if port != preferred else ""
+        attempt = self._plan_layers(cfg, path)
+        ngl = attempt["ngl"]
+        notes: list[str] = []
+        if attempt.get("reason"):
+            notes.append(attempt["reason"])
+
+        last_error = ""
+        for idx, layers in enumerate(_layer_candidates(ngl)):
+            ok, msg = await self._launch(str(exe), path, port, int(cfg.get("ctx") or 8192),
+                                        int(cfg.get("threads") or 6), layers, str(cfg.get("upstream_key") or ""))
+            if ok:
+                self.model_key = key
+                cfg["model"] = key
+                cfg["local_enabled"] = True
+                from ..config import save_config
+                save_config(cfg)
+                if layers != ngl:
+                    notes.append(f"显存不足，已从 {ngl} 层降到 {layers} 层")
+                suffix = f"；{'；'.join(notes)}" if notes else ""
+                return True, f"已加载 {row['label']}{port_note}{suffix}"
+            last_error = msg
+            if layers == 0:
+                break
+            notes.append(f"{layers} 层启动失败，自动降档重试")
+
+        self.error = last_error
+        return False, last_error
+
+    def _plan_layers(self, cfg: dict, path: Path) -> dict[str, Any]:
+        """按设备账本算能放几层。算不出来就退回配置里的 gpu_layers（老行为）。"""
+        explicit = int(cfg.get("gpu_layers") or 0)
+        policy = str(cfg.get("gpu_policy") or "auto")
+        if policy == "cpu":
+            return {"ngl": 0, "reason": "已指定 CPU 模式" if explicit else ""}
+        try:
+            from . import gpu_memory, hardware, inference_devices
+            prof = hardware.profile()
+            devices = list((inference_devices.scan(prof) or {}).get("devices") or [])
+            if not devices:
+                return {"ngl": explicit, "reason": "未检测到可用 GPU" if not explicit else ""}
+            plan = gpu_memory.plan(devices, path, int(cfg.get("ctx") or 8192), policy=policy,
+                                   preferred=str(cfg.get("gpu_device") or ""),
+                                   ram_free_mb=int(float(prof.get("ram_free_gb") or 0) * 1024))
+            ngl = int(plan.get("ngl") or 0)
+            if explicit:
+                ngl = explicit
+            return {"ngl": ngl, "plan": plan,
+                    "reason": f"计划 {ngl} 层（{plan.get('backend') or 'cpu'}）：{plan.get('reason') or ''}".strip()}
+        except Exception as exc:
+            return {"ngl": explicit, "reason": f"层数规划失败，用配置值：{str(exc)[:80]}"}
+
+    async def _launch(self, exe: str, path: Path, port: int, ctx: int, threads: int,
+                      ngl: int, api_key: str) -> tuple[bool, str]:
         cmd = [
-            str(exe), "-m", str(path),
+            exe, "-m", str(path),
             "--host", "127.0.0.1", "--port", str(port),
-            "-c", str(cfg.get("ctx") or 8192),
-            "-t", str(cfg.get("threads") or 6),
-            "-ngl", str(cfg.get("gpu_layers") or 0),
-            "--api-key", str(cfg.get("upstream_key") or ""),
+            "-c", str(ctx),
+            "-t", str(threads),
+            "-ngl", str(max(int(ngl), 0)),
+            "--api-key", api_key,
         ]
         LLAMA_LOG.parent.mkdir(parents=True, exist_ok=True)
         self._out = open(LLAMA_LOG, "ab", buffering=0)
-        self._out.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start {key} port={port} ===\n".encode())
+        self._out.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start port={port} ngl={ngl} ===\n".encode())
+        self._out.write((" ".join(cmd) + "\n").encode("utf-8", "ignore"))
         try:
             self.proc = subprocess.Popen(
-                cmd, cwd=str(exe.parent), stdout=self._out, stderr=subprocess.STDOUT,
+                cmd, cwd=str(Path(exe).parent), stdout=self._out, stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
             )
         except Exception as e:
             self.error = str(e)
             return False, f"启动失败：{e}"
 
-        self.model_key = key
         self.started_at = time.time()
         self.error = ""
-        cfg["model"] = key
-        cfg["local_enabled"] = True
-        from ..config import save_config
-        save_config(cfg)
-        await execute(
-            "INSERT INTO audit_logs(ts,username,action,target,detail,status) VALUES(?,?,?,?,?,?)",
-            (time.time(), "system", "model.load", key, f"pid={self.proc.pid}", "ok"))
+        try:
+            await execute(
+                "INSERT INTO audit_logs(ts,username,action,target,detail,status) VALUES(?,?,?,?,?,?)",
+                (time.time(), "system", "model.load", path.name, f"pid={self.proc.pid} ngl={ngl}", "ok"))
+        except Exception:
+            pass  # 审计写失败不能连累模型启动
 
         # 等待端口就绪（最多 90 秒）
         deadline = time.time() + 90
@@ -207,11 +272,17 @@ class LlamaServer:
                 async with httpx.AsyncClient(timeout=2) as c:
                     r = await c.get(f"http://127.0.0.1:{port}/health")
                     if r.status_code == 200:
-                        return True, f"已加载 {row['label']}{port_note}"
+                        return True, ""
             except Exception:
                 pass
             await asyncio.sleep(1.5)
-        return True, "模型仍在加载，稍后自动可用"
+        # 90 秒还没响应：进程还在就算"仍在加载"（慢盘+大模型可能超时），进程死了才算失败
+        if self.proc.poll() is not None:
+            code = self.proc.poll()
+            self.error = f"llama-server 退出码 {code}"
+            return False, f"进程已退出（exit {code}），90 秒内没起来，日志里没有更多信息"
+        self.error = "启动 90 秒仍未响应，进程还在加载"
+        return True, ""
 
     async def restore(self) -> tuple[bool, str]:
         """启动时恢复上次使用的本地模型（不阻塞服务就绪）。"""

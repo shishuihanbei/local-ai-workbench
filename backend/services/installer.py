@@ -145,26 +145,71 @@ async def fetch_json(url: str) -> dict | list:
                        "；".join(errors[-3:]))
 
 
-def _pick_asset(assets: list[dict], system: str) -> dict | None:
+BUILD_FLAVORS = ("cuda", "vulkan", "sycl", "rocm", "hip", "openvino", "arm", "cpu")
+
+
+def asset_flavor(name: str) -> str:
+    """从资产名里读构建后端。读不到就是 CPU 版（官方命名里 CPU 包不带后端词）。"""
+    low = (name or "").lower()
+    for flavor in BUILD_FLAVORS:
+        if flavor == "cpu":
+            continue
+        if flavor in low:
+            return flavor
+    return "cpu"
+
+
+def resolve_build(explicit: str = "") -> dict:
+    """决定装哪一版 llama.cpp。
+
+    显式配置优先；auto 时按设备能力：NVIDIA/AMD/Intel 都用 vulkan（本批不发 CUDA，留 0.13），
+    没显卡就 CPU。绝不因为"有 NVIDIA 卡"去挑 cuda 包——那会拖 CUDA runtime，装机体积翻倍。
+    """
+    explicit = (explicit or "").strip().lower()
+    if explicit in ("cpu", "vulkan", "sycl"):
+        return {"build": explicit, "reason": "配置指定"}
+    try:
+        from . import hardware, inference_devices
+        devices = list((inference_devices.scan(hardware.profile()) or {}).get("devices") or [])
+    except Exception as exc:
+        return {"build": "cpu", "reason": f"设备探测失败，装 CPU 版：{str(exc)[:60]}"}
+    if not devices:
+        return {"build": "cpu", "reason": "没有可用 GPU，装 CPU 版"}
+    for dev in devices:
+        backends = dev.get("backends") or {}
+        vendor = dev.get("vendor")
+        if vendor == "intel" and backends.get("sycl") and dev.get("kind") == "integrated":
+            return {"build": "sycl", "reason": f"{dev.get('name')} 是 Intel 核显，用 SYCL 构建"}
+        if backends.get("vulkan"):
+            return {"build": "vulkan", "reason": f"{dev.get('name')} 支持 Vulkan"}
+    return {"build": "cpu", "reason": "设备没有可用的 GPU 后端，装 CPU 版"}
+
+
+def _pick_asset(assets: list[dict], system: str, build: str = "auto") -> dict | None:
     zips = [a for a in assets if a["name"].endswith((".zip", ".tar.gz"))]
+    platform_keys = ("win" if system == "windows" else "ubuntu",)
+    wanted = resolve_build(build)["build"] if build == "auto" else build
+
     def rank(a):
         n = a["name"].lower()
-        score = 0
-        if system == "windows" and "win" in n:
-            score += 10
-            if "cpu" in n:
-                score += 5
-            if "x64" in n or "x86_64" in n:
-                score += 3
-            if "cuda" in n or "cudart" in n or "vulkan" in n or "arm" in n:
-                score -= 6
-        if system == "linux" and ("ubuntu" in n or "linux" in n):
-            score += 10
-            if "x64" in n:
-                score += 3
-            if any(k in n for k in ("vulkan", "cuda", "rocm", "sycl", "openvino", "arm", "s390", "cudart")):
-                score -= 8
+        if not any(k in n for k in platform_keys):
+            return -99
+        score = 10
+        if "x64" in n or "x86_64" in n:
+            score += 3
+        if any(k in n for k in ("arm", "s390", "cudart", "openvino", "hip", "rocm")):
+            score -= 8                       # 体积大、本批不验证的组合
+        flavor = asset_flavor(n)
+        if flavor == wanted:
+            score += 6
+        elif flavor == "cpu":
+            score += 1                       # 想要 GPU 版时，CPU 版只作兜底
+        else:
+            score -= 4
+        if wanted == "vulkan" and "cuda" in n:
+            score -= 4
         return score
+
     cands = sorted(zips, key=rank, reverse=True)
     return cands[0] if cands and rank(cands[0]) > 0 else None
 
@@ -172,18 +217,18 @@ def _pick_asset(assets: list[dict], system: str) -> dict | None:
 RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30"
 
 
-async def _find_release(system: str) -> tuple[dict, dict]:
+async def _find_release(system: str, build: str = "auto") -> tuple[dict, dict]:
     """官方 latest 往往只有源码，需要往前翻带预编译包的 release。"""
     rls = await fetch_json(RELEASES_API)
     if not isinstance(rls, list):
         rls = []
     for rel in rls:
-        asset = _pick_asset(rel.get("assets", []) or [], system)
+        asset = _pick_asset(rel.get("assets", []) or [], system, build)
         if asset:
             return rel, asset
     r = await fetch_json(GITHUB_API)
     if isinstance(r, dict):
-        asset = _pick_asset(r.get("assets", []) or [], system)
+        asset = _pick_asset(r.get("assets", []) or [], system, build)
         if asset:
             return r, asset
     raise RuntimeError("最近的 release 里没有适合本机的预编译包，请手动安装")
@@ -477,8 +522,10 @@ async def install_llama() -> dict:
             local_error = f"本地包安装失败：{exc}"
             _set(step="回退", msg=local_error)
     try:
-        rel, asset = await _find_release(system)
-        _set(pct=3, step="下载", msg=f"{rel.get('tag_name','')} {asset['name']}")
+        cfg = load_config()
+        choice = resolve_build(str(cfg.get("llama_build") or "auto"))
+        rel, asset = await _find_release(system, choice["build"])
+        _set(pct=3, step="下载", msg=f"{rel.get('tag_name','')} {asset['name']}（{choice['build']}：{choice['reason']}）")
         cfg = load_config()
         # 安装包统一落在 platforms\.downloads\llama.cpp，下次可直接复用
         archive = platform_store.download_dir(cfg, "llama.cpp") / asset["name"]
@@ -489,7 +536,7 @@ async def install_llama() -> dict:
         _set(running=False, ok=True, pct=100, step="完成",
              msg=f"安装完成：{exe}", finished_at=time.time())
         return {"ok": True, "path": str(exe), "tag": rel.get("tag_name", ""),
-                "sha256": digest, "asset": asset["name"]}
+                "sha256": digest, "asset": asset["name"], "build": choice["build"]}
     except Exception as e:
         if isinstance(e, DownloadCancelled):
             _set(running=False, ok=False, step="已取消", msg=str(e), error=str(e),
@@ -518,6 +565,7 @@ def status() -> dict:
         "deps_ok": all(pkgs.values()),
         "install": STATE,
         "github_proxy": cfg.get("github_proxy") or "auto",
+        "llama_build": resolve_build(str(cfg.get("llama_build") or "auto")),
         "installer_dir": str(INSTALLER_DIR),
         "offline_archive": str(local_archive() or ""),
     }
