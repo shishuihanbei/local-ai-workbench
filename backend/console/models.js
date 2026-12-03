@@ -89,10 +89,33 @@ function renderDeployAdvice(hw, platforms) {
     <div class="advice-model-grid">${modelCards}</div>`;
 }
 
+function gpuKindLabel(kind) {
+  return kind === "integrated" ? "核显（共享内存）" : (kind === "discrete" ? "独显" : "类型未知");
+}
+
+function memText(mb) {
+  const n = Number(mb) || 0;
+  if (n <= 0) return "—";
+  return n >= 1024 ? `${(n / 1024).toFixed(1)}GB` : `${Math.round(n)}MB`;
+}
+
 function renderHardware(hw, platforms) {
-  const gpuText = hw.gpus && hw.gpus.length
-    ? hw.gpus.map((g) => `${g.name} · ${(g.vram_mb / 1024).toFixed(0)}GB`).join("；")
-    : "未检测到 NVIDIA 显卡（CPU 推理）";
+  const devices = Array.isArray(hw.devices) ? hw.devices : [];
+  const grouped = {};
+  for (const d of devices) {
+    const mem = d.memory || {};
+    const cap = d.kind === "integrated" ? mem.non_local_budget_mb : mem.dedicated_mb;
+    const key = `${d.name}|${d.kind}|${cap || 0}`;
+    grouped[key] = grouped[key] || { d, cap, n: 0 };
+    grouped[key].n += 1;
+  }
+  const gpuText = devices.length
+    ? Object.values(grouped).map(({ d, cap, n }) =>
+        `${d.name}${n > 1 ? ` ×${n}` : ""} · ${gpuKindLabel(d.kind)}${cap ? " · " + memText(cap) : ""}`
+      ).join("；")
+    : (hw.gpus && hw.gpus.length
+      ? hw.gpus.map((g) => `${g.name} · ${(g.vram_mb / 1024).toFixed(0)}GB`).join("；")
+      : "未检测到可用显卡（CPU 推理）");
   const disk = (hw.disks || []).map((d) => `${d.path} 剩 ${gb(d.free_gb)}`).join("；");
   const list = platforms || (S.deployData && S.deployData.platforms) || S.platforms || [];
   const ollama = list.find((p) => p && p.key === "ollama") || {};
@@ -104,12 +127,35 @@ function renderHardware(hw, platforms) {
   const cards = [
     ["CPU", hw.cpu, `${hw.cores} 线程 · 当前占用 ${hw.cpu_percent}%`],
     ["内存", `${gb(hw.ram_total_gb)}`, `可用 ${gb(hw.ram_free_gb)}`],
-    ["显卡", gpuText, hw.gpus && hw.gpus.length ? (Math.max(...hw.gpus.map(g=>g.vram_mb))/1024 < 4 ? "显存较小，建议 CPU 推理" : "可开启 GPU 加速") : "无独显，使用 CPU 推理"],
+    ["显卡", gpuText, devices.length
+      ? (hw.memory_telemetry === "dxgi" ? "驱动预算已读取" : "未读到驱动预算，按估算显示")
+      : (hw.gpus && hw.gpus.length ? (Math.max(...hw.gpus.map(g=>g.vram_mb))/1024 < 4 ? "显存较小，建议 CPU 推理" : "可开启 GPU 加速") : "使用 CPU 推理")],
     ["磁盘", disk || "—", `模型目录 ${hw.models_dir}`],
     ["系统", hw.os, `Python ${hw.python}`],
     ["Ollama（默认）", ollamaOn ? "已安装" : "未安装",
       [cleanVersion(ollama.version), ollamaDetail].filter(Boolean).join(" · ")],
   ];
+  const ledger = Array.isArray(hw.gpu_ledger) ? hw.gpu_ledger : [];
+  if (ledger.length) {
+    const usables = ledger.map((e) => Number(e.usable_mb) || 0);
+    const same = usables.every((u) => u === usables[0]);
+    const capDetail = ledger.map((e) => `${e.kind === "integrated" ? "共享" : "专用"} ${memText(e.local_budget_mb || e.non_local_budget_mb)}${e.confidence === "measured" ? "" : "（估算）"}`).join("；");
+    cards.splice(3, 0, [
+      "显存预算",
+      same
+        ? `${memText(usables[0])} 可用${ledger.length > 1 ? ` ×${ledger.length} 块` : ""}`
+        : ledger.map((e) => `${memText(e.usable_mb)} 可用`).join("；"),
+      same && ledger.length > 1 ? `${capDetail}（各块独立，不合并）` : capDetail,
+    ]);
+  }
+  const plan = hw.gpu_plan;
+  if (plan && plan.device_id) {
+    cards.splice(4, 0, [
+      "本次装载计划",
+      `${String(plan.backend || "cpu").toUpperCase()} · ${plan.ngl || 0} 层`,
+      plan.reason || "",
+    ]);
+  }
   $("hwCards").innerHTML = cards.map(([k, v, s]) => `
     <div class="card"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>
   `).join("");

@@ -1,5 +1,28 @@
 # 更新日志
 
+## 0.12.0.0 — 2026-12-03
+
+### 先认清设备：核显不再被当成 CPU，显存预算不再被虚标
+
+- **设备身份统一探测**：新增 `backend/services/inference_devices.py`，Windows 走随包发布的 `dxgi_probe.ps1`（DXGI/WDDM 真实预算），Linux 走 `vulkaninfo`，mac 复用 `system_profiler`；探针不可用时整体回退旧的注册表口径，绝不抛异常。
+- **厂商按 PCI vendor id 判，不靠名字**：`0x10DE` NVIDIA / `0x1002` AMD / `0x8086` Intel / `0x106B` Apple，名字只作兜底；判不出来标 `unknown`，不猜。软件渲染器（Microsoft Basic Render Driver，vendor `0x1414`）直接过滤。
+- **两块同型号显卡是两个设备**：按 LUID 区分，`scan()` 稳定排序后分配 `gpu0/gpu1`，顺序不会因为枚举顺序变化而漂。
+- **核显识别修正**：专用显存为固件 carve-out、共享显存才是真预算的（Intel 核显 / AMD APU），判为 `integrated`；2GB 入门独显不会被误判成核显。
+- **显存账本 `gpu_memory.ledger()`**：独显只计专用（LOCAL）预算，共享（NON_LOCAL）不参与"能放权重"；核显取 `min(共享预算, 系统可用内存 - 预留)`，因为那是同一笔钱；统一 ×0.9 安全系数，缺数据标 `estimate` 而不是 0。
+- **预留账本**：`reserve / release / reserved_mb`（线程安全、同 owner 幂等覆盖），同一笔显存不会被两个引擎各算一次。
+- **层数估算**：纯 struct 读 GGUF 头拿 `block_count / embedding_length / head_count(_kv)`，按预算算能放几层、KV 要多少、放不下就明确说走 CPU；读不到结构时按体积保守估并标 `estimate`。
+- **接口**：`GET /api/system/hardware` 在原字段基础上新增 `devices` / `gpu_ledger` / `memory_telemetry` / `memory_warnings` / `gpu_plan`，老字段一个不少，前端老代码照常跑。
+- **配置**：新增 `gpu_policy`（auto/gpu/cpu）、`gpu_device`、`vram_reserve_gb`、`llama_build`，默认值都等于现有行为，升级不改变启动参数。
+
+### 控制台
+
+- 部署页「本机配置」显卡卡改成按设备列（名称 · 独显/核显 · 显存），并新增「显存预算」卡（可用多少、专用还是共享、是实测还是估算）；有当前模型时多一张「本次装载计划」（后端 · 层数 · 原因）。
+
+### 验收
+
+- 全量 pytest：903 passed / 2 skipped（新增 `tests/test_p12_devices.py` 32 例：vendor_id 优先、核显/独显判定、同名多卡按 LUID、软件适配器过滤、探针失败回退、预算不加总、预留幂等、GGUF 解析、KV 随 ctx 增长、计划分支、接口向后兼容）。
+- 实机：DXGI 探针在本机读到两块同名 GTX 650（专用 984MB / 共享 16364MB / LOCAL 预算 836MB / NON_LOCAL 15596MB），`scan()` 返回 `telemetry=dxgi` 与 `gpu0`、`gpu1`。
+
 ## 0.11.3.0 — 2026-12-02
 
 ### 视频 / 生图都能挂多条 API：按描述复杂度自动挑，失败自动换下一条

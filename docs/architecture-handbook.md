@@ -1202,6 +1202,42 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - **顶层字段指向主用那条**：旧写法（只传 `provider` / `base_url` / …）改的是「`fixed` 指定那条，否则第一条」，避免出现「改了但没生效」。
 - **接口**：`/api/media/config`（video 段）与 `/api/admin/image/config` 都接受 `services` / `mode` / `fixed_id`；新增 `POST /api/media/route/preview` 只解释不生成；`/api/media/video/test` 与两侧探活透传 `service_id`，Key 留空时用该条已存的 Key。
 
+#### H.4 设备身份与显存账本（0.12.0.0）
+
+0.11.x 判断「有没有 GPU、显存多大」全靠名字正则 + 注册表 `qword`，核显因此在两条链路上被判成 CPU：`hardware._windows_gpu_registry()` 把核显 `vram_mb` 记 0；`deploy_advice._vram_gb()` 显式过滤 `integrated`。0.12.0.0 拆成两个模块，各自的边界很硬。
+
+`backend/services/inference_devices.py` —— 只回答「有哪几块、什么类型、预算多少」：
+
+| 平台 | 探测方式 | telemetry |
+|---|---|---|
+| Windows | 随包发布的 `backend/services/dxgi_probe.ps1`（DXGI + WDDM `QueryVideoMemoryInfo`） | `dxgi` |
+| Windows（探针失败） | `hardware.gpus()` 的注册表结果 | `registry`（confidence=estimate） |
+| Linux | `vulkaninfo --summary` | `vulkaninfo` |
+| macOS | `system_profiler` 结果复用 | `system-profiler` |
+
+硬约定：
+
+- **厂商看 `vendor_id`**：`0x10DE/0x1002/0x8086/0x1414/0x106B`，名字只作兜底；判不出标 `unknown`，不许猜。
+- **软件适配器不算卡**：`software=true` 或 vendor `0x1414`（Microsoft Basic Render Driver）直接丢。
+- **同型号多卡按 LUID 区分**，`scan()` 先按 独显 → 核显 → unknown、再按 LUID 稳定排序后分配 `gpu0/gpu1`，枚举顺序变化不会让 id 漂移。
+- **`device_kind()` 用证据组合**：专用 <4GB 且 8 倍小于共享、且厂商是 Intel/AMD → 核显；专用 ≥512MB → 独显；证据矛盾 → `unknown`。2GB 入门独显不会被误判成核显。
+- **探针路径跟模块走**：`Path(__file__).parent / "dxgi_probe.ps1"`，源码运行与部署目录（`workbench/backend/services/`）都能找到——用 `BASE_DIR` 拼会少一层 `backend`。
+- **失败不抛**：`run_dxgi_probe()` 超时 12s，任何异常/空输出/坏 JSON 都返回 `{"telemetry":"unavailable"}`，由 `scan()` 整体回退旧口径。
+
+`backend/services/gpu_memory.py` —— 只回答「这块卡能放多少、能放几层」：
+
+- `ledger()`：独显只计 LOCAL 预算（NON_LOCAL 走 PCIe 回读，不参与放权重）；核显的共享内存就是系统 RAM，取 `min(non_local-used, ram_free-reserve)`；统一 ×`BUDGET_SAFETY(0.9)`；缺数据标 `estimate`，不补 0。
+- `reserve/release/reserved_mb()`：进程内线程安全账本，同 owner 重复登记＝覆盖，避免两个引擎把同一笔显存各算一次。
+- `gguf_meta()`：纯 `struct` 解析 GGUF v2+ 头部（不用 llama.cpp 依赖），拿 `block_count / embedding_length / head_count(_kv)`；读不到就按体积保守估 32/40 层并标 `estimate`。
+- `estimate()`：`per_layer_mb = 体积/层数`、`kv_mb = 2·layers·kv_heads·head_dim·ctx·2B`、runtime 固定 512MB；`ngl = (可用 - kv - runtime) // per_layer`，返回 `full/partial/cpu` 与 `need_gpu_mb/need_ram_mb`。
+- `plan()`：`pick()` 选设备（指定 id 优先，否则独显 > 核显 > 预算大）+ 层数 + 后端；本批 NVIDIA 走 `vulkan`（CUDA 构建留 0.13）。
+
+接口与配置：
+
+- `GET /api/system/hardware` 原字段不动，新增 `devices[]`、`gpu_ledger[]`、`memory_telemetry`、`memory_warnings[]`、`gpu_plan`（当前模型不是本地 GGUF 时为 `null`）。`_attach_devices()` 包在 try 里，探测炸了也只降级。
+- `config.DEFAULTS` 新增 `gpu_policy=auto`、`gpu_device=""`、`vram_reserve_gb=1.0`、`llama_build=auto`，默认值等于现有行为。
+- 控制台部署页：显卡卡按设备列；新增「显存预算」卡（可用 / 专用还是共享 / 实测还是估算）与「本次装载计划」卡。
+
 （文档结束）
 
 

@@ -57,6 +57,10 @@ DEFAULTS: dict[str, Any] = {
     "ctx": 8192,
     "threads": 6,
     "gpu_layers": 0,
+    "gpu_policy": "auto",            # auto=按设备与显存自动规划；gpu=尽量上卡；cpu=强制纯 CPU
+    "gpu_device": "",                # 指定设备 id（gpu0/gpu1…），空=自动选
+    "vram_reserve_gb": 1.0,          # 留给系统与其它应用的显存/内存余量
+    "llama_build": "auto",           # auto / cpu / vulkan / sycl：llama.cpp 构建选择
     "model": "",                     # 当前加载的模型 key
     "local_enabled": True,           # 管理员是否启用本地模型部署
     "smart_routing_enabled": False,  # 轻量智能路由总开关；默认关闭，不影响原选择

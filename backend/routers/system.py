@@ -25,9 +25,9 @@ from ..config import BASE_DIR, DATA_DIR, LOG_DIR, load_config, model_file_path, 
 from ..db import audit, fetch_all, fetch_one
 from .. import ollama_tags
 from ..security import admin_user, any_user_or_none, current_user, user_from_any_token
-from ..services import (autostart, backup, deploy_advice, hardware, installer, llama, netinfo,
-                        platform_deploy, platform_models, platform_store, platforms, retention,
-                        shortcuts, storage, websearch)
+from ..services import (autostart, backup, deploy_advice, gpu_memory, hardware, inference_devices,
+                        installer, llama, netinfo, platform_deploy, platform_models,
+                        platform_store, platforms, retention, shortcuts, storage, websearch)
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
@@ -556,12 +556,61 @@ async def delete_shortcuts(user: dict = Depends(admin_user)):
 # ------------------------------------------------------------------ 部署检测 / 一键安装
 @router.get("/hardware")
 async def hardware_profile(user: dict = Depends(admin_user)):
-    """本机配置：CPU、内存、磁盘、GPU、llama.cpp 状态、模型目录。"""
+    """本机配置：CPU、内存、磁盘、GPU、显存账本、llama.cpp 状态、模型目录。"""
     # profile 会采 0.5 秒 CPU，放线程池，避免阻塞其他接口。
     prof = await run_in_threadpool(hardware.profile)
     prof["deploy_advice"] = deploy_advice.advice(prof)
     prof["install"] = installer.status()
+    await _attach_devices(prof)
     return prof
+
+
+async def _attach_devices(prof: dict) -> None:
+    """补设备清单与显存账本。任何异常都不影响原有字段：前端按老结构也能跑。"""
+    try:
+        scanned = await run_in_threadpool(inference_devices.scan, prof)
+        devices = list(scanned.get("devices") or [])
+        entries = gpu_memory.ledger(devices, ram_free_mb=int(float(prof.get("ram_free_gb") or 0) * 1024))
+        prof["devices"] = inference_devices.public(devices)
+        prof["gpu_ledger"] = entries
+        prof["memory_telemetry"] = scanned.get("telemetry") or "unavailable"
+        prof["memory_warnings"] = list(scanned.get("warnings") or [])
+        prof["gpu_plan"] = await _plan_for_current_model(
+            devices, int(float(prof.get("ram_free_gb") or 0) * 1024))
+    except Exception as exc:  # 探测失败只降级，不让部署页整页打不开
+        prof.setdefault("devices", [])
+        prof.setdefault("gpu_ledger", [])
+        prof["memory_telemetry"] = "unavailable"
+        prof["memory_warnings"] = [f"设备探测失败：{str(exc)[:120]}"]
+        prof["gpu_plan"] = None
+
+
+async def _plan_for_current_model(devices: list[dict], ram_free_mb: int = 0) -> dict | None:
+    """只读计划：当前选中的本地 GGUF 模型能放几层。没有模型就返回 None。"""
+    cfg = load_config()
+    key = str(cfg.get("model") or "").strip()
+    if not key or not devices:
+        return None
+    try:
+        row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
+    except Exception:
+        return None
+    if not row:
+        return None
+    filename = str(row.get("filename") or "")
+    if not filename.lower().endswith(".gguf"):
+        return None
+    path = model_file_path(cfg, filename)
+    if not path.exists():
+        return None
+    try:
+        return await run_in_threadpool(
+            lambda: gpu_memory.plan(devices, path, int(cfg.get("ctx") or 8192),
+                                    policy=str(cfg.get("gpu_policy") or "auto"),
+                                    preferred=str(cfg.get("gpu_device") or ""),
+                                    ram_free_mb=ram_free_mb))
+    except Exception:
+        return None
 
 
 @router.get("/install-status")
