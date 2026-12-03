@@ -178,8 +178,10 @@ def test_diagnose_returns_grouped_checks(client: TestClient, admin_token):
     d = r.json()
     assert isinstance(d["items"], list) and d["items"]
     groups = {x["group"] for x in d["items"]}
-    for need in ["数据库", "磁盘", "服务", "模型", "配置"]:
+    for need in ["数据库", "磁盘", "服务", "模型", "GPU", "配置"]:
         assert need in groups, need
+    gpu = [x for x in d["items"] if x["group"] == "GPU"]
+    assert any(x["label"] == "运行时后端" for x in gpu)
     for it in d["items"]:
         assert it["status"] in ("ok", "warn", "fail"), it
         assert it["label"] and isinstance(it["detail"], str)

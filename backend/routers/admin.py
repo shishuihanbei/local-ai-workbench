@@ -433,6 +433,38 @@ async def diagnose(user: dict = Depends(admin_user)):
     add("模型", "默认模型", "ok" if model else "warn", model or "未设置",
         "" if model else "到「路由」页设置默认模型")
 
+    # 4.5 GPU 设备、账本与运行时后端
+    try:
+        from ..services import gpu_memory, hardware, inference_devices, llama
+        prof = await asyncio.to_thread(hardware.profile)
+        scan = inference_devices.scan(prof) or {}
+        devices = scan.get("devices") or []
+        ram_free_mb = int(float(prof.get("ram_free_gb") or 0) * 1024)
+        ledgers = gpu_memory.ledger(devices, ram_free_mb=ram_free_mb)
+        if not devices:
+            add("GPU", "设备识别", "warn", "未检测到可用 GPU，llama.cpp 将走纯 CPU",
+                "核显/独显都没被识别时，检查驱动与 DXGI 权限")
+        for d in devices:
+            mem = d.get("memory") or {}
+            entry = next((e for e in ledgers if e.get("id") == d.get("id")), {})
+            kind = {"integrated": "核显", "discrete": "独显"}.get(d.get("kind"), d.get("kind") or "未知")
+            backends = [k for k, v in (d.get("backends") or {}).items() if v]
+            detail = f"{kind} · 专用 {mem.get('dedicated_mb', 0)}MB · 可用预算 {entry.get('usable_mb', 0)}MB"
+            if backends:
+                detail += " · 后端 " + "/".join(backends)
+            add("GPU", d.get("name") or d.get("id"), "ok", detail, entry.get("note") or "")
+        srv = await llama.server.status()
+        if srv.get("running") or srv.get("healthy"):
+            be = str(srv.get("backend") or "unknown")
+            note = str(srv.get("backend_note") or "")
+            add("GPU", "运行时后端", "warn" if be == "cpu" else "ok",
+                f"实际：{be}" + (f"（{note}）" if note else ""),
+                "计划后端与运行时不一致时以运行时日志为准；后端设备枚举待后续版本")
+        else:
+            add("GPU", "运行时后端", "ok", "本地 llama.cpp 未运行，暂无运行时后端")
+    except Exception as exc:
+        add("GPU", "设备识别", "warn", f"读取失败：{str(exc)[:120]}")
+
     # 5. 配置与关键项
     checks = [
         ("上下文窗口 ctx", int(cfg.get("ctx") or 0) >= 1024, f"ctx={cfg.get('ctx')}",

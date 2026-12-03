@@ -1293,6 +1293,11 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - 释放：`stop()` 按 owner 释放；换模型先放旧再登新，同 owner 重复装载覆盖不叠加。账本是进程内 dict + 锁，重启即清空，不写库；登记失败 best-effort，不连累已起来的服务。
 - `status()` 带出当前预留供对账。多卡同时装载调度、CUDA 构建、mac 统一内存、Ollama/LM Studio 设备控制仍未接。
 
+#### H.10 一键诊断补 GPU 分组（0.13.0.1）
+
+- `/api/admin/diagnose` 新增「GPU」分组：逐块列类型、专用显存、可用预算与探测后端；本地 llama.cpp 运行时再标实际后端，退回 CPU 标关注并附原因。
+- 前端 `diagnose.js` 按 `group` 通用分桶渲染，新增分组无需改 JS。诊断只做采集与运行时日志判定，不做后端设备枚举与驱动门槛探测。
+
 （文档结束）
 
 
