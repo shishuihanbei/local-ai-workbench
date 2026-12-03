@@ -249,10 +249,12 @@ def plan(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
     entries = ledger(devices, ram_free_mb=ram_free_mb)
     if not dev:
         return {"device_id": "", "backend": "cpu", "ngl": 0, "ctx": int(ctx),
-                "reason": "没有可用 GPU，走 CPU", "level": "cpu", "confidence": "estimate"}
+                "reason": "没有可用 GPU，走 CPU", "level": "cpu", "confidence": "estimate",
+                "need_gpu_mb": 0, "kv_mb": 0}
     if policy == "cpu":
         return {"device_id": dev["id"], "backend": "cpu", "ngl": 0, "ctx": int(ctx),
-                "reason": "已指定 CPU 模式", "level": "cpu", "confidence": "estimate"}
+                "reason": "已指定 CPU 模式", "level": "cpu", "confidence": "estimate",
+                "need_gpu_mb": 0, "kv_mb": 0}
 
     est = estimate(model_path, ctx, entries, dev["id"])
     backend = "vulkan" if (dev.get("backends") or {}).get("vulkan") else "cpu"
@@ -263,4 +265,6 @@ def plan(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
         "ngl": int(est.get("ngl") or 0), "ctx": int(ctx),
         "reason": est.get("reason") or "", "level": est.get("level") or "unknown",
         "confidence": est.get("confidence") or "estimate",
+        "need_gpu_mb": int(est.get("need_gpu_mb") or 0),
+        "kv_mb": int(est.get("kv_mb") or 0),
     }

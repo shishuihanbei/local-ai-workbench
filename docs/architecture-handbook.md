@@ -1284,7 +1284,14 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 
 - 动机：H.7 发现 DXGI 报 `vulkan:true` ≠ 运行时真能用上 GPU。0.12.2.2 起在启动后从 `llama.log` 最后一段记录解析**实际**后端，状态接口带 `backend` / `backend_note`，本地状态行与服务摘要写明「实际：纯 CPU」。
 - 判据只认运行时自陈：`no usable GPU found` / `compiled without GPU support` / `gpu-layers option will be ignored` → `cpu`；CUDA/Vulkan/SYCL 正向线索各归各；都不命中 → `unknown`（界面显示「后端未确认」），不按设备能力反推。
-- 正向关键词在本机无可用 GPU 的环境无法真机复核；真正的后端设备枚举与驱动门槛探测仍留 0.13。
+- 正向关键词在本机无可用 GPU 的环境无法真机复核；真正的后端设备枚举与驱动门槛探测仍留后续。
+
+#### H.9 显存预留接入引擎生命周期（0.13.0.0）
+
+- 动机：0.12 的 `gpu_memory.reserve` 账本一直没有引擎侧调用方，同一笔显存可能被两个引擎各分一次。0.13.0.0 起把预留接进 llama.cpp 生命周期。
+- 装载：`plan()` 透出 `need_gpu_mb` / `kv_mb`；启动成功后 `reserve(owner=模型 key, device_id, mb)` 登记，备注带层数与后端。
+- 释放：`stop()` 按 owner 释放；换模型先放旧再登新，同 owner 重复装载覆盖不叠加。账本是进程内 dict + 锁，重启即清空，不写库；登记失败 best-effort，不连累已起来的服务。
+- `status()` 带出当前预留供对账。多卡同时装载调度、CUDA 构建、mac 统一内存、Ollama/LM Studio 设备控制仍未接。
 
 （文档结束）
 

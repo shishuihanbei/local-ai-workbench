@@ -136,6 +136,13 @@ class LlamaServer:
             runtime = runtime_backend(llama_log_tail(200))
         else:
             runtime = {"backend": "external" if external else "unknown", "note": ""}
+        resv = None
+        if own and self.model_key:
+            try:
+                from . import gpu_memory
+                resv = gpu_memory.reservations().get(self.model_key)
+            except Exception:
+                resv = None
         return {
             "running": own or healthy,
             "external": external,
@@ -148,10 +155,18 @@ class LlamaServer:
             "error": self.error,
             "backend": runtime["backend"],
             "backend_note": runtime["note"],
+            "reservation": resv,
         }
 
     # ------------------------------------------------------------ 启停
     async def stop(self) -> None:
+        owner = self.model_key
+        if owner:
+            try:
+                from . import gpu_memory
+                gpu_memory.release(owner)
+            except Exception:
+                pass  # 预留账本清不掉不影响进程停止
         if not self.proc:
             return
         proc = self.proc
@@ -228,6 +243,16 @@ class LlamaServer:
                 cfg["local_enabled"] = True
                 from ..config import save_config
                 save_config(cfg)
+                plan = attempt.get("plan") or {}
+                dev_id = str(plan.get("device_id") or "")
+                need = int(plan.get("need_gpu_mb") or 0)
+                if dev_id and need > 0:
+                    try:
+                        from . import gpu_memory
+                        gpu_memory.reserve(key, dev_id, need,
+                                           note=f"{layers} 层 · {plan.get('backend') or ''}")
+                    except Exception:
+                        pass  # 预留失败不影响已起来的服务
                 if layers != ngl:
                     notes.append(f"显存不足，已从 {ngl} 层降到 {layers} 层")
                 suffix = f"；{'；'.join(notes)}" if notes else ""
