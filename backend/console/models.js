@@ -183,7 +183,7 @@ function renderInstall(st) {
     $("buildInfo").hidden = !buildText || !!llama.installed;
     $("buildInfo").textContent = buildText;
   }
-  const buildLine = build.build
+  const buildLine = (!llama.installed && build.build)
     ? `<div class="mono">将安装：${esc(String(build.build).toUpperCase())} 版（${esc(build.reason || "")}）</div>`
     : "";
   $("installInfo").innerHTML = `
@@ -204,7 +204,8 @@ function renderInstall(st) {
     + `<span class="chip ${st.supported ? "ok" : "miss"}">${esc(st.platform)} ${st.supported ? "支持一键部署" : "仅手动"}</span>`;
 
   const pr = st.install;
-  const showBar = pr.running || (pr.ok === false && pr.error) || pr.ok === true;
+  // 成功后不再挂着进度条：状态行已经写“备用已就绪”，留着蓝条像还在装
+  const showBar = pr.running || (pr.ok === false && pr.error);
   $("installProgress").hidden = !showBar;
   $("installBar").style.width = (pr.pct || 0) + "%";
   $("installText").textContent = `${pr.step || ""} ${pr.msg || ""}`.trim();

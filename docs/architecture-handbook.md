@@ -1271,6 +1271,15 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - `_layer_candidates(ngl)`：`[ngl, ngl//2, 0]` 去重单调递减；任一档启动失败（进程退出或 90s 健康检查超时）自动下一档，成功后返回消息里写"显存不足，已从 N 层降到 M 层"。
 - 控制台部署页 llama.cpp 栏展示「将安装：<后端> 版（原因）」，来自 `installer.status()["llama_build"]`。
 
+#### H.7 真机冒烟结论与边界（0.12.2.1）
+
+在 GTX 650（Kepler，驱动 456.71）/ i7-3770 / 32GB 这台旧机上跑通真实链路：
+
+- 安装：`resolve_build` 选出 vulkan 资产，下载解压落配置；vulkan 包内自带各指令集 CPU 运行时（含 `ggml-cpu-ivybridge.dll`），老 CPU 不会因缺 AVX2 起不来。
+- 装载：账本规划 9/24 层（vulkan，KV 96MB），命令行带 `-ngl 9`，`/health` 200，完成一轮对话。
+- 边界：Kepler + 老驱动的 Vulkan 运行时初始化不出可用 GPU，运行时静默忽略 `-ngl`、退回 CPU；进程未退出，因此不触发我们的降档重试。「运行时后端是否真的可用」目前只能靠启动日志判断，真实 GPU 后端探测（Vulkan/CUDA 设备枚举、驱动版本门槛）列入 0.13。
+- 界面修正：装好后不再残留「将安装：X 版」；成功后不再挂满格进度条。
+
 （文档结束）
 
 
