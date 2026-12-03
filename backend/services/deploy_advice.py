@@ -192,12 +192,38 @@ def _vram_gb(prof: dict) -> tuple[float, str]:
     return round(float(best.get("vram_mb") or 0) / 1024, 1), str(best.get("name") or "")
 
 
+def _ledger_devices(prof: dict) -> tuple[float, str, float, bool]:
+    """优先用 0.12.0 的设备账本；没有再退回旧的注册表口径。
+
+    返回 (独显可用 GB, 独显名, 核显可用共享 GB, 是否只有核显)。
+    核显的共享内存和系统 RAM 是同一笔钱，不拿来冒充独立显存档位。
+    """
+    entries = prof.get("gpu_ledger") or []
+    if not entries:
+        vram, gpu = _vram_gb(prof)
+        return vram, gpu, 0.0, False
+    discrete = [e for e in entries if e.get("kind") == "discrete"]
+    integrated = [e for e in entries if e.get("kind") == "integrated"]
+    if discrete:
+        best = max(discrete, key=lambda e: int(e.get("usable_mb") or 0))
+        shared = 0.0
+        if integrated:
+            shared = round(max(int(e.get("usable_mb") or 0) for e in integrated) / 1024, 1)
+        return round(int(best.get("usable_mb") or 0) / 1024, 1), str(best.get("name") or ""), shared, False
+    if integrated:
+        best = max(integrated, key=lambda e: int(e.get("usable_mb") or 0))
+        name = str(best.get("name") or "")
+        return 0.0, f"{name}（核显）" if name else "核显", round(int(best.get("usable_mb") or 0) / 1024, 1), True
+    return 0.0, "", 0.0, False
+
+
 def _scene(prof: dict) -> dict[str, Any]:
-    vram, gpu = _vram_gb(prof)
+    vram, gpu, shared_vram, gpu_shared = _ledger_devices(prof)
     ram = float(prof.get("ram_total_gb") or 0)
     free_ram = float(prof.get("ram_free_gb") or 0)
     disk = max((float(d.get("free_gb") or 0) for d in (prof.get("disks") or [])), default=0)
     return {"vram": vram, "gpu_vram": vram if vram >= 2 else 0, "gpu": gpu,
+            "shared_vram": shared_vram, "gpu_shared": gpu_shared,
             "ram": ram, "free_ram": free_ram, "disk": disk,
             "cores": int(prof.get("cores") or 0), "avx2": bool(prof.get("avx2")),
             "os": str(prof.get("os") or "")}
@@ -226,11 +252,21 @@ def grade(prof: dict) -> dict[str, Any]:
         text = f"{vram:.0f}GB 显存：4B 模型和 SD1.5 可跑，视频和多模态偏吃力。"
     elif ram >= 16:
         level, label, score = "D+", "CPU 可用", 40
-        detail = f"{s['gpu']} 只有 {vram:.0f}GB 显存，按 CPU 使用；" if s["gpu"] and vram else "无独显；"
+        if s["gpu_shared"]:
+            detail = f"核显 {s['gpu']} 与系统内存共用一笔预算；"
+        elif s["gpu"] and vram:
+            detail = f"{s['gpu']} 只有 {vram:.0f}GB 显存，按 CPU 使用；"
+        else:
+            detail = "无独显；"
         text = f"{detail}{ram:.0f}GB 内存：CPU 跑 4B-8B，速度慢但能完成短任务；不建议视频生成。"
     else:
         level, label, score = "D", "吃紧", 28
-        detail = f"{s['gpu']} 只有 {vram:.0f}GB 显存，" if s["gpu"] and vram else ""
+        if s["gpu_shared"]:
+            detail = f"核显 {s['gpu']} 共享内存，"
+        elif s["gpu"] and vram:
+            detail = f"{s['gpu']} 只有 {vram:.0f}GB 显存，"
+        else:
+            detail = ""
         text = f"{detail}内存 {ram:.0f}GB：只建议 1.7B-4B 小模型，长任务容易卡。"
     if s["disk"] and s["disk"] < 10:
         text += f" 模型盘只剩 {s['disk']:.0f}GB，先清空间再拉模型。"
@@ -305,7 +341,8 @@ def recommend(prof: dict) -> dict[str, Any]:
                             else "bad"} for x in alt],
         })
     return {"functions": out, "scene": {
-        "vram_gb": s["gpu_vram"] or s["vram"], "gpu": s["gpu"], "ram_gb": s["ram"], "free_ram_gb": s["free_ram"],
+        "vram_gb": s["gpu_vram"] or s["vram"], "gpu": s["gpu"], "gpu_shared": s["gpu_shared"],
+        "shared_vram_gb": s["shared_vram"], "ram_gb": s["ram"], "free_ram_gb": s["free_ram"],
         "disk_free_gb": s["disk"], "cores": s["cores"], "avx2": s["avx2"],
     }}
 
@@ -348,6 +385,7 @@ def platform_advice(prof: dict) -> dict[str, Any]:
                 if not s["avx2"] and "arm" not in s["os"].lower() else "",
                 "内存低于 8GB，建议只拉 1.7B/4B 模型" if s["ram"] < 8 else "",
                 "显存低于 4GB，优先 CPU 推理，别强行上视觉/视频" if 0 < s["vram"] < 4 else "",
+                "核显与系统内存共用一笔预算，大模型会挤占可用内存" if s["gpu_shared"] else "",
             ] if w
         ],
     }

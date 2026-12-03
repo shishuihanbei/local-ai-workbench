@@ -64,3 +64,42 @@ def test_image_and_video_are_bad_without_gpu():
         item = next(x for x in a["models"]["functions"] if x["id"] == key)
         assert item["fit"] == "bad"
         assert "云端" in item["reason"]
+
+
+def _ledger_entry(kind: str, usable_mb: int, name: str, local: int = 0,
+                   non_local: int = 0) -> dict:
+    return {"id": "gpu0", "name": name, "kind": kind, "vendor": "intel",
+            "local_budget_mb": local, "non_local_budget_mb": non_local,
+            "used_mb": 0, "usable_mb": usable_mb, "source": "dxgi",
+            "confidence": "measured", "note": ""}
+
+
+def test_integrated_ledger_is_named_and_not_filtered():
+    prof = _prof(0, ram=16)
+    prof["gpu_ledger"] = [_ledger_entry("integrated", 6144, "Intel(R) UHD Graphics 770",
+                                        local=128, non_local=8192)]
+    a = deploy_advice.advice(prof)
+    scene = a["models"]["scene"]
+    assert scene["gpu_shared"] is True
+    assert "核显" in scene["gpu"]
+    assert scene["shared_vram_gb"] >= 5
+    assert a["grade"]["level"] == "D+"
+    assert "核显" in a["grade"]["text"]
+    assert any("核显" in w for w in a["platform"]["warnings"])
+
+
+def test_discrete_ledger_budget_drives_tier():
+    prof = _prof(0, ram=32)
+    prof["gpu_ledger"] = [_ledger_entry("discrete", 8192, "RTX 4060", local=8192)]
+    a = deploy_advice.advice(prof)
+    scene = a["models"]["scene"]
+    assert scene["gpu_shared"] is False
+    assert scene["vram_gb"] == 8.0
+    assert a["grade"]["level"] == "B"
+
+
+def test_advice_falls_back_to_registry_when_no_ledger():
+    a = deploy_advice.advice(_prof(8))
+    scene = a["models"]["scene"]
+    assert scene["gpu_shared"] is False
+    assert scene["vram_gb"] == 8.0

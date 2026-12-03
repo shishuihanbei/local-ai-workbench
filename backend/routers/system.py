@@ -559,9 +559,9 @@ async def hardware_profile(user: dict = Depends(admin_user)):
     """本机配置：CPU、内存、磁盘、GPU、显存账本、llama.cpp 状态、模型目录。"""
     # profile 会采 0.5 秒 CPU，放线程池，避免阻塞其他接口。
     prof = await run_in_threadpool(hardware.profile)
+    await _attach_devices(prof)
     prof["deploy_advice"] = deploy_advice.advice(prof)
     prof["install"] = installer.status()
-    await _attach_devices(prof)
     return prof
 
 

@@ -1238,6 +1238,16 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - `config.DEFAULTS` 新增 `gpu_policy=auto`、`gpu_device=""`、`vram_reserve_gb=1.0`、`llama_build=auto`，默认值等于现有行为。
 - 控制台部署页：显卡卡按设备列；新增「显存预算」卡（可用 / 专用还是共享 / 实测还是估算）与「本次装载计划」卡。
 
+#### H.5 核显进推荐与界面分账（0.12.1.0）
+
+0.12.0 把设备摸清了，但 `deploy_advice` 还在按旧口径推荐：`_vram_gb()` 显式丢掉 `integrated`，核显机器被写成“无独显”。0.12.1.0 把推荐口径切到账本上。
+
+- `_ledger_devices(prof)`：有 `gpu_ledger` 时优先用——独显取 `usable_mb` 最大的一块算 `vram_gb`；核显单列 `shared_vram_gb` 并打 `gpu_shared=True`，名字后缀 `（核显）`；没有账本才退回 `_vram_gb()` 注册表口径，老调用方行为不变。
+- **两条预算不混档**：核显共享内存和系统 RAM 是同一笔钱，只用于提示和 `shared_vram_gb` 展示，不参与 S/A/B 独立显存档位判定；选型的内存线仍由 `min_ram` 卡。
+- 分级文案：核显机器 D+ 档写“核显 ×× 与系统内存共用一笔预算”；警告加一条“核显与系统内存共用一笔预算，大模型会挤占可用内存”。
+- 接口顺序：`/api/system/hardware` 先 `_attach_devices()` 挂账本，再 `deploy_advice.advice(prof)`，保证推荐读到新账本。
+- 控制台：显存预算卡三段——可用预算 / 专用还是共享（实测或估算）/ 系统可用内存；同名同型号合并 `×N` 并注明各块独立；计划卡带计划设备名与独显/核显标记。
+
 （文档结束）
 
 

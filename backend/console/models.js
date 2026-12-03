@@ -139,21 +139,24 @@ function renderHardware(hw, platforms) {
   if (ledger.length) {
     const usables = ledger.map((e) => Number(e.usable_mb) || 0);
     const same = usables.every((u) => u === usables[0]);
-    const capDetail = ledger.map((e) => `${e.kind === "integrated" ? "共享" : "专用"} ${memText(e.local_budget_mb || e.non_local_budget_mb)}${e.confidence === "measured" ? "" : "（估算）"}`).join("；");
+    const caps = [...new Set(ledger.map((e) => `${e.kind === "integrated" ? "共享" : "专用"} ${memText(e.local_budget_mb || e.non_local_budget_mb)}${e.confidence === "measured" ? "" : "（估算）"}`))];
+    const capDetail = caps.join("；");
+    const ramSeg = hw.ram_free_gb ? `系统可用 ${memText(Math.round(hw.ram_free_gb * 1024))}` : "";
     cards.splice(3, 0, [
       "显存预算",
       same
         ? `${memText(usables[0])} 可用${ledger.length > 1 ? ` ×${ledger.length} 块` : ""}`
         : ledger.map((e) => `${memText(e.usable_mb)} 可用`).join("；"),
-      same && ledger.length > 1 ? `${capDetail}（各块独立，不合并）` : capDetail,
+      [capDetail, ramSeg].filter(Boolean).join(" · "),
     ]);
   }
   const plan = hw.gpu_plan;
   if (plan && plan.device_id) {
+    const dev = devices.find((d) => d.id === plan.device_id) || {};
     cards.splice(4, 0, [
       "本次装载计划",
       `${String(plan.backend || "cpu").toUpperCase()} · ${plan.ngl || 0} 层`,
-      plan.reason || "",
+      `计划设备 ${dev.name || plan.device_id}（${dev.kind === "integrated" ? "核显" : "独显"}）；${plan.reason || ""}`,
     ]);
   }
   $("hwCards").innerHTML = cards.map(([k, v, s]) => `
