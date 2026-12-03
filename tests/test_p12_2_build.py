@@ -194,3 +194,56 @@ def test_launch_command_contains_layers(tmp_path):
     cmd = captured["cmd"]
     assert cmd[cmd.index("-ngl") + 1] == "17"
     assert "-c" in cmd and cmd[cmd.index("-c") + 1] == "8192"
+
+
+# ------------------------------------------------------- 运行时后端判定
+def test_runtime_backend_unavailable_gpu_is_cpu():
+    lines = [
+        "=== 2026-12-03 10:04:16 start port=8080 ngl=9 ===",
+        "llama-server.exe -m m.gguf -ngl 9",
+        "warning: no usable GPU found, --gpu-layers option will be ignored",
+        "warning: one possible reason is that llama.cpp was compiled without GPU support",
+        "0.00.829.832 I srv  server_on_li: listening on http://127.0.0.1:8080",
+    ]
+    out = llama.runtime_backend(lines)
+    assert out["backend"] == "cpu"
+    assert out["note"]
+
+
+def test_runtime_backend_clean_log_is_unknown():
+    lines = [
+        "=== 2026-12-03 10:00:00 start port=8080 ngl=9 ===",
+        "0.00.829.832 I srv  server_on_li: listening on http://127.0.0.1:8080",
+    ]
+    assert llama.runtime_backend(lines)["backend"] == "unknown"
+
+
+def test_runtime_backend_empty_is_unknown():
+    assert llama.runtime_backend([])["backend"] == "unknown"
+
+
+def test_runtime_backend_only_reads_last_segment():
+    """上一轮报过无 GPU，不影响本轮判定：只取最后一段启动记录。"""
+    lines = [
+        "=== 2026-12-03 09:00:00 start port=8080 ngl=9 ===",
+        "warning: no usable GPU found, --gpu-layers option will be ignored",
+        "=== 2026-12-03 10:00:00 start port=8080 ngl=9 ===",
+        "0.00.829.832 I srv  listening on http://127.0.0.1:8080",
+    ]
+    assert llama.runtime_backend(lines)["backend"] == "unknown"
+
+
+def test_runtime_backend_vulkan_positive():
+    lines = [
+        "=== 2026-12-03 10:00:00 start port=8080 ngl=9 ===",
+        "Vulkan0: NVIDIA GeForce RTX 4090 (Vulkan 1.3)",
+    ]
+    assert llama.runtime_backend(lines)["backend"] == "vulkan"
+
+
+def test_runtime_backend_cuda_positive():
+    lines = [
+        "=== 2026-12-03 10:00:00 start port=8080 ngl=9 ===",
+        "ggml_cuda_init: found 1 CUDA devices",
+    ]
+    assert llama.runtime_backend(lines)["backend"] == "cuda"

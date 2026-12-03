@@ -1,5 +1,17 @@
 # 更新日志
 
+## 0.12.2.2 — 2026-12-03
+
+### 运行时实际后端可见：不再把“计划用 Vulkan”当成“真在用 Vulkan”
+
+- **日志判定实际后端**：`llama.runtime_backend()` 只认运行时自己写进 `llama.log` 的证据——明确报「no usable GPU found / compiled without GPU support / 层数被忽略」才判 **纯 CPU**；出现某后端初始化线索才标对应后端（CUDA/Vulkan/SYCL）；都没有就 `unknown`，绝不按 DXGI 探测到的能力反过来猜。判定只取最后一段启动记录，上一轮的旧警告不影响本轮。
+- **状态与界面透传**：`llama.server.status()` 增加 `backend` / `backend_note`；平台清单 llama.cpp 条目带出这两个字段，运行时退回 CPU 时本地状态行与「模型服务」摘要都会写明「实际：纯 CPU」及原因，而不是挂着「VULKAN 版」的计划口径。
+- **边界不变**：正向后端（CUDA/Vulkan/SYCL）的日志关键词在本机无可用 GPU 的机器上无法真机复核，命中不了就显示「后端未确认」；真实后端枚举与驱动门槛探测仍留 0.13。
+
+### 验收
+
+- 新增 6 例解析器单测：无 GPU 警告判 CPU、干净日志 unknown、空日志 unknown、多段日志只取本轮、Vulkan/CUDA 正向线索命中。
+
 ## 0.12.2.1 — 2026-12-03
 
 ### 真机冒烟收尾的两处界面修正

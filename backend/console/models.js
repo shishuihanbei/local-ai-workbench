@@ -16,6 +16,19 @@ function cleanVersion(v) {
     .replace(/^ollama version is\s*/i, "version: ");
 }
 
+/* 运行时实际后端：只显示日志里能确认到的结果，拿不准不替它猜 */
+function backendLabel(be) {
+  return ({ cpu: "纯 CPU", vulkan: "Vulkan", cuda: "CUDA", sycl: "SYCL",
+    external: "外部进程", unknown: "后端未确认" })[String(be || "unknown").toLowerCase()]
+    || String(be);
+}
+
+function runtimeSuffix(srv) {
+  if (!srv || !srv.backend || srv.backend === "unknown") return "";
+  const label = ` · 实际：${backendLabel(srv.backend)}`;
+  return srv.backend_note ? `${label}（${esc(srv.backend_note)}）` : label;
+}
+
 function renderDeployAdvice(hw, platforms) {
   const box = $("deployAdviceBody");
   if (!box) return;
@@ -1151,7 +1164,7 @@ function renderService(hw, data, platforms) {
     if (!p || p.key === "custom") continue;
     if (!p.installed && !p.healthy) continue;
     if (p.key === "llama.cpp") {
-      lines.push(`llama.cpp · 端口 ${esc(srv.port || 8080)} · ${p.healthy ? "运行中" : "未启动"}${srv.external ? "（外部进程）" : ""}`);
+      lines.push(`llama.cpp · 端口 ${esc(srv.port || 8080)} · ${p.healthy ? "运行中" : "未启动"}${srv.external ? "（外部进程）" : ""}${runtimeSuffix(srv)}`);
       continue;
     }
     const addr = String(p.base_url || "").replace(/^https?:\/\//, "").replace(/\/v1$/, "");
@@ -1159,7 +1172,7 @@ function renderService(hw, data, platforms) {
   }
   if (!hasLlama && (srv.running || (hw && hw.llama && hw.llama.installed)
       || (S.install && S.install.llama && S.install.llama.installed))) {
-    lines.push(`llama.cpp · 端口 ${esc(srv.port || 8080)} · ${srv.running ? "运行中" : "未启动"}${srv.external ? "（外部进程）" : ""}`);
+    lines.push(`llama.cpp · 端口 ${esc(srv.port || 8080)} · ${srv.running ? "运行中" : "未启动"}${srv.external ? "（外部进程）" : ""}${runtimeSuffix(srv)}`);
   }
   $("svcRow").innerHTML = `
     <div class="svc"><h3>模型服务</h3>${lines.length ? lines.map((x) => `<p>${x}</p>`).join("") : "<p>本机还没有部署任何本地引擎</p>"}</div>

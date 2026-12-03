@@ -306,10 +306,15 @@ async def status(cfg: dict, selected: list[str] | None = None,
             item["healthy"] = bool(srv.get("healthy"))
             item["running"] = bool(srv.get("running"))
             item["models"] = list(srv.get("served") or [])
+            item["backend"] = str(srv.get("backend") or "unknown")
+            item["backend_note"] = str(srv.get("backend_note") or "")
             if srv.get("error"):
                 item["detail"] = str(srv["error"])
             elif srv.get("healthy"):
-                item["detail"] = f"运行中 · 端口 {srv.get('port', 8080)}"
+                detail = f"运行中 · 端口 {srv.get('port', 8080)}"
+                if item["backend"] == "cpu" and item["backend_note"]:
+                    detail += f" · {item['backend_note']}"
+                item["detail"] = detail
             elif installed:
                 item["detail"] = "已安装，尚未启动"
             else:

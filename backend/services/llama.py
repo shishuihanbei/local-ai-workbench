@@ -59,6 +59,42 @@ def _layer_candidates(ngl: int) -> list[int]:
     return seq
 
 
+# 运行时在日志里明确说 GPU 不可用、层数被忽略：此时实际跑在 CPU 上
+_GPU_UNAVAILABLE_RE = re.compile(
+    r"no usable GPU found|compiled without GPU support|gpu-layers option will be ignored",
+    re.IGNORECASE,
+)
+# 运行时日志里能确认到的真实后端正向线索；拿不准就留 unknown，不按 DXGI 能力替后端猜
+_RUNTIME_BACKEND_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
+    ("cuda", re.compile(r"\bCUDA\d?:|ggml_cuda|found \d+ CUDA device", re.IGNORECASE)),
+    ("vulkan", re.compile(r"Vulkan0?:|vulkan device|vkEnumeratePhysicalDevices", re.IGNORECASE)),
+    ("sycl", re.compile(r"\bSYCL\b", re.IGNORECASE)),
+)
+
+
+def runtime_backend(lines: list[str]) -> dict[str, str]:
+    """从本轮启动日志判定运行时实际后端。
+
+    只认运行时自己写进日志的证据：明确报「无可用 GPU / 未编 GPU 支持 / 层数被忽略」
+    才判 cpu；出现某后端初始化线索才标对应后端；都没有就 unknown。
+    注意：DXGI 探测到支持某后端 ≠ 运行时真能用，不能反过来推。
+    """
+    tail: list[str] = []
+    for line in reversed(lines):
+        if line.strip().startswith("==="):
+            break
+        tail.append(line)
+    tail.reverse()
+    text = "\n".join(tail)
+    if _GPU_UNAVAILABLE_RE.search(text):
+        return {"backend": "cpu",
+                "note": "运行时未识别到可用 GPU，已退回纯 CPU（层数参数被忽略）"}
+    for name, pattern in _RUNTIME_BACKEND_PATTERNS:
+        if pattern.search(text):
+            return {"backend": name, "note": ""}
+    return {"backend": "unknown", "note": ""}
+
+
 class LlamaServer:
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
@@ -96,6 +132,10 @@ class LlamaServer:
         model_name = self.model_key
         if external and served:
             model_name = served[0]
+        if own:
+            runtime = runtime_backend(llama_log_tail(200))
+        else:
+            runtime = {"backend": "external" if external else "unknown", "note": ""}
         return {
             "running": own or healthy,
             "external": external,
@@ -106,6 +146,8 @@ class LlamaServer:
             "served": served,
             "port": port,
             "error": self.error,
+            "backend": runtime["backend"],
+            "backend_note": runtime["note"],
         }
 
     # ------------------------------------------------------------ 启停

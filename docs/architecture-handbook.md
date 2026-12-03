@@ -1280,6 +1280,12 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - 边界：Kepler + 老驱动的 Vulkan 运行时初始化不出可用 GPU，运行时静默忽略 `-ngl`、退回 CPU；进程未退出，因此不触发我们的降档重试。「运行时后端是否真的可用」目前只能靠启动日志判断，真实 GPU 后端探测（Vulkan/CUDA 设备枚举、驱动版本门槛）列入 0.13。
 - 界面修正：装好后不再残留「将安装：X 版」；成功后不再挂满格进度条。
 
+#### H.8 运行时实际后端判定（0.12.2.2）
+
+- 动机：H.7 发现 DXGI 报 `vulkan:true` ≠ 运行时真能用上 GPU。0.12.2.2 起在启动后从 `llama.log` 最后一段记录解析**实际**后端，状态接口带 `backend` / `backend_note`，本地状态行与服务摘要写明「实际：纯 CPU」。
+- 判据只认运行时自陈：`no usable GPU found` / `compiled without GPU support` / `gpu-layers option will be ignored` → `cpu`；CUDA/Vulkan/SYCL 正向线索各归各；都不命中 → `unknown`（界面显示「后端未确认」），不按设备能力反推。
+- 正向关键词在本机无可用 GPU 的环境无法真机复核；真正的后端设备枚举与驱动门槛探测仍留 0.13。
+
 （文档结束）
 
 
