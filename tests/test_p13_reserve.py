@@ -135,3 +135,46 @@ def test_usage_groups_by_device():
     gpu_memory.release("m-small")
     assert gpu_memory.usage()["count"] == 0 and gpu_memory.usage()["mb"] == 0
     gpu_memory.clear_reservations()
+
+
+def _device_pair() -> list[dict]:
+    a = _device()
+    b = _device()
+    b["id"] = "gpu1"
+    b["luid"] = "L1"
+    return [a, b]
+
+
+def test_placement_prefers_free_card(tmp_path: Path):
+    """两张同级卡：默认先用第一张；第一张被占满时改投第二张并说明原因。"""
+    gpu_memory.clear_reservations()
+    model = _write_gguf(tmp_path / "m.gguf")
+    devices = _device_pair()
+
+    free = gpu_memory.placement(devices, model, 8192)
+    assert free["device_id"] == "gpu0" and free["level"] in ("full", "partial")
+    assert len(free["candidates"]) == 2
+
+    gpu_memory.reserve("big-model", "gpu0", 7300, note="占满")
+    busy = gpu_memory.placement(devices, model, 8192)
+    assert busy["device_id"] == "gpu1", busy
+    assert busy["level"] in ("full", "partial")
+    assert "gpu0" in busy["reason"] and "已占" in busy["reason"]
+
+    # 指定设备就尊重指定，不改派
+    pinned = gpu_memory.placement(devices, model, 8192, preferred="gpu0")
+    assert pinned["device_id"] == "gpu0" and pinned["pinned"] is True
+    gpu_memory.clear_reservations()
+
+
+def test_plan_reports_candidates_and_choice(tmp_path: Path):
+    """plan 要带出候选与选卡理由，装载方能解释「为什么是这张卡」。"""
+    gpu_memory.clear_reservations()
+    model = _write_gguf(tmp_path / "m.gguf")
+    devices = _device_pair()
+    gpu_memory.reserve("other", "gpu0", 7300)
+    plan = gpu_memory.plan(devices, model, 8192, policy="auto", ram_free_mb=24000)
+    assert plan["device_id"] == "gpu1"
+    assert len(plan["candidates"]) == 2
+    assert plan["reason"]
+    gpu_memory.clear_reservations()

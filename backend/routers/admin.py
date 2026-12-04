@@ -470,6 +470,13 @@ async def diagnose(user: dict = Depends(admin_user)):
         if not resv_all["items"]:
             add("GPU", "显存预留", "ok", "当前没有引擎登记预留",
                 "llama.cpp 装载模型后会在这里列出占用方与金额")
+        if len(devices) > 1:
+            pairs = list(zip(devices, ledgers))
+            pairs.sort(key=lambda p: (
+                gpu_memory.reserved_mb(str(p[0].get("id") or "")) / max(int(p[1].get("usable_mb") or 0), 1),
+                -int(p[1].get("usable_mb") or 0)))
+            seq = " → ".join(f"{d.get('id')}（闲 {e.get('usable_mb', 0)}MB）" for d, e in pairs)
+            add("GPU", "装载优先", "ok", seq, "装载时按此顺序挑卡，已被占用的卡排后面")
         srv = await llama.server.status()
         if srv.get("running") or srv.get("healthy"):
             be = str(srv.get("backend") or "unknown")

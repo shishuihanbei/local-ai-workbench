@@ -258,13 +258,71 @@ def estimate(model_path: str | Path, ctx: int, entries: list[dict[str, Any]],
     }
 
 
+_LEVEL_RANK = {"full": 3, "partial": 2, "cpu": 1, "unknown": 0}
+
+
+def placement(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
+              preferred: str = "", ram_free_mb: int = 0) -> dict[str, Any]:
+    """多卡挑卡：先看这块卡能放下几层，再看它已经被占了多少，最后按设备固有顺序。
+
+    只做「挑哪块、为什么」的判断，不接管装载——同一时刻仍只有一个 llama-server，
+    所以这里不承诺两块卡各跑一个模型，只保证不把模型塞进已经被别人占满的卡。
+    指定了 preferred 就尊重它，不再改派。
+    """
+    entries = ledger(devices, ram_free_mb=ram_free_mb)
+    rows: list[dict[str, Any]] = []
+    for idx, dev in enumerate(devices):
+        dev_id = str(dev.get("id") or "")
+        est = estimate(model_path, ctx, entries, dev_id)
+        entry = next((e for e in entries if e.get("id") == dev_id), {})
+        usable = int(entry.get("usable_mb") or 0)
+        reserved = reserved_mb(dev_id)
+        rows.append({
+            "device_id": dev_id, "name": dev.get("name"), "kind": dev.get("kind"),
+            "level": str(est.get("level") or "unknown"), "ngl": int(est.get("ngl") or 0),
+            "layers": int(est.get("layers") or 0),
+            "usable_mb": usable, "reserved_mb": reserved,
+            "load": round(reserved / usable, 3) if usable else 0.0,
+            "order": idx, "reason": str(est.get("reason") or ""),
+        })
+
+    if not rows:
+        return {"device_id": "", "level": "cpu", "ngl": 0, "candidates": [],
+                "reason": "没有可用 GPU"}
+
+    if preferred:
+        hit = next((r for r in rows if r["device_id"] == preferred), None)
+        if hit:
+            others = [r for r in rows if r is not hit]
+            return {**hit, "candidates": rows, "pinned": True,
+                    "reason": f"已指定设备 {preferred}，按其预算规划"}
+
+    best = sorted(rows, key=lambda r: (-_LEVEL_RANK.get(r["level"], 0), -r["ngl"],
+                                       r["load"], r["order"]))[0]
+    reason = best["reason"]
+    # 说明为什么没选其中一张更靠前的卡：被占满或放不下更多层
+    skipped = [r for r in rows if r is not best and _LEVEL_RANK.get(r["level"], 0)
+               < _LEVEL_RANK.get(best["level"], 0) and r["reserved_mb"]]
+    if skipped:
+        s = skipped[0]
+        reason = (f"选 {best['device_id']}（{best['ngl']}/{best['layers']} 层）；"
+                  f"{s['device_id']} 已占 {s['reserved_mb']}MB，放不下更多层")
+    return {**best, "candidates": rows, "pinned": False, "reason": reason}
+
+
 def plan(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
          policy: str = "auto", preferred: str = "", ram_free_mb: int = 0) -> dict[str, Any]:
     """对外的一行计划：用哪块、什么后端、几层、为什么。"""
     from . import inference_devices
 
-    dev = inference_devices.pick(devices, preferred)
-    entries = ledger(devices, ram_free_mb=ram_free_mb)
+    if not devices:
+        return {"device_id": "", "backend": "cpu", "ngl": 0, "ctx": int(ctx),
+                "reason": "没有可用 GPU，走 CPU", "level": "cpu", "confidence": "estimate",
+                "need_gpu_mb": 0, "kv_mb": 0}
+    place = placement(devices, model_path, ctx, preferred=preferred,
+                      ram_free_mb=ram_free_mb)
+    dev = next((d for d in devices if d.get("id") == place["device_id"]), None) \
+        or inference_devices.pick(devices, preferred)
     if not dev:
         return {"device_id": "", "backend": "cpu", "ngl": 0, "ctx": int(ctx),
                 "reason": "没有可用 GPU，走 CPU", "level": "cpu", "confidence": "estimate",
@@ -274,6 +332,7 @@ def plan(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
                 "reason": "已指定 CPU 模式", "level": "cpu", "confidence": "estimate",
                 "need_gpu_mb": 0, "kv_mb": 0}
 
+    entries = ledger(devices, ram_free_mb=ram_free_mb)
     est = estimate(model_path, ctx, entries, dev["id"])
     backend = "vulkan" if (dev.get("backends") or {}).get("vulkan") else "cpu"
     if dev["kind"] == "discrete" and dev["vendor"] == "nvidia":
@@ -281,8 +340,10 @@ def plan(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
     return {
         "device_id": dev["id"], "backend": backend if est.get("ngl") else "cpu",
         "ngl": int(est.get("ngl") or 0), "ctx": int(ctx),
-        "reason": est.get("reason") or "", "level": est.get("level") or "unknown",
+        "reason": place.get("reason") or est.get("reason") or "",
+        "level": est.get("level") or "unknown",
         "confidence": est.get("confidence") or "estimate",
         "need_gpu_mb": int(est.get("need_gpu_mb") or 0),
         "kv_mb": int(est.get("kv_mb") or 0),
+        "candidates": place.get("candidates") or [],
     }
