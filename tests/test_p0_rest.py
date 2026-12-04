@@ -182,6 +182,8 @@ def test_diagnose_returns_grouped_checks(client: TestClient, admin_token):
         assert need in groups, need
     gpu = [x for x in d["items"] if x["group"] == "GPU"]
     assert any(x["label"] == "运行时后端" for x in gpu)
+    # 没有引擎登记预留时说清楚「没人占」，不留空白
+    assert any(x["label"] in ("显存预留",) or x["label"].startswith("预留 · ") for x in gpu)
     for it in d["items"]:
         assert it["status"] in ("ok", "warn", "fail"), it
         assert it["label"] and isinstance(it["detail"], str)
@@ -192,6 +194,25 @@ def test_diagnose_returns_grouped_checks(client: TestClient, admin_token):
     # 迁移完整性必须通过
     mig = next(x for x in d["items"] if x["label"] == "迁移完整")
     assert mig["status"] == "ok"
+
+
+def test_diagnose_lists_gpu_reservation(client: TestClient, admin_token):
+    """有引擎登记预留时，诊断 GPU 分组要列出占用方、金额与占比。"""
+    from backend.services import gpu_memory
+
+    gpu_memory.clear_reservations()
+    gpu_memory.reserve("qwen2.5:0.5b", "gpu0", 752, note="9 层 · vulkan")
+    try:
+        r = client.get("/api/admin/diagnose", headers=auth(admin_token))
+        assert r.status_code == 200, r.text
+        rows = [x for x in r.json()["items"]
+                if x["group"] == "GPU" and x["label"].startswith("预留 · ")]
+        assert rows, "登记了预留却没出现在诊断里"
+        row = next(x for x in rows if "qwen2.5:0.5b" in x["label"])
+        assert "gpu0" in row["detail"] and "752MB" in row["detail"]
+        assert "9 层" in row["detail"]
+    finally:
+        gpu_memory.clear_reservations()
 
 
 def test_diagnose_requires_admin(client: TestClient, admin_token):

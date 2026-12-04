@@ -110,3 +110,28 @@ def test_switch_releases_old_owner(monkeypatch, tmp_path: Path):
     assert "m1" not in res and res.get("m2", {}).get("mb") == 220
     asyncio.run(server.stop())
     gpu_memory.clear_reservations()
+
+
+def test_usage_groups_by_device():
+    """占用汇总：按设备合计、按金额倒序、能按设备过滤，释放后归零。"""
+    gpu_memory.clear_reservations()
+    gpu_memory.reserve("m-small", "gpu1", 200, note="4 层")
+    gpu_memory.reserve("m-big", "gpu0", 900, note="9 层 · vulkan")
+    gpu_memory.reserve("m-mid", "gpu0", 300)
+
+    allv = gpu_memory.usage()
+    assert allv["count"] == 3 and allv["mb"] == 1400
+    assert [r["owner"] for r in allv["items"]] == ["m-big", "m-mid", "m-small"]
+
+    gpu0 = gpu_memory.usage("gpu0")
+    assert gpu0["mb"] == 1200 and gpu0["count"] == 2
+    assert gpu_memory.usage("gpu9")["mb"] == 0
+
+    gpu_memory.reserve("m-mid", "gpu0", 350)  # 同 owner 覆盖不叠加
+    assert gpu_memory.usage("gpu0")["mb"] == 1250
+
+    gpu_memory.release("m-big")
+    gpu_memory.release("m-mid")
+    gpu_memory.release("m-small")
+    assert gpu_memory.usage()["count"] == 0 and gpu_memory.usage()["mb"] == 0
+    gpu_memory.clear_reservations()

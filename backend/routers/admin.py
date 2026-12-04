@@ -441,24 +441,41 @@ async def diagnose(user: dict = Depends(admin_user)):
         devices = scan.get("devices") or []
         ram_free_mb = int(float(prof.get("ram_free_gb") or 0) * 1024)
         ledgers = gpu_memory.ledger(devices, ram_free_mb=ram_free_mb)
+        resv_all = gpu_memory.usage()
         if not devices:
             add("GPU", "设备识别", "warn", "未检测到可用 GPU，llama.cpp 将走纯 CPU",
                 "核显/独显都没被识别时，检查驱动与 DXGI 权限")
         for d in devices:
             mem = d.get("memory") or {}
             entry = next((e for e in ledgers if e.get("id") == d.get("id")), {})
+            mine = gpu_memory.usage(str(d.get("id") or ""))
             kind = {"integrated": "核显", "discrete": "独显"}.get(d.get("kind"), d.get("kind") or "未知")
             backends = [k for k, v in (d.get("backends") or {}).items() if v]
             detail = f"{kind} · 专用 {mem.get('dedicated_mb', 0)}MB · 可用预算 {entry.get('usable_mb', 0)}MB"
+            if mine["mb"]:
+                detail += f" · 已预留 {mine['mb']}MB"
             if backends:
                 detail += " · 后端 " + "/".join(backends)
             add("GPU", d.get("name") or d.get("id"), "ok", detail, entry.get("note") or "")
+        # 预留明细：谁占了哪块卡多少，占该卡预算几成
+        for row in resv_all["items"]:
+            dev_id = str(row.get("device_id") or "")
+            entry = next((e for e in ledgers if e.get("id") == dev_id), {})
+            usable = int(entry.get("usable_mb") or 0)
+            share = f"，占该卡预算 {min(round(int(row.get('mb') or 0) * 100 / usable), 999)}%" if usable else ""
+            note = f"（{row['note']}）" if row.get("note") else ""
+            add("GPU", f"预留 · {row.get('owner') or '未命名'}", "ok",
+                f"{dev_id or '未指定设备'} 已占 {int(row.get('mb') or 0)}MB{share}{note}",
+                "引擎停止或换模型后这里会自动消失")
+        if not resv_all["items"]:
+            add("GPU", "显存预留", "ok", "当前没有引擎登记预留",
+                "llama.cpp 装载模型后会在这里列出占用方与金额")
         srv = await llama.server.status()
         if srv.get("running") or srv.get("healthy"):
             be = str(srv.get("backend") or "unknown")
             note = str(srv.get("backend_note") or "")
             add("GPU", "运行时后端", "warn" if be == "cpu" else "ok",
-                f"实际：{be}" + (f"（{note}）" if note else ""),
+                f"实际：{be}" + (f" · {note}" if note else ""),
                 "计划后端与运行时不一致时以运行时日志为准；后端设备枚举待后续版本")
         else:
             add("GPU", "运行时后端", "ok", "本地 llama.cpp 未运行，暂无运行时后端")

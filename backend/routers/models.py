@@ -34,6 +34,15 @@ MAX_MODEL_BYTES = int(os.getenv("WORKBENCH_MAX_MODEL_UPLOAD_GB") or 8) * 1024 **
 MIN_DISK_FREE = 512 * 1024 ** 2
 
 
+def _invalidate_deploy_cache() -> None:
+    """装载/卸载后让部署页状态缓存立刻失效，界面上的预留占用不会滞后 45 秒。"""
+    try:
+        from .system import _invalidate_local_deploy_cache
+        _invalidate_local_deploy_cache()
+    except Exception:
+        pass  # 缓存失效失败不影响已经起停的引擎
+
+
 def _human_bytes(n: int) -> str:
     n = max(0, int(n or 0))
     if n >= 2 ** 30:
@@ -898,6 +907,8 @@ async def select(body: SelectBody, user: dict = Depends(current_user)):
     ok, msg = await llama.server.start(body.key)
     await audit(user, "model.select" if ok else "model.select.fail", body.key, msg,
                 "ok" if ok else "fail")
+    if ok:
+        _invalidate_deploy_cache()
     if not ok:
         raise error(400, msg, MODEL_START_FAILED)
     return {"ok": True, "msg": msg, "status": await llama.server.status()}
@@ -916,6 +927,8 @@ async def load(body: LoadBody, user: dict = Depends(admin_user)):
     _refuse_if_busy(body.key, user, body.force, status)
     ok, msg = await llama.server.start(body.key)
     await audit(user, "model.load" if ok else "model.load.fail", body.key, msg, "ok" if ok else "fail")
+    if ok:
+        _invalidate_deploy_cache()
     if not ok:
         raise error(400, msg, MODEL_START_FAILED)
     return {"ok": True, "msg": msg, "status": await llama.server.status()}
@@ -932,6 +945,7 @@ async def unload(force: bool = False, user: dict = Depends(admin_user)):
             "items": holders,
         })
     await llama.server.stop()
+    _invalidate_deploy_cache()
     cfg = load_config()
     cfg["local_enabled"] = False
     save_config(cfg)

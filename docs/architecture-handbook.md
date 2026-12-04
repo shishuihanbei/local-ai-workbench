@@ -1298,6 +1298,12 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - `/api/admin/diagnose` 新增「GPU」分组：逐块列类型、专用显存、可用预算与探测后端；本地 llama.cpp 运行时再标实际后端，退回 CPU 标关注并附原因。
 - 前端 `diagnose.js` 按 `group` 通用分桶渲染，新增分组无需改 JS。诊断只做采集与运行时日志判定，不做后端设备枚举与驱动门槛探测。
 
+#### H.11 预留账本上界面（0.13.0.2）
+
+- 账本可读：`gpu_memory.usage(device_id)` 按设备合计预留，`items` 列出占用方/金额/备注，按金额倒序；同 owner 覆盖不叠加，释放即消失。
+- 三处可见性同一口径：诊断 GPU 分组（每卡「已预留」+ 逐条「预留 · 模型key」含占卡预算比例）、本地引擎状态行（`platforms` llama.cpp 条目带 `reservation`）、模型服务摘要（`reserveSuffix`）。
+- 装载/切换/卸载后主动失效 `local-deploy` 缓存，避免界面滞后 45 秒；预留仍只在引擎自报时显示，不从物理显存反推。
+
 （文档结束）
 
 

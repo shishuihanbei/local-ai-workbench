@@ -182,6 +182,24 @@ def reserved_mb(device_id: str) -> int:
                    if v.get("device_id") == device_id)
 
 
+def usage(device_id: str = "") -> dict[str, Any]:
+    """预留占用汇总：谁占了哪块卡多少 MB。
+
+    device_id 为空时给全部设备的合计。mb 只统计当前还活着的登记，
+    不拿设备的物理显存去反推，免得把「没人占」写成「空着」。
+    """
+    with _LOCK:
+        rows = [{"owner": owner, **dict(v)} for owner, v in _RESERVATIONS.items()
+                if not device_id or v.get("device_id") == device_id]
+    rows.sort(key=lambda r: (-int(r.get("mb") or 0), str(r.get("owner") or "")))
+    return {
+        "device_id": device_id,
+        "mb": sum(int(r.get("mb") or 0) for r in rows),
+        "count": len(rows),
+        "items": rows,
+    }
+
+
 def clear_reservations() -> None:
     with _LOCK:
         _RESERVATIONS.clear()

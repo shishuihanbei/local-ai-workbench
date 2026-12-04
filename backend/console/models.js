@@ -26,7 +26,22 @@ function backendLabel(be) {
 function runtimeSuffix(srv) {
   if (!srv || !srv.backend || srv.backend === "unknown") return "";
   const label = ` · 实际：${backendLabel(srv.backend)}`;
-  return srv.backend_note ? `${label}（${esc(srv.backend_note)}）` : label;
+  return srv.backend_note ? `${label} · ${esc(srv.backend_note)}` : label;
+}
+
+/* 显存预留：只在引擎真的登记过占用时才说，没登记就什么都不加 */
+function reserveMbText(n) {
+  const v = Number(n || 0);
+  return v >= 1024 ? (v / 1024).toFixed(1) + " GB" : Math.round(v) + " MB";
+}
+
+function reserveSuffix(srv) {
+  const r = srv && srv.reservation;
+  if (!r || !Number(r.mb)) return "";
+  const bits = [reserveMbText(r.mb)];
+  if (r.device_id) bits.push(esc(r.device_id));
+  if (r.note) bits.push(esc(r.note));
+  return ` · 已预留 ${bits.join(" · ")}`;
 }
 
 function renderDeployAdvice(hw, platforms) {
@@ -1164,7 +1179,7 @@ function renderService(hw, data, platforms) {
     if (!p || p.key === "custom") continue;
     if (!p.installed && !p.healthy) continue;
     if (p.key === "llama.cpp") {
-      lines.push(`llama.cpp · 端口 ${esc(srv.port || 8080)} · ${p.healthy ? "运行中" : "未启动"}${srv.external ? "（外部进程）" : ""}${runtimeSuffix(srv)}`);
+      lines.push(`llama.cpp · 端口 ${esc(srv.port || 8080)} · ${p.healthy ? "运行中" : "未启动"}${srv.external ? "（外部进程）" : ""}${runtimeSuffix(srv)}${reserveSuffix(srv)}`);
       continue;
     }
     const addr = String(p.base_url || "").replace(/^https?:\/\//, "").replace(/\/v1$/, "");
@@ -1172,7 +1187,7 @@ function renderService(hw, data, platforms) {
   }
   if (!hasLlama && (srv.running || (hw && hw.llama && hw.llama.installed)
       || (S.install && S.install.llama && S.install.llama.installed))) {
-    lines.push(`llama.cpp · 端口 ${esc(srv.port || 8080)} · ${srv.running ? "运行中" : "未启动"}${srv.external ? "（外部进程）" : ""}${runtimeSuffix(srv)}`);
+    lines.push(`llama.cpp · 端口 ${esc(srv.port || 8080)} · ${srv.running ? "运行中" : "未启动"}${srv.external ? "（外部进程）" : ""}${runtimeSuffix(srv)}${reserveSuffix(srv)}`);
   }
   $("svcRow").innerHTML = `
     <div class="svc"><h3>模型服务</h3>${lines.length ? lines.map((x) => `<p>${x}</p>`).join("") : "<p>本机还没有部署任何本地引擎</p>"}</div>
@@ -1522,4 +1537,4 @@ document.addEventListener("visibilitychange", () => {
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
 Object.assign(window, { bindShortcutModeEvents, createShortcuts, loadAll, loadDeployment, loadModelsTab, platformEndpointValues, platformSelection, pollEngineInstall, pollInstall, pollModelDownload, pollOllamaPull, pollOllamaWatch, pollPlatform, removeShortcuts, renderModelFilters, renderModelRows, renderPlatforms, saveShortcutMode, saveStorage, toggleAutostart });
 
-export { adviceBadge, adviceFit, bindShortcutModeEvents, cleanVersion, createShortcuts, engineLines, humanBytes, installPolling, loadAll, loadAutostart, loadDeployment, loadModelsTab, loadShortcuts, loadStorage, modelCategoryLabel, modelHaystack, modelPoints, modelPriority, modelReady, modelSpecChips, ollamaAction, ollamaPlatform, ollamaStatusLine, platformEndpointValues, platformSelection, pollEngineInstall, pollInstall, pollModelDownload, pollOllamaPull, pollOllamaWatch, pollPlatform, prioritizeModels, refreshLight, removeShortcuts, renderAutostart, renderDeployAdvice, renderDeployment, renderEngineHome, renderEngineSummary, renderHardware, renderInstall, renderLocalDeploy, renderLocalStatus, renderModelFilters, renderModelPlatformFilter, renderModelReco, renderModelRows, renderModelStorage, renderModelTasks, renderModels, renderOllamaPull, renderOllamaPullState, renderPlatformProgress, renderPlatforms, renderService, renderShortcutMode, renderShortcuts, renderStorage, saveShortcutMode, saveStorage, shortcutModePayload, statusBadge, syncModelCatalogForPull, toggleAutostart };
+export { adviceBadge, adviceFit, bindShortcutModeEvents, cleanVersion, createShortcuts, engineLines, humanBytes, installPolling, loadAll, loadAutostart, loadDeployment, loadModelsTab, loadShortcuts, loadStorage, modelCategoryLabel, modelHaystack, modelPoints, modelPriority, modelReady, modelSpecChips, ollamaAction, ollamaPlatform, ollamaStatusLine, platformEndpointValues, platformSelection, pollEngineInstall, pollInstall, pollModelDownload, pollOllamaPull, pollOllamaWatch, pollPlatform, prioritizeModels, refreshLight, removeShortcuts, renderAutostart, renderDeployAdvice, renderDeployment, renderEngineHome, renderEngineSummary, renderHardware, renderInstall, renderLocalDeploy, renderLocalStatus, renderModelFilters, renderModelPlatformFilter, renderModelReco, renderModelRows, renderModelStorage, renderModelTasks, renderModels, renderOllamaPull, renderOllamaPullState, renderPlatformProgress, renderPlatforms, renderService, renderShortcutMode, renderShortcuts, renderStorage, reserveSuffix, saveShortcutMode, saveStorage, shortcutModePayload, statusBadge, syncModelCatalogForPull, toggleAutostart };
