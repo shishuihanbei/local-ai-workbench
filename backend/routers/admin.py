@@ -471,12 +471,36 @@ async def diagnose(user: dict = Depends(admin_user)):
             add("GPU", "显存预留", "ok", "当前没有引擎登记预留",
                 "llama.cpp 装载模型后会在这里列出占用方与金额")
         if len(devices) > 1:
-            pairs = list(zip(devices, ledgers))
-            pairs.sort(key=lambda p: (
-                gpu_memory.reserved_mb(str(p[0].get("id") or "")) / max(int(p[1].get("usable_mb") or 0), 1),
-                -int(p[1].get("usable_mb") or 0)))
-            seq = " → ".join(f"{d.get('id')}（闲 {e.get('usable_mb', 0)}MB）" for d, e in pairs)
-            add("GPU", "装载优先", "ok", seq, "装载时按此顺序挑卡，已被占用的卡排后面")
+            place = None
+            try:
+                from ..config import model_file_path
+                from ..services import platform_deploy
+                row = await platform_deploy._pick_local_model(cfg)
+                if row:
+                    mpath = model_file_path(cfg, str(row.get("filename") or ""))
+                    place = gpu_memory.placement(
+                        devices, mpath, int(cfg.get("ctx") or 8192),
+                        preferred=str(cfg.get("gpu_device") or ""),
+                        ram_free_mb=ram_free_mb)
+            except Exception:
+                place = None
+            if place and place.get("ranking"):
+                by_id = {str(c.get("device_id") or ""): c for c in place.get("candidates") or []}
+                seq = " → ".join(
+                    f"{i}（闲 {by_id.get(i, {}).get('usable_mb', 0)}MB · "
+                    f"{by_id.get(i, {}).get('ngl', 0)}/{by_id.get(i, {}).get('layers', 0)} 层）"
+                    for i in place["ranking"])
+                hint = "按当前模型能放几层与已被占的预算排，装载时取第一块"
+                if place.get("pinned"):
+                    hint = "已指定 gpu_device，装载时钉在这块卡上，不改派"
+            else:
+                pairs = list(zip(devices, ledgers))
+                pairs.sort(key=lambda p: (
+                    gpu_memory.reserved_mb(str(p[0].get("id") or "")) / max(int(p[1].get("usable_mb") or 0), 1),
+                    -int(p[1].get("usable_mb") or 0)))
+                seq = " → ".join(f"{d.get('id')}（闲 {e.get('usable_mb', 0)}MB）" for d, e in pairs)
+                hint = "当前没有可估算的本地 GGUF，按剩余预算排序；装载时以引擎实际计划为准"
+            add("GPU", "装载优先", "ok", seq, hint)
         srv = await llama.server.status()
         if srv.get("running") or srv.get("healthy"):
             be = str(srv.get("backend") or "unknown")

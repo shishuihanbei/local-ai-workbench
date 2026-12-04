@@ -288,17 +288,21 @@ def placement(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
 
     if not rows:
         return {"device_id": "", "level": "cpu", "ngl": 0, "candidates": [],
-                "reason": "没有可用 GPU"}
+                "ranking": [], "reason": "没有可用 GPU"}
+
+    def _rank(r: dict[str, Any]) -> tuple:
+        return (-_LEVEL_RANK.get(r["level"], 0), -r["ngl"], r["load"], r["order"])
 
     if preferred:
         hit = next((r for r in rows if r["device_id"] == preferred), None)
         if hit:
-            others = [r for r in rows if r is not hit]
+            others = sorted((r for r in rows if r is not hit), key=_rank)
             return {**hit, "candidates": rows, "pinned": True,
+                    "ranking": [hit["device_id"]] + [r["device_id"] for r in others],
                     "reason": f"已指定设备 {preferred}，按其预算规划"}
 
-    best = sorted(rows, key=lambda r: (-_LEVEL_RANK.get(r["level"], 0), -r["ngl"],
-                                       r["load"], r["order"]))[0]
+    ranked = sorted(rows, key=_rank)
+    best = ranked[0]
     reason = best["reason"]
     # 说明为什么没选其中一张更靠前的卡：被占满或放不下更多层
     skipped = [r for r in rows if r is not best and _LEVEL_RANK.get(r["level"], 0)
@@ -307,7 +311,8 @@ def placement(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
         s = skipped[0]
         reason = (f"选 {best['device_id']}（{best['ngl']}/{best['layers']} 层）；"
                   f"{s['device_id']} 已占 {s['reserved_mb']}MB，放不下更多层")
-    return {**best, "candidates": rows, "pinned": False, "reason": reason}
+    return {**best, "candidates": rows, "pinned": False,
+            "ranking": [r["device_id"] for r in ranked], "reason": reason}
 
 
 def plan(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
@@ -318,7 +323,8 @@ def plan(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
     if not devices:
         return {"device_id": "", "backend": "cpu", "ngl": 0, "ctx": int(ctx),
                 "reason": "没有可用 GPU，走 CPU", "level": "cpu", "confidence": "estimate",
-                "need_gpu_mb": 0, "kv_mb": 0}
+                "need_gpu_mb": 0, "kv_mb": 0, "per_layer_mb": 0, "runtime_mb": 0,
+                "layers": 0, "candidates": []}
     place = placement(devices, model_path, ctx, preferred=preferred,
                       ram_free_mb=ram_free_mb)
     dev = next((d for d in devices if d.get("id") == place["device_id"]), None) \
@@ -326,11 +332,13 @@ def plan(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
     if not dev:
         return {"device_id": "", "backend": "cpu", "ngl": 0, "ctx": int(ctx),
                 "reason": "没有可用 GPU，走 CPU", "level": "cpu", "confidence": "estimate",
-                "need_gpu_mb": 0, "kv_mb": 0}
+                "need_gpu_mb": 0, "kv_mb": 0, "per_layer_mb": 0, "runtime_mb": 0,
+                "layers": 0, "candidates": place.get("candidates") or []}
     if policy == "cpu":
         return {"device_id": dev["id"], "backend": "cpu", "ngl": 0, "ctx": int(ctx),
                 "reason": "已指定 CPU 模式", "level": "cpu", "confidence": "estimate",
-                "need_gpu_mb": 0, "kv_mb": 0}
+                "need_gpu_mb": 0, "kv_mb": 0, "per_layer_mb": 0, "runtime_mb": 0,
+                "layers": 0, "candidates": place.get("candidates") or []}
 
     entries = ledger(devices, ram_free_mb=ram_free_mb)
     est = estimate(model_path, ctx, entries, dev["id"])
@@ -345,5 +353,9 @@ def plan(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
         "confidence": est.get("confidence") or "estimate",
         "need_gpu_mb": int(est.get("need_gpu_mb") or 0),
         "kv_mb": int(est.get("kv_mb") or 0),
+        "per_layer_mb": int(est.get("per_layer_mb") or 0),
+        "runtime_mb": int(est.get("runtime_mb") or 0),
+        "layers": int(est.get("layers") or 0),
         "candidates": place.get("candidates") or [],
+        "ranking": place.get("ranking") or [],
     }

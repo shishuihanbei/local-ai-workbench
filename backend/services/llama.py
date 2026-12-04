@@ -59,6 +59,23 @@ def _layer_candidates(ngl: int) -> list[int]:
     return seq
 
 
+def _reserve_need(plan: dict[str, Any], layers: int) -> int:
+    """按「真正装载的层数」算该登记多少显存。
+
+    计划层数与实际层数可能不同（显存不足会降档），按计划值登记会把账本记多；
+    真落到 0 层（纯 CPU）时一点都不该占，返回 0。
+    """
+    layers = max(int(layers or 0), 0)
+    if layers <= 0:
+        return 0
+    per_layer = int(plan.get("per_layer_mb") or 0)
+    if not per_layer:
+        return int(plan.get("need_gpu_mb") or 0)
+    kv = int(plan.get("kv_mb") or 0)
+    runtime = int(plan.get("runtime_mb") or 0)
+    return layers * per_layer + kv + runtime
+
+
 # 运行时在日志里明确说 GPU 不可用、层数被忽略：此时实际跑在 CPU 上
 _GPU_UNAVAILABLE_RE = re.compile(
     r"no usable GPU found|compiled without GPU support|gpu-layers option will be ignored",
@@ -127,6 +144,14 @@ class LlamaServer:
         except Exception:
             healthy = False
         own = self.running()
+        # 进程已经不在、却还挂着这条模型的预留：说明进程被外部杀掉了（任务管理器、崩溃）。
+        # 账本不能一直记着一笔没人用的显存，这里顺手清掉，界面下次刷新就归零。
+        if not own and self.model_key:
+            try:
+                from . import gpu_memory
+                gpu_memory.release(self.model_key)
+            except Exception:
+                pass
         # 兼容外部（旧面板/手工）启动的 llama-server
         external = bool(healthy and not own)
         model_name = self.model_key
@@ -245,7 +270,11 @@ class LlamaServer:
                 save_config(cfg)
                 plan = attempt.get("plan") or {}
                 dev_id = str(plan.get("device_id") or "")
-                need = int(plan.get("need_gpu_mb") or 0)
+                need = _reserve_need(plan, layers)
+                # 进程活着不代表真用上了 GPU：运行时日志自陈 CPU 时，这份显存其实没被占
+                if need and (runtime_backend(llama_log_tail(200)) or {}).get("backend") == "cpu":
+                    need = 0
+                    notes.append("运行时未识别到可用 GPU，未登记显存预留")
                 if dev_id and need > 0:
                     try:
                         from . import gpu_memory

@@ -178,3 +178,99 @@ def test_plan_reports_candidates_and_choice(tmp_path: Path):
     assert len(plan["candidates"]) == 2
     assert plan["reason"]
     gpu_memory.clear_reservations()
+
+
+def test_placement_ranking_follows_real_choice(tmp_path: Path):
+    """大卡被占一半仍比小卡能放更多层：排序要跟真实选卡一致，不能只按「谁更闲」。"""
+    gpu_memory.clear_reservations()
+    model = _write_gguf(tmp_path / "m.gguf")
+    big = _device()
+    small = _device()
+    small["id"], small["luid"] = "gpu1", "L1"
+    small["memory"] = {**small["memory"], "dedicated_mb": 1024, "local_budget_mb": 1024}
+    gpu_memory.reserve("half", "gpu0", 3000)
+
+    place = gpu_memory.placement([big, small], model, 8192, ram_free_mb=24000)
+    assert place["device_id"] == "gpu0", place
+    assert place["ranking"][0] == "gpu0"
+    assert place["ranking"][-1] == "gpu1"
+    gpu_memory.clear_reservations()
+
+
+def _patch_launch(monkeypatch, server: llama.LlamaServer, ok_at: set[int]) -> list[int]:
+    calls: list[int] = []
+
+    async def fake_launch(exe, path, port, ctx, threads, layers, api_key):
+        calls.append(int(layers))
+        return (int(layers) in ok_at), ("boom" if int(layers) not in ok_at else "")
+
+    monkeypatch.setattr(server, "_launch", fake_launch)
+    return calls
+
+
+def test_reserve_uses_actual_layers(monkeypatch, tmp_path: Path):
+    """降档成功后，账本按真正装载的层数记，不按计划层数记。"""
+    gpu_memory.clear_reservations()
+    model = _write_gguf(tmp_path / "m.gguf")
+    plan = {"device_id": "gpu0", "backend": "vulkan", "ngl": 9, "need_gpu_mb": 900,
+            "kv_mb": 96, "per_layer_mb": 40, "runtime_mb": 512, "layers": 28}
+    server = _patch_start_deps(monkeypatch, model, plan)
+    calls = _patch_launch(monkeypatch, server, ok_at={4})
+
+    ok, _ = asyncio.run(server.start("m1"))
+    assert ok
+    assert calls == [9, 4]
+    res = gpu_memory.reservations().get("m1")
+    assert res and res["mb"] == 4 * 40 + 96 + 512
+    assert "4 层" in res["note"]
+    asyncio.run(server.stop())
+    gpu_memory.clear_reservations()
+
+
+def test_cpu_fallback_reserves_nothing(monkeypatch, tmp_path: Path):
+    """一路降到 0 层（纯 CPU）也起来了：这份模型一分显存都没占，账本不能凭空记一笔。"""
+    gpu_memory.clear_reservations()
+    model = _write_gguf(tmp_path / "m.gguf")
+    plan = {"device_id": "gpu0", "backend": "vulkan", "ngl": 9, "need_gpu_mb": 900,
+            "kv_mb": 96, "per_layer_mb": 40, "runtime_mb": 512, "layers": 28}
+    server = _patch_start_deps(monkeypatch, model, plan)
+    calls = _patch_launch(monkeypatch, server, ok_at={0})
+
+    ok, msg = asyncio.run(server.start("m1"))
+    assert ok, msg
+    assert calls == [9, 4, 0]
+    assert "m1" not in gpu_memory.reservations()
+    asyncio.run(server.stop())
+    gpu_memory.clear_reservations()
+
+
+def test_no_reserve_when_runtime_says_cpu(monkeypatch, tmp_path: Path):
+    """进程起来了、但运行时自陈没用上 GPU：这份显存没被占，不能登记。"""
+    gpu_memory.clear_reservations()
+    model = _write_gguf(tmp_path / "m.gguf")
+    plan = {"device_id": "gpu0", "backend": "vulkan", "ngl": 9, "need_gpu_mb": 900,
+            "kv_mb": 96, "per_layer_mb": 40, "runtime_mb": 512, "layers": 28}
+    server = _patch_start_deps(monkeypatch, model, plan)
+    _patch_launch(monkeypatch, server, ok_at={9})
+    monkeypatch.setattr(llama, "runtime_backend",
+                        lambda tail: {"backend": "cpu", "note": "no usable GPU found"})
+
+    ok, msg = asyncio.run(server.start("m1"))
+    assert ok, msg
+    assert "未登记显存预留" in msg
+    assert "m1" not in gpu_memory.reservations()
+    asyncio.run(server.stop())
+    gpu_memory.clear_reservations()
+
+
+def test_status_releases_orphan_reservation(monkeypatch):
+    """进程被外部杀掉后，status 不能继续挂着那笔预留。"""
+    gpu_memory.clear_reservations()
+    server = llama.LlamaServer()
+    server.model_key = "m-orphan"
+    gpu_memory.reserve("m-orphan", "gpu0", 700, note="9 层 · vulkan")
+
+    st = asyncio.run(server.status(probe_external=False))
+    assert st["running"] is False
+    assert "m-orphan" not in gpu_memory.reservations()
+    gpu_memory.clear_reservations()

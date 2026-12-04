@@ -5,7 +5,7 @@
 > 2. 按既有流程改代码、跑测试、发版本；
 > 3. 按第 10–11 章做重构，而不破坏现网。
 >
-> 文档基准：`main` 分支最新提交（2026-11-26），测试 **242 passed**（另有 5 条浏览器交互冒烟，`WORKBENCH_E2E=1` 时单独跑，约 17 秒），API 版本 `0.8.5.0`。凡是数字（端点数、表数、行数）都是实测值，改动后请同步更新本文。
+> 文档基准：`main` 分支 `v0.13.0.4`（2026-12-04），测试 **945 passed / 2 skipped**（另有浏览器交互冒烟，`WORKBENCH_E2E=1` 时单独跑），API 版本 `0.13.0.4`。凡是数字（端点数、表数、行数）都是实测值，改动后请同步更新本文；附录 A–D 是逐项清单，正文只给量级。
 
 ---
 
@@ -35,14 +35,14 @@
 ┌─────────────────────────────────────────────┐
 │ uvicorn 单进程（run.py → backend.main:app）  │
 │  ├─ 中间件：CORS、安全响应头、异常兜底        │
-│  ├─ 26 个 router 挂载（25 个文件），266 条路径 / 333 个操作 │
-│  ├─ 46 个 service（业务逻辑，无状态为主）      │
+│  ├─ 29 个 router 文件、34 个 APIRouter 对象，373 条路径 / 454 个操作 │
+│  ├─ 80 个 service（业务逻辑，无状态为主）      │
 │  ├─ logbus 后台协程：批量把调用记录写 requests │
 │  └─ 共享 SQLite 连接（异步锁串行化）          │
 └───────┬──────────────┬──────────────┬────────┘
         │              │              │
    data/workbench.db  llama-server  外部 OpenAI 兼容服务
-   （WAL，48 张表）    （子进程，串行） （供应商 / 算力池节点 / 平台模型）
+   （WAL，54 张业务表） （子进程，串行） （供应商 / 算力池节点 / 平台模型）
 ```
 
 模型层有四种来源，路由优先级见 6.3：
@@ -76,8 +76,8 @@ workbench/
 │   ├── security.py        口令、会话、Token、CSRF、权限装饰器、登录失败限流
 │   ├── pipeline.py        生成前后钩子（before_render / before_call / after_call）
 │   ├── logbus.py          调用记录（requests/spans）批量落库
-│   ├── routers/           25 个模块，见附录 A
-│   ├── services/          46 个模块，见附录 B
+│   ├── routers/           29 个模块，见附录 A
+│   ├── services/          80 个模块，见附录 B
 │   └── console/           管理控制台（index.html + core/models/session/tabs/boot + panels/*.js + console.css，静态挂载）
 ├── frontend/              用户端（index.html + 12 个域脚本 + app.css + app.ui.css + 共享页）
 ├── tests/                 31 个文件（含 conftest）：30 个测试模块，219 条用例 + 5 条浏览器冒烟（默认跳过）
@@ -130,7 +130,7 @@ HTTP → CORS/安全头中间件 → 路由函数
 ### 2.5 数据层
 
 - 文件：`data/workbench.db`，WAL 模式，`foreign_keys=ON`。
-- 48 张业务表（清单见附录 C），按域分为：身份权限、对话内容、模型路由、知识与资料、协作组织、运维审计。
+- 54 张业务表（清单见附录 C），按域分为：身份权限、对话内容、模型路由、知识与资料、协作组织、运维审计。
 - 迁移：`db.py` 的 `apply_migrations()` 按 `schema_migrations.version` 顺序执行，当前 23 个版本；新增字段/表一律通过新版本迁移，**不改历史迁移函数**。
 - 访问方式：`fetch_all/fetch_one/execute/executemany` 走**进程内一条共享连接**，由 `asyncio.Lock` 串行化；`connect()` 仅用于建库、迁移、维护类长任务。
 - 一致性维护：`database_admin.health()` 做 `integrity_check` + `foreign_key_check`，异常可用 `repair_foreign_keys()` 清理孤儿行（先自动快照）。
@@ -347,7 +347,7 @@ data/cache/
 所有错误响应都带 `code`，前端按码分支，不比对中文文案。
 
 - 机制：`backend/errors.py` 提供 `APIError` 与 `DEFAULT_CODE_BY_STATUS`；`main.py` 注册 `StarletteHTTPException`、`RequestValidationError`、`Exception` 三个处理器，统一输出 `{detail, code, ...extra}`。
-- 兼容：333 处已有的 `raise HTTPException(status, "中文")` 不用改，自动拿到状态码对应的默认码；前端读 `detail` 的旧写法继续有效。
+- 兼容：仓库里 21 处直接 `raise HTTPException(status, "中文")`、以及 800+ 处走 `api_error()` 的写法都不用改，自动拿到状态码对应的默认码；前端读 `detail` 的旧写法继续有效。
 - 结构化错误（如模型占用 409）保持 `detail` 为对象，顶层再补一份 `code`，前端既能读 `detail.code` 也能读顶层 `code`。
 - 需要前端特殊处理的错误用 `raise APIError(429, "…", RATE_LIMITED, extra={"retry_after": 60})`，`extra` 平铺进响应体。
 - 控制台 `api()` 与用户端 `errorText()` 都能解析字符串、校验数组、结构化对象；`Error` 上带 `status` 与 `code`。
@@ -456,7 +456,7 @@ Set-Location D:\AI\workbench
 .\.venv\Scripts\python.exe -m pip install pytest   # 仓库里的 requirements-dev.txt 只有 pytest
 # 跑测试（必须给 secret，且不要指到线上 data 目录）
 $env:WORKBENCH_SECRET="pytest-secret-key-do-not-use-in-production"
-.\.venv\Scripts\python.exe -m pytest -q          # 期望 195 passed（e2e 自动跳过）
+.\.venv\Scripts\python.exe -m pytest -q          # 期望 945 passed / 2 skipped（约 3 分钟；e2e 自动跳过）
 
 # 浏览器交互冒烟：装内核后单独跑，约 17 秒
 .\.venv\Scripts\python.exe -m playwright install chromium
@@ -471,7 +471,7 @@ $env:WORKBENCH_E2E="1"
 ```powershell
 Set-Location D:\AI\workbench
 .\stop.ps1; Start-Sleep 2; .\start.ps1 -NoBrowser     # 后台起服务，日志 data\logs\app.log
-Invoke-RestMethod http://127.0.0.1:9100/api/health    # {"status":"ok","version":"0.8.3.0"}
+Invoke-RestMethod http://127.0.0.1:9100/api/health    # {"status":"ok","version":"0.13.0.4"}
 ```
 
 验收顺序固定：**接口 → 页面 → 截图**。
@@ -597,7 +597,7 @@ stop.ps1 → git pull → start.ps1 -NoBrowser → /api/health → 打开控制�
 | T4 | 业务规则下沉到路由 | `chat.py` 770 行内直接拼 SQL、判配额 | 换库/换表结构要改 HTTP 层 | 引入 `application/` 用例层 |
 | T5 | 权限语义分散 | `role` + `admin_roles.permissions` + `allowed_models` + 4 个 kb/library 开关 | 新增权限容易漏配，行为难预测 | 收敛成单一 `Permission` 枚举 + 一张 `user_permissions` |
 | T6 | 错误契约不统一 | 部分返回 `{code}` 事件，部分抛 `HTTPException(detail=str)` | 前端只能靠文案判断 | **已解决（0.8.3.0 补 `code`；0.10.30.0–0.10.35.0 把聊天/附件/知识库/资料库/记忆/认证/用户管理/系统/模型/管理面/协作/工作台/提示词/穿透/附件/更新/迁移/前台/算力池/引擎/密钥/插件/向导/语言/Logo 细化到业务码、前端按 `code` 分支）**：`backend/errors.py` + 全局处理器（见 4.4 / 附录 F）；其余路由仍可继续细化 |
-| T7 | 无 API 版本化 | 333 个操作平铺在 266 条路径 | 破坏性变更无法灰度、第三方接入会断 | 新能力走 `/api/v2`，旧端点加兼容层 |
+| T7 | 无 API 版本化 | 454 个操作平铺在 373 条路径 | 破坏性变更无法灰度、第三方接入会断 | 新能力走 `/api/v2`，旧端点加兼容层 |
 | T8 | 本地模型串行 | `services/llama.py` 单进程托管 | 100 人并发时队列化严重 | 短期靠准入限流；中期接算力池/外部 vLLM |
 | T9 | 前端零自动化测试 | `tests/` 全为后端用例 | 回归靠人工截图 | **已解决（0.8.3.0+）**：三层兜底——`tests/test_pages_smoke.py` 断言每个入口页引用的 js/css 可达；CI `frontend` job 做 `node --check` 与「每个脚本仍被某页引用」；`tests/test_e2e_smoke.py` 用 Playwright 真点 5 条路径（登录 / 发消息收流式回复 / 设置抽屉切分区 / 控制台登录并改品牌 / 分享页只读），任一条 console 报错即失败，CI `e2e` job 跑 |
 | T10 | 版本号三处不一 | `main.py` 0.8.1、`/api/health` 0.8.1、资源 `0.8.2.2` | 无法判断线上跑的是哪版 | **已解决（0.8.3.0）**：`backend/version.py` 单源，资源版本由 `render_page()` 注入（见 4.3） |
@@ -695,14 +695,14 @@ app/
 ### 阶段 0：冻结基线（0.5 天）
 - 打 tag 并发布 Release：**已完成**，`v0.8.3.0` 已推送、Release 已发布（含 Docker 多架构镜像 `:v0.8.3.0` / `:latest`），记录 195 测试基线、CI 与 Docker 两个工作流绿。
 - 把本文档提交进仓库（`docs/`），README 增加入口链接：**已完成**（README「## 文档」）。
-- 验收：任何人 clone 后能按 6.1 跑出 195 passed。
+- 验收：任何人 clone 后能按 6.1 跑出 945 passed / 2 skipped。
 
 ### 阶段 1：低风险治理（2–3 天）—— ✅ 已完成（0.8.3.0）
 - T10 版本单源：新增 `backend/version.py`，`main.py` / `health` / `meta` / 备份清单 / 导库元数据全部改读常量。
 - T6 错误码表：新增 `backend/errors.py` + 三个全局异常处理器；`/api/meta` 与错误体都带 `code`；控制台 `api()` 与用户端 `errorText()` 同步支持结构化错误。
 - 资源版本注入：HTML 写 `?v=__ASSET_VERSION__`，`render_page()` 返回时替换；`/api/meta` 增加 `asset_version`。
 - 顺手修：`/api/system/migration` 与 `/api/system/share` 的 `api_route` 导致 OpenAPI `operationId` 重复（客户端生成会互相覆盖），已拆成 `@router.get` + `@router.post`。
-- 验收：`pytest -q` 195 passed；控制台与用户端实测资源为 `?v=0.8.3.0`、无 JS 报错；CI + Docker 绿。
+- 验收：`pytest -q` 945 passed / 2 skipped；控制台与用户端实测资源为 `?v=0.13.0.4`、无 JS 报错；CI + Docker 绿。
 - 仍未做：T14 测试隔离（`conftest` 单库仍是共享状态），留到阶段 2 一起处理。
 - 回滚：`git revert` 单个 commit。
 
@@ -783,115 +783,176 @@ app/
 
 ## 12. 附录
 
-### 附录 A：路由清单（25 个文件 / 26 个 router 对象，266 条路径 / 333 个操作）
+### 附录 A：路由清单（29 个文件 / 34 个 APIRouter 对象，373 条路径 / 441 个操作）
+
+> 路径与操作数是用真 app（`from backend.main import app`）遍历 `app.routes` 实测的：`373` 条唯一路径、`454` 个操作、`2` 个 Mount。下表「端点数」是各文件里 `@xxx_router.<method>` 装饰器的个数，相加为 441；比真 app 少的那些是同一路径多方法合并、以及 `/v1` 兼容层另算。
 
 | 文件 | 行数 | 端点数 | 前缀 | 职责 |
 |---|---|---|---|---|
-| admin.py | 679 | 29 | /api/admin | 系统设置、硬件、安装、启停、日志 |
-| apikeys.py | 100 | 4 | /api | 用户 API Key 增删查 |
-| auth.py | 527 | 18 | /api/auth | 初始化、登录、注册、改密、会话 |
-| auth_admin.py | 95 | 4 | /api/admin/auth-providers | 登录方式配置 |
-| branding.py | 21 | 1 | /api/branding | 品牌公开信息 |
-| chat.py | 770 | 12 | /api | 会话、消息、流式生成、文件下载 |
-| cluster.py | 199 | 10 | /api/admin/cluster | 算力池节点/池/成员 |
-| collab.py | 703 | 21 | /api/admin | 智能体、小队、公告、工单、分享 |
-| database.py | 434 | 29 | /api/admin/database | 表浏览、SQL、连接、迁移、健康、修复 |
-| engines.py | 46 | 3 | /api/engines | 独立引擎状态与安装 |
-| files.py | 100 | 3 | /api/chat/files | 生成文件列表/下载/删除 |
-| front.py | 108 | 1 | /api/front | 前台功能开关与图标 |
-| kb.py | 351 | 9 | /api/kb | 知识库文档 CRUD 与检索 |
-| library.py | 351 | 19 | /api/library（管理员 10）、/api/my/library（个人 9） | 资料库（与 kb 共用表） |
-| memory.py | 82 | 5 | /api/admin/memory | 管理端记忆 |
-| models.py | 412 | 11 | /api/models | 模型清单、下载、加载、删除 |
-| my_memory.py | 91 | 6 | /api/my/memory | 用户自助记忆 |
-| openai_api.py | 627 | 2 | 无 | `/v1/models`、`/v1/chat/completions` |
-| ops.py | 77 | 5 | /api | 内网穿透隧道 |
-| prompts.py | 328 | 8 | /api/admin/prompts | 提示词模板与版本 |
-| system.py | 778 | 43 | /api/system | 概览、备份、迁移、网络、快捷方式、保留期 |
-| upload_admin.py | 156 | 6 | /api/admin/uploads | 附件解析管理 |
-| users.py | 538 | 16 | /api/users | 用户、组、角色、配额、权限 |
-| workbench.py | 461 | 18 | /api/workbench | 模板、任务、分享、概览 |
+| admin.py | 1756 | 58 | /api/admin | 管理面：概览、调用记录、供应商、路由、诊断、安装与启停 |
+| apikeys.py | 103 | 4 | /api | 用户 API Key 增删查与访问地址 |
+| auth.py | 535 | 18 | /api/auth | 初始化、注册、登录、退出、会话、改密、数据导出 |
+| auth_admin.py | 100 | 4 | /api/admin/auth-providers | 登录方式（身份提供方）配置 |
+| branding.py | 24 | 1 | /api/branding | 公开品牌资源（登录页 Logo） |
+| chat.py | 252 | 17 | /api | 会话/消息、SSE 流式生成、语音朗读 |
+| cluster.py | 202 | 10 | /api/admin/cluster | 多机算力池节点/池/成员 |
+| collab.py | 706 | 45 | /api/admin、/api | 智能体、小组、公告、服务台、对话分享 |
+| database.py | 437 | 29 | /api/admin/database | 表浏览、SQL、外部连接、迁移、健康、修复 |
+| engines.py | 47 | 3 | /api/engines | 独立引擎状态与安装 |
+| files.py | 140 | 7 | /api/chat/files、/api/files | 聊天附件上传预览、生成文件列表/下载 |
+| front.py | 111 | 6 | /api/front、/api/admin | 前台功能开关与图标库 |
+| i18n.py | 43 | 2 | /api/i18n | 界面语言目录与切换 |
+| kb.py | 639 | 31 | /api/kb、/api/my/kb | 知识库文档 CRUD 与检索（公共库 + 个人库） |
+| library.py | 355 | 18 | /api/library、/api/my/library | 资料库（总库管理员维护，个人库用户维护） |
+| media.py | 319 | 19 | /api/media | 统一媒体接口：视频任务、语音、素材库、媒体文件 |
+| memory.py | 83 | 5 | /api/admin/memory | 管理端长期记忆 |
+| models.py | 1098 | 15 | /api/models | 模型清单、下载、上传、加载、删除 |
+| my_memory.py | 92 | 6 | /api/my/memory | 用户自助记忆 |
+| onboarding.py | 60 | 5 | /api/onboarding | 首次部署向导 |
+| openai_api.py | 954 | 4 | 无 | OpenAI 兼容 `/v1/models`、`/v1/chat/completions` |
+| ops.py | 218 | 16 | /api | 内网穿透 |
+| plugins.py | 58 | 4 | /api/admin/plugins | 插件清单、开关、重扫、钩子占用 |
+| prompts.py | 331 | 8 | /api/admin/prompts | 提示词模板、版本与拼装预览 |
+| system.py | 1091 | 58 | /api/system | 概览、设置、日志、审计、备份/迁移、网络、快捷方式、保留期 |
+| update.py | 90 | 7 | /api/system/update | 控制台自动更新 |
+| upload_admin.py | 159 | 6 | /api/admin/uploads | 附件解析记录与重解析 |
+| users.py | 547 | 16 | /api/users | 用户、用户组、管理员角色、Token 配额 |
+| workbench.py | 532 | 19 | /api/workbench | 模板、定时任务、运行记录、分享、概览 |
 
-### 附录 B：核心 service（46 个，按体积）
+### 附录 B：核心 service（80 个，按体积）
+
+> 「一句话职责」取自各模块自己的 docstring 首句，不是二手描述；改模块职责时顺手改 docstring，这张表就自动是对的。
 
 | 文件 | 行数 | 一句话职责 |
 |---|---|---|
-| database_admin.py | 1791 | 表浏览/迁移/健康/快照/外部库连接 |
-| docgen.py | 990 | Markdown → docx/xlsx/pptx/pdf |
-| websearch.py | 676 | 联网检索与网页正文抽取 |
-| backup.py | 610 | 整机备份/恢复/导出 |
-| shortcuts.py | 565 | 桌面快捷方式、网站分享包 |
-| kb.py | 477 | 知识库切块、索引、检索 |
-| prompts.py | 466 | 提示词注册表、版本、渲染 |
-| attachments.py | 425 | 附件解析（文本/PDF/Office/OCR） |
-| platform_deploy.py | 417 | 平台一键部署 |
-| cluster.py | 395 | 算力池节点调度 |
-| engines.py | 367 | 独立引擎探测 |
-| installer.py | 361 | llama.cpp 安装与下载 |
-| autostart.py | 357 | 开机自启（Windows/Linux） |
-| scheduler.py | 352 | 定时任务轮询与执行 |
-| auth_config.py | 335 | 登录方式配置读写 |
-| auth_delivery.py | 272 | 验证码发送渠道 |
-| llama.py | 275 | llama-server 进程生命周期 |
-| platforms.py | 253 | 平台注册表 |
-| memory.py | 249 | 长期记忆抽取与注入 |
-| tunnel.py | 246 | cloudflared 隧道 |
-| auth_providers.py | 225 | 身份提供方注册 |
-| retention.py | 200 | 生成文件过期清理 |
-| moderation.py | 198 | 敏感词与流式过滤 |
-| collab.py | 185 | 智能体/小队/工单 |
-| storage.py | 164 | 文件落盘与路径 |
-| skills.py | 161 | 技能提示词 |
-| routing.py | 154 | 模型路由决策 |
-| branding.py | 151 | 品牌资源 |
-| netinfo.py | 142 | 网卡与地址 |
-| hardware.py | 140 | GPU/CPU/内存探测 |
-| apikeys.py | 129 | Key 生成与校验 |
-| auth_oauth.py | 99 | QQ/微信 OAuth |
-| parse_jobs.py | 99 | 解析任务队列 |
-| hf_models.py | 127 | HF 镜像下载 |
-| engine_install.py | 116 | pip 安装引擎 |
-| access.py | 119 | 模型访问控制 |
-| otp.py | 111 | 一次性验证码 |
-| library.py | 107 | 资料库 |
-| admission.py | 105 | 并发准入（本轮新增） |
-| model_usage.py | 84 | 模型占用与切换保护 |
-| tts.py | 81 | edge-tts 语音 |
-| auth_identity.py | 70 | 多身份绑定 |
-| secrets_store.py | 70 | AES-GCM 密钥存储 |
-| quota.py | 45 | 日/月 token 配额 |
-| platform_models.py | 95 | 平台模型探测与缓存 |
+| platform_deploy.py | 2107 | 本地平台单平台一键部署：检测、跳过已安装、安装并启动。 |
+| database_admin.py | 1792 | 数据库中心：当前 SQLite 管理、外部数据库连接、数据浏览与外部迁移。 |
+| docgen.py | 1102 | 把模型输出的 Markdown 排成可下载的 Word / Excel / PPT / PDF / 文本文件。 |
+| video_gen.py | 946 | 视频生成统一入口：一个接口，五种接入方式。 |
+| scheduler.py | 890 | 定时任务：计划计算、到点执行、运行记录。 |
+| kb.py | 783 | 知识库：文本切块 + SQLite FTS5 检索（无 fts5 时退回 LIKE）。 |
+| agent.py | 694 | 本地只读工具 Agent 运行时。 |
+| websearch.py | 676 | 联网检索：按意图改写检索词，多搜索源取结果，再抓网页正文。 |
+| updater.py | 653 | 控制台一键更新：检查 GitHub Release / Tag、下载源码包、备份并交给独立进程替换代码。 |
+| backup.py | 652 | 一键备份 / 恢复：数据库快照 + 密钥 + 配置文件。 |
+| custom_tools.py | 648 | 自定义 HTTP 工具：后台登记 → 通用助手按 Function Calling 直接调。 |
+| image_gen.py | 638 | 生图接口归一：不管后端是 OpenAI Images 兼容、ComfyUI、SD WebUI 还是自定义工具， |
+| installer.py | 624 | 本机部署检测、llama.cpp 安装与 GitHub 多线路回退（Windows / Linux）。 |
+| tunnel_options.py | 593 | 内网穿透方案目录：优缺点、安装状态与接入测速。 |
+| shortcuts.py | 588 | 桌面入口：一个像软件一样的图标，双击进后台，右键可选前台。 |
+| smart_routing.py | 581 | 轻量智能路由：规则 + 模型标签 + 失败备用。 |
+| attachments.py | 547 | 聊天附件：安全落盘、正文提取、上下文拼接，以及视觉模型的图片输入。 |
+| llama.py | 535 | llama.cpp 服务进程管理与模型下载。 |
+| prompts.py | 479 | 提示词注册表：把平台提示词统一成可版本化、可热更新的资产。 |
+| cluster.py | 442 | 多机算力池：节点注册、统一模型池和加权调度。 |
+| video_tools.py | 412 | 本地媒体工具链：FFmpeg 探测、探测元数据、抽封面、转码、多段拼接、一键安装。 |
+| frp_client.py | 397 | frp 客户端托管：把 VPS 地址、端口、Token 存进 data/frp.json。 |
+| deploy_advice.py | 395 | 按本机硬件给出部署平台与模型推荐。 |
+| media.py | 389 | 统一媒体结果层：图片 / 视频 / 音频 / 文件走同一套结构。 |
+| engines.py | 386 | 独立推理引擎检测。 |
+| gpu_memory.py | 361 | 显存账本与模型装载估算。 |
+| autostart.py | 357 | 开机自启：一键把当前这份程序注册成登录/开机自动启动。 |
+| mcp_client.py | 344 | MCP 客户端：把外部 MCP 服务器上的工具接进通用助手。 |
+| inference_devices.py | 336 | 设备身份与显存探测。 |
+| platforms.py | 336 | 本地部署平台：llama.cpp 由工作台管理，其余平台按地址探测是否已启动。 |
+| auth_config.py | 335 | 登录方式的管理员配置：字段定义、教程、供应商预设与保存。 |
+| hardware.py | 326 | 硬件探测与模型可用性建议。 |
+| onboarding.py | 325 | 首次登录部署向导：硬件体检 + 平台 / 模型推荐 + 一键部署安装。 |
+| front_features.py | 309 | 前台功能注册表：管理员控制用户端显示哪些入口，并配置每个入口的图标。 |
+| tunnel.py | 296 | 内网穿透：cloudflared 临时通道 / 令牌固定域名。 |
+| update_runner.py | 295 | 独立更新执行器：停止旧服务 → 替换代码 → 启动新版本。 |
+| agent_semi.py | 274 | 半自主检索编排：固定顺序、逐级降级、每步留痕。 |
+| auth_delivery.py | 272 | 短信 / 邮件验证码发送。 |
+| plugins.py | 269 | 插件化扩展骨架（P3-4）。 |
+| memory.py | 249 | 长期记忆：按用户保存稳定事实和偏好，开关关闭时完全不影响短对话。 |
+| task_agent.py | 246 | 任务 Agent：把「定时跑一轮对话」升级成 计划 → 执行 → 自检 → 重试 的闭环。 |
+| preview.py | 234 | 生成文件的站内预览：把 docx / pptx / xlsx / pdf / 文本转成只读 HTML。 |
+| auth_providers.py | 225 | 登录方式注册表与配置。 |
+| routing.py | 220 | 路由决策：本地优先 / 云端优先 / 手动指定，带 fallback 链。 |
+| vector_store.py | 218 | 外部向量库适配层（P3 骨架，不改变现有检索行为）。 |
+| platform_store.py | 216 | 平台安装产物的统一落脚点。 |
+| netinfo.py | 201 | 判断访问者在本机、内网还是外网，并给出对应的 API 地址。 |
+| retention.py | 200 | 生成文档保留策略：计算到期时间、定时清理物理文件、为前端补充剩余时间。 |
+| assist.py | 198 | 云端补强：本地为主，云端只补最难的请求与本地失败。 |
+| moderation.py | 198 | 内容安全：敏感词检测、替换、拦截与命中记录。 |
+| collab.py | 193 | 协作套件：智能体、小队、公告、服务台和对话分享。 |
+| apikeys.py | 191 | 用户自建 API Key：只保存哈希，明文仅在生成时返回一次。 |
+| gen_jobs.py | 191 | 生成任务状态机：pending → running → succeeded / failed。 |
+| tunnel_install.py | 188 | 穿透客户端的下载与安装：把组件拉进工作台，不再让用户自己找安装包。 |
+| presets.py | 186 | 预设助手：把「用途 + 系统提示」包成一项可选的能力。 |
+| code_sandbox.py | 185 | 可选代码执行沙箱（3.2.5）。 |
+| model_fit.py | 178 | 模型适配：避免用 0.5B 这类玩具模型去接写报告、做 PPT 的真实任务。 |
+| kb_embed.py | 177 | 知识库向量重排：用已启动平台上的 embedding 模型给关键词候选重新排序。 |
+| platform_models.py | 171 | 可达本地平台模型：把已启动的 OpenAI 兼容服务暴露到前端模型下拉。 |
+| hf_models.py | 167 | Hugging Face / ModelScope 整仓库模型下载。 |
+| storage.py | 164 | 模型与部署平台的存储位置。 |
+| skills.py | 161 | 对话技能：服务端注入提示词，前端只展示名称和说明。 |
+| tts.py | 157 | 语音合成（Edge TTS），生成 mp3 供前端播放。 |
+| mcp_store.py | 154 | MCP 服务器的登记与校验：控制台增删改查用，协议交互在 mcp_client。 |
+| branding.py | 151 | 用户端品牌外观：Logo、登录文案、页脚与备案信息。 |
+| kb_ingest.py | 145 | 知识库导入：把网页正文和 ZIP 压缩包里的文本文件取出来。 |
+| engine_install.py | 124 | 独立引擎一键安装（pip）。 |
+| access.py | 119 | 按用户限制可调用的模型。 |
+| otp.py | 111 | 手机号 / 邮箱验证码：发送、限流与校验。 |
+| library.py | 107 | 资料库：可反复选用的文档集合，与知识库分开存储但共用文档表。 |
+| admission.py | 105 | 聊天生成准入控制：全局并发上限 + 单账号每分钟限流。 |
+| auth_oauth.py | 99 | QQ / 微信 OAuth 的真实换取逻辑。 |
+| parse_jobs.py | 99 | 后台附件重新解析任务：串行执行，控制台轮询进度。 |
+| i18n.py | 95 | 国际化骨架：消息目录、locale 解析与回退。 |
+| model_usage.py | 84 | 记录“本机 llama.cpp 正在生成”的会话，避免切换模型时把别人的回答掐断。 |
+| auth_identity.py | 70 | 认证身份：一个账号可绑定多种登录方式。 |
+| secrets_store.py | 70 | 供应商 API Key 的静态加密。 |
+| upstream.py | 49 | 上游请求头：只有真的配了 Key 才发 Authorization。 |
+| quota.py | 45 | 每用户 Token 配额：按本地自然日 / 自然月统计 requests 表。 |
+| executor.py | 38 | 专用阻塞线程池（P2-E4）。 |
 
-### 附录 C：数据表分组（48 张业务表）
+### 附录 C：数据表分组（54 张业务表）
 
-> `sqlite_master` 里实际是 54 项：除下列 48 张业务表，还有 6 张 FTS5 内部表（`kb_fts` 及其 `_config/_content/_data/_docsize/_idx`）。数表时先排除 FTS 影子表，否则会数成 54。下面是按实测名逐张归组的结果，各组数字相加正好 48 张。
+> `sqlite_master` 里实际是 61 项：除下列 54 张业务表，还有 FTS5 的 `kb_fts` 与 5 张影子表（`_config/_content/_data/_docsize/_idx`），以及 SQLite 自增序列表 `sqlite_sequence`。数表时先排除这三类，否则会数成 61。下面是按实测名逐张归组的结果，各组数字相加正好 54 张。
 
-- **身份权限（9）**：users、sessions、auth_identities、api_keys、admin_roles、user_groups、settings、front_features、front_icons（brand 配置在 `config.json`，不是表）
-- **对话内容（8）**：conversations、messages、generated_files、uploads、conversation_shares、cache_entries、memories、kb_docs
-- **模型路由（8）**：models、providers、routes、requests、spans、downloads、experiments、sensitive_words（用量统计在 `requests/spans`，没有独立的 model_usage 表）
+- **身份权限（9）**：users、sessions、auth_identities、api_keys、admin_roles、user_groups、settings、front_features、front_icons
+- **对话内容（9）**：conversations、messages、message_feedback、generated_files、uploads、conversation_shares、cache_entries、memories、kb_docs
+- **模型路由（9）**：models、model_presets、providers、routes、requests、spans、downloads、experiments、sensitive_words
+- **媒体（1）**：media_assets
+- **工具与 MCP（2）**：custom_tools、mcp_servers
 - **协作组织（8）**：agents、squads、squad_agents、squad_members、squad_conversations、announcements、tickets、ticket_messages
+- **辅助与反馈（1）**：assist_logs
 - **工作台（5）**：workbench_templates、workbench_active、workbench_shares、scheduled_tasks、task_runs
 - **提示词（3）**：prompt_templates、prompt_versions、prompt_releases
 - **运维审计（6）**：audit_logs、moderation_hits、schema_migrations、cluster_nodes、cluster_pools、cluster_members
-- **技能（1）**：custom_skills（kb_docs 归知识域，不重复计）
+- **技能（1）**：custom_skills
 
-> 精确字段与行数见 `data/workbench.db` 的 `PRAGMA table_info`，或控制台「数据库」页的表浏览。`settings` 表只有 3 行——绝大多数配置在 `data/config.json`，这是"配置双轨"的来源（T3 相关）。
+> 精确字段见 `data/workbench.db` 的 `PRAGMA table_info`，或控制台「数据库」页的表浏览。`settings` 表只有 3 行——绝大多数配置在 `data/config.json`，这是「配置双轨」的来源（T3 相关）。
 
-### 附录 D：配置分组（`config.py` DEFAULTS，约 70 键）
+### 附录 D：配置分组（`config.py` DEFAULTS，121 键）
+
+> 键名即 `config.json` 里的键，也是环境变量 `WORKBENCH_<大写键名>`；bool 键认 `1/true/yes/on`。分组只影响阅读，不影响读写。
 
 | 组 | 键 |
 |---|---|
-| 服务 | host、port（默认 9100；`start.ps1` 也用 9100，运行期以 `WORKBENCH_PORT` 为准）、log_level、serve_frontend、cors_origins、frontend_url |
-| 路径 | models_dir、platforms_dir、llama_dir、llama_bin、hf_endpoint、hf_token |
-| 模型 | model、ctx、threads、gpu_layers、upstream_base、upstream_key、upstream_port、local_enabled、deploy_platforms、platform_endpoints、github_proxy |
-| 会话 | session_hours、token_hours、allow_register |
-| 生成 | system_prompt、chat_max_active、chat_rpm |
-| 知识 | kb_enabled、kb_top_k、library_enabled、library_max_chars、library_max_docs |
-| 记忆 | memory_enabled、memory_max_items、memory_context_chars |
-| 安全 | moderation_enabled、moderation_input_action、moderation_output_action、moderation_replace、moderation_min_chars |
-| 联网 | websearch_enabled、websearch_max_sources、websearch_max_pages |
-| 品牌 | org_*、brand_*、watermark_* |
-| 运维 | tunnel_target、tunnel_token、tunnel_domain、desktop_shortcuts、shortcut_mode、shortcut_lan_ip、shortcut_custom_url、generated_file_retention_days、tts_voice |
+| 服务（6） | host、port、log_level、serve_frontend、cors_origins、frontend_url |
+| 路径（6） | models_dir、platforms_dir、llama_dir、llama_bin、hf_endpoint、hf_token |
+| 模型与上游（8） | model、ctx、threads、gpu_layers、upstream_base、upstream_key、upstream_port、local_enabled |
+| GPU 与部署（7） | gpu_policy、gpu_device、vram_reserve_gb、llama_build、deploy_platforms、platform_endpoints、github_proxy |
+| 路由与更新（3） | smart_routing_enabled、model_fit_enabled、update_skipped_tag |
+| 会话与账号（4） | session_hours、token_hours、allow_register、onboarding_done_users |
+| 生成（3） | system_prompt、chat_max_active、chat_rpm |
+| 知识库（8） | kb_enabled、kb_top_k、kb_chunk_size、kb_vector_rerank、kb_parent_context、kb_embedding_platform、kb_embedding_model、kb_vector_store |
+| 资料库与记忆（6） | library_enabled、library_max_chars、library_max_docs、memory_enabled、memory_max_items、memory_context_chars |
+| 插件与界面（3） | plugins_enabled、plugins_enabled_ids、app_locale |
+| 媒体与语音（4） | image_gen、video_gen、media_tools、tts_voice |
+| 安全审核（5） | moderation_enabled、moderation_input_action、moderation_output_action、moderation_replace、moderation_min_chars |
+| 联网检索（3） | websearch_enabled、websearch_max_sources、websearch_max_pages |
+| 通用助手（8） | agent_mode_enabled、agent_max_turns、agent_tool_kb、agent_tool_library、agent_tool_web、agent_tool_attachments、agent_custom_tools、agent_semi_enabled |
+| 代码沙箱（4） | code_sandbox_enabled、code_sandbox_timeout、code_sandbox_memory_mb、code_sandbox_admin_only |
+| 定时任务（5） | task_daily_limit、task_max_concurrent、task_auto_disable_failures、task_heavy_night_only、task_night_window |
+| 辅助模型（8） | assist_enabled、assist_provider_id、assist_model、assist_auto_threshold、assist_daily_tokens、assist_allow_attachments、assist_open_to_all、assist_sensitive_words |
+| 组织与品牌（7） | org_name、org_short_name、org_domain、org_industry、org_size、org_contact_name、org_contact_email |
+| Logo 与登录页（7） | brand_logo、brand_tagline、brand_login_title、brand_login_lead、brand_login_foot、brand_auth_subtitle、brand_primary |
+| 备案与页脚（5） | brand_icp、brand_icp_url、brand_police、brand_police_url、brand_copyright |
+| 水印（2） | watermark_enabled、watermark_text |
+| 穿透（4） | tunnel_target、tunnel_provider、tunnel_token、tunnel_domain |
+| 桌面与保留（5） | desktop_shortcuts、shortcut_mode、shortcut_lan_ip、shortcut_custom_url、generated_file_retention_days |
 
 ### 附录 E：环境变量
 
@@ -1308,7 +1369,19 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 
 - `gpu_memory.placement()`：逐卡估算能放几层（估算本身已扣除该卡已有预留），按「层数档位 → 层数 → 已占比例 → 设备顺序」排序取第一；指定 `gpu_device` 时照办不改派。改派理由写进 `plan().reason`，随装载提示显示。
 - 边界：llama.cpp 单实例，同一时刻只有一个服务，所以不做多模型并行占卡；`plan()` 额外透出 `candidates` 供诊断与排障。
-- 诊断多卡时多一行「装载优先」，按空闲预算排序；单卡不显示该行。
+- 诊断多卡时多一行「装载优先」，按 `placement().ranking` 排（与装载同一套排序），并在每块卡后写出能放几层；单卡不显示该行。
+
+#### H.13 预留对账与诊断一致性（0.13.0.4）
+
+一轮只读核对发现的三处「账本与真实不符」，本批修掉，边界不变：
+
+- **按实际层数登记**：`_reserve_need(plan, layers)` 用「真正装载的层数 × 单层体积 + KV + 运行时」算金额，不再用计划值。降档（如计划 24 层、实际 12 层）后账本金额随之变小，备注里写的是实际层数。
+- **纯 CPU 回退不登记**：`layers == 0` 直接返回 0，账本不落这笔。
+- **运行时自陈 CPU 也不登记**：进程活着不代表用上了 GPU。启动成功后读一次 `runtime_backend()`，判为 `cpu` 时不登记并在消息里注明。0.13.0.2 那次「运行时明确是纯 CPU、界面却显示已预留 743MB」在 Kepler + 老驱动这台机器上可稳定复现，本批修掉（`unknown` 不猜，仍按计划登记）。
+- **孤儿预留自愈**：`status()` 发现「进程已不在、却还挂着本模型的预留」（任务管理器强杀 pythonw / llama-server 崩溃）时主动 release，诊断页下次刷新即归零；不必等重启。
+- **诊断排序与装载一致**：`placement()` 现在同时返回 `ranking`（按「层数档位 → 层数 → 已占比例 → 设备顺序」排好的设备 id 序列），诊断「装载优先」直接用它，不再用「剩余预算占比」另算一套。之前的算法在两卡能力不同时会给出与真实装载相反的推荐。
+- **`plan()` 形状统一**：`cpu` 策略、无设备、无候选三个分支也带 `per_layer_mb` / `runtime_mb` / `layers` / `candidates` / `ranking`，调用方不必分支判断。
+- 验收：新增 5 例（降档按实际层数登记、纯 CPU 不登记、运行时自陈 CPU 不登记、孤儿预留释放、诊断排序与挑卡一致），全量 945 passed / 2 skipped。仍未做：Vulkan/CUDA 真实设备枚举与驱动门槛、mac 统一内存口径、Ollama/LM Studio 设备控制、多实例并行。
 
 （文档结束）
 
