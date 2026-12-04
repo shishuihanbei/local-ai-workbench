@@ -148,13 +148,27 @@ def test_get_status_recovers_dead_update_runner(tmp_path, monkeypatch):
     status = tmp_path / "status.json"
     status.write_text(
         '{"state":"applying","progress":80,"message":"正在停止旧服务…",'
-        '"runner_pid":99999999,"updated_at":' + str(time.time()) + '}',
+        '"runner_pid":99999999,"updated_at":' + str(time.time() - 60) + '}',
         encoding="utf-8",
     )
     monkeypatch.setattr(updater, "STATUS_FILE", status)
     st = updater.get_status()
     assert st["state"] == "error"
     assert "中断" in st["message"]
+
+
+def test_get_status_waits_out_runner_pid_grace(tmp_path, monkeypatch):
+    """Windows 上 WMI 刚创建的执行器可能一时查不到 PID，30 秒内不能判定它死了。"""
+    status = tmp_path / "status.json"
+    status.write_text(
+        '{"state":"applying","progress":80,"message":"正在停止旧服务…",'
+        '"runner_pid":99999999,"updated_at":' + str(time.time() - 2) + '}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(updater, "STATUS_FILE", status)
+    st = updater.get_status()
+    assert st["state"] == "applying"
+    assert not st.get("error")
 
 
 def test_get_status_keeps_live_update_runner(tmp_path, monkeypatch):

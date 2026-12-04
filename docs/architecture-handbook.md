@@ -5,7 +5,7 @@
 > 2. 按既有流程改代码、跑测试、发版本；
 > 3. 按第 10–11 章做重构，而不破坏现网。
 >
-> 文档基准：`main` 分支 `v0.13.0.6`（2026-12-04），测试 **956 passed / 2 skipped**（另有浏览器交互冒烟，`WORKBENCH_E2E=1` 时单独跑），API 版本 `0.13.0.6`。凡是数字（端点数、表数、行数）都是实测值，改动后请同步更新本文；附录 A–D 是逐项清单，正文只给量级。
+> 文档基准：`main` 分支 `v0.13.0.7`（2026-12-04），测试 **981 passed / 2 skipped**（另有浏览器交互冒烟，`WORKBENCH_E2E=1` 时单独跑），API 版本 `0.13.0.6`。凡是数字（端点数、表数、行数）都是实测值，改动后请同步更新本文；附录 A–D 是逐项清单，正文只给量级。
 
 ---
 
@@ -456,7 +456,7 @@ Set-Location D:\AI\workbench
 .\.venv\Scripts\python.exe -m pip install pytest   # 仓库里的 requirements-dev.txt 只有 pytest
 # 跑测试（必须给 secret，且不要指到线上 data 目录）
 $env:WORKBENCH_SECRET="pytest-secret-key-do-not-use-in-production"
-.\.venv\Scripts\python.exe -m pytest -q          # 期望 956 passed / 2 skipped（约 3 分钟；e2e 自动跳过）
+.\.venv\Scripts\python.exe -m pytest -q          # 期望 981 passed / 2 skipped（约 3 分钟；e2e 自动跳过）
 
 # 浏览器交互冒烟：装内核后单独跑，约 17 秒
 .\.venv\Scripts\python.exe -m playwright install chromium
@@ -695,7 +695,7 @@ app/
 ### 阶段 0：冻结基线（0.5 天）
 - 打 tag 并发布 Release：**已完成**，`v0.8.3.0` 已推送、Release 已发布（含 Docker 多架构镜像 `:v0.8.3.0` / `:latest`），记录 195 测试基线、CI 与 Docker 两个工作流绿。
 - 把本文档提交进仓库（`docs/`），README 增加入口链接：**已完成**（README「## 文档」）。
-- 验收：任何人 clone 后能按 6.1 跑出 956 passed / 2 skipped。
+- 验收：任何人 clone 后能按 6.1 跑出 981 passed / 2 skipped。
 
 ### 阶段 1：低风险治理（2–3 天）—— ✅ 已完成（0.8.3.0）
 - T10 版本单源：新增 `backend/version.py`，`main.py` / `health` / `meta` / 备份清单 / 导库元数据全部改读常量。
@@ -1399,6 +1399,17 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - **口径**：新增 `i18n.READY_LOCALES`，只列已翻完的语言（当前仅 `zh-CN`）；`available()` 按它过滤下拉框，`ready()` 判断能否切换，`current_locale()` 对配置里残留的未就绪语言（早期切过 `en`）直接回落默认。`PATCH /api/i18n/admin/locale` 切到未就绪语言返回 400 并说明原因。`en` 目录保留，翻完把代码加进 `READY_LOCALES` 即可放出。
 - **控制台输出的 GBK 坑**：本机 Python 运行在 UTF-8 模式（`sys.flags.utf8_mode == 1`），`subprocess.run(..., text=True)` 用 UTF-8 解码；而 `schtasks`、`wmic` 在中文 Windows 上吐 GBK，reader 线程抛 `UnicodeDecodeError`，输出被吞、stderr 留下 traceback。新增 `proc_text.decode_console()`（UTF-8 → `mbcs` → 替换兜底），`hardware._run()` 与 `autostart._run()` 改走它。请求本来不会失败，改的是日志干净度与输出完整度。
 - 验收：3 例新用例（未就绪语言不列出且配置回正、切换被拒、四种字节串解码），全量 956 passed / 2 skipped；界面验收语言下拉只剩「简体中文」。
+
+#### H.16 根目录双击一键更新 / 恢复（0.13.0.7）
+
+- **问题**：更新此前只有一条入口——登录管理员、进控制台、点顶栏按钮。服务起不来、管理员密码忘了、或者只想退回上一版的时候，用户手上没有可用入口，只能手工覆盖代码。
+- **入口**：根目录新增 `update.bat`（Windows 双击）、`update.command`（macOS Finder 双击，转调 shell）、`update.sh`（Linux / macOS 终端）。三者都只做一件事：用工程自带 `.venv` 解释器执行 `python -m backend.services.update_cli`。
+- **CLI（`backend/services/update_cli.py`）**：无参数进菜单（`1` 更新 / `2` 回滚 / `3` 列备份 / 回车=1）；`--auto` 无人值守、`--restore [备份名]`、`--list` 供计划任务调用。它**不重复实现更新逻辑**，只调 `updater.check_for_update / start_update / start_rollback / list_backups`，再轮询 `data/updates/status.json` 把进度画成 `[████··] 42% 正在下载更新包 5.1/12.4 MB`。
+- **安全性沿用既有约束**：只认固定仓库的版本 Tag/Release；替换前把代码压进 `data/updates/backups`；执行器经 WMI（Windows）或 `setsid`（POSIX）脱离服务进程树；健康检查不过自动回滚并重启旧代码；`data / models / platforms / .venv` 不覆盖；容器环境直接拒绝并提示去宿主机重建。
+- **进程误判**：Windows 上执行器由 WMI 创建，刚起来的一两秒 `psutil.pid_exists` 可能返回 False。原逻辑据此立刻把状态改成「上次更新已中断」，真实更新还在跑，界面却报失败（本次真机升级 0.13.0.6→0.13.0.7 时实测踩到）。现在 `get_status()` 只在超过 30 秒没有任何进度更新时才判定中断，CLI 端遇到该结论再等 3 秒复查一次。
+- **版本号以服务自陈为准**：`status.json` 里的 `current` 会被执行器的旧进程写成旧版本，结束后一律再问一次 `/api/health`，终端显示的就是真实在跑的版本（本次真机升级时实测到它把 0.13.0.7 报成 0.13.0.6）。
+- **失败可读**：回滚不成功时说清是「回滚成功」还是「失败且回滚失败」，并指向 `data/updates/apply.log`；找不到备份时明确「只有成功走过一次更新才会留下快照」，不假装成功。
+- 验收：25 例（菜单默认项/回滚分支/按编号挑备份/跨大版本必须打 yes、备份列表空与非空、已是最新、更新成功、失败带自动回滚提示、回滚确认与取消、容器拒绝、参数解析、进度文案、三个入口文件与 `update.bat` 的 UTF-8/pause），全量 981 passed / 2 skipped。现场冒烟：部署目录 `update.bat --auto` 真实查询 GitHub 得到「最新版本 v0.13.0.6 / 已经是最新版本」，`--list` 在无备份时给出说明，退出码 0。
 
 （文档结束）
 

@@ -267,6 +267,8 @@ def get_status() -> dict:
 
     # 更新进程被杀、机器断电或服务被手动重启后，status.json 可能停在 applying。
     # 这里根据执行器 PID 判断它是否还活着，避免控制台永远卡在“更新中”且按钮不可用。
+    # 注意给 30 秒宽限：Windows 上执行器由 WMI 创建，刚起来那一两秒查 PID 可能查不到
+    # （进程已在跑但句柄还没登记），如果立刻判定“已中断”，真实更新还在继续，界面却报失败。
     state = str(data.get("state") or "")
     if state in ("applying", "restarting", "restoring"):
         pid = 0
@@ -282,7 +284,7 @@ def get_status() -> dict:
                 alive = psutil.pid_exists(pid)
             except Exception:
                 alive = True
-        if (pid and not alive) or (not pid and age > 120):
+        if (pid and not alive and age > 30) or (not pid and age > 120):
             data["state"] = "error"
             data["progress"] = 0
             data["message"] = "上次更新进程已中断，当前版本没有被替换，可以直接重试"
