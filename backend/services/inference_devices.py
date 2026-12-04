@@ -22,6 +22,7 @@ from typing import Any
 
 from ..config import CREATE_NO_WINDOW, IS_WINDOWS
 from . import hardware
+from .proc_text import decode_console
 
 # PCI vendor id → 厂商。DXGI 的 VendorId 与 PCI 一致。
 VENDOR_BY_ID = {
@@ -129,7 +130,7 @@ def run_dxgi_probe(timeout: float = PROBE_TIMEOUT) -> dict[str, Any]:
     ]
     try:
         done = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout,
+            cmd, capture_output=True, timeout=timeout,
             creationflags=CREATE_NO_WINDOW,
         )
     except subprocess.TimeoutExpired:
@@ -137,10 +138,11 @@ def run_dxgi_probe(timeout: float = PROBE_TIMEOUT) -> dict[str, Any]:
     except Exception as exc:  # 权限、路径、被策略拦
         return {"telemetry": "unavailable", "adapters": [], "error": str(exc)[:200]}
 
-    text = (done.stdout or "").strip()
+    # 探针的输出和报错都可能带中文，按字节收再稳妥解码（UTF-8 模式按 text=True 会炸）
+    text = decode_console(done.stdout).strip()
     if not text:
         return {"telemetry": "unavailable", "adapters": [],
-                "error": (done.stderr or "empty output").strip()[:200]}
+                "error": (decode_console(done.stderr) or "empty output").strip()[:200]}
     try:
         data = json.loads(text.splitlines()[-1])
     except (ValueError, IndexError):
@@ -230,10 +232,10 @@ def _linux_vulkan() -> list[dict[str, Any]]:
     """vulkaninfo 能给出设备名和类型；没有工具就返回空，由上层降级。"""
     try:
         done = subprocess.run(["vulkaninfo", "--summary"], capture_output=True,
-                              text=True, timeout=10)
+                              timeout=10)
     except Exception:
         return []
-    text = (done.stdout or "") + (done.stderr or "")
+    text = decode_console(done.stdout) + decode_console(done.stderr)
     devices: list[dict[str, Any]] = []
     name, kind = "", "unknown"
     for line in text.splitlines():

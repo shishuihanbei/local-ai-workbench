@@ -20,6 +20,7 @@ import httpx
 
 from ..config import BASE_DIR, CREATE_NO_WINDOW, IS_WINDOWS, load_config, save_config
 from . import netinfo, tunnel, tunnel_install
+from .proc_text import decode_console
 
 _PROVIDERS: list[dict[str, Any]] = [
     {
@@ -291,9 +292,9 @@ def _tailscale_state() -> dict[str, Any]:
     if not exe:
         return state
     try:
-        out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True,
+        out = subprocess.run([exe, "status", "--json"], capture_output=True,
                              timeout=6, creationflags=CREATE_NO_WINDOW)
-        data = json.loads(out.stdout or "{}")
+        data = json.loads(decode_console(out.stdout).strip() or "{}")
     except Exception as e:
         state["detail"] = f"已安装，读取状态失败：{str(e)[:80]}"
         return state
@@ -330,13 +331,13 @@ def _zerotier_state() -> dict[str, Any]:
     if not exe:
         return {"installed": False, "running": False, "detail": "未安装"}
     try:
-        info = subprocess.run([exe, "info"], capture_output=True, text=True, timeout=6,
-                             creationflags=CREATE_NO_WINDOW)
-        online = "200 info" in (info.stdout or "")
-        networks = subprocess.run([exe, "listnetworks"], capture_output=True, text=True,
+        info = subprocess.run([exe, "info"], capture_output=True, timeout=6,
+                              creationflags=CREATE_NO_WINDOW)
+        online = "200 info" in decode_console(info.stdout)
+        networks = subprocess.run([exe, "listnetworks"], capture_output=True,
                                   timeout=6, creationflags=CREATE_NO_WINDOW)
         joined: list[tuple[str, str]] = []
-        for line in (networks.stdout or "").splitlines()[1:]:
+        for line in decode_console(networks.stdout).splitlines()[1:]:
             tokens = line.split()
             if len(tokens) >= 7 and tokens[3] in ("OK", "ACTIVE"):
                 network_id, ips = tokens[1], tokens[6]
@@ -363,9 +364,9 @@ def _netbird_state() -> dict[str, Any]:
     if not exe:
         return {"installed": False, "running": False, "detail": "未安装"}
     try:
-        out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True,
+        out = subprocess.run([exe, "status", "--json"], capture_output=True,
                              timeout=6, creationflags=CREATE_NO_WINDOW)
-        data = json.loads(out.stdout or "{}")
+        data = json.loads(decode_console(out.stdout).strip() or "{}")
         mgmt = data.get("management") or {}
         connected = bool(mgmt.get("connected"))
         status_text = str(data.get("daemonStatus") or "")

@@ -1411,6 +1411,15 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - **失败可读**：回滚不成功时说清是「回滚成功」还是「失败且回滚失败」，并指向 `data/updates/apply.log`；找不到备份时明确「只有成功走过一次更新才会留下快照」，不假装成功。
 - 验收：25 例（菜单默认项/回滚分支/按编号挑备份/跨大版本必须打 yes、备份列表空与非空、已是最新、更新成功、失败带自动回滚提示、回滚确认与取消、容器拒绝、参数解析、进度文案、三个入口文件与 `update.bat` 的 UTF-8/pause），全量 981 passed / 2 skipped。现场冒烟：部署目录 `update.bat --auto` 真实查询 GitHub 得到「最新版本 v0.13.0.6 / 已经是最新版本」，`--list` 在无备份时给出说明，退出码 0。
 
+#### H.17 控制台英文：整页词表 + 覆盖率闸门（0.13.0.8）
+
+- **问题**：界面语言入口早就有了，但 `_CATALOGS` 里只有十来个键，切到 `en` 的结果是「顶栏英文、正文中文」。控制台的真实文案量：HTML 文本节点 1,609 条 + JS 字符串字面量 2,495 条，去重归一后 **3,545 条静态文案**（另有 532 条带 `${}` 的模板串，运行时才拼出来）。
+- **不选「逐处改成 `t(key)`」**：3,545 处调用点要改 27 个文件、几十个渲染函数，改动面比翻译本身还大，而且以后新写的中文照样会漏。
+- **选「整页词表」**：`backend/console/i18n/en.json` 存 `中文原文 → 英文`；`GET /api/i18n/locales` 在非默认语言下额外下发 `dict`；前端 `shared/i18n.js` 遍历文本节点与 `title / placeholder / aria-label / alt` 就地替换，`script / style / code / pre / textarea` 与 `contenteditable` 跳过，`MutationObserver` 把动态渲染的节点攒 30ms 一帧再翻。默认语言下发空表，整条链路直接返回，零开销。
+- **闸门**：`scripts/console_i18n_coverage.py` 按与前端一致的口径（strip + 合并空白 + 数字归一）算覆盖率，`--strict` 有缺译即退出码 1；`tests/test_p3_i18n.py` 断言「`en` 在 `READY_LOCALES` ⇔ 缺译 0 条」，以及「词表里不许有中文译文」。所以放出英文不需要改任何渲染代码，只改 `READY_LOCALES` 和词表。
+- **现状（0.13.0.8）**：外壳 + 概览 121 条已翻，全局 3.4%，`en` 仍关着。后续按页补：`index.html` 剩余页 → `panels/*.js` 的表格与提示 → `tabs.js` 的长文案。模板串（532 条）单独排期，翻它们必须动渲染代码。
+- **顺手修的**：DXGI 探针与 `vulkaninfo` 原文用 `text=True` 收输出，在 UTF-8 模式的 Python 下会在 reader 线程抛 `UnicodeDecodeError` 并吞掉结果；改成按字节收、`decode_console()` 依次尝试 UTF-8 与本地代码页。
+
 （文档结束）
 
 

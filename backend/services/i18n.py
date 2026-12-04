@@ -3,12 +3,18 @@
 设计取向
 --------
 - 默认 `zh-CN`；`en` 为英文目录，缺译时回退 `zh-CN`，再回退 key 本身。
-- 本骨架不重写既有界面文案；可切换文案通过 :func:`translate` 取目录，
-  后续按目录逐页补译。不接入联网翻译服务，也不依赖 CDN 词表。
-- 目录只放骨架阶段需要演示的少量键；新增界面文案时在这里补键，
-  前端用 `data-i18n` / `t(key)` 引用，不要在页面里再写死另一份译文。
+- 两套目录各管一段：
+  - `_CATALOGS`（键值对）给 `data-i18n` / ``t(key)`` 用，适合顶栏这类少量固定文案；
+  - `console/i18n/<locale>.json`（中文原文 → 译文）给「整页翻译」用：控制台绝大多数
+    文案直接写在 HTML / JS 里，前端按原文查表替换，不用把几千处调用点全改一遍。
+- 只有 `READY_LOCALES` 里的语言才会出现在下拉框；目录没翻完的不放出，
+  避免出现「顶栏英文、正文中文」的半成品。
+- 不接入联网翻译服务，也不依赖 CDN 词表。
 """
 from __future__ import annotations
+
+import json
+from pathlib import Path
 
 DEFAULT_LOCALE = "zh-CN"
 
@@ -18,9 +24,11 @@ LOCALES: dict[str, str] = {
 }
 
 # 可以暴露到界面上的语言：目录没翻完的先不放出。
-# `en` 目前只覆盖 12 个键，切过去会变成「顶栏英文、正文中文」的半成品，
-# 记在这里而不是删掉目录，翻完把代码加进来即可。
+# `en` 目前还在逐页翻译（控制台约 3900 条中文文案，见 scripts/console_i18n_coverage.py），
+# 翻完把代码加进来即可，不要为了"有英文"提前放出去变成半成品。
 READY_LOCALES: tuple[str, ...] = ("zh-CN",)
+
+DICT_DIR = Path(__file__).resolve().parents[1] / "console" / "i18n"
 
 # 基准目录：任何 locale 缺译时都先回退到这里。
 _CATALOGS: dict[str, dict[str, str]] = {
@@ -53,6 +61,8 @@ _CATALOGS: dict[str, dict[str, str]] = {
         "locale.label": "Language",
     },
 }
+
+_DICT_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
 
 
 def normalize(locale: str | None) -> str:
@@ -91,6 +101,41 @@ def get_catalog(locale: str | None = None) -> dict[str, str]:
     merged: dict[str, str] = dict(_CATALOGS[DEFAULT_LOCALE])
     merged.update(_CATALOGS.get(code, {}))
     return merged
+
+
+def dict_path(locale: str) -> Path:
+    return DICT_DIR / f"{locale}.json"
+
+
+def load_dict(locale: str | None = None) -> dict[str, str]:
+    """整页翻译表：中文原文 → 目标语言。默认语言返回空表（原文就是中文）。
+
+    文件按 mtime 缓存，改完 JSON 不用重启；文件缺失或格式坏掉一律当空表，
+    不让一个翻译文件把控制台拖挂。
+    """
+    code = normalize(locale)
+    if code == DEFAULT_LOCALE:
+        return {}
+    path = dict_path(code)
+    try:
+        stamp = path.stat().st_mtime
+    except OSError:
+        return {}
+    cached = _DICT_CACHE.get(code)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        table = {str(k): str(v) for k, v in data.items() if str(k).strip() and str(v).strip()}
+    except Exception:
+        table = {}
+    _DICT_CACHE[code] = (stamp, table)
+    return table
+
+
+def dict_size(locale: str | None = None) -> int:
+    """已翻译条数，给覆盖率和状态接口用。"""
+    return len(load_dict(locale))
 
 
 def translate(key: str, locale: str | None = None, **kwargs: str) -> str:

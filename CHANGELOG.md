@@ -1,5 +1,30 @@
 # 更新日志
 
+## 0.13.0.8 — 2026-12-04
+
+### 英文界面：把「整页翻译」的机制搭起来（还没放出英文）
+
+控制台的文案绝大多数直接写在 HTML / JS 里（3,545 条静态文案，另有 532 条带 `${}` 的运行时拼接），
+靠手写 `data-i18n` 一个个迁移不现实。这一版换了做法：
+
+- **词表下发**：`backend/console/i18n/en.json` 存「中文原文 → 英文」，随 `/api/i18n/locales` 一起给前端；默认语言下不发，前端零开销。
+- **运行时整页替换**：`shared/i18n.js` 遍历文本节点和 `title` / `placeholder` / `aria-label` / `alt`，按原文查表换掉；`script` / `style` / `code` / `pre` / `textarea` 和可编辑区域跳过，避免破坏复制和编辑。动态渲染出来的中文用 `MutationObserver` 攒一帧再翻，表格批量渲染也不会卡。
+- **放出闸门**：新增 `scripts/console_i18n_coverage.py`，按与前端一致的统计口径算出覆盖率，`--strict` 有缺译就退出码 1；配套测试断言「`en` 出现在 `READY_LOCALES` 的前提是缺译数为 0」，杜绝再出现半中半英。
+- **第一批词表**：外壳（顶栏、左侧导航、命令面板）加概览页，121 条，比如 `概览 → Overview`、`调用观测 · 混合路由 · 本地部署 → Observability · Hybrid routing · On-premise`。
+- **英文仍然不放出**：全局覆盖率 3.4%，远不到能切的程度。语言下拉现在只有「简体中文」，切 `en` 依旧返回 400 并说明原因。后续按页补词表，覆盖到 100% 再把 `en` 加进 `READY_LOCALES`，届时不改一行渲染代码。
+
+### 顺手修掉诊断探针的 GBK 解码
+
+DXGI 探针和 `vulkaninfo` 的输出/报错没有指定编码，在 UTF-8 模式的 Python 下用 `text=True` 会在 reader 线程抛 `UnicodeDecodeError`，探针结果被吞掉。改成按字节收、用 `decode_console()` 依次尝试 UTF-8 与本地代码页。
+
+### 发布纪律
+
+README 写清：小版本只打 `v<版本号>` 的 Tag，不建 Release；只有大版本（`x.y.0.0`）才发 Release。更新链路本来就同时读 Releases 和 Tags，小版本照样能一键更新，Releases 页面不再被补丁版刷屏。
+
+### 验收
+
+全量 **985 passed / 2 skipped**（约 3 分钟）；`python scripts/console_i18n_coverage.py` 输出 3,545 条静态文案 / 121 条已译 / 3.4%，`--strict` 退出码 1（即英文继续关着）。
+
 ## 0.13.0.7 — 2026-12-04
 
 ### 根目录多了一个「双击就能更新 / 恢复」的文件

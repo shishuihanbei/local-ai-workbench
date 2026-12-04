@@ -107,6 +107,45 @@ def test_switch_requires_admin(client):
 
 
 # ---------------------------------------------------------------- 前端占位接线
+def test_en_dict_loads_and_stays_english():
+    """整页翻译表：默认语言返回空表，英文词条里不许残留中文。"""
+    import re
+
+    from backend.services import i18n
+
+    assert i18n.load_dict("zh-CN") == {}
+    table = i18n.load_dict("en")
+    assert i18n.dict_size("en") == len(table) >= 100
+    assert table["概览"] == "Overview"
+    leftover = [k for k, v in table.items() if re.search(r"[\u4e00-\u9fa5]", v)]
+    assert leftover == [], f"这些词条的译文里还有中文: {leftover[:5]}"
+
+
+def test_locales_payload_only_ships_dict_for_foreign_language(client):
+    """默认语言下不下发词表，控制台零开销。"""
+    d = client.get("/api/i18n/locales").json()
+    assert d["dict"] == {}
+
+
+def test_ready_non_default_locale_requires_full_coverage():
+    """放出 en 的唯一条件：静态文案 0 缺译。反过来，缺译时 en 必须还关着。"""
+    from backend.services import i18n
+    from scripts.console_i18n_coverage import collect, load_dict
+
+    strings, _dynamic = collect()
+    table = load_dict()
+    missing = [k for k in strings if k not in table]
+    if "en" in i18n.READY_LOCALES:
+        assert missing == [], f"en 已放出但还有 {len(missing)} 条没翻，例如: {missing[:5]}"
+
+
+def test_coverage_normalization_ignores_numbers_and_spaces():
+    from scripts.console_i18n_coverage import normalize
+
+    assert normalize("  共 12 个模型 ") == normalize("共 3 个模型")
+    assert normalize("共 12 个模型") != normalize("共 12 个会话")
+
+
 def test_frontend_i18n_assets_wired():
     index = (ROOT / "backend" / "console" / "index.html").read_text(encoding="utf-8")
     assert 'id="localeSelect"' in index

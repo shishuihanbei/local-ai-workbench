@@ -18,6 +18,7 @@ import httpx
 
 from ..config import CREATE_NO_WINDOW, IS_WINDOWS, load_config
 from . import frp_client, platform_store, tunnel
+from .proc_text import decode_console
 
 SPECS: dict[str, dict[str, Any]] = {
     "cloudflare": {
@@ -139,7 +140,7 @@ def _run_installer(pid: str) -> tuple[bool, str]:
         return False, "安装包还没下载好，先点“下载”"
     args = [a.format(file=str(path)) for a in s["install"]]
     try:
-        proc = subprocess.run(args, capture_output=True, text=True, timeout=600,
+        proc = subprocess.run(args, capture_output=True, timeout=600,
                               creationflags=CREATE_NO_WINDOW)
     except subprocess.TimeoutExpired:
         return False, "安装超时（超过 10 分钟），请手动运行安装包"
@@ -148,7 +149,7 @@ def _run_installer(pid: str) -> tuple[bool, str]:
     code = proc.returncode
     if code in (0, 1641, 3010):
         return True, "安装完成" + ("，需要重启系统" if code in (1641, 3010) else "")
-    detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+    detail = (decode_console(proc.stderr) or decode_console(proc.stdout)).strip().splitlines()
     hint = _CODE_HINTS.get(code, "")
     msg = f"安装包返回 {code}" + (f"：{hint}" if hint else "")
     if detail:

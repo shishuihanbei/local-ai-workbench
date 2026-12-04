@@ -24,6 +24,8 @@ async def locales():
         "current": current,
         "locales": i18n.available(),
         "catalog": i18n.get_catalog(current),
+        # 整页翻译表（中文原文 → 译文）。默认语言下为空表，前端不做任何替换。
+        "dict": i18n.load_dict(current),
     }
 
 
