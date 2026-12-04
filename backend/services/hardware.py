@@ -42,9 +42,10 @@ def has_avx2() -> bool:
 
 def _run(cmd: list[str], timeout: int = 8) -> str:
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout,
                            creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0)
-        return (p.stdout or "") + (p.stderr or "")
+        from .proc_text import decode_console
+        return decode_console(p.stdout) + decode_console(p.stderr)
     except Exception:
         return ""
 

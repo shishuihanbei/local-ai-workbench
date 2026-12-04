@@ -36,6 +36,9 @@ async def set_locale(body: LocaleBody, user: dict = Depends(admin_user)):
     code = i18n.resolve(body.locale)
     if code is None:
         raise error(400, "不支持的界面语言", LANGUAGE_UNSUPPORTED)
+    if not i18n.ready(code):
+        raise error(400, "这个语言的界面文案还没翻完，切过去会半中半英，暂时只提供简体中文",
+                    LANGUAGE_UNSUPPORTED)
     cfg = load_config()
     cfg["app_locale"] = code
     save_config(cfg)

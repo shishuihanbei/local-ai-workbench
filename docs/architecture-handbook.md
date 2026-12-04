@@ -5,7 +5,7 @@
 > 2. 按既有流程改代码、跑测试、发版本；
 > 3. 按第 10–11 章做重构，而不破坏现网。
 >
-> 文档基准：`main` 分支 `v0.13.0.5`（2026-12-04），测试 **954 passed / 2 skipped**（另有浏览器交互冒烟，`WORKBENCH_E2E=1` 时单独跑），API 版本 `0.13.0.5`。凡是数字（端点数、表数、行数）都是实测值，改动后请同步更新本文；附录 A–D 是逐项清单，正文只给量级。
+> 文档基准：`main` 分支 `v0.13.0.6`（2026-12-04），测试 **956 passed / 2 skipped**（另有浏览器交互冒烟，`WORKBENCH_E2E=1` 时单独跑），API 版本 `0.13.0.6`。凡是数字（端点数、表数、行数）都是实测值，改动后请同步更新本文；附录 A–D 是逐项清单，正文只给量级。
 
 ---
 
@@ -456,7 +456,7 @@ Set-Location D:\AI\workbench
 .\.venv\Scripts\python.exe -m pip install pytest   # 仓库里的 requirements-dev.txt 只有 pytest
 # 跑测试（必须给 secret，且不要指到线上 data 目录）
 $env:WORKBENCH_SECRET="pytest-secret-key-do-not-use-in-production"
-.\.venv\Scripts\python.exe -m pytest -q          # 期望 954 passed / 2 skipped（约 3 分钟；e2e 自动跳过）
+.\.venv\Scripts\python.exe -m pytest -q          # 期望 956 passed / 2 skipped（约 3 分钟；e2e 自动跳过）
 
 # 浏览器交互冒烟：装内核后单独跑，约 17 秒
 .\.venv\Scripts\python.exe -m playwright install chromium
@@ -695,7 +695,7 @@ app/
 ### 阶段 0：冻结基线（0.5 天）
 - 打 tag 并发布 Release：**已完成**，`v0.8.3.0` 已推送、Release 已发布（含 Docker 多架构镜像 `:v0.8.3.0` / `:latest`），记录 195 测试基线、CI 与 Docker 两个工作流绿。
 - 把本文档提交进仓库（`docs/`），README 增加入口链接：**已完成**（README「## 文档」）。
-- 验收：任何人 clone 后能按 6.1 跑出 954 passed / 2 skipped。
+- 验收：任何人 clone 后能按 6.1 跑出 956 passed / 2 skipped。
 
 ### 阶段 1：低风险治理（2–3 天）—— ✅ 已完成（0.8.3.0）
 - T10 版本单源：新增 `backend/version.py`，`main.py` / `health` / `meta` / 备份清单 / 导库元数据全部改读常量。
@@ -1392,6 +1392,13 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - **Ollama 设备策略**（`platform_deploy.engine_device_env()`）：Ollama 没有按请求选设备的稳定接口，只能在启动时定：`gpu_policy=cpu` → `OLLAMA_LLM_LIBRARY=cpu` + `CUDA_VISIBLE_DEVICES=-1`；`gpu_device=gpuN` 且该设备是 NVIDIA → `CUDA_VISIBLE_DEVICES=<NVIDIA 自己的序号>`（本工程的 `gpuN` 是「独显优先」排的，不能直接当 CUDA 序号，要单独数 N 卡）。非 NVIDIA、索引越界返回空，不接管。启动成功的消息追加「已按 GPU 策略限制为纯 CPU」/「只暴露 GPU 1」。
 - **LM Studio 不接管**：它没有按请求选卡的稳定接口，文档与界面都写清楚，宁可说没做也不发一个猜的环境变量。
 - 验收：9 例构造用例（统一内存类型与预算、只扣一次、`plan` 走 Metal、Vulkan 双卡含 `uma`、CUDA 单卡、无枚举返回空、状态带 `devices`、Ollama CPU 策略、NVIDIA 序号映射与非 NVIDIA 不接管），全量 954 passed / 2 skipped。**真机结论仍待硬件**：两块 GTX 650 在本机运行时用不上 GPU，这批只能证明「无证据时不乱写」。
+
+#### H.15 界面语言只放出翻完的，控制台输出按 GBK 兜底（0.13.0.6）
+
+- **半中半英的真因**：i18n 目录是骨架阶段的最小集合，`zh-CN` 与 `en` 各 12 个键；控制台其余几百条文案写死在中文里。把 `app_locale` 切成 `en` 后，只有顶栏和导航被替换成英文，正文仍是中文——比全中文更难读。目录本身没错，错在把没翻完的语言摆到下拉框里。
+- **口径**：新增 `i18n.READY_LOCALES`，只列已翻完的语言（当前仅 `zh-CN`）；`available()` 按它过滤下拉框，`ready()` 判断能否切换，`current_locale()` 对配置里残留的未就绪语言（早期切过 `en`）直接回落默认。`PATCH /api/i18n/admin/locale` 切到未就绪语言返回 400 并说明原因。`en` 目录保留，翻完把代码加进 `READY_LOCALES` 即可放出。
+- **控制台输出的 GBK 坑**：本机 Python 运行在 UTF-8 模式（`sys.flags.utf8_mode == 1`），`subprocess.run(..., text=True)` 用 UTF-8 解码；而 `schtasks`、`wmic` 在中文 Windows 上吐 GBK，reader 线程抛 `UnicodeDecodeError`，输出被吞、stderr 留下 traceback。新增 `proc_text.decode_console()`（UTF-8 → `mbcs` → 替换兜底），`hardware._run()` 与 `autostart._run()` 改走它。请求本来不会失败，改的是日志干净度与输出完整度。
+- 验收：3 例新用例（未就绪语言不列出且配置回正、切换被拒、四种字节串解码），全量 956 passed / 2 skipped；界面验收语言下拉只剩「简体中文」。
 
 （文档结束）
 

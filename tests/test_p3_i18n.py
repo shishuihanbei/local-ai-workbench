@@ -48,31 +48,56 @@ def test_default_config_locale():
     assert load_config().get("app_locale") == "zh-CN"
 
 
+def test_unready_locale_falls_back_and_is_not_listed():
+    """目录没翻完的语言不暴露、也不生效：早期切过 en 的配置不许把界面搞成半中半英。"""
+    from backend.services import i18n
+
+    assert [x["code"] for x in i18n.available()] == ["zh-CN"]
+    assert i18n.current_locale({"app_locale": "en"}) == "zh-CN"
+    assert i18n.ready("en") is False
+    assert i18n.ready("zh-CN") is True
+    # 目录本身还在，翻完把 en 加进 READY_LOCALES 即可
+    assert i18n.resolve("en") == "en"
+
+
+def test_console_output_decodes_gbk():
+    """中文 Windows 的控制台是 GBK，解码失败不该在 reader 线程里抛 traceback。"""
+    from backend.services.proc_text import decode_console
+
+    raw = "任务名: 本地 AI 工作台".encode("gbk")
+    assert "本地 AI 工作台" in decode_console(raw)
+    assert decode_console("纯 UTF-8 输出".encode("utf-8")) == "纯 UTF-8 输出"
+    assert decode_console(b"") == ""
+    assert decode_console(b"\xb2\xff") != ""  # 兜底替换，绝不抛错
+
+
 # ---------------------------------------------------------------- 端点
 def test_locales_endpoint_is_public(client):
     r = client.get("/api/i18n/locales")
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["current"] == "zh-CN"
-    assert {x["code"] for x in d["locales"]} == {"zh-CN", "en"}
+    assert {x["code"] for x in d["locales"]} == {"zh-CN"}
     assert d["catalog"]["app.title"] == "管理控制台"
 
 
 def test_admin_can_switch_locale_and_persist(client, admin_token):
     h = auth(admin_token)
+    # 只有翻完的语言才能切；en 目录不全，明确拒绝而不是给一个半成品界面
     r = client.patch("/api/i18n/admin/locale", json={"locale": "en"}, headers=h)
-    assert r.status_code == 200, r.text
-    assert r.json()["current"] == "en"
+    assert r.status_code == 400, r.text
+    assert "还没翻完" in r.text
+
+    ok = client.patch("/api/i18n/admin/locale", json={"locale": "zh-CN"}, headers=h)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["current"] == "zh-CN"
 
     r2 = client.get("/api/i18n/locales")
-    assert r2.json()["current"] == "en"
-    assert r2.json()["catalog"]["app.title"] == "Admin Console"
+    assert r2.json()["current"] == "zh-CN"
+    assert r2.json()["catalog"]["app.title"] == "管理控制台"
 
     bad = client.patch("/api/i18n/admin/locale", json={"locale": "fr"}, headers=h)
     assert bad.status_code == 400
-
-    # 还原默认，避免影响同会话其它用例
-    client.patch("/api/i18n/admin/locale", json={"locale": "zh-CN"}, headers=h)
 
 
 def test_switch_requires_admin(client):

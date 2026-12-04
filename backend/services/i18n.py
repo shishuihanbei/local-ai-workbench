@@ -17,6 +17,11 @@ LOCALES: dict[str, str] = {
     "en": "English",
 }
 
+# 可以暴露到界面上的语言：目录没翻完的先不放出。
+# `en` 目前只覆盖 12 个键，切过去会变成「顶栏英文、正文中文」的半成品，
+# 记在这里而不是删掉目录，翻完把代码加进来即可。
+READY_LOCALES: tuple[str, ...] = ("zh-CN",)
+
 # 基准目录：任何 locale 缺译时都先回退到这里。
 _CATALOGS: dict[str, dict[str, str]] = {
     "zh-CN": {
@@ -71,7 +76,13 @@ def resolve(locale: str | None) -> str | None:
 
 
 def available() -> list[dict[str, str]]:
-    return [{"code": code, "label": label} for code, label in LOCALES.items()]
+    """只给已翻完的语言；目录不全的不进下拉框。"""
+    return [{"code": code, "label": LOCALES[code]} for code in READY_LOCALES]
+
+
+def ready(locale: str | None) -> bool:
+    """能不能切过去：已登记且目录完整。"""
+    return normalize(locale) in READY_LOCALES
 
 
 def get_catalog(locale: str | None = None) -> dict[str, str]:
@@ -92,4 +103,6 @@ def translate(key: str, locale: str | None = None, **kwargs: str) -> str:
 
 
 def current_locale(cfg: dict[str, object] | None) -> str:
-    return normalize((cfg or {}).get("app_locale"))
+    """当前生效语言。配置里留着未就绪的语言（例如早期切过 en）时退回默认。"""
+    code = normalize((cfg or {}).get("app_locale"))
+    return code if code in READY_LOCALES else DEFAULT_LOCALE

@@ -46,10 +46,10 @@ def _in_docker() -> bool:
 
 def _run(cmd: list[str], timeout: int = 20) -> tuple[int, str]:
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout,
                            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
-        out = (p.stdout or "") + (p.stderr or "")
-        return p.returncode, out.strip()
+        from .proc_text import decode_console
+        return p.returncode, (decode_console(p.stdout) + decode_console(p.stderr)).strip()
     except Exception as exc:  # noqa: BLE001
         return 1, str(exc)
 

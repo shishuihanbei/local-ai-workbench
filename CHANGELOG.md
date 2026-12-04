@@ -1,5 +1,24 @@
 # 更新日志
 
+## 0.13.0.6 — 2026-12-04
+
+### 界面语言只放出翻完的，别再出现「顶栏英文、正文中文」
+
+现象：把界面语言切成 English 后，控制台顶栏和左侧导航变成英文（`Admin Console`、`Overview`、`Refresh`、`Sign out`），正文却还是中文，比全中文更难看懂。
+
+- **根因**：`app_locale` 曾被切成 `en`，但英文目录只有 12 个键（顶栏、概览、知识库、检索存储这些），控制台其余几百条文案仍写死在中文里。目录是「骨架阶段」的最小集合，切过去必然是半中半英。
+- **不再暴露未就绪的语言**：`i18n.READY_LOCALES` 只放 `zh-CN`，语言下拉框只列翻完的语言；切到 `en` 会被明确拒绝并说明「这个语言的界面文案还没翻完」，不再给一个半成品界面。
+- **老配置自动回正**：`current_locale()` 发现配置里留着未就绪的语言（早期切过 `en`）时直接按默认中文渲染，不用手动改配置。
+- 英文目录本身保留，翻完把 `en` 加进 `READY_LOCALES` 即可放出。
+
+### 顺手修掉日志里那条 UTF-8 解码 traceback
+
+中文 Windows 上 `schtasks`、`wmic` 这类工具吐 GBK，而本机 Python 跑在 UTF-8 模式（`sys.flags.utf8_mode == 1`），`subprocess.run(..., text=True)` 会在 reader 线程里抛 `UnicodeDecodeError`，输出被吞、stderr 留一段没人处理的 traceback。新增 `proc_text.decode_console()`：先按 UTF-8 解，失败再按 `mbcs`（Windows 本地代码页）解，最后兜底替换；`hardware._run()` 与 `autostart._run()` 改走它。请求本来就不会失败，这次是让日志干净、输出不再丢。
+
+### 验收
+
+- 新增 3 例：未就绪语言不列出且配置回正、切换被拒、GBK/UTF-8/空/坏字节四种解码。全量 **956 passed / 2 skipped**。
+- 现场验收：控制台语言下拉只剩「简体中文」，`/api/i18n/locales` 的 `current` 为 `zh-CN`，顶栏与导航全中文。
 ## 0.13.0.5 — 2026-12-04
 
 ### 三处「要有机器才能验」的能力，先把口径和代码补齐
