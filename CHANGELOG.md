@@ -1,5 +1,21 @@
 # 更新日志
 
+## 0.13.0.5 — 2026-12-04
+
+### 三处「要有机器才能验」的能力，先把口径和代码补齐
+
+手头没有可用 N 卡 / 核显机 / mac，这一批不假装验证过真机，而是把**能落地的判定与降级**写完，真机到手时直接生效：
+
+- **运行时设备枚举**：`llama.runtime_devices()` 从本轮启动日志里读 llama.cpp 自己打印的设备清单（Vulkan / CUDA / SYCL / Metal 的「found N devices」与逐行设备名、`uma` 标记），状态接口带 `devices`，诊断 GPU 分组新增「运行时设备」行（引擎没跑时也留一行写「本地 llama.cpp 未运行」，不留空位）。日志里没有枚举就明写「运行日志里没有设备枚举」，不按显卡型号补齐。
+- **mac 统一内存口径**：Apple Silicon 单独成为 `kind=unified`，不再被当成独显。预算固定取「总内存 × 0.6」，且不再二次扣 `vram_reserve_gb`（否则 16G 机器凭空少 1G）；预算给 Metal，给 CUDA/Vulkan 一律 false。无头环境 `system_profiler` 不给显卡时，按内存补一块统一内存设备，并标 `ram-estimate`。
+- **Ollama 设备策略**：新增 `engine_device_env()`，把 `gpu_policy` / `gpu_device` 翻成 Ollama 认的环境变量——CPU 模式发 `OLLAMA_LLM_LIBRARY=cpu` + `CUDA_VISIBLE_DEVICES=-1`；指定某块 NVIDIA 卡时按 NVIDIA 自己的序号发 `CUDA_VISIBLE_DEVICES`（我们的 `gpu2` 可能是第二块 N 卡，序号要单独数）。启动成功的消息会带上「已按 GPU 策略限制为纯 CPU」或「只暴露 GPU 1」。非 NVIDIA、索引越界一律不接管，不瞎指。
+- LM Studio 仍不接管设备选择：它没有稳定的按请求选卡接口，界面与文档都写清楚，留给后续。
+
+### 验收与边界
+
+- 新增 9 例：统一内存的设备类型/预算/不重复扣预留、`plan` 在统一内存上走 Metal、运行时设备解析（Vulkan 双卡含 `uma`、CUDA 单卡、无枚举返回空）、状态带 `devices`、Ollama 的 CPU 策略与 NVIDIA 序号映射、非 NVIDIA 不接管。全量 **954 passed / 2 skipped**。
+- 本机只有两块不可用的 GTX 650，这一批的真机结论仍待硬件：设备枚举在真卡上会显示实际名字，本次只能证明「无证据时不乱写」。
+
 ## 0.13.0.4 — 2026-12-04
 
 ### 账本对账：按真正装载的层数记，进程没了就清，诊断顺序与装载一致

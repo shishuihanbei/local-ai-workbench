@@ -112,6 +112,45 @@ def runtime_backend(lines: list[str]) -> dict[str, str]:
     return {"backend": "unknown", "note": ""}
 
 
+# 运行时设备枚举：llama.cpp 启动时会把「找到几块、分别叫什么」写进日志。
+# 这是唯一不靠猜的设备证据；它没说就返回空，界面写「未枚举到」。
+_DEVICE_LINE_RE = re.compile(
+    r"ggml_(vulkan|cuda|sycl|metal)\s*:\s*(?:Device\s*)?(\d+)\s*[=:]\s*(.+)$",
+    re.IGNORECASE)
+_DEVICE_FOUND_RE = re.compile(
+    r"ggml_(vulkan|cuda|sycl|metal)\s*:\s*found\s+(\d+)\s+\w+\s+devices?",
+    re.IGNORECASE)
+
+
+def runtime_devices(lines: list[str]) -> dict[str, Any]:
+    """从启动日志里读出运行时实际枚举到的设备。没有证据就返回空，不按 DXGI 补。"""
+    tail: list[str] = []
+    for line in reversed(lines):
+        if line.strip().startswith("==="):
+            break
+        tail.append(line)
+    tail.reverse()
+    backend = ""
+    devices: list[dict[str, Any]] = []
+    for raw in tail:
+        line = raw.strip()
+        m = _DEVICE_FOUND_RE.search(line)
+        if m:
+            backend = backend or m.group(1).lower()
+            continue
+        m = _DEVICE_LINE_RE.search(line)
+        if not m:
+            continue
+        backend = backend or m.group(1).lower()
+        name = m.group(3).strip()
+        uma = bool(re.search(r"uma\s*:\s*1", name, re.IGNORECASE))
+        # 去掉名字后面的能力字段，只留人类可读部分
+        name = re.split(r"\s*\|", name, maxsplit=1)[0].strip(" -")
+        devices.append({"backend": m.group(1).lower(), "index": int(m.group(2)),
+                        "name": name, "uma": uma})
+    return {"backend": backend, "devices": devices}
+
+
 class LlamaServer:
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
@@ -158,9 +197,12 @@ class LlamaServer:
         if external and served:
             model_name = served[0]
         if own:
-            runtime = runtime_backend(llama_log_tail(200))
+            tail = llama_log_tail(200)
+            runtime = runtime_backend(tail)
+            seen = runtime_devices(tail)
         else:
             runtime = {"backend": "external" if external else "unknown", "note": ""}
+            seen = {"backend": "", "devices": []}
         resv = None
         if own and self.model_key:
             try:
@@ -180,6 +222,7 @@ class LlamaServer:
             "error": self.error,
             "backend": runtime["backend"],
             "backend_note": runtime["note"],
+            "devices": seen.get("devices") or [],
             "reservation": resv,
         }
 

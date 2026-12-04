@@ -321,7 +321,8 @@ def test_plan_uses_vulkan_on_nvidia_for_now(tmp_path):
 def test_public_shape_is_frontend_safe():
     out = dev_mod.public([_device("discrete", 1024)])
     assert out[0]["id"] == "gpu0"
-    assert set(out[0]) == {"id", "name", "vendor", "kind", "luid", "backends", "memory"}
+    assert set(out[0]) == {"id", "name", "vendor", "kind", "luid", "unified",
+                           "backends", "memory"}
 
 
 # ------------------------------------------------------------------ 接口

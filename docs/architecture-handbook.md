@@ -5,7 +5,7 @@
 > 2. 按既有流程改代码、跑测试、发版本；
 > 3. 按第 10–11 章做重构，而不破坏现网。
 >
-> 文档基准：`main` 分支 `v0.13.0.4`（2026-12-04），测试 **945 passed / 2 skipped**（另有浏览器交互冒烟，`WORKBENCH_E2E=1` 时单独跑），API 版本 `0.13.0.4`。凡是数字（端点数、表数、行数）都是实测值，改动后请同步更新本文；附录 A–D 是逐项清单，正文只给量级。
+> 文档基准：`main` 分支 `v0.13.0.5`（2026-12-04），测试 **954 passed / 2 skipped**（另有浏览器交互冒烟，`WORKBENCH_E2E=1` 时单独跑），API 版本 `0.13.0.5`。凡是数字（端点数、表数、行数）都是实测值，改动后请同步更新本文；附录 A–D 是逐项清单，正文只给量级。
 
 ---
 
@@ -456,7 +456,7 @@ Set-Location D:\AI\workbench
 .\.venv\Scripts\python.exe -m pip install pytest   # 仓库里的 requirements-dev.txt 只有 pytest
 # 跑测试（必须给 secret，且不要指到线上 data 目录）
 $env:WORKBENCH_SECRET="pytest-secret-key-do-not-use-in-production"
-.\.venv\Scripts\python.exe -m pytest -q          # 期望 945 passed / 2 skipped（约 3 分钟；e2e 自动跳过）
+.\.venv\Scripts\python.exe -m pytest -q          # 期望 954 passed / 2 skipped（约 3 分钟；e2e 自动跳过）
 
 # 浏览器交互冒烟：装内核后单独跑，约 17 秒
 .\.venv\Scripts\python.exe -m playwright install chromium
@@ -695,14 +695,14 @@ app/
 ### 阶段 0：冻结基线（0.5 天）
 - 打 tag 并发布 Release：**已完成**，`v0.8.3.0` 已推送、Release 已发布（含 Docker 多架构镜像 `:v0.8.3.0` / `:latest`），记录 195 测试基线、CI 与 Docker 两个工作流绿。
 - 把本文档提交进仓库（`docs/`），README 增加入口链接：**已完成**（README「## 文档」）。
-- 验收：任何人 clone 后能按 6.1 跑出 945 passed / 2 skipped。
+- 验收：任何人 clone 后能按 6.1 跑出 954 passed / 2 skipped。
 
 ### 阶段 1：低风险治理（2–3 天）—— ✅ 已完成（0.8.3.0）
 - T10 版本单源：新增 `backend/version.py`，`main.py` / `health` / `meta` / 备份清单 / 导库元数据全部改读常量。
 - T6 错误码表：新增 `backend/errors.py` + 三个全局异常处理器；`/api/meta` 与错误体都带 `code`；控制台 `api()` 与用户端 `errorText()` 同步支持结构化错误。
 - 资源版本注入：HTML 写 `?v=__ASSET_VERSION__`，`render_page()` 返回时替换；`/api/meta` 增加 `asset_version`。
 - 顺手修：`/api/system/migration` 与 `/api/system/share` 的 `api_route` 导致 OpenAPI `operationId` 重复（客户端生成会互相覆盖），已拆成 `@router.get` + `@router.post`。
-- 验收：`pytest -q` 945 passed / 2 skipped；控制台与用户端实测资源为 `?v=0.13.0.4`、无 JS 报错；CI + Docker 绿。
+- 验收：`pytest -q` 954 passed / 2 skipped；控制台与用户端实测资源为 `?v=0.13.0.4`、无 JS 报错；CI + Docker 绿。
 - 仍未做：T14 测试隔离（`conftest` 单库仍是共享状态），留到阶段 2 一起处理。
 - 回滚：`git revert` 单个 commit。
 
@@ -1381,7 +1381,17 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - **孤儿预留自愈**：`status()` 发现「进程已不在、却还挂着本模型的预留」（任务管理器强杀 pythonw / llama-server 崩溃）时主动 release，诊断页下次刷新即归零；不必等重启。
 - **诊断排序与装载一致**：`placement()` 现在同时返回 `ranking`（按「层数档位 → 层数 → 已占比例 → 设备顺序」排好的设备 id 序列），诊断「装载优先」直接用它，不再用「剩余预算占比」另算一套。之前的算法在两卡能力不同时会给出与真实装载相反的推荐。
 - **`plan()` 形状统一**：`cpu` 策略、无设备、无候选三个分支也带 `per_layer_mb` / `runtime_mb` / `layers` / `candidates` / `ranking`，调用方不必分支判断。
-- 验收：新增 5 例（降档按实际层数登记、纯 CPU 不登记、运行时自陈 CPU 不登记、孤儿预留释放、诊断排序与挑卡一致），全量 945 passed / 2 skipped。仍未做：Vulkan/CUDA 真实设备枚举与驱动门槛、mac 统一内存口径、Ollama/LM Studio 设备控制、多实例并行。
+- 验收：新增 5 例（降档按实际层数登记、纯 CPU 不登记、运行时自陈 CPU 不登记、孤儿预留释放、诊断排序与挑卡一致），全量 945 passed / 2 skipped。仍未做：Vulkan/CUDA 真实设备枚举与驱动门槛、mac 统一内存口径、Ollama/LM Studio 设备控制、多实例并行（以上三项已在 H.14 补齐判定与降级，真机结论待硬件；LM Studio 明确不接管）。
+
+#### H.14 运行时设备枚举、统一内存与 Ollama 设备策略（0.13.0.5）
+
+这一批要在「没有可用 GPU / 没有 mac」的前提下把口径定死，所以全部只认证据、不认型号：
+
+- **运行时设备枚举**（`llama.runtime_devices()`）：只读本轮启动日志，`ggml_(vulkan|cuda|sycl|metal)` 的「found N devices」定后端，`0 = 设备名 | uma: 0 …` 逐行取名字与 `uma` 标记（名字只保留 `|` 之前的人类可读部分）。日志没写就是空列表，`status().devices` 返回 `[]`，诊断写「运行日志里没有设备枚举」；引擎根本没跑时这一行也不省略，写「本地 llama.cpp 未运行，暂无运行时设备」。**不拿 DXGI 探测结果去补**——那正是 0.12 踩过的坑（探测支持 ≠ 运行时可用）。
+- **Apple 统一内存**：`_from_profile()` 遇 `unified` 标记时 `kind="unified"`、`dedicated_mb=0`、`shared_mb=总内存`、`local_budget_mb=总内存×0.6`；`_capabilities()` 只给 Metal。账本对 `unified` **不再二次扣 `vram_reserve_gb`**（0.6 这个系数已经把系统占用让出来了），`plan()` 后端标 `metal`。无头/远程登录时 `system_profiler` 可能不给显卡，按 `ram_total_gb×0.6` 补一块统一内存设备，来源标 `ram-estimate`。
+- **Ollama 设备策略**（`platform_deploy.engine_device_env()`）：Ollama 没有按请求选设备的稳定接口，只能在启动时定：`gpu_policy=cpu` → `OLLAMA_LLM_LIBRARY=cpu` + `CUDA_VISIBLE_DEVICES=-1`；`gpu_device=gpuN` 且该设备是 NVIDIA → `CUDA_VISIBLE_DEVICES=<NVIDIA 自己的序号>`（本工程的 `gpuN` 是「独显优先」排的，不能直接当 CUDA 序号，要单独数 N 卡）。非 NVIDIA、索引越界返回空，不接管。启动成功的消息追加「已按 GPU 策略限制为纯 CPU」/「只暴露 GPU 1」。
+- **LM Studio 不接管**：它没有按请求选卡的稳定接口，文档与界面都写清楚，宁可说没做也不发一个猜的环境变量。
+- 验收：9 例构造用例（统一内存类型与预算、只扣一次、`plan` 走 Metal、Vulkan 双卡含 `uma`、CUDA 单卡、无枚举返回空、状态带 `devices`、Ollama CPU 策略、NVIDIA 序号映射与非 NVIDIA 不接管），全量 954 passed / 2 skipped。**真机结论仍待硬件**：两块 GTX 650 在本机运行时用不上 GPU，这批只能证明「无证据时不乱写」。
 
 （文档结束）
 

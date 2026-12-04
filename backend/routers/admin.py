@@ -507,9 +507,22 @@ async def diagnose(user: dict = Depends(admin_user)):
             note = str(srv.get("backend_note") or "")
             add("GPU", "运行时后端", "warn" if be == "cpu" else "ok",
                 f"实际：{be}" + (f" · {note}" if note else ""),
-                "计划后端与运行时不一致时以运行时日志为准；后端设备枚举待后续版本")
+                "计划后端与运行时不一致时以运行时日志为准")
+            found = srv.get("devices") or []
+            if found:
+                seq = " · ".join(
+                    f"{d.get('backend')}#{d.get('index')} {d.get('name')}"
+                    + ("（统一内存）" if d.get("uma") else "")
+                    for d in found)
+                add("GPU", "运行时设备", "ok", seq,
+                    "取自 llama.cpp 启动日志里的设备枚举，不是按型号猜的")
+            else:
+                add("GPU", "运行时设备", "warn", "运行日志里没有设备枚举",
+                    "运行时应未拿到 GPU 设备；换可用驱动或换构建后再看这一行")
         else:
             add("GPU", "运行时后端", "ok", "本地 llama.cpp 未运行，暂无运行时后端")
+            add("GPU", "运行时设备", "warn", "本地 llama.cpp 未运行，暂无运行时设备",
+                "只有引擎真正启动过，日志里才有设备枚举")
     except Exception as exc:
         add("GPU", "设备识别", "warn", f"读取失败：{str(exc)[:120]}")
 

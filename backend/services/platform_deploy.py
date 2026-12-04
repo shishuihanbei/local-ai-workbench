@@ -845,6 +845,35 @@ def _host_port(base: str, default_port: int = 11434) -> str:
         return f"127.0.0.1:{default_port}"
 
 
+def engine_device_env(cfg: dict) -> dict[str, str]:
+    """把 gpu_policy / gpu_device 翻成 Ollama 认的环境变量。
+
+    Ollama 没有「这次请求用哪块卡」的稳定接口，只能在启动时决定：强制 CPU 用
+    `OLLAMA_LLM_LIBRARY=cpu`；指定某块 NVIDIA 卡用 `CUDA_VISIBLE_DEVICES`。
+    拿不准（非 NVIDIA、索引越界）就返回空，让平台按自己的默认来，不瞎指。
+    """
+    policy = str(cfg.get("gpu_policy") or "auto")
+    if policy == "cpu":
+        return {"OLLAMA_LLM_LIBRARY": "cpu", "CUDA_VISIBLE_DEVICES": "-1"}
+    dev = str(cfg.get("gpu_device") or "").strip()
+    if not dev:
+        return {}
+    m = re.search(r"(\d+)$", dev)
+    if not m:
+        return {}
+    idx = int(m.group(1))
+    try:
+        from . import hardware, inference_devices
+        devices = list(inference_devices.scan(hardware.profile()).get("devices") or [])
+    except Exception:
+        return {}
+    if idx >= len(devices) or devices[idx].get("vendor") != "nvidia":
+        return {}
+    # 我们的 gpuN 是「独显优先」排出来的，CUDA 只认 NVIDIA 的序号，得单独数
+    ordinal = sum(1 for d in devices[:idx] if d.get("vendor") == "nvidia")
+    return {"CUDA_VISIBLE_DEVICES": str(ordinal)}
+
+
 async def _start_ollama(key: str, endpoint: str = "", force: bool = False) -> tuple[bool, str]:
     cfg = load_config()
     base = endpoint or platforms.endpoints(cfg).get("ollama", "")
@@ -878,6 +907,12 @@ async def _start_ollama(key: str, endpoint: str = "", force: bool = False) -> tu
     # 默认 4096 装不下 WorkBuddy 这类客户端的长 Agent 提示 + 工具定义 + 工具结果，
     # 会在工具回填后被截断，表现为空回复或答非所问。8K 对 3B~4B Q4 模型仍然轻量。
     env.setdefault("OLLAMA_CONTEXT_LENGTH", "8192")
+    # GPU 策略：CPU 模式强制 Ollama 只用 CPU；指定了 gpu_device 就只让它看见那块 NVIDIA 卡
+    device_env = engine_device_env(cfg)
+    env.update(device_env)
+    policy_note = ("（已按 GPU 策略限制为纯 CPU）" if device_env.get("OLLAMA_LLM_LIBRARY") == "cpu"
+                   else (f"（只暴露 GPU {device_env['CUDA_VISIBLE_DEVICES']}）"
+                         if "CUDA_VISIBLE_DEVICES" in device_env else ""))
     flags = CREATE_NO_WINDOW if IS_WINDOWS else 0
     PROC = subprocess.Popen([exe, "serve"], stdout=log, stderr=subprocess.STDOUT,
                             creationflags=flags, env=env)
@@ -886,7 +921,7 @@ async def _start_ollama(key: str, endpoint: str = "", force: bool = False) -> tu
         await asyncio.sleep(0.4)
         healthy, _, _ = await platforms._probe_external(base, "/api/tags", timeout=0.5)
         if healthy:
-            return True, f"Ollama 已启动（PID {PROC.pid}，模型目录 {models}）"
+            return True, f"Ollama 已启动（PID {PROC.pid}，模型目录 {models}）{policy_note}"
     return False, "Ollama 进程已启动，但端口还没响应，请查看 data/logs/ollama.log"
 
 

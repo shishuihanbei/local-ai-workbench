@@ -96,8 +96,11 @@ def device_kind(name: str, vendor: str, dedicated_mb: int, shared_mb: int,
     return "unknown"
 
 
-def _capabilities(vendor: str, kind: str) -> dict[str, Any]:
+def _capabilities(vendor: str, kind: str, unified: bool = False) -> dict[str, Any]:
     """能力标注，不是"已验证可用"；真正验证在层数规划与启动 smoke test 里。"""
+    if unified:
+        # Apple 统一内存：只有 Metal，没有独立显存可谈
+        return {"cuda": False, "vulkan": False, "sycl": False, "metal": True}
     return {
         "cuda": vendor == "nvidia" and kind != "unknown",
         "vulkan": vendor in ("nvidia", "amd", "intel") and kind != "unknown",
@@ -193,8 +196,14 @@ def _from_profile(profile: dict[str, Any], source: str) -> list[dict[str, Any]]:
         vendor = vendor_from_name(name) or "unknown"
         dedicated = int(g.get("vram_mb") or 0)
         shared = 0
-        kind = "integrated" if g.get("integrated") else (
-            "discrete" if dedicated >= 512 else "unknown")
+        unified = bool(g.get("unified"))
+        if unified:
+            # 统一内存：vram_mb 在这里是「可给 GPU 用的那部分内存」，不是独立显存
+            shared = int(float(profile.get("ram_total_gb") or 0) * 1024)
+            kind = "unified"
+        else:
+            kind = "integrated" if g.get("integrated") else (
+                "discrete" if dedicated >= 512 else "unknown")
         out.append({
             "name": name,
             "vendor": vendor,
@@ -202,12 +211,13 @@ def _from_profile(profile: dict[str, Any], source: str) -> list[dict[str, Any]]:
             "luid": "",
             "raw_index": idx,
             "software": False,
+            "unified": unified,
             "memory": {
-                "dedicated_mb": dedicated,
+                "dedicated_mb": 0 if unified else dedicated,
                 "shared_mb": shared,
                 "local_budget_mb": dedicated,
                 "local_used_mb": int(g.get("used_mb") or 0),
-                "non_local_budget_mb": 0,
+                "non_local_budget_mb": shared if unified else 0,
                 "non_local_used_mb": 0,
                 "source": source,
                 "confidence": "estimate",
@@ -271,18 +281,27 @@ def scan(profile: dict[str, Any] | None = None, ttl: float = _CACHE_TTL) -> dict
                 telemetry = "registry"
     elif platform.system().lower() == "darwin":
         devices = _from_profile(prof, "system-profiler")
+        if not devices and platform.machine().lower() in ("arm64", "aarch64"):
+            # 无头/远程登录时 system_profiler 可能不给显卡，Apple Silicon 仍有一块统一内存
+            ram = float(prof.get("ram_total_gb") or 0)
+            devices = _from_profile({
+                "ram_total_gb": ram,
+                "gpus": [{"name": "Apple Silicon（统一内存）",
+                          "vram_mb": int(ram * 0.6 * 1024), "unified": True,
+                          "vendor": "apple", "integrated": False}],
+            }, "ram-estimate")
         telemetry = "system-profiler" if devices else "unavailable"
     else:
         devices = _linux_vulkan()
         telemetry = "vulkaninfo" if devices else "unavailable"
 
-    # 稳定 id：独显优先，其次核显，最后未知；再按 LUID/索引排一次，保证多次扫描顺序一致
-    order = {"discrete": 0, "integrated": 1, "unknown": 2}
-    devices.sort(key=lambda d: (order.get(d["kind"], 3), d.get("luid") or "",
+    # 稳定 id：独显优先，其次统一内存，再核显，最后未知；再按 LUID/索引排一次，保证多次扫描顺序一致
+    order = {"discrete": 0, "unified": 1, "integrated": 2, "unknown": 3}
+    devices.sort(key=lambda d: (order.get(d["kind"], 4), d.get("luid") or "",
                                 d.get("raw_index", 0)))
     for idx, dev in enumerate(devices):
         dev["id"] = f"gpu{idx}"
-        dev["backends"] = _capabilities(dev["vendor"], dev["kind"])
+        dev["backends"] = _capabilities(dev["vendor"], dev["kind"], bool(dev.get("unified")))
         # 预算缺失时退化到容量，仍标 estimate
         mem = dev["memory"]
         if not mem.get("local_budget_mb") and mem.get("dedicated_mb"):
@@ -308,16 +327,16 @@ def invalidate() -> None:
 
 
 def pick(devices: list[dict[str, Any]], preferred: str = "") -> dict[str, Any] | None:
-    """选设备：指定 id 优先；否则独显 > 核显 > unknown，同档取预算大的。"""
+    """选设备：指定 id 优先；否则独显 > 统一内存 > 核显 > unknown，同档取预算大的。"""
     if preferred:
         for dev in devices:
             if dev.get("id") == preferred:
                 return dev
     if not devices:
         return None
-    order = {"discrete": 0, "integrated": 1, "unknown": 2}
+    order = {"discrete": 0, "unified": 1, "integrated": 2, "unknown": 3}
     return sorted(devices, key=lambda d: (
-        order.get(d["kind"], 3),
+        order.get(d["kind"], 4),
         -int((d.get("memory") or {}).get("local_budget_mb") or 0),
     ))[0]
 
@@ -330,6 +349,7 @@ def public(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out.append({
             "id": dev.get("id"), "name": dev.get("name"), "vendor": dev.get("vendor"),
             "kind": dev.get("kind"), "luid": dev.get("luid"),
+            "unified": bool(dev.get("unified")),
             "backends": dict(dev.get("backends") or {}),
             "memory": mem,
         })

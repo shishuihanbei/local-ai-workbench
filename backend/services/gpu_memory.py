@@ -125,7 +125,12 @@ def ledger(devices: list[dict[str, Any]], ram_free_mb: int = 0,
         confidence = str(mem.get("confidence") or "estimate")
         reason = ""
 
-        if kind == "integrated":
+        if kind == "unified":
+            # Apple 统一内存：预算已经是「总内存 × 0.6」，再扣 vram_reserve 会重复扣一遍
+            usable = max(0, local - used)
+            reason = "统一内存：按总内存的 60% 给 GPU，已不再另扣预留"
+            confidence = "estimate"
+        elif kind == "integrated":
             if ram_free_mb:
                 usable = max(0, min(non_local - used, ram_free_mb - reserve_mb))
                 reason = "核显共享系统内存，已扣系统余量"
@@ -343,7 +348,9 @@ def plan(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
     entries = ledger(devices, ram_free_mb=ram_free_mb)
     est = estimate(model_path, ctx, entries, dev["id"])
     backend = "vulkan" if (dev.get("backends") or {}).get("vulkan") else "cpu"
-    if dev["kind"] == "discrete" and dev["vendor"] == "nvidia":
+    if dev.get("kind") == "unified" or dev.get("vendor") == "apple":
+        backend = "metal" if (dev.get("backends") or {}).get("metal") else "cpu"
+    elif dev["kind"] == "discrete" and dev["vendor"] == "nvidia":
         backend = "vulkan"  # 0.12 不发 CUDA 构建，先用 Vulkan；CUDA 留 0.13
     return {
         "device_id": dev["id"], "backend": backend if est.get("ngl") else "cpu",
