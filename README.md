@@ -13,6 +13,7 @@
 - **Ollama 拉取不重复、可续传**：拉取前先查 `/api/tags`，已有 tag 直接标“已拉取”并拒绝重复下载；正在拉取的行显示百分比，进程中断后保留分片，下一次点“继续拉取”会复用 partial blob 断点续传；拉完会等索引落盘，并直接读 `manifests` 兜底，Ollama 偶发不刷新 `/api/tags` 时也不用重启；模型页提供“清理孤儿分片”，只删没有被任何 manifest 引用、或完整 blob 已存在的 `*-partial*`，正在拉取和可续传分片不动；本地 GGUF 已下载的模型不再引导拉第二份 Ollama 副本。
 
 - **显卡按实测算，不按型号猜**：DXGI 识别独显 / 核显与专用显存，账本只认「专用 × 0.9 − 预留」，所以标称 984MB 的老卡可用预算只有 752MB；装载时读 GGUF 头与上下文长度自动算能放几层、多卡时挑空闲卡，放不下就按「规划 → 一半 → 0」降档到纯 CPU。装了什么包 ≠ 跑起来真用了 GPU，所以还会解析 llama.cpp 日志把「运行时未识别到可用 GPU」标在界面上。装载成功即登记显存预留，停止或换模型即释放，诊断页能逐条对账。
+- **图片、视频、语音一套接口**：视频接五种服务（方舟 Seedance / ComfyUI / OpenAI 兼容 / 自定义工具 / 通用轮询），生图接四种（OpenAI Images / ComfyUI / SD WebUI / 自定义工具）；服务池里每条独立 Key，按描述复杂度自动挑免费或付费，失败自动换下一条，并在结果里写清「用的哪条、为什么」。FFmpeg 自动把多段合并、非 mp4 转码、抽封面，生成完统一进素材库；语音在 Edge TTS 被限流时自动退本机 SAPI，离线也出声。
 - **本地模型托管是后台一等公民**：下载、加载、切换保护、中断续传、下载进度、引擎检测都在控制台完成，不依赖 Ollama 外挂；装了外部平台也能自动读 `/v1/models` 并接入。
 - **给团队用的治理**：用户 / 部门 / 管理员角色权限 / 每人每日每月 Token 配额 / 公开与小队对话分享 / 操作审计 / 内容安全，都在同一套后台里。
 - **插件骨架（可自己扩展）**：`plugins/` 下放一个子目录就是插件，`plugin.json` 声明、`plugin.py` 注册钩子，可挂到 `before_render` / `before_call` / `after_call` 三个阶段；`before_call` 改提示词会真的生效。总开关和单个开关都打开才加载代码，插件报错或超时（2 秒）只记日志、不打断对话。控制台「插件」页可看清单、加载状态与钩子占用；该页受「插件扩展」权限模块管辖，只有被授予该权限的管理员能看到，一键诊断里也会报插件开关状态和加载失败的具体 id。
@@ -43,8 +44,8 @@ workbench/
 │   ├── main.py              应用入口、静态托管、安全响应头
 │   ├── db.py                SQLite 建表、迁移、外键约束
 │   ├── security.py          口令哈希、会话、CSRF、限流、权限
-│   ├── routers/             auth / branding / users / chat / models / kb / memory / ops / system / admin / apikeys / openai_api / database / cluster / collab
-│   ├── services/            llama、TTS、隧道、知识库、长期记忆、调用观测、密钥加密、API Key、登录方式、数据库中心、多机算力池、内容安全、协作套件、品牌外观、开机自启、桌面图标
+│   ├── routers/             auth / branding / users / chat / models / kb / memory / ops / system / admin / apikeys / openai_api / database / cluster / collab / media
+│   ├── services/            llama、TTS、媒体契约与生成任务、视频 / 生图服务池、FFmpeg 工具层、设备探测与显存账本、隧道、知识库、长期记忆、调用观测、密钥加密、API Key、登录方式、数据库中心、多机算力池、内容安全、协作套件、品牌外观、开机自启、桌面图标
 │   └── console/             管理控制台
 ├── frontend/
 │   ├── index.html           用户端：登录/注册/对话/设置
@@ -59,7 +60,7 @@ workbench/
 │   ├── database_migrations.json   最近迁移记录
 │   ├── database_backups/    数据库快照与 SQL/CSV 导出
 │   ├── secret.key           供应商 Key 加密主密钥（务必随库备份）
-│   └── logs/  audio/  uploads/
+│   └── logs/  audio/  uploads/  media/
 ├── run.py                   uvicorn 启动入口
 ├── start.ps1 / stop.ps1 / restart.ps1 / uninstall.ps1
 ├── start.bat / stop.bat / restart.bat / uninstall.bat
@@ -409,6 +410,64 @@ llama.cpp、Ollama、LM Studio、vLLM 在部署页是**同一套按钮、同一�
 
 真正的分布式推理（张量并行、流水线并行、层切分）需要同构硬件、低延迟网络和专用推理框架；家用 Wi-Fi 下通常比单机更慢，本工作台不做这件事。
 
+## 媒体生成与素材库
+
+图片、视频、语音走的是同一层：`backend/services/media.py` 把任何来源的产出统一成一份媒体条目，`gen_jobs.py` 管任务状态，`routers/media.py` 对外只有一套接口。所以前端只认「这是什么类型的东西、在哪、能不能播」，不用关心背后是方舟、ComfyUI 还是自建工具。
+
+**一套契约**
+
+- 条目长这样：`{type, url, name, mime, size, duration, preview, asset_id, meta}`，`type` 是 `image / video / audio / file`。
+- 本地落盘到 `data/media`，站内地址是 `/api/media/file/<内容哈希>.<ext>`，同一份内容不会存两遍；远程地址支持 `data:base64` 内联和流式下载。
+- 单个远程媒体有硬上限：图片 12MB、视频 512MB、音频 64MB、文件 256MB，超了直接拒，避免被一条大链接灌爆磁盘；文件名一律清洗，不允许出现目录穿越。
+- 任务状态只有 `pending → running → succeeded / failed / cancelled`，带 `progress` 与 `stage`；并发按类型限制（图片 4 / 视频 1 / 音频 3 / 文件 3），结束的任务只留最近 60 条，失败或已取消的可以重试一次，其余的拒绝重试。
+
+**视频：五种服务，一套按钮**
+
+| 服务 | 怎么出片 | 说明 |
+| --- | --- | --- |
+| 火山方舟 · 即梦 Seedance | 提交 `contents/generations/tasks`，轮询到 `video_url` | 按量付费，复杂描述首选 |
+| ComfyUI 本地出片 | 工作流模板占位符 `{{prompt}} {{negative}} {{width}} {{height}} {{seconds}} {{fps}} {{seed}}`，提交 `/prompt` 后轮询 `/history` | 免费、自己机器跑，慢 |
+| OpenAI 兼容接口 | `POST /v1/videos`，同步返地址或返任务 id 再轮询 | 中转站 / 自建都算这条 |
+| 自定义工具 | 复用「自定义工具」里登记的 HTTP 工具 | 已经有现成接口时用它 |
+| 通用 HTTP 轮询（高级） | 自填提交路径、轮询路径和 JSON 模板 | 「提交 → 拿 id → 轮询」的服务都能接 |
+
+模型 ID 不写死在代码里：方舟的模型填错或没填，会明确提示去「模型广场」复制，不会偷偷换成别的模型。
+
+**生图：四种服务**
+
+OpenAI Images 兼容（终于能填 Key，接中转站不再一律 401）、ComfyUI（留空走内置文生图模板，也可以粘「Save (API Format)」导出的 JSON，占位符 `{{prompt}} {{negative}} {{width}} {{height}} {{steps}} {{ckpt}}`，保存前校验 JSON）、SD WebUI（`/sdapi/v1/options` 探活）、自定义工具（产出图片地址统一缓存到本机再返回）。
+
+**服务池与自动调度**
+
+- 图片和视频各有一个服务池，最多 12 条，每条有自己的 `provider` / `base_url` / `model` / `api_key` / 参数 / 启用开关 / 优先级；旧的单条配置会自动折成一条 `svc-main`，不用手工迁移。
+- 自动模式按描述复杂度挑：视频看「描述 ≥60 字、运镜叙事关键词命中两个以上、时长 ≥10 秒、长边 ≥1920」，图片看「描述 ≥40 字、关键词、长边 ≥2048」，命中两项判复杂。**简单描述先用免费 / 本地（ComfyUI / SD WebUI / 自定义工具），复杂描述先用按量付费**，同层按优先级；也可以固定用某一条，其余仍作兜底。规则可解释，不猜。
+- 失败自动换下一条：按顺序逐条试，首个成功即返回，结果里带 `service`（实际用的哪条）和 `route`（为什么选它）；全失败会把每条的错误拼成一句话，不静默降级。显式指定服务时只跑那一条。
+- Key 逐条保存：接口只回「有没有 + 尾四位」，保存留空＝保持、传值＝覆盖、`api_key_clear`＝清除；试跑可以带临时 Key，不落库。
+- 连不上先测连接：视频探 ComfyUI `/system_stats`、OpenAI 兼容 `/v1/models`、方舟 `/api/v3/models`；生图探 ComfyUI `/system_stats`、SD WebUI `/sdapi/v1/options`、OpenAI `/v1/models`；自定义工具只查是否存在且启用。200 / 401-403 / 404 / 405 分别给人话提示，不出片、不烧额度。
+
+**FFmpeg 收口**
+
+视频返回前过一遍 `video_tools.finalize()`：多段结果合并成一条 mp4，webm / mov 等非 mp4 容器真转码成 H.264，`mime` 与扩展名同步纠正，抽一帧写进 `preview`（前端 `<video poster>` 直接生效），并回填准确时长。探测顺序是「配置指定 → `platforms/ffmpeg` → PATH」，没装只打 `meta.needs_ffmpeg` 标记、不影响出片；控制台「媒体工具」可以一键下载安装（BtbN / gyan.dev 两个源，失败自动换），也可以手动指路径。
+
+**语音**
+
+Edge TTS 优先；被微软限流或断网（实测 403）时自动退到本机 Windows SAPI（`System.Speech`，出 16k wav），离线也能出声，产出同样落盘进素材库。音色按名字映射到本机已装的中文语音（Huihui / Yaoyao / Kangkang）。
+
+**用户端看到什么**
+
+- 生成中的消息显示进度卡（1.5 秒轮询，20 分钟上限），成功后换成对应的媒体卡：图片可点开放大，视频是原生播放器加下载，音频是播放器，文件是可下载卡片；失败卡片能直接重试或删除。
+- 斜杠命令 `/视频`、`/语音` 打开轻量弹窗，只问画面描述、时长、比例（或要念的文字），不提任何服务、Key、方言概念。
+- 模型也能主动生成：通用助手带 `generate_video` / `generate_audio` 两个工具（`agent_tool_media` 默认开），产出同样归档；自定义工具的返回值里认出 mp4 / webm / mov / mkv / m4v / mp3 / wav / m4a / ogg / flac，会转成站内长期地址。
+
+**素材库**
+
+控制台「素材库」按账号列出自己生成过的图片 / 视频 / 音频 / 文件（`media_assets` 表）：按类型和关键词筛、只看收藏、缩略图预览、下载、改标签、收藏、删除——删除会连磁盘文件一起清掉，收藏的排前面。接口是 `GET/PATCH/DELETE /api/media/library`，按 `user_id` 隔离，别人看不到你的素材。
+
+**边界**
+
+- 这一层只负责「接服务、管任务、收口、归档」，不内置视频或生图模型：没有配置任何服务时，按钮给的是引导，不会假装出片。
+- 按量付费的服务花的是你自己的额度，暂时没有按账号限额；素材文件在 `data/media`，**不在备份和迁移包里**（备份只带 `uploads` / `audio` / `exports`），换机需要自己拷这个目录。
+
 ## GPU 调度与显存账本
 
 llama.cpp 在这套系统里只有一个进程、一次只加载一个权重，所以「GPU 调度」要解决的是三件事：这块卡到底能不能用、这个模型能往上放几层、放不下时怎么退。三件事都按本机实测数据算，不拿显卡型号写死参数。
@@ -510,6 +569,9 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 | `agent_tool_library` | 是否暴露「检索资料库」工具，默认 `true` |
 | `agent_tool_web` | 是否暴露「联网检索」工具，默认 `true`；仍需 `websearch_enabled` 且用户本轮开启联网 |
 | `agent_tool_attachments` | 是否暴露「读取本轮附件」工具，默认 `true` |
+| `agent_tool_media` | 是否向模型暴露「生成视频 / 生成语音」工具，默认 `true` |
+| `image_gen` / `video_gen` | 生图 / 视频服务池（`services[]` + `mode` + `fixed_id`），由控制台面板维护，Key 只存在本机配置 |
+| `media_tools` | 媒体工具设置，例如 FFmpeg 可执行文件路径 |
 | `agent_semi_enabled` | 通用助手兜底检索：模型不支持或未调用工具时，按固定顺序、逐级降级检索，默认 `true` |
 | `assist_enabled` | 云端补强总开关，默认 `true`；没有云端供应商时自动休眠 |
 | `assist_provider_id` | 指定补强供应商，`0` 表示自动：默认豆包/火山方舟，也可以选任意已启用的云端供应商 |
@@ -567,6 +629,17 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 | GET/DELETE | `/api/chat/files/{id}` | 预览/下载或删除附件 |
 | GET | `/api/files/generated` | 当前用户生成过的文件列表 |
 | GET | `/api/files/generated/{id}` | 下载生成的 Word/Excel/PPT/PDF 等文件 |
+| GET/POST | `/api/media/config` | 读取 / 保存媒体服务池；Key 只回「是否已设置 + 尾四位」 |
+| GET | `/api/media/providers` | 视频 / 生图服务预设、免费付费分层与已配情况 |
+| POST | `/api/media/video` | 提交视频生成任务，自动调度；带 `service_id` 可指定某一条 |
+| POST | `/api/media/video/probe`、`/api/media/video/test` | 连接测试（不出片、不烧额度）与试跑（可带临时 Key） |
+| POST | `/api/media/route/preview` | 只解释「这次会用哪条服务、为什么」，不生成 |
+| POST | `/api/media/audio` | 文字转语音，落盘归档并返回媒体条目 |
+| GET/POST/DELETE | `/api/media/jobs`、`/api/media/jobs/{id}`、`/api/media/jobs/{id}/retry` | 生成任务列表、详情、重试与取消（按账号隔离） |
+| GET/PATCH/DELETE | `/api/media/library`、`/api/media/library/{id}` | 素材库列表（类型 / 关键词 / 收藏）、改标签与收藏、删除（连磁盘文件） |
+| GET | `/api/media/file/{name}` | 站内媒体文件，内容哈希命名，内联播放或下载 |
+| GET/POST | `/api/media/ffmpeg`、`/api/media/ffmpeg/install`、`/api/media/ffmpeg/path` | FFmpeg 状态、一键下载安装、手动指定路径 |
+| GET/POST | `/api/admin/image/config`、`/api/admin/image/probe`、`/api/admin/image/generate` | 生图服务池配置、连接测试、管理员试跑 |
 | GET | `/api/workbench/overview` | 工作台概览：计数、待执行任务、最近文件/对话/运行 |
 | GET/POST | `/api/workbench/tasks` | 定时任务列表 / 新建 |
 | PUT/PATCH/DELETE | `/api/workbench/tasks/{id}` | 编辑 / 启停 / 删除定时任务 |
@@ -773,7 +846,7 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 
 ## 数据库版本
 
-`data/workbench.db` 内有 `schema_migrations` 表，启动时按版本号执行迁移，不再依赖零散的 `ALTER TABLE`。新增迁移写在 `backend/db.py` 的 `MIGRATIONS` 列表里，必须按顺序追加，不改已执行过的迁移。当前最新是 26（`hybrid_assist`，任务运行路由字段与云端补强审计表 `assist_logs`）；25 是 `task_p2_triggers` 任务触发与投递；24 是 `task_agent_fields` 任务 Agent 自检与档案；23 是 `front_features` 前台功能开关；22 是 `prompt_center`；21 是 `generated_file_expiry`；20 是 `upload_parse_state`；19 是 `workbench_multi_skills`；18 是 `workbench_capabilities`；17 是 `workbench_templates`；16 是 `task_web`；15 是 `workbench_tasks`；此前 14 是生成本地文件、13 是协作套件、12 是内容安全、11 是算力池。
+`data/workbench.db` 内有 `schema_migrations` 表，启动时按版本号执行迁移，不再依赖零散的 `ALTER TABLE`。新增迁移写在 `backend/db.py` 的 `MIGRATIONS` 列表里，必须按顺序追加，不改已执行过的迁移。当前最新是 34（`media_layer`，媒体素材表 `media_assets`）；33 是 `cluster_cooldown` 算力节点冷却；32 是 `audit_trace` 审计 Trace；31 是 `mcp_servers`；30 是 `tool_roles` 工具角色；29 是 `message_feedback` 消息反馈；28 是 `custom_tools` 自定义工具；27 是 `model_presets` 模型预设；26 是 `hybrid_assist` 任务运行路由字段与云端补强审计表 `assist_logs`；25 是 `task_p2_triggers` 任务触发与投递；24 是 `task_agent_fields`；23 是 `front_features` 前台功能开关；22 是 `prompt_center`；21 是 `generated_file_expiry`；20 是 `upload_parse_state`；19 是 `workbench_multi_skills`；18 是 `workbench_capabilities`；17 是 `workbench_templates`；16 是 `task_web`；15 是 `workbench_tasks`；此前 14 是生成本地文件、13 是协作套件、12 是内容安全、11 是算力池。
 
 评测云端补强和通用 Agent 时，先启动服务，再用同一批用例跑：
 
@@ -791,7 +864,7 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 .\\.venv\\Scripts\\python.exe -m pytest -q
 ```
 
-当前基线 **940 passed / 2 skipped**（约 3 分钟），覆盖健康检查、管理员初始化/登录、模型分类清单、未登录拦截、备份内容与恢复往返、迁移包和分享包内容校验、协作套件、文档生成、工作台定时任务的计划计算与增删改查，以及 GPU 调度这一条线：设备扫描与核显判据、显存预算与层数估算（含用最小 GGUF 头构造的用例）、装载登记 / 停止释放 / 换模型释放的预留账本、预留账本按设备汇总、多卡挑卡与计划候选、诊断页的 GPU / 预留 / 装载优先分组断言、构建选择不挑 CUDA 包、运行时后端日志解析。
+当前基线 **940 passed / 2 skipped**（约 3 分钟），覆盖健康检查、管理员初始化/登录、模型分类清单、未登录拦截、备份内容与恢复往返、迁移包和分享包内容校验、协作套件、文档生成、工作台定时任务的计划计算与增删改查，媒体这一层从契约到调度都有用例：媒体条目与大小上限、任务状态机与重试规则、五种视频方言与四种生图服务的请求体、逐条 Key 的掩码 / 保持 / 清除、复杂度打分与「简单走免费、复杂走付费」、固定服务仍兜底、失败自动换下一条与全失败汇总、FFmpeg 探测与降级、素材库增删改查，以及 GPU 调度这一条线：设备扫描与核显判据、显存预算与层数估算（含用最小 GGUF 头构造的用例）、装载登记 / 停止释放 / 换模型释放的预留账本、预留账本按设备汇总、多卡挑卡与计划候选、诊断页的 GPU / 预留 / 装载优先分组断言、构建选择不挑 CUDA 包、运行时后端日志解析。
 
 另有 5 条**浏览器交互冒烟**（Playwright），真起一个服务、真开浏览器点一遍：用户端登录、发消息收到流式回复、设置抽屉、控制台改品牌、分享页只读。它们默认跳过，因为要装浏览器内核：
 
