@@ -409,6 +409,8 @@ routing.resolve(user, requested_model):
 
 切换保护：`model_usage.begin()` 在有活跃生成时抛 `Busy`，控制台提示"正在被 N 个对话使用"；`/api/models/load` 强制参数可覆盖，但要在 UI 二次确认。
 
+**流式重试阶段**（0.17.0.2）：算力池换节点只看「用户是否已经看到内容」，判定收在 `backend/services/upstream.py` 的 `sse_has_visible_output()`。正文、`reasoning_content`、`tool_calls` / `function_call`、`route_switch` 算已输出；`role` 首包、空 delta、usage 收尾、`finish_reason` 都不算。网页聊天（`chat_run.py`）和 OpenAI 兼容 API（`openai_api.py`）共用同一判定：未输出时记录节点失败并换下一位；已输出时保留半句、记失败并报错，不再重试，避免同一段回答写两遍。
+
 ### 5.4 知识库检索
 
 ```

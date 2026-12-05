@@ -296,12 +296,12 @@ async def _pool_nonstream(*, user: dict, request: Request, pool: dict, candidate
         cluster.begin(candidate["node_id"])
         attempt_started = time.monotonic()
         try:
-            upstream = {**payload, "model": candidate["model"]}
+            node_payload = {**payload, "model": candidate["model"]}
             timeout = httpx.Timeout(connect=10, read=max(30, float(pool.get("timeout") or 30)),
                                     write=10, pool=10)
             async with httpx.AsyncClient(timeout=timeout) as client:
                 r = await client.post(f"{candidate['base']}/chat/completions",
-                                      json=upstream, headers=_node_headers(candidate))
+                                      json=node_payload, headers=_node_headers(candidate))
             latency = int((time.monotonic() - attempt_started) * 1000)
             last_decision = _pool_decision(pool, candidate)
             if r.status_code == 200:
@@ -374,11 +374,11 @@ async def _pool_event_stream(*, request: Request, user: dict, pool: dict, candid
         attempt_started = time.monotonic()
         committed = False
         try:
-            upstream = {**payload, "model": candidate["model"]}
+            node_payload = {**payload, "model": candidate["model"]}
             timeout = httpx.Timeout(connect=10, read=None, write=10, pool=10)
             async with httpx.AsyncClient(timeout=timeout) as client:
                 async with client.stream("POST", f"{candidate['base']}/chat/completions",
-                                         json=upstream, headers=_node_headers(candidate)) as r:
+                                         json=node_payload, headers=_node_headers(candidate)) as r:
                     if r.status_code != 200:
                         detail = (await r.aread()).decode("utf-8", "replace")[:300]
                         errors.append(f"{candidate['node_name']} HTTP {r.status_code}")
@@ -415,6 +415,10 @@ async def _pool_event_stream(*, request: Request, user: dict, pool: dict, candid
                             yield (line + "\n\n").encode()
                             continue
                         last_obj = obj
+                        # 角色包 / 空 delta / usage 都不算「已输出」；只有正文、思考或
+                        # 工具调用出现后才提交，之后断流不再换节点，避免写两遍。
+                        if upstream.sse_has_visible_output(line):
+                            committed = True
                         obj["model"] = model
                         if obj.get("usage"):
                             usage = obj["usage"]

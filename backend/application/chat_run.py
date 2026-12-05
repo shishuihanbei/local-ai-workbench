@@ -767,7 +767,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                     tkey = str(target.get("key") or "")
                     tmodel = str(target.get("model") or model_name)
                     who = f"{target.get('provider') or '上游'} {tmodel}"
-                    sent = False
+                    visible = False
                     rate_hits = 0
                     move_on = False
                     while True:
@@ -783,7 +783,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                                         # 429 是上游限流（免费模型尤其常见）。同一个模型原地等一会儿再试，
                                         # 不换模型：用户选的就是它，不能在我们这儿被悄悄改掉。
                                         if (upstream.is_rate_limited(r.status_code, detail)
-                                                and not sent
+                                                and not visible
                                                 and rate_hits < len(upstream.RATE_LIMIT_WAITS)):
                                             await asyncio.sleep(
                                                 upstream.RATE_LIMIT_WAITS[rate_hits])
@@ -820,13 +820,14 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                                             "reason": "主模型首包失败，已自动切换备用模型",
                                         }, ensure_ascii=False))
                                     async for line in r.aiter_lines():
-                                        sent = True
+                                        if upstream.sse_has_visible_output(line):
+                                            visible = True
                                         yield line
                             return
                         except asyncio.CancelledError:
                             raise
                         except Exception as exc:
-                            if sent:
+                            if visible:
                                 raise RuntimeError(f"上游 {who} 中断：{str(exc)[:160]}")
                             if isinstance(exc, httpx.TimeoutException):
                                 errors.append(_idle_timeout_error(who))
@@ -848,7 +849,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 if await request.is_disconnected():
                     raise asyncio.CancelledError()
                 cluster.begin(candidate["node_id"])
-                sent = False
+                visible = False
                 try:
                     node_payload = {**payload, "model": candidate["model"]}
                     timeout = httpx.Timeout(connect=10, read=STREAM_IDLE_SECONDS, write=10, pool=10)
@@ -866,7 +867,8 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                                 raise RuntimeError(
                                     f"上游 {candidate['node_name']} 返回 {r.status_code}: {detail[:200]}")
                             async for line in r.aiter_lines():
-                                sent = True
+                                if upstream.sse_has_visible_output(line):
+                                    visible = True
                                 yield line
                     await cluster.record_success(candidate["node_id"], 0)
                     decision["node"] = candidate["node_name"]
@@ -876,7 +878,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                     raise
                 except Exception as exc:
                     hung = isinstance(exc, httpx.TimeoutException)
-                    if sent:
+                    if visible:
                         await cluster.record_failure(candidate["node_id"], str(exc), timeout=hung)
                         raise RuntimeError(f"上游 {candidate['node_name']} 中断：{str(exc)[:160]}")
                     # 卡死的节点起步冷却 5 分钟：别让下一条消息又等满 180 秒。

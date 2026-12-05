@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 # 上游限流（429）时的原地重试节奏，单位秒。同一模型先等一会儿再试，
@@ -47,3 +48,34 @@ def rate_limit_message(who: str, retries: int = 0) -> str:
     if retries:
         text += f"，已原地重试 {retries} 次仍未恢复"
     return text + "。稍等 10–30 秒再发一次，或换一个模型 / 用本机模型。"
+
+
+def sse_has_visible_output(line: str) -> bool:
+    """这一行 SSE 是否已经让用户看到东西（正文 / 思考 / 工具调用 / 切换提示）。
+
+    OpenAI 兼容流的第一包通常只有 role，之后还有空 delta 和 usage 收尾。这些行
+    会转发给客户端，但屏幕上是空的；中途断流时仍算「尚未输出」，可以换节点重试。
+    只有真正出现文字或工具调用之后，才不许再重试，避免同一段回答被写两遍。
+    """
+    if not line or not line.startswith("data:"):
+        return False
+    data = line[5:].strip()
+    if not data or data == "[DONE]":
+        return False
+    try:
+        obj = json.loads(data)
+    except Exception:
+        return False
+    if obj.get("type") == "route_switch":
+        return True
+    for choice in obj.get("choices") or []:
+        delta = choice.get("delta") or {}
+        if not isinstance(delta, dict):
+            continue
+        if isinstance(delta.get("content"), str) and delta["content"]:
+            return True
+        if isinstance(delta.get("reasoning_content"), str) and delta["reasoning_content"]:
+            return True
+        if delta.get("tool_calls") or delta.get("function_call"):
+            return True
+    return False

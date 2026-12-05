@@ -1,5 +1,14 @@
 # 更新日志
 
+## 0.17.0.2 — 2026-12-05
+
+断流重试只认「用户已经看到内容」，不再把角色包当成已输出。
+
+- 以前 OpenAI 兼容流的第一包只有 `role`，屏幕还是空的；节点这时掉线，工作台会以为已经输出过，直接报错，不再换备用副本。现在按 SSE 内容判定：正文、思考（`reasoning_content`）、工具调用、切换提示出现后才算「已输出」，此前的空包、usage 收尾、`finish_reason` 都不算。
+- 同一判定同时用于网页聊天（`/api/chat/stream`）和 OpenAI 兼容 API（`/v1/chat/completions`）的算力池路径：未输出时换节点重试，已输出时保留半句并明确报错，避免同一段回答被写两遍。
+- 顺手修了 `openai_api.py` 里局部变量 `upstream` 遮蔽模块名的问题：节点请求体改名 `node_payload`，SSE 判定统一走 `backend/services/upstream.py` 的 `sse_has_visible_output()`。
+- 新增 `tests/test_pool_retry_stage.py`：模拟「只回 role 就断流」与「吐了内容再断流」两种节点，覆盖网页聊天和 API 两条链路；全量 **1031 passed / 2 skipped**。
+
 ## 0.17.0.1 — 2026-12-05
 
 老显卡的利用率不再只能写「不支持」：驱动不给的数字，用系统自己的 GPU 计数器补上。
