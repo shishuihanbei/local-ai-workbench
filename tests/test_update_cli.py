@@ -6,13 +6,20 @@ from pathlib import Path
 import pytest
 
 from backend.services import update_cli, updater
+from backend.version import VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _backup(name: str = "workbench-0.13.0.6-20261204-220000.zip") -> dict:
-    return {"name": name, "version": "0.13.0.6", "bytes": 12 * 2**20,
-            "created_at": 0.0, "label": "0.13.0.6 · 2026-12-04 22:00"}
+def _v(patch: int = 0) -> str:
+    """当前大版本下的一个具体版本号，用例不会因为升版本而变成「跨度很大」。"""
+    return ".".join(VERSION.split(".")[:3] + [str(patch)])
+
+
+def _backup(name: str = "") -> dict:
+    version = _v(0)
+    return {"name": name or f"workbench-{version}-20261205-120000.zip", "version": version,
+            "bytes": 12 * 2**20, "created_at": 0.0, "label": f"{version} · 2026-12-05 12:00"}
 
 
 def _info(has_update: bool, tag: str = "v0.13.0.7") -> dict:
@@ -52,7 +59,7 @@ def test_list_shows_backup_name(monkeypatch, capsys):
     monkeypatch.setattr(updater, "list_backups", lambda: [_backup()])
     assert update_cli.cmd_list() == 0
     out = capsys.readouterr().out
-    assert "workbench-0.13.0.6-20261204-220000.zip" in out
+    assert _backup()["name"] in out
     assert "12.0 MB" in out
 
 
@@ -150,8 +157,8 @@ def test_restore_runs_latest_backup(monkeypatch, capsys):
     monkeypatch.setattr(updater, "start_rollback",
                         lambda name: touched.append(name) or (True, "已开始回滚", {}))
     monkeypatch.setattr(update_cli, "_watch",
-                        lambda port, seconds=420: {"state": "done", "current": "0.13.0.6"})
-    monkeypatch.setattr(update_cli, "_health", lambda port: "0.13.0.6")
+                        lambda port, seconds=420: {"state": "done", "current": _v(0)})
+    monkeypatch.setattr(update_cli, "_health", lambda port: _v(0))
     assert update_cli.cmd_restore("") == 0
     assert touched == [_backup()["name"]]
     assert "已回滚" in capsys.readouterr().out
@@ -197,16 +204,16 @@ def test_restore_big_gap_needs_explicit_yes(monkeypatch):
 
 
 def test_restore_picks_backup_by_index(monkeypatch):
-    first = _backup("workbench-0.13.0.6-20261204-220000.zip")
-    second = {**_backup("workbench-0.13.0.5-20261204-210000.zip"), "version": "0.13.0.5"}
+    first = _backup(f"workbench-{_v(3)}-20261205-130000.zip")
+    second = _backup(f"workbench-{_v(2)}-20261205-120000.zip")
     monkeypatch.setattr(updater, "runtime_support",
                         lambda: {"supported": True, "platform": "windows", "reason": ""})
     monkeypatch.setattr(updater, "list_backups", lambda: [first, second])
     touched = []
     monkeypatch.setattr(updater, "start_rollback", lambda name: touched.append(name) or (True, "", {}))
     monkeypatch.setattr(update_cli, "_watch",
-                        lambda port, seconds=420: {"state": "done", "current": "0.13.0.5"})
-    monkeypatch.setattr(update_cli, "_health", lambda port: "0.13.0.5")
+                        lambda port, seconds=420: {"state": "done", "current": _v(2)})
+    monkeypatch.setattr(update_cli, "_health", lambda port: _v(2))
     answers = iter(["2", "y"])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
     assert update_cli.cmd_restore("") == 0

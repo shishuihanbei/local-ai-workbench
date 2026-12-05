@@ -3,6 +3,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "./shared/api.js";
 import { esc, uiToast, gb, mb, $ } from "./shared/dom.js";
+import { translate as tr } from "./shared/i18n.js";
 
 function adviceFit(fit) {
   return ({ good: ["good", "很合适"], ok: ["ok", "可用"], warn: ["warn", "勉强"], bad: ["bad", "不建议"] })[fit]
@@ -505,8 +506,8 @@ function modelPoints(m) {
   const cons = (Array.isArray(m.cons) ? m.cons : []).filter(Boolean);
   if (!pros.length && !cons.length) return "";
   return `<div class="model-pc">
-    ${pros.length ? `<div class="model-pro">＋ ${pros.map(esc).join("；")}</div>` : ""}
-    ${cons.length ? `<div class="model-con">－ ${cons.map(esc).join("；")}</div>` : ""}
+    ${pros.length ? `<div class="model-pro">＋ ${pros.map((x) => esc(tr(x))).join("; ")}</div>` : ""}
+    ${cons.length ? `<div class="model-con">－ ${cons.map((x) => esc(tr(x))).join("; ")}</div>` : ""}
   </div>`;
 }
 
@@ -556,7 +557,7 @@ function renderModelPlatformFilter(data) {
     S.modelPlatform = filters.some((f) => f.key === rec) ? rec : "all";
   }
   sel.innerHTML = filters.map((f) => {
-    const label = f.key === rec ? `${f.label}（推荐）` : f.label;
+    const label = f.key === rec ? `${f.label} (${tr("推荐")})` : f.label;
     return `<option value="${esc(f.key)}">${esc(label)} · ${Number(f.count || 0)}</option>`;
   }).join("");
   sel.value = S.modelPlatform;
@@ -600,7 +601,7 @@ function renderModelRows() {
     if (!list.length) continue;
     if (S.modelCategory === "all") {
       const ready = list.filter(modelReady).length;
-      html.push(`<tr class="model-group"><td colspan="7"><span>${esc(label)}</span><em>${list.length} 个${ready ? ` · 已下载 ${ready} 个置顶` : ""}</em></td></tr>`);
+      html.push(`<tr class="model-group"><td colspan="7"><span>${esc(label)}</span><em>${list.length} ${tr("个")}${ready ? ` · ${tr("已下载")} ${ready} ${tr("个")}` : ""}</em></td></tr>`);
     }
     for (const m of list) {
       const act = [];
@@ -939,7 +940,7 @@ function renderLocalDeploy(data) {
     dot.className = "dot on"; badge.className = "badge good"; badge.textContent = "运行中";
     title = `本地部署已开启 · 引擎 ${running.length} 个`;
     desc = "用户端和 OpenAI 接口可以调用这些平台上的模型。关闭后本地模型会立即从可用列表移除，拒绝本地模型请求，并停止工作台托管的引擎。";
-    meta = `引擎 ${running.join("；")}${installedIdle.length ? `；已装未跑：${installedIdle.join("、")}（开开关会自动拉起）` : ""}${blockedIdle.length ? `；本机不兼容：${blockedIdle.join("、")}（不会自动启动）` : ""}`;
+    meta = `${tr("引擎")} ${running.join("; ")}${installedIdle.length ? `; ${tr("已装未跑")}: ${installedIdle.join(", ")} (${tr("开开关会自动拉起")})` : ""}${blockedIdle.length ? `; ${tr("本机不兼容")}: ${blockedIdle.join(", ")} (${tr("不会自动启动")})` : ""}`;
   } else if (on && srv.running) {
     dot.className = "dot warn"; badge.className = "badge warn"; badge.textContent = "启动中";
     title = "本地部署已开启，服务正在启动";
@@ -982,9 +983,9 @@ function renderModels(data) {
   const engineText = ollama.running
     ? "Ollama 运行中"
     : (srv.running ? `llama.cpp${srv.model ? " " + srv.model : ""} 运行中` : "暂无运行中的引擎");
-  $("modelHint").textContent = `本地${enabled ? "已开启" : "已关闭"} · ${engineText} · ${items.length} 个模型 · 已下载 ${ready}`
-    + (defaultItem ? ` · 默认 ${defaultItem.label || defaultKey}` : "")
-    + " · 单模型运行，点“加载”会切换当前模型";
+  $("modelHint").textContent = `${tr("本地")}${tr(enabled ? "已开启" : "已关闭")} · ${tr(engineText)} · ${items.length} ${tr("个模型")} · ${tr("已下载")} ${ready}`
+    + (defaultItem ? ` · ${tr("默认")} ${defaultItem.label || defaultKey}` : "")
+    + ` · ${tr("单模型运行，点“加载”会切换当前模型")}`;
   const warn = $("modelDeployWarn");
   if (warn) warn.hidden = enabled;
   renderModelStorage(data.storage);

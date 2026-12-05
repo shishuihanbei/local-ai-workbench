@@ -24,9 +24,10 @@ LOCALES: dict[str, str] = {
 }
 
 # 可以暴露到界面上的语言：目录没翻完的先不放出。
-# `en` 目前还在逐页翻译（控制台约 3900 条中文文案，见 scripts/console_i18n_coverage.py），
-# 翻完把代码加进来即可，不要为了"有英文"提前放出去变成半成品。
-READY_LOCALES: tuple[str, ...] = ("zh-CN",)
+# `en` 两层都已翻完：整页词表 `en.json`（静态文案）+ 模板词表 `en.tpl.json`
+# （「已选 {} 个」这类运行时拼接文案）。任何一层漏译都会被
+# `scripts/console_i18n_coverage.py --strict` 与 `scripts/console_i18n_templates.py check` 拦下。
+READY_LOCALES: tuple[str, ...] = ("zh-CN", "en")
 
 DICT_DIR = Path(__file__).resolve().parents[1] / "console" / "i18n"
 
@@ -91,8 +92,13 @@ def available() -> list[dict[str, str]]:
 
 
 def ready(locale: str | None) -> bool:
-    """能不能切过去：已登记且目录完整。"""
-    return normalize(locale) in READY_LOCALES
+    """能不能切过去：确实是已登记的语言，且目录完整。
+
+    先 `resolve` 再判，别用 `normalize`：未登记的值会被归一成默认语言，
+    那样 ``ready("fr")`` 会误判成可切。
+    """
+    code = resolve(locale)
+    return code is not None and code in READY_LOCALES
 
 
 def get_catalog(locale: str | None = None) -> dict[str, str]:
@@ -136,6 +142,87 @@ def load_dict(locale: str | None = None) -> dict[str, str]:
 def dict_size(locale: str | None = None) -> int:
     """已翻译条数，给覆盖率和状态接口用。"""
     return len(load_dict(locale))
+
+
+def tpl_path(locale: str) -> Path:
+    return DICT_DIR / f"{locale}.tpl.json"
+
+
+def load_templates(locale: str | None = None) -> dict[str, str]:
+    """拼接文案模板表：中文模式（``{}`` 占位）→ 译文。
+
+    静态词表只能覆盖整句固定的文案；「已选 3 个」「耗时 128 ms」这类值会变的
+    文案是运行时拼出来的，按原文查不到。这里给模式表，前端按「字面量最长优先」
+    匹配，把原文里的值原样塞进译文对应位置。
+    """
+    code = normalize(locale)
+    if code == DEFAULT_LOCALE:
+        return {}
+    path = tpl_path(code)
+    try:
+        stamp = path.stat().st_mtime
+    except OSError:
+        return {}
+    cached = _DICT_CACHE.get(f"{code}:tpl")
+    if cached and cached[0] == stamp:
+        return cached[1]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        table = {
+            str(k): str(v)
+            for k, v in data.items()
+            if "{}" in str(k) and str(k).count("{}") == str(v).count("{}")
+        }
+    except Exception:
+        table = {}
+    _DICT_CACHE[f"{code}:tpl"] = (stamp, table)
+    return table
+
+
+def tpl_size(locale: str | None = None) -> int:
+    """已翻译模板条数。"""
+    return len(load_templates(locale))
+
+
+def parts_path(locale: str) -> Path:
+    return DICT_DIR / f"{locale}.parts.json"
+
+
+def load_parts(locale: str | None = None) -> dict[str, str]:
+    """片段词表：界面里被拼进别的内容的小标签（独显、运行中、未安装…）。
+
+    控制台有些文案是「英文 + 中文标签」拼出来的，例如
+    ``NVIDIA GTX 650 ×2 · 独显 · 984MB``、``Current page: 概览 · open page navigation``。
+    整句查不到，只能按片段换。前端只在整句、数字归一、模板都落空时按「最长优先」
+    逐段替换，且替换后中文变少才采用，避免误改用户自己的内容。
+    """
+    code = normalize(locale)
+    if code == DEFAULT_LOCALE:
+        return {}
+    path = parts_path(code)
+    try:
+        stamp = path.stat().st_mtime
+    except OSError:
+        return {}
+    cached = _DICT_CACHE.get(f"{code}:parts")
+    if cached and cached[0] == stamp:
+        return cached[1]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        table = {
+            str(k): str(v)
+            for k, v in data.items()
+            if str(k).strip() and str(v).strip() and str(k).count("#") == str(v).count("#")
+        }
+    except Exception:
+        table = {}
+    _DICT_CACHE[f"{code}:parts"] = (stamp, table)
+    return table
+
+
+def parts_size(locale: str | None = None) -> int:
+    """已翻译片段条数。"""
+    return len(load_parts(locale))
 
 
 def translate(key: str, locale: str | None = None, **kwargs: str) -> str:

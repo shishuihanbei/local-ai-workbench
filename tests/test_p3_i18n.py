@@ -49,14 +49,14 @@ def test_default_config_locale():
 
 
 def test_unready_locale_falls_back_and_is_not_listed():
-    """目录没翻完的语言不暴露、也不生效：早期切过 en 的配置不许把界面搞成半中半英。"""
+    """没翻完的语言不暴露、也不生效：配置里留着非法值不许把界面搞成半中半英。"""
     from backend.services import i18n
 
-    assert [x["code"] for x in i18n.available()] == ["zh-CN"]
-    assert i18n.current_locale({"app_locale": "en"}) == "zh-CN"
-    assert i18n.ready("en") is False
+    assert [x["code"] for x in i18n.available()] == ["zh-CN", "en"]
+    assert i18n.current_locale({"app_locale": "fr-FR"}) == "zh-CN"
+    assert i18n.ready("fr") is False
     assert i18n.ready("zh-CN") is True
-    # 目录本身还在，翻完把 en 加进 READY_LOCALES 即可
+    assert i18n.ready("en") is True
     assert i18n.resolve("en") == "en"
 
 
@@ -77,16 +77,23 @@ def test_locales_endpoint_is_public(client):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["current"] == "zh-CN"
-    assert {x["code"] for x in d["locales"]} == {"zh-CN"}
+    assert {x['code'] for x in d['locales']} == {'zh-CN', 'en'}
     assert d["catalog"]["app.title"] == "管理控制台"
+    # 默认语言不下发词表：前端整条替换链路直接跳过，零开销
+    assert d["dict"] == {} and d["tpl"] == {} and d["parts"] == {}
 
 
 def test_admin_can_switch_locale_and_persist(client, admin_token):
     h = auth(admin_token)
-    # 只有翻完的语言才能切；en 目录不全，明确拒绝而不是给一个半成品界面
+    # 翻完的语言才能切；切过去要能真的拿到两层词表
     r = client.patch("/api/i18n/admin/locale", json={"locale": "en"}, headers=h)
-    assert r.status_code == 400, r.text
-    assert "还没翻完" in r.text
+    assert r.status_code == 200, r.text
+    assert r.json()["current"] == "en"
+
+    en = client.get("/api/i18n/locales").json()
+    assert en["current"] == "en"
+    assert en["catalog"]["app.title"] == "Admin Console"
+    assert len(en["dict"]) > 3000 and len(en["tpl"]) > 300 and len(en["parts"]) > 50
 
     ok = client.patch("/api/i18n/admin/locale", json={"locale": "zh-CN"}, headers=h)
     assert ok.status_code == 200, ok.text
@@ -95,6 +102,7 @@ def test_admin_can_switch_locale_and_persist(client, admin_token):
     r2 = client.get("/api/i18n/locales")
     assert r2.json()["current"] == "zh-CN"
     assert r2.json()["catalog"]["app.title"] == "管理控制台"
+    assert r2.json()["dict"] == {} and r2.json()["tpl"] == {} and r2.json()["parts"] == {}
 
     bad = client.patch("/api/i18n/admin/locale", json={"locale": "fr"}, headers=h)
     assert bad.status_code == 400
@@ -161,6 +169,82 @@ def test_frontend_matches_number_tolerant_keys():
     js = (ROOT / "backend" / "console" / "shared" / "i18n.js").read_text(encoding="utf-8")
     assert "normKey" in js and "buildIndex" in js
     assert "state.index" in js
+
+
+# ---------------------------------------------------------------- 拼接文案模板层
+def test_tpl_table_shape_and_english_only():
+    """模板表：键必须带 {}、值里不许有中文、占位数量一致。"""
+    import re
+
+    from backend.services import i18n
+
+    assert i18n.load_templates("zh-CN") == {}
+    table = i18n.load_templates("en")
+    assert i18n.tpl_size("en") == len(table) >= 300
+    for key, value in table.items():
+        assert "{}" in key, key
+        assert key.count("{}") == value.count("{}"), (key, value)
+        assert not re.search(r"[\u4e00-\u9fa5]", value), (key, value)
+    assert table["{} 字"] == "{} chars"
+
+
+def test_tpl_endpoint_not_shipped_for_default_locale(client):
+    d = client.get("/api/i18n/locales").json()
+    assert d["tpl"] == {}
+    assert d["parts"] == {}
+
+
+# ---------------------------------------------------------------- 片段词表层
+def test_parts_table_shape_and_english_only():
+    """片段表：翻嵌在英文里的中文小标签，键值 # 数量必须一致、值里不许有中文。"""
+    import re
+
+    from backend.services import i18n
+
+    assert i18n.load_parts("zh-CN") == {}
+    table = i18n.load_parts("en")
+    assert i18n.parts_size("en") == len(table) >= 80
+    for key, value in table.items():
+        assert key.count("#") == value.count("#"), (key, value)
+        assert not re.search(r"[\u4e00-\u9fa5]", value), (key, value)
+    # 数字位条目是片段层的主力，不能只剩整词兜底
+    assert sum(1 for k in table if "#" in k) >= 5
+
+
+def test_parts_endpoint_ships_with_foreign_locale(client, admin_token):
+    h = auth(admin_token)
+    try:
+        assert client.patch("/api/i18n/admin/locale", json={"locale": "en"}, headers=h).status_code == 200
+        d = client.get("/api/i18n/locales").json()
+        assert len(d["parts"]) >= 80
+    finally:
+        client.patch("/api/i18n/admin/locale", json={"locale": "zh-CN"}, headers=h)
+
+
+def test_frontend_has_parts_layer():
+    """前端必须挂片段层，否则「英文 + 中文小标签」拼出来的串会漏。"""
+    js = (ROOT / "backend" / "console" / "shared" / "i18n.js").read_text(encoding="utf-8")
+    assert "compileParts" in js and "applyParts" in js
+    assert "state.parts" in js
+    assert "d.parts" in js
+
+
+def test_runtime_dynamic_copy_fully_translatable():
+    """动态文案体检：把运行时拼出来的文案代入样例值跑一遍替换链，必须零中文残留。"""
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from scripts import console_i18n_templates as scan
+
+    assert scan.check() == 0
+
+
+def test_frontend_has_template_layer():
+    """前端必须挂模板层，否则「已选 3 个」这类动态文案换数字就露中文。"""
+    js = (ROOT / "backend" / "console" / "shared" / "i18n.js").read_text(encoding="utf-8")
+    assert "compileTemplates" in js and "matchTpl" in js
+    assert "state.tplBuckets" in js
+    assert 'd.tpl' in js
 
 
 def test_frontend_i18n_assets_wired():

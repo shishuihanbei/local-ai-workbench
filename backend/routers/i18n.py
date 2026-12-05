@@ -26,6 +26,10 @@ async def locales():
         "catalog": i18n.get_catalog(current),
         # 整页翻译表（中文原文 → 译文）。默认语言下为空表，前端不做任何替换。
         "dict": i18n.load_dict(current),
+        # 拼接文案模板表（中文模式 → 译文），给「已选 3 个」这类运行时文案用。
+        "tpl": i18n.load_templates(current),
+        # 片段词表：界面里被拼进英文旁边的中文小标签（独显 / 运行中 / 未安装…）。
+        "parts": i18n.load_parts(current),
     }
 
 

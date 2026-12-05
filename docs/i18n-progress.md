@@ -1,44 +1,48 @@
 # 控制台英文翻译 · 进度与续做清单
 
 统计口径：`python scripts/console_i18n_coverage.py`（HTML 文本节点 + HTML 属性 + JS 纯文案字符串；
-去重归一，数字折 `#`）。JS 里的 HTML 模板片段、代码拼接残留与含 `${}` 的串归入「动态模板」，
-运行时才拼进 DOM，整段作为词表 key 匹配不到纯文本节点，不计入静态分母。
+去重归一，数字折 `#`）。JS 里运行时拼接的串（含 `${}`）不计入静态分母，由模板层与片段层兜。
 
-放出条件：静态文案 0 缺译（`--strict` 退出码 0）后，把 `"en"` 加进
-`backend/services/i18n.py` 的 `READY_LOCALES`；前端一行渲染代码都不用改。
-
-## 当前进度（静态词表已 100%，尚未放出 en）
+## 当前状态（0.14.0.0：英文已放出）
 
 | 项 | 数量 |
 | --- | --- |
-| 静态文案总数 | 3,337 |
-| 已翻译 | 3,337（100.0%） |
-| 待翻译（静态） | 0 |
-| 动态模板 / JS 模板片段（需改渲染代码或加模板词表，另排期） | 740 |
+| 整句词表 `backend/console/i18n/en.json` | 4,247 |
+| 拼接模板词表 `backend/console/i18n/en.tpl.json` | 454 |
+| 片段词表 `backend/console/i18n/en.parts.json` | 95 |
+| 静态文案缺译 | 0（`--strict` 退出码 0） |
 
-`en` 仍不在 `READY_LOCALES`，语言下拉只有「简体中文」；切 `en` 返回 400。
-闸门 `--strict` 退出码 0；`tests/test_p3_i18n.py` 16 passed；全量 `pytest -q` 987 passed / 2 skipped。
+`READY_LOCALES = ("zh-CN", "en")`，语言下拉两项都能切；切回 `zh-CN` 时三张表都不下发，前端零开销。
 
-## 还没做的一块：740 条动态模板
+## 四层匹配（按顺序，命中即停）
 
-这些串在 JS 里运行时拼接（含 `${}` 插值，或 innerHTML / badge / 表格行模板片段），
-整页词表的纯文本匹配兜不住，切英文后仍可能露中文。放出 `en` 之前必须二选一：
+1. **整句词表**：文本节点 / `title` / `placeholder` / `aria-label` / `alt` 的整串精确命中。
+2. **数字归一键**：原文数字折成 `#` 再查，命中后把原文数字按序搬回译文（`0 selected` → `5 selected`）。
+3. **拼接模板**：`已选 {} 个` 这类模式匹配；`{}` 捕获组里如果还有中文，先单独用整句词表再译一次
+   （`当前页面：{} · 打开页面导航` 靠这条才通）。
+4. **片段词表**：英文 + 中文小标签的混合串，按键长优先逐段替换，且**替换后中文字符数必须变少才采用**。
 
-1. 改渲染代码：把插值文案改成 `t(key, fallback)` 或数字归一模板词表；
-2. 加一层模板模式匹配（按占位符模式配译文，渲染后回填变量）。
+## 硬规矩（踩过的坑）
 
-> 这 740 条里，约 532 条是原本就登记的 `${}` 插值模板，另约 208 条是本轮从静态分母
-> 剔除的 JS HTML 模板片段 / 代码残留。
+- 片段表只放「状态 / 单位 / 明确专名」，别放 `模型 / 用户 / 工具 / 工作台` 这种通用名词：
+  片段层是子串替换，会把用户自己写的话改花（`你是什么模型` → `你是什么Models`）。
+- `load_templates()` 会过滤掉不含 `{}` 的键，纯静态串写进 tpl 文件等于没写，要放 dict。
+- `model_guides.py` 的优缺点是一个短句数组 `join("；")`，必须逐条 `tr()`，不能指望整句命中。
+- 用户数据容器（`.req-conv-title` / `.msg-text` / `.bubble` / `.conv-title` / `.file-name` /
+  `.prompt-text` / `.agent-desc`）只走整句精确匹配，防止模板层与片段层动用户内容。
+
+## 验收口径（可复跑）
+
+`%TEMP%\en_inventory.py`：往 DB 插一个临时 session，headless Chrome + CDP 写 `localStorage.wb_token`，
+遍历 36 个页签，扫文本节点与四个属性，导出残留清单 `%TEMP%\en_leaks_full.json`，并截图
+`D:\nasbsdp\console-en-overview.png`。
+
+0.14.0.0 的结果：中文从 1,214 处降到 59 处，其中 **0 条界面文案**——6 条是头像首字 / 会话标题截断，
+17 条是用户数据（对话标题、提问原话、文件名、工具入参、上游 429 原文）。
 
 ## 每批的固定动作
 
-1. 把该批字符串写进 `backend/console/i18n/en.json`（键是中文原文，值是英文；译文里不许留中文，测试会拦）。
-2. `python scripts/console_i18n_coverage.py --strict` 看覆盖率变化。
+1. 改词表（dict / tpl / parts 选对层次），值里不许留中文，tpl 的 `{}` 与 parts 的 `#` 数量必须配平。
+2. 同步到运行目录 `D:\AI\workbench`，跑一次实机扫描，把新残留分到「界面 / 用户数据」两桶。
 3. `python -m pytest tests/test_p3_i18n.py -q`。
-4. 全量 `pytest -q` 后提交；小版本只打 Tag，不建 Release。
-
-## 备忘
-
-- 词表按 `backend/console/i18n/en.json` 的文件 mtime 缓存，改完 JSON 不用重启服务。
-- 动态节点由 `MutationObserver` 攒 30ms 一帧再翻；`script/style/code/pre/textarea` 与 `contenteditable` 跳过。
-- 术语统一：模型 = model、供应商 = provider、路由 = routing、小队 = squad、资料 = library、算力 = compute、穿透 = tunnel、按量/预留统一用 budget/reservation；资料 = Files、资料库 = Library、知识库 = Knowledge base、技能 = Skills。
+4. 全量 `pytest -q` 后提交；小版本只打 Tag，只有大版本（`x.y.0.0`）才发 Release，且发版前先同步 README。
