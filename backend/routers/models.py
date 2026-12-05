@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -9,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
 from .. import model_guides, ollama_tags
@@ -54,7 +55,21 @@ def _human_bytes(n: int) -> str:
     return f"{n} B"
 
 
+_DIR_BYTES_CACHE: dict[str, tuple[float, float, int]] = {}
+_DIR_BYTES_TTL = 30.0
+
+
 def _dir_bytes(path: Path) -> int:
+    """目录大小按 (路径, 目录 mtime) 缓存 30 秒：模型页每 10 秒刷新一次，
+    不必每次都把整个模型目录 walk 一遍。目录有增删 mtime 会变，立刻重算。"""
+    key = str(path)
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    hit = _DIR_BYTES_CACHE.get(key)
+    if hit and hit[1] == mtime and time.time() - hit[0] <= _DIR_BYTES_TTL:
+        return hit[2]
     total = 0
     try:
         if path.is_file():
@@ -70,6 +85,7 @@ def _dir_bytes(path: Path) -> int:
                     continue
     except OSError:
         return 0
+    _DIR_BYTES_CACHE[key] = (time.time(), mtime, total)
     return total
 
 
@@ -415,18 +431,19 @@ class AddBody(BaseModel):
     fit: str = "unknown"
 
 
-@router.get("")
-async def catalog(user: dict = Depends(current_user)):
-    cfg = load_config()
-    local_enabled = bool(cfg.get("local_enabled", True))
-    rows = await fetch_all("SELECT * FROM models ORDER BY sort, key")
-    dl_rows = await fetch_all(
-        "SELECT d.model_key, d.status, d.bytes, d.total, d.error, d.started_at "
-        "FROM downloads d JOIN (SELECT model_key, MAX(id) AS mid FROM downloads GROUP BY model_key) x "
-        "ON d.id = x.mid")
-    dl_map = {r["model_key"]: r for r in dl_rows}
-    # 这些探测彼此独立，全部并行；本机端口没起时也不会串行等超时
-    ollama_ep = platforms.endpoints(cfg).get("ollama", "")
+_CATALOG_CTX: dict = {"ts": 0.0, "data": {}}
+_CATALOG_CTX_TTL = 25.0
+
+
+async def _catalog_context(cfg: dict, local_enabled: bool, ollama_ep: str) -> dict:
+    """模型页每 10 秒刷一次，平台探测 / 硬件画像 / 引擎包扫描不用每次都重来。
+
+    只缓存探测结果；下载进度和库里的字段仍然每次实时查，进度不会滞后。
+    """
+    now = time.time()
+    cached = _CATALOG_CTX["data"]
+    if cached and now - float(_CATALOG_CTX["ts"]) <= _CATALOG_CTX_TTL:
+        return cached
     status, prof, reach, ollama_probe, ollama_info = await asyncio.gather(
         llama.server.status(probe_external=local_enabled),
         executor.run_blocking(hardware.profile),
@@ -439,6 +456,28 @@ async def catalog(user: dict = Depends(current_user)):
     # Ollama 是另一套模型体系（registry tag + blobs），这里只把“同名模型在 Ollama 里叫什么”
     # 和“Ollama 现在能不能用”带给前端，真正的下载仍然走各自的引擎。
     disk_tags = ollama_tags.local_tags(platform_deploy.ollama_models_dir(cfg))
+    data = {"status": status, "prof": prof, "reach": reach, "ollama_probe": ollama_probe,
+            "ollama_info": ollama_info, "engine_state": engine_state, "disk_tags": disk_tags}
+    _CATALOG_CTX.update(ts=now, data=data)
+    return data
+
+
+@router.get("")
+async def catalog(user: dict = Depends(current_user)):
+    cfg = load_config()
+    local_enabled = bool(cfg.get("local_enabled", True))
+    rows = await fetch_all("SELECT * FROM models ORDER BY sort, key")
+    dl_rows = await fetch_all(
+        "SELECT d.model_key, d.status, d.bytes, d.total, d.error, d.started_at "
+        "FROM downloads d JOIN (SELECT model_key, MAX(id) AS mid FROM downloads GROUP BY model_key) x "
+        "ON d.id = x.mid")
+    dl_map = {r["model_key"]: r for r in dl_rows}
+    # 这些探测彼此独立，全部并行；本机端口没起时也不会串行等超时
+    ollama_ep = platforms.endpoints(cfg).get("ollama", "")
+    ctx = await _catalog_context(cfg, local_enabled, ollama_ep)
+    status, prof, reach, ollama_probe, ollama_info, engine_state, disk_tags = (
+        ctx["status"], ctx["prof"], ctx["reach"], ctx["ollama_probe"],
+        ctx["ollama_info"], ctx["engine_state"], ctx["disk_tags"])
     ollama_ids = sorted({
         *[str(m.get("key") or "") for m in reach if m.get("platform_key") == "ollama"],
         *[str(tag) for tag in (ollama_probe[1] or [])],
@@ -696,7 +735,7 @@ async def catalog(user: dict = Depends(current_user)):
                 "bytes": ost.get("bytes") or 0, "total": ost.get("total") or 0,
                 "error": "",
             })
-    return {
+    payload = {
         "items": visible, "server": status,
         "models_dir": cfg["models_dir"], "local_enabled": local_enabled,
         "default_model": str(cfg.get("model") or ""),
@@ -731,6 +770,10 @@ async def catalog(user: dict = Depends(current_user)):
         ],
         "recommendation": _recommendation(visible, prof),
     }
+    # 70 多个模型的嵌套结构交给 FastAPI 的 jsonable_encoder 太重（实测占这个接口一半 CPU），
+    # 直接用 C 实现的 json.dumps 序列化。
+    return Response(content=json.dumps(payload, ensure_ascii=False, default=str),
+                    media_type="application/json")
 
 
 @router.post("/refresh")

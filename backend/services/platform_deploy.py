@@ -40,9 +40,11 @@ log = logging.getLogger("workbench.platform_deploy")
 PROCS: dict[str, subprocess.Popen] = {}
 LOG_DIR = DATA_DIR / "logs"
 _DETECT_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
-_DETECT_TTL = 30.0
+# 本机检测改成事件驱动：安装 / 卸载 / 启停时显式 invalidate，平时不按 30 秒重扫 PATH 和版本命令。
+_DETECT_TTL = 600.0
 _WHICH_CACHE: dict[tuple[str, ...], tuple[float, str]] = {}
-_WHICH_TTL = 120.0
+_WHICH_TTL = 300.0
+_VERSION_CACHE: dict[tuple[str, int, int], str] = {}
 
 # LM Studio 的无界面版：官方 zip 解压后自带 llmster / lms，模型和程序都能留在工作台目录
 LLMSTER_VERSION = "0.0.27-1"
@@ -503,6 +505,21 @@ def _version(cmd: list[str]) -> str:
         return ""
 
 
+def _cached_version(exe: str) -> str:
+    """版本号按可执行文件本身缓存：文件没变就不起子进程再问一次（改完 mtime 才会重跑）。"""
+    try:
+        st = Path(exe).stat()
+    except Exception:
+        return ""
+    key = (str(exe), int(st.st_mtime), int(st.st_size))
+    cached = _VERSION_CACHE.get(key)
+    if cached is not None:
+        return cached
+    text = _version([exe, "--version"])
+    _VERSION_CACHE[key] = text
+    return text
+
+
 def detect(key: str) -> dict[str, Any]:
     """只做本机检测，不联网、不安装。检测结果短缓存，避免每次刷新都跑 where/版本命令。"""
     cfg = load_config()
@@ -516,7 +533,9 @@ def detect(key: str) -> dict[str, Any]:
 
 
 def invalidate_detect() -> None:
+    """安装 / 卸载 / 启停之后调用：清检测缓存与 PATH 缓存，下一次访问立刻看到新状态。"""
     _DETECT_CACHE.clear()
+    _WHICH_CACHE.clear()
 
 
 def _detect_impl(key: str) -> dict[str, Any]:
@@ -536,7 +555,7 @@ def _detect_impl(key: str) -> dict[str, Any]:
         return {"installed": bool(path), "path": path, "managed": bool(portable),
                 "models_path": str(models), "system_models_path": str(sys_models),
                 "legacy_models": have_sys_models and bool(portable),
-                "version": _version([path, "--version"]) if path else "",
+                "version": _cached_version(path) if path else "",
                 "installable": True}
     if key == "vllm":
         cfg = load_config()
@@ -548,7 +567,7 @@ def _detect_impl(key: str) -> dict[str, Any]:
         spec = bool(importlib.util.find_spec("vllm"))
         return {"installed": bool(path or spec), "path": path or ("python 包" if spec else ""),
                 "managed": managed, "venv": str(vllm_dir(cfg) / ".venv"),
-                "version": _version([path, "--version"]) if path else "",
+                "version": _cached_version(path) if path else "",
                 "installable": platform.system().lower() == "linux"}
     if key == "lmstudio":
         cfg = load_config()

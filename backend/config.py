@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import time
 from pathlib import Path
 from typing import Any
 
@@ -177,13 +178,32 @@ DEFAULTS: dict[str, Any] = {
 _SECRET_FILE = DATA_DIR / "secret.key"
 
 
+_CONFIG_CACHE: tuple[float, dict[str, Any]] = (0.0, {})
+_CONFIG_CACHE_TTL = 1.0
+
+
+def _config_file_data() -> dict[str, Any]:
+    """config.json 的解析结果缓存 1 秒：模型页、部署页每次刷新会调十几次 load_config，
+    每次都读盘 + json 解析纯属浪费；保存配置走 save_config，1 秒内也足够新。"""
+    global _CONFIG_CACHE
+    now = time.monotonic()
+    if _CONFIG_CACHE[1] and now - _CONFIG_CACHE[0] <= _CONFIG_CACHE_TTL:
+        return _CONFIG_CACHE[1]
+    data: dict[str, Any] = {}
+    try:
+        if CONFIG_PATH.exists():
+            raw = json.loads(CONFIG_PATH.read_text("utf-8"))
+            if isinstance(raw, dict):
+                data = raw
+    except Exception:
+        data = {}
+    _CONFIG_CACHE = (now, data)
+    return data
+
+
 def load_config() -> dict[str, Any]:
     cfg = dict(DEFAULTS)
-    if CONFIG_PATH.exists():
-        try:
-            cfg.update(json.loads(CONFIG_PATH.read_text("utf-8")))
-        except Exception:
-            pass
+    cfg.update(_config_file_data())
     for key in list(DEFAULTS):
         env = os.getenv("WORKBENCH_" + key.upper())
         if env is not None and env != "":
@@ -210,8 +230,11 @@ def runtime_port(cfg: dict[str, Any] | None = None, default: int = 9100) -> int:
 
 
 def save_config(cfg: dict[str, Any]) -> None:
+    global _CONFIG_CACHE
     data = {k: v for k, v in cfg.items() if k in DEFAULTS}
     CONFIG_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
+    # 立刻失效，保存后读到的必须是刚写进去的值
+    _CONFIG_CACHE = (0.0, {})
 
 
 def secret_key() -> str:

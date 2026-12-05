@@ -33,6 +33,14 @@ def _which(name: str) -> str | None:
 
 def invalidate_which() -> None:
     _WHICH_CACHE.clear()
+    global _INSTALLED_CACHE
+    _INSTALLED_CACHE = None
+
+
+# 「装没装」要扫 sys.path 与 PATH，模型页每 10 秒刷一次，缓存 30 秒足够；
+# 装完引擎走 engine_install -> invalidate_which() 立刻失效。
+_INSTALLED_CACHE: tuple[float, dict[str, bool]] | None = None
+_INSTALLED_TTL = 300.0
 
 # 引擎名 -> 需要在当前 Python 环境里能 import 的包（任意一个满足即可）
 _ENGINE_PACKAGES: dict[str, tuple[str, ...]] = {
@@ -230,7 +238,11 @@ def _spec(name: str) -> bool:
         return False
 
 
-def status(prof: dict[str, Any] | None = None) -> dict[str, Any]:
+def _detect_installed() -> dict[str, bool]:
+    global _INSTALLED_CACHE
+    now = time.monotonic()
+    if _INSTALLED_CACHE and now - _INSTALLED_CACHE[0] <= _INSTALLED_TTL:
+        return _INSTALLED_CACHE[1]
     packages = {name: _spec(name) for group in _ENGINE_PACKAGES.values() for name in group}
     torch = packages.get("torch", False)
     comfy_dir = Path(load_config()["platforms_dir"]) / "ComfyUI"
@@ -252,6 +264,12 @@ def status(prof: dict[str, Any] | None = None) -> dict[str, Any]:
         "comfyui": bool(_which("comfyui") or _which("comfy") or comfy_dir.exists()),
         "ollama": bool(_which("ollama")),
     }
+    _INSTALLED_CACHE = (now, installed)
+    return installed
+
+
+def status(prof: dict[str, Any] | None = None) -> dict[str, Any]:
+    installed = _detect_installed()
     prof = prof or hardware.profile()
     gpus = prof.get("gpus") or []
     names = [str(g.get("name") or "") for g in gpus if isinstance(g, dict)]

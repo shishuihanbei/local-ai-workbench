@@ -1505,8 +1505,10 @@ async function removeShortcuts() {
 
 async function loadModelsTab() {
   const models = await api("/api/models");
+  S.lastModelsAt = Date.now();
+  S.tasks = models.tasks || [];
   renderModels(models);
-  if (!S.timer) S.timer = setInterval(refreshLight, 10000);
+  if (!S.timer) S.timer = setInterval(refreshLight, 2500);
 }
 
 async function loadAll() {
@@ -1514,16 +1516,23 @@ async function loadAll() {
   await loadAutostart();
   await loadShortcuts();
   if (typeof loadUpdatePanel === "function") loadUpdatePanel(false).catch(() => {});
+  S.lastModelsAt = Date.now();
   renderModels(S.deployModels);
   clearInterval(S.timer);
-  S.timer = setInterval(refreshLight, 10000);
+  S.timer = setInterval(refreshLight, 2500);
 }
 
 async function refreshLight() {
   if (document.hidden) return;
   try {
     if (S.tab === "models") {
+      // 有下载/拉取任务时 2 秒一次，闲时 30 秒一次：模型页只是看着，不必每 10 秒重建整页。
+      const running = (S.tasks || []).length > 0;
+      const gap = running ? 2000 : 30000;
+      if (Date.now() - (S.lastModelsAt || 0) < gap) return;
       const m = await api("/api/models");
+      S.lastModelsAt = Date.now();
+      S.tasks = m.tasks || [];
       renderModels(m);
     } else if (S.tab === "deploy" && Date.now() - (S.lastDeployAt || 0) > 30000) {
       await loadDeployment(false);
