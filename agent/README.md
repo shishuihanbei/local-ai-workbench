@@ -30,7 +30,8 @@ python workbench_agent.py --controller http://192.168.5.38:9100
 只要 Python 3.9+，标准库即可运行。
 
 - 装 `psutil` 才能看 CPU 占用和内存：`pip install psutil`
-- 有 NVIDIA 驱动和 `nvidia-smi` 才能看显卡利用率、显存、温度
+- 有 NVIDIA 驱动和 `nvidia-smi` 才能看显卡显存、温度
+- 显卡利用率：`nvidia-smi` 能直读就直读；老驱动返回 `[N/A]` 时，Windows 上会改读系统「GPU 引擎」计数器（任务管理器同一来源），界面标 `≈` 表示估算。读不到就写「利用率不支持」，不填 0。多卡机器分不清计数器属于哪张卡，不做估算。
 
 缺哪个都不影响加入和调度，只是对应指标显示为 0 或不显示。
 

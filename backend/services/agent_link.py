@@ -215,6 +215,7 @@ def _sanitize_telemetry(payload: dict) -> dict[str, Any]:
                 "name": _clean(item.get("name"), 60),
                 "util": _num(item.get("util"), 100),
                 "util_known": bool(item.get("util_known", True)),
+                "util_source": _clean(item.get("util_source"), 12) or "smi",
                 "mem_used": _num(item.get("mem_used"), 1024 * 1024),
                 "mem_total": _num(item.get("mem_total"), 1024 * 1024),
                 "temp": _num(item.get("temp"), 200),

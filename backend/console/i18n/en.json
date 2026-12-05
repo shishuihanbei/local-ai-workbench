@@ -4377,5 +4377,6 @@
   "缺少 on 参数（true 进维护 / false 恢复）": "missing the on parameter (true = maintenance, false = resume)",
   "操作步骤": "Steps",
   "实战案例": "Real-world example",
-  "注意：": "Note:"
+  "注意：": "Note:",
+  "驱动读不到利用率，这里按系统 GPU 计数器估算": "The driver does not expose utilization, so this is estimated from the Windows GPU counters"
 }

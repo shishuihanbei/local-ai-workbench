@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.17.0.0"
+VERSION = "0.17.0.1"
 DEFAULT_INTERVAL = 15.0
 CLAIM_TIMEOUT = 15 * 60
 
@@ -114,11 +114,79 @@ def _float_or_none(text: str):
         return None
 
 
+def _gpu_util_pdh() -> float | None:
+    """Windows 系统 GPU 计数器（任务管理器同一来源）。
+
+    老驱动（如 GTX 650 + 456）的 nvidia-smi 不支持 utilization，会返回 [N/A]，
+    但 Windows 自己的「GPU 引擎」计数器还能用。纯 ctypes 调 PDH，不装第三方包；
+    PdhAddEnglishCounterW 在中文系统上也认英文计数器名。取各个引擎（3D / 解码 /
+    拷贝…）里最忙的一个，和任务管理器的整卡利用率口径一致。
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+        import time as _time
+
+        pdh = ctypes.WinDLL("pdh.dll")
+        PDH_FMT_DOUBLE = 0x00000200
+
+        class _Val(ctypes.Structure):
+            _fields_ = [("CStatus", wt.DWORD), ("doubleValue", ctypes.c_double)]
+
+        class _Item(ctypes.Structure):
+            _fields_ = [("szName", wt.LPWSTR), ("FmtValue", _Val)]
+
+        query = wt.HANDLE()
+        if pdh.PdhOpenQueryW(None, 0, ctypes.byref(query)) != 0:
+            return None
+        counter = wt.HANDLE()
+        path = r"\GPU Engine(*)\Utilization Percentage"
+        if pdh.PdhAddEnglishCounterW(query, path, 0, ctypes.byref(counter)) != 0:
+            pdh.PdhCloseQuery(query)
+            return None
+        try:
+            if pdh.PdhCollectQueryData(query) != 0:
+                return None
+            _time.sleep(0.45)  # 计数器要两次采样才有值，0.45 秒对 15 秒心跳可忽略
+            if pdh.PdhCollectQueryData(query) != 0:
+                return None
+            size = wt.DWORD(0)
+            count = wt.DWORD(0)
+            pdh.PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE,
+                                             ctypes.byref(size), ctypes.byref(count), None)
+            if not size.value:
+                return None
+            buf = ctypes.create_string_buffer(size.value)
+            if pdh.PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, ctypes.byref(size),
+                                                ctypes.byref(count), buf) != 0:
+                return None
+            items = ctypes.cast(buf, ctypes.POINTER(_Item))
+            engines: dict[str, float] = {}
+            for i in range(count.value):
+                item = items[i]
+                name = item.szName or ""
+                if "engtype_" not in name:
+                    continue
+                engine = name.rsplit("engtype_", 1)[-1]
+                value = float(item.FmtValue.doubleValue or 0.0)
+                engines[engine] = engines.get(engine, 0.0) + value
+            if not engines:
+                return None
+            return max(0.0, min(100.0, max(engines.values())))
+        finally:
+            pdh.PdhCloseQuery(query)
+    except Exception:
+        return None
+
+
 def _gpus() -> list[dict]:
     """读 nvidia-smi；没有显卡或没有驱动就返回空列表，不报错。
 
-    老卡（例如 GTX 650 + 456 驱动）的 utilization 会返回 `[N/A]`，
-    这时不能当 0 报——0% 和「读不到」在界面上要分开。
+    老卡（例如 GTX 650 + 456 驱动）的 utilization 会返回 `[N/A]`：
+    先试 Windows 系统 GPU 计数器，拿到就标成估算来源；拿不到才标「读不到」，
+    绝不把「读不到」写成 0%。
     """
     query = "name,utilization.gpu,memory.used,memory.total,temperature.gpu"
     try:
@@ -141,10 +209,19 @@ def _gpus() -> list[dict]:
             "name": parts[0][:60],
             "util": util if util is not None else 0.0,
             "util_known": util is not None,
+            "util_source": "smi" if util is not None else "none",
             "mem_used": _float_or_none(parts[2]) or 0.0,
             "mem_total": _float_or_none(parts[3]) or 0.0,
             "temp": _float_or_none(parts[4]) or 0.0,
         })
+    # 单卡机器（老驱动最常见的形态）用系统计数器补利用率；多卡时分不清是哪个 LUID，
+    # 就不硬猜，免得把 A 卡的占用写到 B 卡头上。
+    if len(gpus) == 1 and not gpus[0]["util_known"]:
+        fallback = _gpu_util_pdh()
+        if fallback is not None:
+            gpus[0]["util"] = round(fallback, 1)
+            gpus[0]["util_known"] = True
+            gpus[0]["util_source"] = "pdh"
     return gpus[:8]
 
 
@@ -334,3 +411,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

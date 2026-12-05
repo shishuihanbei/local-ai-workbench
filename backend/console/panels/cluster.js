@@ -30,7 +30,11 @@ function clusterNodeMetrics(n) {
   const gpu = (t.gpu || [])[0];
   if (gpu) {
     const mem = Number(gpu.mem_total || 0) ? ` · ${clusterBytes(gpu.mem_used)}/${clusterBytes(gpu.mem_total)}` : "";
-    const util = gpu.util_known === false ? "利用率不支持" : `<b>${Number(gpu.util || 0).toFixed(0)}%</b>`;
+    const util = gpu.util_known === false
+      ? "利用率不支持"
+      : (gpu.util_source === "pdh"
+        ? `<span title="驱动读不到利用率，这里按系统 GPU 计数器估算">≈<b>${Number(gpu.util || 0).toFixed(0)}%</b></span>`
+        : `<b>${Number(gpu.util || 0).toFixed(0)}%</b>`);
     parts.push(`${esc(gpu.name || "GPU")} ${util}${mem}`);
   }
   if (n.seen_seconds !== null && n.seen_seconds !== undefined) {

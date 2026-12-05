@@ -246,9 +246,20 @@ def test_agent_keeps_gpu_when_utilization_na(monkeypatch):
     fake = SimpleNamespace(returncode=0,
                            stdout="GeForce GTX 650, [N/A], 448, 1024, 43\n")
     monkeypatch.setattr(mod.subprocess, "run", lambda *a, **k: fake)
+    # 系统计数器也拿不到时，如实标「读不到」
+    monkeypatch.setattr(mod, "_gpu_util_pdh", lambda: None)
     gpus = mod._gpus()
     assert len(gpus) == 1
     assert gpus[0]["name"] == "GeForce GTX 650"
     assert gpus[0]["util_known"] is False
+    assert gpus[0]["util_source"] == "none"
     assert gpus[0]["mem_used"] == 448 and gpus[0]["mem_total"] == 1024
     assert gpus[0]["temp"] == 43
+
+    # 单卡老驱动：用 Windows GPU 计数器补上利用率，并标明来源
+    monkeypatch.setattr(mod, "_gpu_util_pdh", lambda: 37.5)
+    gpus = mod._gpus()
+    assert gpus[0]["util_known"] is True
+    assert gpus[0]["util_source"] == "pdh"
+    assert gpus[0]["util"] == 37.5
+

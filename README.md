@@ -1,6 +1,6 @@
 # 本地 AI 工作台
 
-> 当前版本 **0.17.0.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
+> 当前版本 **0.17.0.1** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
 
 单进程部署：FastAPI 后端 + 用户前端 + 管理控制台 + OpenAI 兼容 API。模型在本机运行，对话记录存本机 SQLite，不经过云端。
 
@@ -407,7 +407,7 @@ llama.cpp、Ollama、LM Studio、vLLM 在部署页是**同一套按钮、同一�
 4. 新建模型池，填统一模型名，例如 `qwen3-8b-pool`，把节点逐个加为成员，填每台机器上的真实模型名。
 5. 调用时模型名填池名；地址仍是 `http://127.0.0.1:9100/v1`，API Key 用「API」页生成的用户 Key。
 
-也可以不填地址，改用**节点代理**自动接入（0.17.0.0 起）：
+也可以不填地址，改用**节点代理**自动接入（0.17.0.0 起；0.17.0.1 起老显卡利用率用系统 GPU 计数器补）：
 
 1. 控制台「算力」页 →「节点代理（自动上报）」→ 生成配对码（6 位，10 分钟有效，只能用一次）。
 2. 在那台机器上跑：`python agent/workbench_agent.py --controller http://192.168.5.38:9100 --code 123456 --name nas`
@@ -924,6 +924,7 @@ CI 里三个 job：`test`（3.10/3.12 跑 pytest）、`frontend`（`node --check
 - **装完还是纯 CPU**：先看控制台「部署」页 llama.cpp 行的「实际：」后缀和原因。写着「运行时未识别到可用 GPU」说明显卡驱动太老或该后端初始化不出设备（Kepler 老驱动的 Vulkan 就是这样），换 CUDA 包、升级驱动或改用 Ollama；只看「已运行」判断不了有没有用上显卡。
 - **预算比显存小很多**：可用预算 = 专用显存 × 0.9 − `vram_reserve_gb`，老卡标称 1GB 时算出来只剩 700MB 上下是正常的；把 `vram_reserve_gb` 调小能多挤一点，但容易在长上下文时被驱动撑爆。
 - **诊断里「已预留 xxxMB」一直不消失**：预留按模型 key 记忆，正常卸载模型会自动释放；如果进程被强杀（任务管理器结束 pythonw），打开诊断页或刷新本地状态时会发现进程已不在，账本自动清掉这笔，不用重启。
+
 
 
 
