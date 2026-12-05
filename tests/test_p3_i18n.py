@@ -146,6 +146,23 @@ def test_coverage_normalization_ignores_numbers_and_spaces():
     assert normalize("共 12 个模型") != normalize("共 12 个会话")
 
 
+def test_number_variants_keep_their_own_translation():
+    """数字变体（最近 7 / 14 / 30 天）各有精确词条，兜底的归一化匹配不会顶掉它们。"""
+    from backend.services import i18n
+
+    table = i18n.load_dict("en")
+    assert table["最近 7 天"] == "Last 7 days"
+    assert table["最近 14 天"] == "Last 14 days"
+    assert table["最近 30 天"] == "Last 30 days"
+
+
+def test_frontend_matches_number_tolerant_keys():
+    """计数类文案（已选 3 个 / 最近 30 天）要走归一化索引，否则运行时换数字就露中文。"""
+    js = (ROOT / "backend" / "console" / "shared" / "i18n.js").read_text(encoding="utf-8")
+    assert "normKey" in js and "buildIndex" in js
+    assert "state.index" in js
+
+
 def test_frontend_i18n_assets_wired():
     index = (ROOT / "backend" / "console" / "index.html").read_text(encoding="utf-8")
     assert 'id="localeSelect"' in index

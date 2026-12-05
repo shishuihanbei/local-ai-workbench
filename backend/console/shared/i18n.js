@@ -9,11 +9,26 @@
 import { api } from "./api.js";
 import { $, esc } from "./dom.js";
 
-const state = { locale: "", catalog: {}, locales: [], dict: {}, applying: false, observer: null };
+const state = { locale: "", catalog: {}, locales: [], dict: {}, index: {}, applying: false, observer: null };
 
 /* 代码、预排版和输入框里的内容不翻：翻了就破坏复制/编辑语义。 */
 const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "CODE", "PRE", "TEXTAREA", "NOSCRIPT"]);
 const ATTRS = ["title", "placeholder", "aria-label", "alt"];
+const NUM = /\d+(?:\.\d+)?/g;
+
+/** 归一化键：数字折成 #、空白折成一个空格，和后端覆盖率脚本同口径。 */
+function normKey(text) {
+  return text.replace(NUM, "#").replace(/\s+/g, " ").trim();
+}
+
+function buildIndex() {
+  const index = {};
+  for (const [key, value] of Object.entries(state.dict)) {
+    const norm = normKey(key);
+    if (!(norm in index)) index[norm] = value;
+  }
+  state.index = index;
+}
 
 /** 取一条译文；缺键回落 fallback，再回落 key 本身。 */
 export function t(key, fallback) {
@@ -37,8 +52,20 @@ function skipped(el) {
 function swap(text) {
   const key = text.trim();
   if (!key) return null;
-  const hit = state.dict[key];
-  if (hit == null || hit === key) return null;
+  let hit = state.dict[key];
+  if (hit == null) {
+    // 计数、天数这类文案会变数字（已选 3 个 / 最近 30 天），按归一化键兜住，
+    // 再把原文里的数字按顺序搬到译文里（"0 selected" → "5 selected"）。
+    hit = state.index[normKey(key)];
+    if (hit == null) return null;
+    const src = key.match(NUM) || [];
+    const dst = hit.match(NUM) || [];
+    if (src.length && dst.length === src.length) {
+      let i = 0;
+      hit = hit.replace(NUM, () => src[i++]);
+    }
+  }
+  if (hit === key) return null;
   // 保住原有的前后空白与缩进，避免把排版挤在一起
   const lead = text.slice(0, text.length - text.trimStart().length);
   const tail = text.slice(text.trimEnd().length);
@@ -146,6 +173,7 @@ export async function initI18n() {
   state.catalog = d.catalog || {};
   state.locales = d.locales || [];
   state.dict = d.dict || {};
+  buildIndex();
   document.documentElement.setAttribute("data-locale", state.locale);
   renderStatic();
   translateTree(document.body);

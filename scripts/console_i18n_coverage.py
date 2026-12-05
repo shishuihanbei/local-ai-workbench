@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
 import sys
@@ -52,6 +53,7 @@ def collect() -> tuple[dict[str, set[str]], set[str]]:
         for m in STR_LIT.finditer(text):
             candidates.append(m.group(2).strip())
         for raw in candidates:
+            raw = html.unescape(raw)  # 属性里的 &#10; 在浏览器里就是换行，词表按真实文本写
             if not raw or not CJK.search(raw):
                 continue
             if "${" in raw:
@@ -83,9 +85,18 @@ def main(argv: list[str] | None = None) -> int:
     covered = total - len(missing)
     pct = (covered / total * 100) if total else 100.0
 
+    # 前端会把「已选 3 个」这类变数字的文案按归一化键兜底匹配；数字变体各自有精确词条时
+    # （最近 7 / 14 / 30 天）互不干扰，只有缺精确词条时才走兜底并沿用同一份译文。
+    by_norm: dict[str, set[str]] = {}
+    for key, value in table.items():
+        by_norm.setdefault(normalize(key), set()).add(value)
+    shared = {k: v for k, v in by_norm.items() if len(v) > 1}
+
     print(f"词表: {DICT.relative_to(ROOT)}（{len(table)} 条）")
     print(f"静态文案: {total} 条，已翻译 {covered} 条，覆盖率 {pct:.1f}%")
     print(f"动态模板（含 ${{}}，不计入覆盖率）: {len(dynamic)} 条")
+    if shared:
+        print(f"数字变体分组（各走精确匹配，仅缺精确词条时才用兜底）: {len(shared)} 组")
 
     by_file: dict[str, int] = {}
     for key in missing:
