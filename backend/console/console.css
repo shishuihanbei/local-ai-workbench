@@ -1583,9 +1583,16 @@ body.guide-open { overflow: hidden; }
 
 /* ---------------------------------------------------------------- 多机算力池 */
 .hero-cluster { background: linear-gradient(135deg, #1f335f 0%, #2f4e86 55%, #3d6a9e 100%); }
-.cluster-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, .9fr); gap: 20px; align-items: start; }
+.cluster-grid { display: grid; grid-template-columns: 1fr; gap: 20px; align-items: start; }
 .cluster-node-table td { vertical-align: middle; }
 .cluster-node-table { min-width: 860px; }
+/* 操作列钉在右边：表格窄时也能直接点测试 / 证书 / 删除，不必先横向拖到底。 */
+.cluster-node-table th:last-child, .cluster-node-table td:last-child {
+  position: sticky; right: 0; z-index: 1; background: var(--card);
+  box-shadow: -10px 0 14px -12px rgba(15, 23, 42, .55);
+}
+.cluster-node-table th:last-child { z-index: 2; background: var(--card-2); }
+.cluster-node-table td:last-child .row-actions { min-width: 132px; }
 .cluster-node-table th:nth-child(1), .cluster-node-table td:nth-child(1) { min-width: 104px; }
 .cluster-node-table th:nth-child(2), .cluster-node-table td:nth-child(2) { min-width: 168px; white-space: nowrap; }
 .cluster-node-table th:nth-child(3), .cluster-node-table td:nth-child(3) { min-width: 190px; }
@@ -1619,12 +1626,19 @@ body.guide-open { overflow: hidden; }
 .cluster-node-metrics span { white-space: nowrap; }
 .cluster-node-metrics b { color: var(--text); font-weight: 600; }
 #clusterAgentPanel { margin-top: 18px; }
+#clusterSecurityPanel { margin-top: 18px; }
+.cluster-security-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin: 4px 0 8px; }
+.cluster-security-grid .checkline { margin: 0; }
+.cluster-port-field { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.cluster-port-field input { width: 92px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); }
+.cluster-security-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--muted); }
+.cluster-security-meta b { color: var(--text); font-weight: 600; }
+.cluster-security-meta .mono { font-size: 11.5px; }
 #clusterNodeFormPanel .panel-head { flex-wrap: wrap; row-gap: 4px; }
 #clusterNodeFormPanel h2 { white-space: nowrap; }
 .cluster-offline td { opacity: .72; }
 .cluster-empty { text-align: center; color: var(--muted); padding: 26px 10px !important; }
 @media (max-width: 980px) {
-  .cluster-grid { grid-template-columns: 1fr; }
   .cluster-member-row { grid-template-columns: 1fr 1fr; }
 }
 

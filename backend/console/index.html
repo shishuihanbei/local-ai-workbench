@@ -2040,6 +2040,26 @@ ollama pull qwen2.5:7b
       <p class="hint" id="clusterPendingHint">没有待批准的机器。没有代理也可以手工填地址加节点，两种方式可混用。</p>
     </section>
 
+    <section class="panel" id="clusterSecurityPanel">
+      <div class="panel-head">
+        <h2>节点安全（TLS / 证书）</h2>
+        <div class="panel-tools">
+          <span class="badge unknown" id="clusterTlsState">未启用</span>
+          <button class="btn small" id="clusterTlsCa">下载 CA 证书</button>
+          <button class="btn small primary" id="clusterTlsSave">保存</button>
+        </div>
+      </div>
+      <div class="cluster-security-grid">
+        <label class="checkline"><input type="checkbox" id="clusterTlsEnabled"> 开启 mTLS 入口</label>
+        <label class="checkline"><input type="checkbox" id="clusterTlsEnforce"> 强制所有代理节点带证书</label>
+        <label class="cluster-port-field">端口
+          <input id="clusterTlsPort" type="number" min="1" max="65535" value="9101" title="只接受 /api/cluster/agent/*，浏览器继续走 9100">
+        </label>
+      </div>
+      <p class="hint" id="clusterTlsHint">默认关闭，浏览器和现有令牌照常走 9100。开启后节点代理改走 9101 的 https，每个节点一张自己的证书，可单独吊销。</p>
+      <div class="cluster-security-meta" id="clusterTlsMeta"></div>
+    </section>
+
     <div class="cluster-grid">
       <section class="panel">
         <div class="panel-head">

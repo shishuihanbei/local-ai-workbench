@@ -4,15 +4,16 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 
+from ..config import load_config, save_config
 from ..errors import (
     CLUSTER_NODE_INVALID, CLUSTER_NODE_NOT_FOUND, CLUSTER_BAD_REQUEST, error,
 )
 from ..db import audit
 from ..security import admin_user
-from ..services import agent_link, cluster, secrets_store
+from ..services import agent_link, agent_tls, cluster, secrets_store
 
 router = APIRouter(prefix="/api/admin/cluster", tags=["cluster"])
 
@@ -40,6 +41,12 @@ class NodePatch(BaseModel):
 class ProbeBody(BaseModel):
     base_url: str
     api_key: str = ""
+
+
+class SecurityBody(BaseModel):
+    enabled: bool | None = None
+    port: int | None = None
+    enforce: bool | None = None
 
 
 class MemberBody(BaseModel):
@@ -143,6 +150,96 @@ async def toggle_maintenance(node_id: int, body: dict[str, Any], user: dict = De
     await audit(user, "cluster.node.maintenance", target=str(node_id),
                 detail="进入维护" if result["maintenance"] else "恢复接活")
     return result
+
+
+@router.get("/security")
+async def security_status(user: dict = Depends(admin_user)):
+    from ..db import fetch_all
+    rows = await fetch_all(
+        "SELECT id,cert_fingerprint,cert_revoked_at,cert_expires_at FROM cluster_nodes")
+    return {
+        "ok": True,
+        **agent_tls.status(),
+        "nodes_total": len(rows),
+        "nodes_with_cert": sum(1 for r in rows if r.get("cert_fingerprint")),
+        "nodes_revoked": sum(1 for r in rows if float(r.get("cert_revoked_at") or 0)),
+        "nodes_expired": sum(
+            1 for r in rows if r.get("cert_fingerprint")
+            and float(r.get("cert_expires_at") or 0) < time.time()
+            and not float(r.get("cert_revoked_at") or 0)),
+    }
+
+
+@router.put("/security")
+async def update_security(body: SecurityBody, user: dict = Depends(admin_user)):
+    cfg = load_config()
+    if body.port is not None:
+        if not 1 <= int(body.port) <= 65535:
+            raise error(400, "端口必须在 1–65535 之间", CLUSTER_BAD_REQUEST)
+        cfg["agent_tls_port"] = int(body.port)
+    if body.enforce is not None:
+        cfg["agent_tls_enforce"] = bool(body.enforce)
+    enabled = bool(cfg.get("agent_tls_enabled")) if body.enabled is None else bool(body.enabled)
+    if enabled:
+        try:
+            await agent_tls.start_proxy(
+                int(cfg.get("agent_tls_port") or 9101), bool(cfg.get("agent_tls_enforce")))
+        except ValueError as exc:
+            raise error(400, str(exc), CLUSTER_BAD_REQUEST)
+    else:
+        await agent_tls.stop_proxy()
+    cfg["agent_tls_enabled"] = enabled
+    save_config(cfg)
+    await audit(user, "cluster.mtls.update",
+                detail=f"enabled={enabled} port={cfg.get('agent_tls_port')} "
+                       f"enforce={bool(cfg.get('agent_tls_enforce'))}")
+    return {"ok": True, **agent_tls.status()}
+
+
+@router.get("/security/ca.pem")
+async def download_ca(user: dict = Depends(admin_user)):
+    agent_tls.ensure_ca_files()
+    return Response(
+        content=agent_tls.CA_CERT.read_bytes(),
+        media_type="application/x-pem-file",
+        headers={"Content-Disposition": 'attachment; filename="workbench-agent-ca.pem"'},
+    )
+
+
+@router.post("/nodes/{node_id}/certificate")
+async def issue_node_certificate(node_id: int, user: dict = Depends(admin_user)):
+    node = await fetch_node(node_id)
+    if not node:
+        raise error(404, "节点不存在", CLUSTER_NODE_NOT_FOUND)
+    if (node.get("pair_state") or "") == "pending":
+        raise error(400, "节点还没批准，批准后会自动签发证书", CLUSTER_BAD_REQUEST)
+    try:
+        cert = await agent_tls.issue_certificate(node_id, keep_key=False)
+    except ValueError as exc:
+        raise error(400, str(exc), CLUSTER_NODE_INVALID)
+    await audit(user, "cluster.node.cert.issue", target=str(node_id),
+                detail=cert["fingerprint"][:16])
+    data = agent_tls.bundle_zip(str(node.get("name") or node_id), cert)
+    return Response(
+        content=data, media_type="application/zip",
+        headers={"Content-Disposition":
+                 f'attachment; filename="workbench-node-{node_id}-cert.zip"'},
+    )
+
+
+@router.delete("/nodes/{node_id}/certificate")
+async def revoke_node_certificate(node_id: int, user: dict = Depends(admin_user)):
+    node = await fetch_node(node_id)
+    if not node:
+        raise error(404, "节点不存在", CLUSTER_NODE_NOT_FOUND)
+    await agent_tls.revoke_certificate(node_id)
+    await audit(user, "cluster.node.cert.revoke", target=str(node_id))
+    return {"ok": True, "certificate": await _node_certificate(node_id)}
+
+
+async def _node_certificate(node_id: int) -> dict:
+    row = await fetch_node(node_id)
+    return agent_tls.certificate_meta(row or {})
 
 
 @router.post("/probe")

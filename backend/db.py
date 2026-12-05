@@ -1535,6 +1535,25 @@ async def _migration_035_cluster_agent(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_036_cluster_mtls(db: aiosqlite.Connection) -> None:
+    """节点 mTLS：每节点独立客户端证书、吊销与轮换状态。"""
+    for column, ddl in (
+        ("pair_tls", "pair_tls INTEGER NOT NULL DEFAULT 0"),
+        ("cert_cn", "cert_cn TEXT NOT NULL DEFAULT ''"),
+        ("cert_serial", "cert_serial TEXT NOT NULL DEFAULT ''"),
+        ("cert_fingerprint", "cert_fingerprint TEXT NOT NULL DEFAULT ''"),
+        ("cert_issued_at", "cert_issued_at REAL NOT NULL DEFAULT 0"),
+        ("cert_expires_at", "cert_expires_at REAL NOT NULL DEFAULT 0"),
+        ("cert_revoked_at", "cert_revoked_at REAL NOT NULL DEFAULT 0"),
+        ("cert_pem", "cert_pem TEXT NOT NULL DEFAULT ''"),
+        ("cert_key_sealed", "cert_key_sealed TEXT NOT NULL DEFAULT ''"),
+    ):
+        await _add_column(db, "cluster_nodes", column, ddl)
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_cluster_nodes_cert_fp ON cluster_nodes(cert_fingerprint)")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1571,6 +1590,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (33, "cluster_cooldown", _migration_033_cluster_cooldown),
     (34, "media_layer", _migration_034_media_layer),
     (35, "cluster_agent", _migration_035_cluster_agent),
+    (36, "cluster_mtls", _migration_036_cluster_mtls),
 ]
 
 

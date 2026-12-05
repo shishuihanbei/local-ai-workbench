@@ -1,7 +1,7 @@
 /* 控制台 · 多机算力池、自定义技能 | 原 console.js 第 6903–7225 行 */
 /* ---------------------------------------------------------------- 多机算力池 */
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
-import { api } from "../shared/api.js";
+import { api, apiBlob } from "../shared/api.js";
 import { esc, uiToast, $ } from "../shared/dom.js";
 import { currentLocale } from "../shared/i18n.js";
 
@@ -96,8 +96,53 @@ function renderClusterResources(stats) {
     + `<span class="hint">只合计在线且上报遥测的节点，不含本机单机资源</span>`;
 }
 
-function renderClusterPending(pending) {
-  const wrap = $("clusterPendingWrap");
+function renderClusterSecurity(s) {
+  const enabled = $("clusterTlsEnabled");
+  const enforce = $("clusterTlsEnforce");
+  const port = $("clusterTlsPort");
+  const state = $("clusterTlsState");
+  const hint = $("clusterTlsHint");
+  const meta = $("clusterTlsMeta");
+  if (!enabled || !enforce || !port || !state || !hint || !meta) return;
+  const d = s || {};
+  enabled.checked = !!d.enabled;
+  enforce.checked = !!d.enforce;
+  if (!port.value || port.value === "9101") port.value = String(d.port || 9101);
+  state.textContent = d.enabled ? `运行中 · ${d.port}` : "未启用";
+  state.className = "badge " + (d.enabled ? "good" : "unknown");
+  if (d.enabled && d.enforce) {
+    hint.textContent = "所有代理节点都必须带证书。已有令牌但没有证书的节点会停止上报，直到下载证书或重新配对。";
+  } else if (d.enabled) {
+    hint.textContent = "mTLS 入口已开，节点可以带证书接入；仍未带证书的旧节点继续用令牌，不会立刻掉线。";
+  } else {
+    hint.textContent = "默认关闭，浏览器和现有令牌照常走 9100。开启后节点代理改走 9101 的 https，每个节点一张自己的证书，可单独吊销。";
+  }
+  const items = [];
+  if (d.ca_ready) {
+    items.push(`<span>CA 指纹 <b class="mono">${esc(d.ca_fingerprint_short || "—")}</b></span>`);
+  } else {
+    items.push("<span>CA 还没生成：保存开启或点下载 CA 时自动生成</span>");
+  }
+  items.push(`<span>节点证书 <b>${Number(d.nodes_with_cert || 0)}/${Number(d.nodes_total || 0)}</b></span>`);
+  if (Number(d.nodes_revoked || 0)) items.push(`<span>已吊销 <b>${Number(d.nodes_revoked)}</b></span>`);
+  if (Number(d.nodes_expired || 0)) items.push(`<span>已过期 <b>${Number(d.nodes_expired)}</b></span>`);
+  const names = ((d.server_names || {}).ips || []).slice(0, 4);
+  if (names.length) items.push(`<span>证书地址 <b class="mono">${esc(names.join(" / "))}</b></span>`);
+  meta.innerHTML = items.join("");
+}
+
+function clusterCertBadge(n) {
+  const c = (n && n.certificate) || {};
+  if (c.revoked) return `<span class="badge bad" title="这张证书已吊销，节点不能用它上报">证书已吊销</span>`;
+  if (c.expired) return `<span class="badge warn" title="证书已过期，需要重新下载">证书已过期</span>`;
+  if (c.has_cert) {
+    return `<span class="badge good" title="SHA-256 ${esc(c.fingerprint || "")}">证书 ${esc(c.fingerprint_short || "")}</span>`;
+  }
+  if (n && n.has_agent) return `<span class="badge unknown" title="只凭令牌上报，没有客户端证书">仅令牌</span>`;
+  return "";
+}
+
+function renderClusterPending(pending) {  const wrap = $("clusterPendingWrap");
   const box = $("clusterPendingRows");
   const hint = $("clusterPendingHint");
   if (!wrap || !box || !hint) return;
@@ -149,15 +194,24 @@ function renderClusterNodes(nodes) {
     const failing = Number(n.fail_count || 0) > 1 ? `<span class="badge bad">连续失败 ${Number(n.fail_count)} 次</span>` : "";
     const maintBadge = n.maintenance ? `<span class="badge warn">维护中 · 不接活</span>` : "";
     const agentBadge = n.has_agent ? `<span class="badge cat" title="由节点代理心跳上报">代理 ${esc(n.agent_version || "")}</span>` : "";
+    const certBadge = clusterCertBadge(n);
+    const cert = n.certificate || {};
+    const certButtons = n.has_agent
+      ? `<button class="btn small" data-cluster-node-cert="${n.id}" title="签发新证书并下载 zip；旧证书立即失效">${cert.has_cert ? "换证书" : "证书"}</button>`
+      : "";
+    const revokeButton = cert.has_cert && !cert.revoked
+      ? `<button class="btn small danger" data-cluster-node-cert-revoke="${n.id}" title="立即禁止这张证书上报">吊销</button>`
+      : "";
     return `<tr class="${n.status === "offline" && !cool ? "cluster-offline" : ""}">
       <td><div class="node-name">${esc(n.name)}</div>${n.note ? `<div class="hint">${esc(n.note)}</div>` : ""}</td>
       <td><span class="mono" style="font-size:12px">${esc(n.base_url)}</span><div class="hint">${n.has_key ? "已配 Key" : "无 Key"}</div></td>
-      <td>${clusterStatusBadge(n.status)} ${coolBadge}${failing}${maintBadge}${agentBadge}<div class="hint">${n.latency_ms ? n.latency_ms + " ms" : ""}${n.last_error ? `<br>${esc(n.last_error)}` : ""}</div>${clusterNodeMetrics(n)}</td>
+      <td>${clusterStatusBadge(n.status)} ${certBadge}${coolBadge}${failing}${maintBadge}${agentBadge}<div class="hint">${n.latency_ms ? n.latency_ms + " ms" : ""}${n.last_error ? `<br>${esc(n.last_error)}` : ""}</div>${clusterNodeMetrics(n)}</td>
       <td><div class="node-models">${badges || `<span class="hint">未读取到模型</span>`}</div></td>
       <td><span class="badge ok">w ${n.weight}</span> <span class="badge unknown">${n.active}/${n.max_concurrency}</span></td>
       <td><div class="row-actions">
         <button class="btn small" data-cluster-node-test="${n.id}">测试</button>
         <button class="btn small" data-cluster-node-maint="${n.id}" data-maint-on="${n.maintenance ? "0" : "1"}" title="${n.maintenance ? "恢复接活" : "停止接新请求，正在跑的请求不受影响"}">${n.maintenance ? "恢复" : "维护"}</button>
+        ${certButtons}${revokeButton}
         <button class="btn small" data-cluster-node-edit="${n.id}">编辑</button>
         <button class="btn small danger" data-cluster-node-del="${n.id}">删除</button>
       </div></td>
@@ -284,10 +338,15 @@ function resetClusterPoolForm() {
 }
 
 async function loadClusterPage() {
-  const d = await api("/api/admin/cluster");
+  const [d, sec] = await Promise.all([
+    api("/api/admin/cluster"),
+    api("/api/admin/cluster/security").catch(() => null),
+  ]);
   S.cluster = d;
+  S.clusterSecurity = sec || {};
   renderClusterCards(d.stats || {});
   renderClusterResources(d.stats || {});
+  renderClusterSecurity(S.clusterSecurity);
   renderClusterNodes(d.nodes || []);
   renderClusterPools(d.pools || []);
   renderClusterDistribution(d.nodes || []);
@@ -302,8 +361,12 @@ async function loadClusterPage() {
 }
 
 function clusterPairCommand(code) {
-  const origin = location.origin;
-  return `python workbench_agent.py --controller ${origin} --code ${code} --name 这台机器的名字`;
+  const s = S.clusterSecurity || {};
+  const origin = s.enabled
+    ? `https://${location.hostname}:${Number(s.port || 9101)}`
+    : location.origin;
+  const ca = s.enabled ? " --ca ca.pem" : "";
+  return `python workbench_agent.py --controller ${origin} --code ${code}${ca} --name 这台机器的名字`;
 }
 
 function renderClusterPair() {
@@ -323,6 +386,53 @@ function renderClusterPair() {
   codeEl.textContent = S.clusterPair.code;
   ttlEl.textContent = `还剩 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}，只能用一次`;
   cmdEl.textContent = clusterPairCommand(S.clusterPair.code);
+}
+
+function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename || "download.bin";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+async function clusterSaveSecurity() {
+  const payload = {
+    enabled: !!$("clusterTlsEnabled").checked,
+    enforce: !!$("clusterTlsEnforce").checked,
+    port: Number($("clusterTlsPort").value) || 9101,
+  };
+  const d = await api("/api/admin/cluster/security", {
+    method: "PUT", body: JSON.stringify(payload),
+  });
+  S.clusterSecurity = d || {};
+  renderClusterSecurity(S.clusterSecurity);
+  if (S.clusterPair) renderClusterPair();
+  uiToast(payload.enabled ? `mTLS 入口已开启（${payload.port}）` : "mTLS 入口已关闭");
+}
+
+async function clusterDownloadCa() {
+  const { blob, filename } = await apiBlob("/api/admin/cluster/security/ca.pem");
+  saveBlob(blob, filename || "workbench-agent-ca.pem");
+  uiToast("CA 证书已下载，和代理脚本放同一目录");
+}
+
+async function clusterDownloadCert(nodeId) {
+  const { blob, filename } = await apiBlob(`/api/admin/cluster/nodes/${nodeId}/certificate`, {
+    method: "POST",
+  });
+  saveBlob(blob, filename || `workbench-node-${nodeId}-cert.zip`);
+  await loadClusterPage();
+  uiToast("证书已下载；旧证书已失效，解压覆盖后重启代理");
+}
+
+async function clusterRevokeCert(nodeId) {
+  await api(`/api/admin/cluster/nodes/${nodeId}/certificate`, { method: "DELETE" });
+  await loadClusterPage();
+  uiToast("证书已吊销，节点需要重新签发才能上报");
 }
 
 async function clusterMakeCode() {
@@ -489,6 +599,6 @@ function fillSkillIconSelect() {
 }
 
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
-Object.assign(window, { clusterDefaultMember, clusterFillNodeForm, clusterFillPoolForm, clusterMakeCode, clusterPairCommand, clusterProbe, clusterSaveNode, clusterSavePool, fillSkillIconSelect, loadClusterPage, renderClusterMembers, renderClusterPair, renderClusterPending, resetClusterNodeForm, resetClusterPoolForm });
+Object.assign(window, { clusterDefaultMember, clusterDownloadCa, clusterDownloadCert, clusterFillNodeForm, clusterFillPoolForm, clusterMakeCode, clusterPairCommand, clusterProbe, clusterRevokeCert, clusterSaveNode, clusterSavePool, clusterSaveSecurity, fillSkillIconSelect, loadClusterPage, renderClusterMembers, renderClusterPair, renderClusterPending, renderClusterSecurity, resetClusterNodeForm, resetClusterPoolForm });
 
-export { SKILL_ICON_LABELS, clusterDefaultMember, clusterFillNodeForm, clusterFillPoolForm, clusterMakeCode, clusterNodeMetrics, clusterPairCommand, clusterProbe, clusterSaveNode, clusterSavePool, clusterStatusBadge, clusterStrategyLabel, fillSkillIconSelect, loadClusterPage, renderClusterCards, renderClusterDistribution, renderClusterEntry, renderClusterMembers, renderClusterNodes, renderClusterPending, renderClusterPair, renderClusterPools, resetClusterNodeForm, resetClusterPoolForm };
+export { SKILL_ICON_LABELS, clusterDefaultMember, clusterDownloadCa, clusterDownloadCert, clusterFillNodeForm, clusterFillPoolForm, clusterMakeCode, clusterNodeMetrics, clusterPairCommand, clusterProbe, clusterRevokeCert, clusterSaveNode, clusterSavePool, clusterSaveSecurity, clusterStatusBadge, clusterStrategyLabel, fillSkillIconSelect, loadClusterPage, renderClusterCards, renderClusterDistribution, renderClusterEntry, renderClusterMembers, renderClusterNodes, renderClusterPending, renderClusterPair, renderClusterPools, renderClusterSecurity, resetClusterNodeForm, resetClusterPoolForm };

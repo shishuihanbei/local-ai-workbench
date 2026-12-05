@@ -29,8 +29,7 @@ export function errorMessage(d, fallback = "请求失败") {
   return fallback;
 }
 
-export async function api(path, opts = {}) {
-  const o = { ...opts, headers: { ...(opts.headers || {}) }, credentials: "same-origin" };
+export async function api(path, opts = {}) {  const o = { ...opts, headers: { ...(opts.headers || {}) }, credentials: "same-origin" };
   if (o.body && typeof o.body === "string") {
     o.headers["Content-Type"] = "application/json";
   } else if (o.body && typeof o.body === "object"
@@ -66,6 +65,32 @@ export async function api(path, opts = {}) {
     throw e;
   }
   return d;
+}
+
+/** 下载接口：证书/zip 这类二进制不能走 api()，否则会被当文本读坏。 */
+export async function apiBlob(path, opts = {}) {
+  const o = { ...opts, headers: { ...(opts.headers || {}) }, credentials: "same-origin" };
+  if (o.body && typeof o.body === "object" && !(o.body instanceof FormData)
+      && !(o.body instanceof Blob) && !(o.body instanceof URLSearchParams)) {
+    o.body = JSON.stringify(o.body);
+    o.headers["Content-Type"] = "application/json";
+  }
+  const tk = token();
+  if (tk) o.headers["Authorization"] = "Bearer " + tk;
+  else {
+    const csrf = cookieValue("wb_csrf");
+    if (csrf && (o.method || "GET").toUpperCase() !== "GET") o.headers["X-CSRF-Token"] = csrf;
+  }
+  const r = await fetch(path, o);
+  if (!r.ok) {
+    const ct = r.headers.get("content-type") || "";
+    let d = null;
+    try { d = ct.includes("json") ? await r.json() : await r.text(); } catch (e) { d = null; }
+    throw new Error(errorMessage(d, `下载失败（HTTP ${r.status}）`));
+  }
+  const cd = r.headers.get("content-disposition") || "";
+  const hit = /filename=\"?([^\";]+)\"?/i.exec(cd);
+  return { blob: await r.blob(), filename: hit ? hit[1] : "download.bin" };
 }
 
 /** 带查询参数的 GET，少写一层 encodeURIComponent */

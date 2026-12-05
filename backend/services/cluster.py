@@ -179,7 +179,13 @@ def _public_node(row: dict) -> dict[str, Any]:
         "last_seen_at": last_seen or None,
         "seen_seconds": int(time.time() - last_seen) if last_seen else None,
         "telemetry": telemetry,
+        "certificate": _certificate_meta(row),
     }
+
+
+def _certificate_meta(row: dict) -> dict[str, Any]:
+    from . import agent_tls
+    return agent_tls.certificate_meta(row)
 
 
 async def list_nodes() -> list[dict[str, Any]]:

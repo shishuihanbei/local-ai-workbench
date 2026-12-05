@@ -21,7 +21,7 @@ import time
 from typing import Any
 
 from ..db import execute, fetch_all, fetch_one
-from . import secrets_store
+from . import agent_tls, secrets_store
 
 PAIR_TTL = 600.0          # 配对码有效期：10 分钟
 SEEN_GRACE = 90.0         # 超过这么久没心跳就记离线
@@ -122,8 +122,13 @@ def _default_base(ip: str) -> str:
     return f"http://{host}:11434/v1"
 
 
-async def register(payload: dict, client_ip: str = "", now: float | None = None) -> dict[str, Any]:
-    """节点代理带配对码注册，落一条 pending 节点，等管理员批准。"""
+async def register(payload: dict, client_ip: str = "", now: float | None = None,
+                   tls: bool = False) -> dict[str, Any]:
+    """节点代理带配对码注册，落一条 pending 节点，等管理员批准。
+
+    `tls=True` 表示注册是经 mTLS 入口来的；批准时会同时签一张该节点专属的
+    客户端证书，凭证明文只在 claim 响应里出现一次。
+    """
     now = time.time() if now is None else now
     if not _rate_ok(client_ip, now):
         raise ValueError("注册太频繁，请等一分钟再试")
@@ -147,36 +152,42 @@ async def register(payload: dict, client_ip: str = "", now: float | None = None)
     model_list = [str(m)[:120] for m in models][:40] if isinstance(models, list) else []
     node_id = await execute(
         "INSERT INTO cluster_nodes(name,base_url,api_key,weight,max_concurrency,enabled,"
-        "status,models,note,created_at,pair_state,claim_hash,agent_version,last_error) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "status,models,note,created_at,pair_state,claim_hash,agent_version,last_error,pair_tls) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (name, base, "", 1, 4, 1, "unknown", json.dumps(model_list, ensure_ascii=False),
          "由节点代理注册，等管理员批准", now, "pending", _hash(claim),
-         _clean(payload.get("version"), 40), ""),
+         _clean(payload.get("version"), 40), "", 1 if tls else 0),
     )
     return {"ok": True, "node_id": node_id, "claim": claim,
             "poll_after": 3, "message": "已提交，等控制台批准"}
 
 
 async def approve(node_id: int) -> dict[str, Any]:
-    """管理员批准：生成一次性令牌，代理下次轮询来领。"""
+    """管理员批准：生成一次性令牌；mTLS 配对同时签节点证书。"""
     row = await fetch_one("SELECT * FROM cluster_nodes WHERE id=?", (node_id,))
     if not row:
         raise ValueError("节点不存在")
     if row.get("pair_state") == "active":
         raise ValueError("这个节点已经批准过了")
+    cert: dict[str, Any] | None = None
+    if int(row.get("pair_tls") or 0):
+        cert = await agent_tls.issue_certificate(node_id, keep_key=True)
     token = secrets.token_urlsafe(32)
     await execute(
         "UPDATE cluster_nodes SET pair_state='active',token_hash=?,token_sealed=?,"
         "status='unknown',last_error='',note='' WHERE id=?",
         (_hash(token), secrets_store.encrypt(token), node_id))
-    return {"ok": True, "node_id": node_id, "approved": True}
+    return {"ok": True, "node_id": node_id, "approved": True,
+            "certificate": bool(cert),
+            "fingerprint": (cert or {}).get("fingerprint", "")}
 
 
 async def claim(claim_value: str) -> dict[str, Any]:
-    """代理轮询：批准后把令牌交出去，并清掉暂存。"""
+    """代理轮询：批准后把令牌（以及 mTLS 证书与私钥）交出去，并清掉暂存。"""
     hashed = _hash(_clean(claim_value, 80))
     row = await fetch_one(
-        "SELECT id,pair_state,token_sealed,last_error FROM cluster_nodes WHERE claim_hash=?",
+        "SELECT id,pair_state,token_sealed,cert_pem,cert_key_sealed,cert_fingerprint,"
+        "cert_expires_at,last_error FROM cluster_nodes WHERE claim_hash=?",
         (hashed,))
     if not row:
         return {"status": "unknown", "message": "没有这个待批节点，可能已被拒绝或删除"}
@@ -189,10 +200,26 @@ async def claim(claim_value: str) -> dict[str, Any]:
         token = secrets_store.decrypt(sealed)
     except Exception:
         return {"status": "error", "message": "令牌暂存读不出来，请让管理员重新批准"}
+    payload: dict[str, Any] = {"status": "approved", "node_id": row["id"], "token": token}
+    sealed_key = str(row.get("cert_key_sealed") or "")
+    if row.get("cert_pem") and sealed_key:
+        try:
+            key_pem = secrets_store.decrypt(sealed_key)
+            payload.update({
+                "ca_pem": agent_tls.CA_CERT.read_text("ascii"),
+                "cert_pem": row["cert_pem"],
+                "key_pem": key_pem,
+                "cert_fingerprint": row["cert_fingerprint"],
+                "cert_expires_at": row["cert_expires_at"],
+                "mtls": True,
+            })
+        except Exception:
+            payload["mtls"] = False
     await execute(
-        "UPDATE cluster_nodes SET token_sealed='',claim_hash='',last_error='' WHERE id=?",
+        "UPDATE cluster_nodes SET token_sealed='',cert_key_sealed='',claim_hash='',"
+        "last_error='' WHERE id=?",
         (row["id"],))
-    return {"status": "approved", "node_id": row["id"], "token": token}
+    return payload
 
 
 async def reject(node_id: int, note: str = "") -> None:
@@ -236,15 +263,31 @@ def _sanitize_telemetry(payload: dict) -> dict[str, Any]:
     }
 
 
-async def heartbeat(token: str, payload: dict) -> dict[str, Any]:
-    """代理定时上报。令牌不对直接拒绝，不泄露任何节点信息。"""
+async def heartbeat(token: str, payload: dict, *, cert_fingerprint: str = "",
+                    via_mtls: bool = True, enforce: bool = False) -> dict[str, Any]:
+    """代理定时上报。令牌不对直接拒绝，不泄露任何节点信息。
+
+    节点一旦有证书，令牌只在证书入口有效：主端口即使拿到令牌也不能绕过 mTLS。
+    开启强制模式后，没有证书的节点同样拒绝，直到重新配对或下载证书。
+    """
     if not token:
         raise PermissionError("缺少令牌")
     row = await fetch_one(
-        "SELECT id,maintenance,status FROM cluster_nodes WHERE token_hash=? LIMIT 1",
+        "SELECT id,maintenance,status,cert_fingerprint,cert_revoked_at "
+        "FROM cluster_nodes WHERE token_hash=? LIMIT 1",
         (_hash(token),))
     if not row:
         raise PermissionError("令牌无效，请重新配对")
+    bound = str(row.get("cert_fingerprint") or "").strip()
+    if bound:
+        if not via_mtls or not cert_fingerprint:
+            raise PermissionError("这个节点已绑定客户端证书，请用 https mTLS 入口上报")
+        if cert_fingerprint.lower() != bound.lower():
+            raise PermissionError("客户端证书与节点不匹配")
+        if float(row.get("cert_revoked_at") or 0):
+            raise PermissionError("节点证书已吊销，请让管理员重新签发")
+    elif enforce:
+        raise PermissionError("控制台已强制 mTLS，请重新配对或先下载节点证书")
     now = time.time()
     telemetry = _sanitize_telemetry(payload or {})
     models = payload.get("models") if isinstance(payload, dict) else None

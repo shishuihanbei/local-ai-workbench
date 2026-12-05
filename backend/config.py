@@ -46,6 +46,9 @@ CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 DEFAULTS: dict[str, Any] = {
     "host": "0.0.0.0",
     "port": 9100,
+    "agent_tls_enabled": False,          # 节点 mTLS 独立入口；默认关闭，不影响浏览器访问
+    "agent_tls_port": 9101,              # mTLS 入口端口，只接受 /api/cluster/agent/*
+    "agent_tls_enforce": False,          # 开启后所有代理节点都必须带客户端证书
     "models_dir": str(Path(os.getenv("WORKBENCH_MODELS") or default_models_dir())),
     "platforms_dir": str(Path(os.getenv("WORKBENCH_PLATFORMS") or default_platforms_dir())),
     "llama_dir": str(Path(os.getenv("WORKBENCH_LLAMA") or default_llama_dir())),

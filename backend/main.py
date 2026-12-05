@@ -125,6 +125,13 @@ async def lifespan(app: FastAPI):
         cluster.start_monitor()
     except Exception:
         log.exception("算力池健康检查启动失败")
+    try:
+        from .services import agent_tls
+        await agent_tls.start_from_config()
+        if agent_tls.status().get("enabled"):
+            log.info("节点 mTLS 入口已启动：%s", agent_tls.status().get("port"))
+    except Exception:
+        log.exception("节点 mTLS 入口启动失败，可稍后在控制台重试")
     cfg = load_config()
     log.info("workbench 启动 port=%s cors=%s frontend=%s", cfg.get("port"),
              cfg.get("cors_origins"), cfg.get("serve_frontend"))
@@ -187,6 +194,11 @@ async def lifespan(app: FastAPI):
     try:
         from .services import scheduler
         await scheduler.stop()
+    except Exception:
+        pass
+    try:
+        from .services import agent_tls
+        await agent_tls.stop_proxy()
     except Exception:
         pass
     for attr in ("model_task", "platform_task"):

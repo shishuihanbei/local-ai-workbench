@@ -14,6 +14,11 @@
     python workbench_agent.py --controller http://192.168.5.38:9100 \
         --code 123456 --name nas --inference http://127.0.0.1:11434
 
+开了 mTLS 后（端口 9101，证书从控制台节点上下载）：
+
+    python workbench_agent.py --controller https://192.168.5.38:9101 \
+        --code 123456 --name nas --ca ca.pem
+
 依赖：只用标准库；装了 psutil 才能看 CPU 占用和内存，装了 nvidia-smi 才能看显卡。
 """
 from __future__ import annotations
@@ -23,6 +28,7 @@ import json
 import os
 import platform
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -30,7 +36,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.17.0.1"
+VERSION = "0.19.0.0"
 DEFAULT_INTERVAL = 15.0
 CLAIM_TIMEOUT = 15 * 60
 
@@ -45,7 +51,7 @@ class AgentError(RuntimeError):
 
 
 def _http(method: str, url: str, payload: dict | None = None, token: str = "",
-          timeout: float = 8.0) -> dict:
+          timeout: float = 8.0, context: ssl.SSLContext | None = None) -> dict:
     data = None
     headers = {"Accept": "application/json"}
     if payload is not None:
@@ -55,7 +61,7 @@ def _http(method: str, url: str, payload: dict | None = None, token: str = "",
         headers["Authorization"] = "Bearer " + token
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
             raw = resp.read(65536)
         return json.loads(raw or b"{}")
     except urllib.error.HTTPError as exc:
@@ -76,6 +82,30 @@ def _http(method: str, url: str, payload: dict | None = None, token: str = "",
 
 
 # ---------------------------------------------------------------- 采集
+
+def _tls_context(ca_file: Path | str, cert_file: Path | str = "",
+                 key_file: Path | str = "") -> ssl.SSLContext | None:
+    """有 CA 才建 TLS 上下文；http 控制器不需要。"""
+    if not ca_file or not Path(ca_file).exists():
+        return None
+    ctx = ssl.create_default_context(cafile=str(ca_file))
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    if cert_file and key_file and Path(cert_file).exists() and Path(key_file).exists():
+        ctx.load_cert_chain(str(cert_file), str(key_file))
+    return ctx
+
+
+def _write_tls(tls_dir: Path, ca_pem: str, cert_pem: str, key_pem: str) -> dict:
+    tls_dir.mkdir(parents=True, exist_ok=True)
+    ca, cert, key = tls_dir / "ca.pem", tls_dir / "client.pem", tls_dir / "client.key"
+    ca.write_text(ca_pem, "ascii")
+    cert.write_text(cert_pem, "ascii")
+    key.write_text(key_pem, "ascii")
+    try:
+        key.chmod(0o600)
+    except Exception:
+        pass
+    return {"ca": str(ca), "cert": str(cert), "key": str(key)}
 
 def _cpu_percent() -> float:
     if psutil is None:
@@ -282,12 +312,16 @@ def load_token(path: Path) -> dict:
         return {}
 
 
-def save_token(path: Path, controller: str, node_id: int, token: str) -> None:
+def save_token(path: Path, controller: str, node_id: int, token: str,
+               ca: str = "", cert: str = "", key: str = "") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
+    data = {
         "controller": controller, "node_id": node_id, "token": token,
         "saved_at": time.time(),
-    }, ensure_ascii=False, indent=2), "utf-8")
+    }
+    if ca:
+        data.update({"ca": ca, "cert": cert, "key": key})
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
     if os.name != "nt":
         try:
             path.chmod(0o600)
@@ -298,14 +332,16 @@ def save_token(path: Path, controller: str, node_id: int, token: str) -> None:
 # ---------------------------------------------------------------- 配对
 
 def pair(controller: str, code: str, name: str, inference: str,
-         extra_models: list[str], timeout: float = CLAIM_TIMEOUT) -> dict:
+         extra_models: list[str], timeout: float = CLAIM_TIMEOUT,
+         context: ssl.SSLContext | None = None) -> dict:
     payload = {
         "code": code, "name": name, "inference": inference,
         "version": VERSION, "models": extra_models,
         "host": socket.gethostname(), "os": platform.platform(),
     }
     print(f"[agent] 向 {controller} 注册，机器名 {name} …")
-    result = _http("POST", controller + "/api/cluster/agent/register", payload, timeout=10)
+    result = _http("POST", controller + "/api/cluster/agent/register", payload, timeout=10,
+                   context=context)
     claim = result.get("claim") or ""
     node_id = int(result.get("node_id") or 0)
     if not claim:
@@ -314,13 +350,17 @@ def pair(controller: str, code: str, name: str, inference: str,
     deadline = time.time() + timeout
     while time.time() < deadline:
         time.sleep(3)
-        data = _http("GET", f"{controller}/api/cluster/agent/claim/{claim}", timeout=10)
+        data = _http("GET", f"{controller}/api/cluster/agent/claim/{claim}", timeout=10,
+                     context=context)
         status = data.get("status")
         if status == "approved":
             print("[agent] 已批准，拿到令牌")
             return {"node_id": int(data.get("node_id") or node_id),
-                    "token": str(data.get("token") or "")}
-        if status in ("unknown", "error"):
+                    "token": str(data.get("token") or ""),
+                    "ca_pem": str(data.get("ca_pem") or ""),
+                    "cert_pem": str(data.get("cert_pem") or ""),
+                    "key_pem": str(data.get("key_pem") or "")}
+        if status in ("unknown", "error", "claimed"):
             raise AgentError(str(data.get("message") or "配对失败"))
         print("[agent] 还没批准，3 秒后再问 …")
     raise AgentError("等批准超时（15 分钟），请在控制台重新生成配对码")
@@ -332,24 +372,44 @@ def run(args: argparse.Namespace) -> int:
     controller = args.controller.rstrip("/")
     token_file = Path(args.token_file).expanduser() if args.token_file else (
         Path(__file__).resolve().parent / "agent-token.json")
+    tls_dir = Path(args.tls_dir).expanduser() if args.tls_dir else token_file.parent / "agent-tls"
     saved = load_token(token_file)
     node_id = int(saved.get("node_id") or 0)
     token = str(saved.get("token") or "")
+    ca_file = Path(args.ca).expanduser() if args.ca else Path(saved.get("ca") or tls_dir / "ca.pem")
+    cert_file = Path(saved.get("cert") or tls_dir / "client.pem")
+    key_file = Path(saved.get("key") or tls_dir / "client.key")
 
     if token and saved.get("controller") and saved["controller"].rstrip("/") != controller:
         print("[agent] 令牌文件是别的控制台签发的，忽略")
         token = ""
 
+    context = _tls_context(ca_file, cert_file, key_file) if controller.startswith("https://") else None
+    if controller.startswith("https://") and context is None:
+        print(f"[agent] https 控制台需要先拿到 CA：把 ca.pem 放到 {ca_file}，或用 --ca 指定")
+        return 2
+
     if not token:
         if not args.code:
             print("[agent] 第一次运行需要 --code（控制台「算力」页生成配对码）")
             return 2
-        got = pair(controller, args.code, args.name, args.inference, args.models)
+        got = pair(controller, args.code, args.name, args.inference, args.models,
+                   context=context)
         token, node_id = got["token"], got["node_id"]
         if not token:
             print("[agent] 配对成功但没拿到令牌，请重试")
             return 2
-        save_token(token_file, controller, node_id, token)
+        tls_files = {}
+        if got.get("ca_pem") and got.get("cert_pem") and got.get("key_pem"):
+            tls_files = _write_tls(tls_dir, got["ca_pem"], got["cert_pem"], got["key_pem"])
+            cert_file = Path(tls_files["cert"])
+            key_file = Path(tls_files["key"])
+            context = _tls_context(ca_file, cert_file, key_file)
+            print(f"[agent] 已保存节点证书到 {tls_dir}")
+        save_token(token_file, controller, node_id, token,
+                   ca=str(tls_files.get("ca") or ""),
+                   cert=str(tls_files.get("cert") or ""),
+                   key=str(tls_files.get("key") or ""))
         print(f"[agent] 令牌已保存到 {token_file}")
 
     extra = [m.strip() for m in (args.models or []) if m.strip()]
@@ -363,21 +423,26 @@ def run(args: argparse.Namespace) -> int:
         payload = collect(args.inference, extra)
         try:
             result = _http("POST", controller + "/api/cluster/agent/heartbeat",
-                           payload, token=token, timeout=10)
+                           payload, token=token, timeout=10, context=context)
             failures = 0
             if result.get("maintenance"):
                 print("[agent] 控制台把本机标成了维护中，暂不接活（仍在心跳）")
         except AgentError as exc:
             failures += 1
             print(f"[agent] 上报失败（第 {failures} 次）：{exc}")
-            if "401" in str(exc) or "无效" in str(exc):
+            text = str(exc)
+            if "证书" in text:
+                print(f"[agent] 证书被拒：去控制台节点上重新下载证书，解压到 {tls_dir} 后重启")
+                if failures >= 20:
+                    return 5
+            elif "401" in text or "令牌无效" in text:
                 print("[agent] 令牌失效，删掉令牌文件后重新配对")
                 try:
                     token_file.unlink()
                 except Exception:
                     pass
                 return 3
-            if failures >= 20:
+            elif failures >= 20:
                 print("[agent] 连续失败 20 次，先退出；检查控制台地址和网络")
                 return 4
         if args.once:
@@ -396,6 +461,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="推理服务连不上时手工指定模型名")
     parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL)
     parser.add_argument("--token-file", default="", help="令牌保存路径，默认脚本同目录")
+    parser.add_argument("--tls-dir", default="",
+                        help="mTLS 证书目录，默认令牌文件旁的 agent-tls")
+    parser.add_argument("--ca", default="",
+                        help="控制台 CA 证书路径；https 控制器第一次配对时需要")
     parser.add_argument("--once", action="store_true", help="只上报一次就退出（自检用）")
     parser.add_argument("--version", action="version", version=VERSION)
     args = parser.parse_args(argv)

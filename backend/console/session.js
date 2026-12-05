@@ -30,6 +30,18 @@ document.addEventListener("click", async (ev) => {
     }
     if (t.id === "clusterNodeSave") { await clusterSaveNode(); return; }
     if (t.id === "clusterPairBtn") { await clusterMakeCode(); return; }
+    if (t.id === "clusterTlsSave") { await clusterSaveSecurity(); return; }
+    if (t.id === "clusterTlsCa") { await clusterDownloadCa(); return; }
+    if (t.dataset.clusterNodeCert) {
+      if (!await confirmInline("给这个节点签发新证书？下载后旧证书立即失效，代理要解压覆盖并重启才能继续上报。", "签发并下载")) return;
+      await clusterDownloadCert(Number(t.dataset.clusterNodeCert));
+      return;
+    }
+    if (t.dataset.clusterNodeCertRevoke) {
+      if (!await confirmInline("吊销这个节点的证书？它会立刻停止上报，直到重新签发。", "吊销")) return;
+      await clusterRevokeCert(Number(t.dataset.clusterNodeCertRevoke));
+      return;
+    }
     if (t.dataset.clusterApprove) {
       await api(`/api/admin/cluster/nodes/${t.dataset.clusterApprove}/approve`, { method: "POST" });
       await loadClusterPage();

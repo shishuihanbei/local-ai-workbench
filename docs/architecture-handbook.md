@@ -413,6 +413,8 @@ routing.resolve(user, requested_model):
 
 **副本池可用性与资源汇总**（0.18.0.0）：`list_pools()` 为每个成员计算 `available`（成员启用 + 节点启用 + 在线 + 非维护 + 不在冷却），池级给出 `replicas` / `available` / `degraded`；`candidates()` 在有未跑满副本时只保留这些副本，全部跑满才让请求按并发上限排队。`resource_summary(nodes)` 只合计在线且真有遥测的节点（离线最后一帧和空遥测都不算），结果放在 `/api/admin/cluster` 的 `stats.resources`，控制台资源条与本机单机资源分开显示。
 
+**节点 mTLS 与独立证书**（0.19.0.0）：`services/agent_tls.py` 管本地 CA、网关服务端证书和每节点客户端证书。浏览器仍走主端口 9100；独立的 9101 TLS 监听只转发 `/api/cluster/agent/*`，握手后按 SHA-256 指纹查 `cluster_nodes.cert_fingerprint` 并核对 `cert_revoked_at`，再用进程内随机 `X-Workbench-Proxy-Key` 转发给主应用；主应用不信任外部伪造的 `X-Workbench-*` 头。mTLS 配对的节点批准时签发 365 天客户端证书，私钥用 `secrets_store` 加密暂存，claim 或管理员下载 zip 后清空；节点一旦有指纹，心跳只能从证书入口来，纯令牌走 9100 会被 401 拒绝。吊销只写 `cert_revoked_at`，换证书重新签发并替换指纹，旧证书立即失效；`agent_tls_enforce` 控制是否连未绑定证书的旧节点也拒绝。
+
 ### 5.4 知识库检索
 
 ```

@@ -10,8 +10,9 @@ from typing import Any
 
 from fastapi import APIRouter, Header, Request
 
+from ..config import load_config
 from ..errors import CLUSTER_NODE_INVALID, error
-from ..services import agent_link
+from ..services import agent_link, agent_tls
 
 router = APIRouter(prefix="/api/cluster/agent", tags=["cluster-agent"])
 
@@ -25,8 +26,9 @@ def _client_ip(request: Request) -> str:
 
 @router.post("/register")
 async def register(request: Request, body: dict[str, Any]):
+    via_mtls, _fp, _node = agent_tls.trusted_transport(request.headers)
     try:
-        return await agent_link.register(body or {}, _client_ip(request))
+        return await agent_link.register(body or {}, _client_ip(request), tls=via_mtls)
     except ValueError as exc:
         raise error(400, str(exc), CLUSTER_NODE_INVALID)
 
@@ -37,9 +39,13 @@ async def claim(claim: str):
 
 
 @router.post("/heartbeat")
-async def heartbeat(body: dict[str, Any], authorization: str = Header(default="")):
+async def heartbeat(request: Request, body: dict[str, Any],
+                    authorization: str = Header(default="")):
     token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    via_mtls, fingerprint, _node = agent_tls.trusted_transport(request.headers)
     try:
-        return await agent_link.heartbeat(token, body or {})
+        return await agent_link.heartbeat(
+            token, body or {}, cert_fingerprint=fingerprint, via_mtls=via_mtls,
+            enforce=bool(load_config().get("agent_tls_enforce")))
     except PermissionError as exc:
         raise error(401, str(exc), "agent_token_invalid")
