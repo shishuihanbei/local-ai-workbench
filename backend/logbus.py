@@ -103,11 +103,14 @@ async def worker() -> None:
             first = await QUEUE.get()
             batch = [first]
             deadline = time.monotonic() + 1.0
-            while len(batch) < 200 and time.monotonic() < deadline:
+            while len(batch) < 200:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
                 try:
-                    batch.append(QUEUE.get_nowait())
-                except asyncio.QueueEmpty:
-                    await asyncio.sleep(0.02)
+                    batch.append(await asyncio.wait_for(QUEUE.get(), timeout=remaining))
+                except asyncio.TimeoutError:
+                    break
             await _flush_batch(batch)
             for _ in batch:
                 QUEUE.task_done()

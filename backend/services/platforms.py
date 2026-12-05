@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from . import hardware, llama
+from . import hardware, llama, probe_http
 
 # 控制台会周期性刷新平台状态；同一地址 10 秒内只探测一次，
 # 避免 Ollama 正在加载模型时每个页面轮询都等一次超时。
@@ -163,7 +163,7 @@ async def _probe_external(base: str, path: str, timeout: float = 0.6) -> tuple[b
             _PROBE_CACHE[key] = (time.time(), result)
             return result
         # 本机服务正常时几十毫秒就回；超时说明没起或地址不通，不能拖住整个控制台
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with probe_http.client(base, timeout) as client:
             resp = await client.get(url)
         if resp.status_code != 200:
             result = (False, [], f"端口在监听，但接口返回 HTTP {resp.status_code}")

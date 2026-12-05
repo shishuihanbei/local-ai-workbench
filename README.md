@@ -1,6 +1,6 @@
 # 本地 AI 工作台
 
-> 当前版本 **0.15.0.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
+> 当前版本 **0.16.0.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
 
 单进程部署：FastAPI 后端 + 用户前端 + 管理控制台 + OpenAI 兼容 API。模型在本机运行，对话记录存本机 SQLite，不经过云端。
 
@@ -19,6 +19,7 @@
 - **插件骨架（可自己扩展）**：`plugins/` 下放一个子目录就是插件，`plugin.json` 声明、`plugin.py` 注册钩子，可挂到 `before_render` / `before_call` / `after_call` 三个阶段；`before_call` 改提示词会真的生效。总开关和单个开关都打开才加载代码，插件报错或超时（2 秒）只记日志、不打断对话。控制台「插件」页可看清单、加载状态与钩子占用；该页受「插件扩展」权限模块管辖，只有被授予该权限的管理员能看到，一键诊断里也会报插件开关状态和加载失败的具体 id。
 - **硬件指标看得见，也看得懂**：控制器每 1–15 秒按前后台自适应采样 CPU、内存、网络、磁盘与每块显卡（NVML + DXGI）。读不到的值不填 0，而是标成「设备不支持 / 无权限 / 数据过期」；显卡能力初始化时逐项探测，驱动不支持利用率、频率、功耗的老卡会如实标注。曲线支持 1 分钟到 7 天五档，原始点保留 600 个，1 分钟 / 5 分钟聚合落库，重启后历史还在。
 - **下载器分段并发、断了能续**：先探测是否支持 Range，支持且文件够大才切 2–8 段并发，否则退回单流；每段指数退避重试，遇到 429 / 503 自动降并发，恢复后再加回来。支持三档限速、断点续传、SHA-256 校验（不符直接删文件不落地），来源覆盖直链、GitHub Release、ModelScope、Hugging Face。
+- **后台不空转，性能有账本**：控制服务自己的 CPU、内存、线程数在性能页单独一行（`/api/admin/telemetry/self`），和预算口径一致。这一版把空闲占用从单核 4.83% 压到 1.64%（整机 0.20%）：批处理队列不再 20 毫秒空转、明文平台探测不再重新加载系统证书库、显卡型号缓存 5 分钟不再每 30 秒起一次 `nvidia-smi`，离线节点改为 5 分钟才重探。四组场景的采样与结论写在 [性能预算报告](docs/performance-report.md)，用 `scripts/perf_budget.py` / `infer_bench.py` / `perf_report.py` 可复现。
 - **一键起步**：Windows 双击 `start.bat`，NAS 上 `docker compose up -d`，首次启动自动初始化管理员，不用先装 Python 再配环境。
 
 控制台六个面板的巡览（约 12 秒，真实截图，非演示动画）：
@@ -37,6 +38,7 @@
 
 - [架构与开发手册](docs/architecture-handbook.md)：现状测绘、开发流程、技术债与重构路线（接手开发先读这篇）
 - [架构速览](docs/architecture.md)
+- [性能预算报告](docs/performance-report.md)：四组场景实测、监控对 TPS 的影响、原始 JSON 与复现命令
 
 ## 目录
 
@@ -69,6 +71,7 @@ workbench/
 ├── start.sh / stop.sh / restart.sh / uninstall.sh
 ├── reset-password.bat / reset-password.sh  本机管理员密码离线重置
 ├── requirements.txt / requirements-ocr.txt
+├── scripts/                开发侧工具：性能预算采样、推理基准、控制台词表覆盖率与评测
 └── README.md
 ```
 
@@ -647,6 +650,7 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 | GET/POST/DELETE | `/api/media/jobs`、`/api/media/jobs/{id}`、`/api/media/jobs/{id}/retry` | 生成任务列表、详情、重试与取消（按账号隔离） |
 | GET | `/api/admin/telemetry/now`、`/api/admin/telemetry/caps` | 当前采样快照与各采集通道能力（管理员） |
 | GET | `/api/admin/telemetry/series`、`/api/admin/telemetry/activity` | 历史曲线（1m / 5m / 1h / 24h / 7d）与前台活跃状态（管理员） |
+| GET | `/api/admin/telemetry/self` | 控制服务自身的 CPU / 内存 / 线程数与采样间隔（管理员） |
 | GET/POST | `/api/admin/downloads`、`/api/admin/downloads/settings` | 下载任务列表 / 新建、限速设置（管理员） |
 | POST | `/api/admin/downloads/{id}/pause`、`resume`、`cancel` | 暂停、续传、取消下载任务（管理员） |
 | GET/PATCH/DELETE | `/api/media/library`、`/api/media/library/{id}` | 素材库列表（类型 / 关键词 / 收藏）、改标签与收藏、删除（连磁盘文件） |
@@ -877,7 +881,7 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 .\\.venv\\Scripts\\python.exe -m pytest -q
 ```
 
-当前基线 **1011 passed / 2 skipped**（约 3 分 45 秒），覆盖健康检查、管理员初始化/登录、模型分类清单、未登录拦截、备份内容与恢复往返、迁移包和分享包内容校验、协作套件、文档生成、工作台定时任务的计划计算与增删改查，媒体这一层从契约到调度都有用例：媒体条目与大小上限、任务状态机与重试规则、五种视频方言与四种生图服务的请求体、逐条 Key 的掩码 / 保持 / 清除、复杂度打分与「简单走免费、复杂走付费」、固定服务仍兜底、失败自动换下一条与全失败汇总、FFmpeg 探测与降级、素材库增删改查，以及 GPU 调度这一条线：设备扫描与核显判据、显存预算与层数估算（含用最小 GGUF 头构造的用例）、装载登记 / 停止释放 / 换模型释放的预留账本、预留账本按设备汇总、多卡挑卡与计划候选、诊断页的 GPU / 预留 / 装载优先分组断言、降档后按实际层数登记、纯 CPU 与「运行时自陈 CPU」不登记、进程被杀后预留自愈、诊断排序与挑卡一致、构建选择不挑 CUDA 包、运行时后端日志解析、运行时设备枚举（Vulkan 双卡含 uma / CUDA 单卡 / 无枚举返回空）、Apple 统一内存的设备类型与「只扣一次」预算、Ollama 的 CPU 与指定 NVIDIA 卡环境变量映射、界面语言只放出翻完的语言、GBK / UTF-8 控制台输出解码；遥测这一层：未知值不冒充 0、unsupported 原样透传、GPU 曲线键别名与降采样、时间范围映射、采样间隔随前后台自适应、聚合跨桶落库与冷启动回读；下载这一层：分段下载字节精确、SHA 不符删文件、服务器不支持 Range 退回单流、429 退避后完成、暂停后续传、取消清理分段、限速设置持久化、Provider URL 生成。
+当前基线 **1016 passed / 2 skipped**（约 3 分 45 秒），覆盖健康检查、管理员初始化/登录、模型分类清单、未登录拦截、备份内容与恢复往返、迁移包和分享包内容校验、协作套件、文档生成、工作台定时任务的计划计算与增删改查，空闲占用相关的探活客户端、节点退避与硬件型号缓存也有独立用例；媒体这一层从契约到调度都有用例：媒体条目与大小上限、任务状态机与重试规则、五种视频方言与四种生图服务的请求体、逐条 Key 的掩码 / 保持 / 清除、复杂度打分与「简单走免费、复杂走付费」、固定服务仍兜底、失败自动换下一条与全失败汇总、FFmpeg 探测与降级、素材库增删改查，以及 GPU 调度这一条线：设备扫描与核显判据、显存预算与层数估算（含用最小 GGUF 头构造的用例）、装载登记 / 停止释放 / 换模型释放的预留账本、预留账本按设备汇总、多卡挑卡与计划候选、诊断页的 GPU / 预留 / 装载优先分组断言、降档后按实际层数登记、纯 CPU 与「运行时自陈 CPU」不登记、进程被杀后预留自愈、诊断排序与挑卡一致、构建选择不挑 CUDA 包、运行时后端日志解析、运行时设备枚举（Vulkan 双卡含 uma / CUDA 单卡 / 无枚举返回空）、Apple 统一内存的设备类型与「只扣一次」预算、Ollama 的 CPU 与指定 NVIDIA 卡环境变量映射、界面语言只放出翻完的语言、GBK / UTF-8 控制台输出解码；遥测这一层：未知值不冒充 0、unsupported 原样透传、GPU 曲线键别名与降采样、时间范围映射、采样间隔随前后台自适应、聚合跨桶落库与冷启动回读；下载这一层：分段下载字节精确、SHA 不符删文件、服务器不支持 Range 退回单流、429 退避后完成、暂停后续传、取消清理分段、限速设置持久化、Provider URL 生成。
 
 另有 5 条**浏览器交互冒烟**（Playwright），真起一个服务、真开浏览器点一遍：用户端登录、发消息收到流式回复、设置抽屉、控制台改品牌、分享页只读。它们默认跳过，因为要装浏览器内核：
 

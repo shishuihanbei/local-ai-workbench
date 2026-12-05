@@ -46,3 +46,9 @@ async def activity(body: ActivityBody, user: dict = Depends(admin_user)):
     if body.visible:
         telemetry.mark_visible(20)
     return {"ok": True, "interval": telemetry._interval()}
+
+
+@router.get("/self")
+async def self_usage(user: dict = Depends(admin_user)):
+    """控制服务自身的 CPU / 内存，给性能预算页对账用。"""
+    return telemetry.self_usage()

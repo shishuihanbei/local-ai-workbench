@@ -3,7 +3,7 @@ import { api } from "../shared/api.js";
 import { $, esc, uiToast } from "../shared/dom.js";
 import { translate } from "../shared/i18n.js";
 
-const S = { snap: null, series: null, range: "1m", timer: null, loading: false, caps: null };
+const S = { snap: null, series: null, range: "1m", timer: null, loading: false, caps: null, self: null };
 
 const RANGE_LABEL = { "1m": "1 分钟", "5m": "5 分钟", "1h": "1 小时", "24h": "24 小时", "7d": "7 天" };
 const STATUS_LABEL = {
@@ -39,6 +39,14 @@ function bar(percent, tone = "") {
   return `<div class="perf-bar"><span class="${tone}" style="width:${p.toFixed(1)}%"></span></div>`;
 }
 
+function selfText() {
+  const s = S.self;
+  if (!s) return "—";
+  const cpu = s.cpu === null || s.cpu === undefined ? "—" : `${s.cpu.toFixed(1)} %`;
+  const mem = s.private_mb === null || s.private_mb === undefined ? "—" : `${num(s.private_mb, 0)} MB`;
+  return `${cpu} · ${mem}`;
+}
+
 function providerChips() {
   const p = (S.snap && S.snap.providers) || {};
   return ["psutil", "nvml", "dxgi"].map((key) => {
@@ -68,6 +76,7 @@ function cpuBlock() {
       <div class="perf-metric"><span>磁盘读</span><b>${leafText(io.disk_read, " MB/s", 2)}</b></div>
       <div class="perf-metric"><span>磁盘写</span><b>${leafText(io.disk_write, " MB/s", 2)}</b></div>
       <div class="perf-metric"><span>磁盘容量</span><b>${diskPct(disk)}</b>${bar(diskPct(disk, true))}</div>
+      <div class="perf-metric"><span>工作台自身</span><b>${selfText()}</b></div>
     </div>
   </section>`;
 }
@@ -185,6 +194,7 @@ async function loadPerf(force = false) {
   try {
     const snap = await api("/api/admin/telemetry/now");
     S.snap = snap;
+    S.self = await api("/api/admin/telemetry/self");
     const keys = ["cpu.usage", "mem.percent"];
     (snap.gpus || []).forEach((g, i) => keys.push(`gpu.${i}.util`));
     S.series = await api(`/api/admin/telemetry/series?range=${encodeURIComponent(S.range)}&keys=${encodeURIComponent(keys.join(","))}`);
@@ -199,7 +209,7 @@ async function loadPerf(force = false) {
 export async function loadPerfPage() {
   await loadPerf(true);
   if (S.timer) clearInterval(S.timer);
-  S.timer = setInterval(() => loadPerf(), 3000);
+  S.timer = setInterval(() => loadPerf(), 2000);
 }
 
 export function stopPerfPage() {

@@ -123,3 +123,14 @@ def test_capabilities_reports_status_per_field():
     gpu = caps["gpus"][0]
     assert gpu["fields"]["util"]["status"] == "unsupported"
     assert gpu["fields"]["temp"]["status"] == "ok"
+
+def test_self_usage_shape():
+    first = T.self_usage()
+    assert first["pid"] > 0
+    assert first["private_mb"] and first["private_mb"] > 0
+    assert first["mem_status"] == "ok"
+    time.sleep(0.2)
+    second = T.self_usage()
+    assert second["cpu"] is not None and second["cpu"] >= 0
+    assert second["cpu_status"] == "ok"
+    assert second["threads"] >= 1

@@ -253,12 +253,20 @@ _PROFILE_CACHE: tuple[float, dict] = (0.0, {})
 _LLAMA_INFO_CACHE: dict[tuple[str, int], dict] = {}
 
 
-def profile(ttl: float = 30.0) -> dict:
-    """本机硬件画像。硬件几乎不变，短缓存避免控制台每次刷新都重新扫 WMI/nvidia-smi。"""
-    global _PROFILE_CACHE
+_STATIC_CACHE: tuple[float, dict] = (0.0, {})
+_STATIC_TTL = 300.0
+
+
+def _static() -> dict:
+    """型号类信息（显卡、CPU、指令集）几乎不变，5 分钟缓存一次。
+
+    gpus() 在 N 卡机器上会起一次 nvidia-smi 子进程，每 30 秒重扫一次
+    会让空闲时的后台 CPU 出现规律性尖峰；这部分没必要频繁刷。
+    """
+    global _STATIC_CACHE
     now = time.time()
-    if _PROFILE_CACHE[1] and now - _PROFILE_CACHE[0] <= ttl:
-        return dict(_PROFILE_CACHE[1])
+    if _STATIC_CACHE[1] and now - _STATIC_CACHE[0] <= _STATIC_TTL:
+        return dict(_STATIC_CACHE[1])
     vm = psutil.virtual_memory()
     cfg = load_config()
     data = {
@@ -268,15 +276,29 @@ def profile(ttl: float = 30.0) -> dict:
         "cpu": cpu_name(),
         "cores": psutil.cpu_count(logical=True),
         "avx2": has_avx2(),
-        "cpu_percent": psutil.cpu_percent(interval=0.5),
-        "ram_total_gb": round(vm.total / 2**30, 1),
-        "ram_free_gb": round(vm.available / 2**30, 1),
         "gpus": gpus(vm.total / 2**30),
-        "disks": disks(),
         "models_dir": cfg["models_dir"],
         "llama": llama_info(),
         "platform": platform.system().lower(),
     }
+    _STATIC_CACHE = (now, data)
+    return dict(data)
+
+
+def profile(ttl: float = 30.0) -> dict:
+    """本机硬件画像。型号类信息 5 分钟一次，内存/磁盘每次现取。"""
+    global _PROFILE_CACHE
+    now = time.time()
+    if _PROFILE_CACHE[1] and now - _PROFILE_CACHE[0] <= ttl:
+        return dict(_PROFILE_CACHE[1])
+    vm = psutil.virtual_memory()
+    data = dict(_static())
+    data.update({
+        "cpu_percent": psutil.cpu_percent(interval=0.5),
+        "ram_total_gb": round(vm.total / 2**30, 1),
+        "ram_free_gb": round(vm.available / 2**30, 1),
+        "disks": disks(),
+    })
     _PROFILE_CACHE = (now, data)
     return dict(data)
 

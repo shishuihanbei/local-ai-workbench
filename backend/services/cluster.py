@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 
 from ..db import execute, fetch_all, fetch_one
-from . import secrets_store, upstream
+from . import probe_http, secrets_store, upstream
 
 _active: dict[int, int] = {}
 _rr: dict[int, int] = {}
@@ -62,7 +62,7 @@ async def probe_node(node: dict) -> dict[str, Any]:
     headers = upstream.auth_header(key)
     t0 = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=8) as client:
+        async with probe_http.client(base, 8) as client:
             r = await client.get(f"{base}/models", headers=headers)
         ms = int((time.monotonic() - t0) * 1000)
         if r.status_code != 200:
@@ -110,11 +110,27 @@ async def refresh_node(node: dict | int) -> dict[str, Any]:
     return {**result, "status": status, "node_id": node["id"]}
 
 
+def probe_due(node: dict, now: float | None = None) -> bool:
+    """这一轮要不要探这个节点。
+
+    在线节点 30 秒一探；离线或在冷却期的节点 5 分钟一探，
+    免得每 30 秒往一个连不上的地址打一次超时，白烧后台 CPU。
+    """
+    now = time.time() if now is None else now
+    last = float(node.get("last_check_at") or 0)
+    cooling = float(node.get("cooldown_until") or 0) > now
+    gap = 300 if (cooling or str(node.get("status") or "") == "offline") else 30
+    return now - last >= gap
+
+
 async def refresh_all() -> list[dict[str, Any]]:
     nodes = await fetch_all("SELECT * FROM cluster_nodes WHERE enabled=1 ORDER BY id")
     if not nodes:
         return []
-    return list(await asyncio.gather(*(refresh_node(n) for n in nodes)))
+    due = [n for n in nodes if probe_due(n)]
+    if not due:
+        return []
+    return list(await asyncio.gather(*(refresh_node(n) for n in due)))
 
 
 def _public_node(row: dict) -> dict[str, Any]:

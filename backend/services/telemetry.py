@@ -487,6 +487,7 @@ async def _loop() -> None:
     while True:
         try:
             interval = _interval()
+            _state["ticks"] = _state.get("ticks", 0) + 1
             sample = _sample_once()
             _push(sample)
             if _state["visible_until"] > time.time():
@@ -647,3 +648,47 @@ def capabilities() -> dict[str, Any]:
         gpus.append({"index": gpu["index"], "name": gpu["name"], "fields": fields,
                      "dxgi": {k: {"status": v.get("st")} for k, v in (gpu.get("dxgi") or {}).items() if isinstance(v, dict)}})
     return {"providers": snap["providers"], "gpus": gpus}
+
+
+# --------------------------------------------------------------------------- 自身占用
+_SELF: dict[str, Any] = {"t": 0.0, "cpu": 0.0, "ema": None, "mem": None}
+_SELF_WINDOW = 10.0
+
+
+def self_usage() -> dict[str, Any]:
+    """控制服务进程自身的 CPU / 内存。
+
+    CPU 用约 10 秒的指数滑动平均（单核百分比）：页面刚打开时首屏渲染的瞬时尖峰
+    不该被当成常态展示，平滑后读数才和 5 分钟预算的实测口径对得上。
+    """
+    proc = psutil.Process(os.getpid())
+    now = time.monotonic()
+    try:
+        cpu = sum(proc.cpu_times()[:2])
+        mem = proc.memory_info()
+    except Exception:
+        return {"pid": os.getpid(), "cpu": None, "rss_mb": None, "private_mb": None,
+                "cpu_status": UNAVAILABLE, "mem_status": UNAVAILABLE}
+    global _SELF
+    last_t, last_cpu = _SELF["t"], _SELF["cpu"]
+    pct = None
+    ema = _SELF.get("ema")
+    if last_t and now > last_t:
+        inst = max(0.0, (cpu - last_cpu) / (now - last_t)) * 100
+        k = min(1.0, (now - last_t) / _SELF_WINDOW)
+        ema = inst if ema is None else ema * (1 - k) + inst * k
+        pct = round(ema, 2)
+    _SELF = {"t": now, "cpu": cpu, "ema": ema, "mem": mem}
+    threads = psutil.cpu_count() or 1
+    return {
+        "pid": os.getpid(),
+        "cpu": pct,
+        "cpu_of_total": None if pct is None else round(pct / threads, 3),
+        "rss_mb": round(mem.rss / 1048576, 1),
+        "private_mb": round(getattr(mem, "private", 0) / 1048576, 1),
+        "cpu_status": OK if pct is not None else UNAVAILABLE,
+        "mem_status": OK,
+        "threads": threads,
+        "ticks": _state.get("ticks", 0),
+        "interval": _interval(),
+    }
