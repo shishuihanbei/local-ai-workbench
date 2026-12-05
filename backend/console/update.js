@@ -96,11 +96,21 @@ function renderInfo(info) {
   const applyBtn = $("updateApplyBtn");
   const skipBtn = $("updateSkipBtn");
   const resumeBtn = $("updateResumeBtn");
+  const en = document.documentElement.getAttribute("data-locale") === "en";
   if (current) current.textContent = (info && info.current) || "—";
   if (latestWrap) latestWrap.hidden = !(info && info.latest);
-  if (latest) latest.textContent = (info && info.latest && info.latest.name) || (info && info.latest && info.latest.tag) || "—";
+  if (latest) {
+    // 英文界面下只显示版本号：Release 标题是仓库里写的中文，摆出来就是半中半英
+    const l = info && info.latest;
+    latest.textContent = l ? (en ? (l.tag || l.version || "—") : (l.name || l.tag || "—")) : "—";
+  }
   if (notes) {
-    const body = info && info.latest && info.latest.body ? String(info.latest.body).trim() : "";
+    const raw = info && info.latest && info.latest.body ? String(info.latest.body).trim() : "";
+    // 更新说明是 GitHub 上用中文写的，英文界面不整段搬中文，只给一句英文提示和链接
+    const url = (info && info.latest && info.latest.html_url) || "";
+    const body = en
+      ? (raw ? `Release notes are written in Chinese on GitHub. Open the release page to read them${url ? `: ${url}` : "."}` : "")
+      : raw;
     notes.textContent = body;
     notes.hidden = !body;
   }
