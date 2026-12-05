@@ -8,8 +8,8 @@
 | 项 | 数量 |
 | --- | --- |
 | 静态文案总数 | 3,545 |
-| 已翻译（外壳 + 概览 + 5 个常用页） | 640（18.1%） |
-| 待翻译 | 2,905 |
+| 已翻译（外壳 + 概览 + 部署 + 数据库 + 工具 + 知识库等 16 个页） | 1,203（33.9%） |
+| 待翻译 | 2,342 |
 | 动态模板（含 `${}`，需改代码，另排期） | 532 |
 
 `en` 仍不在 `READY_LOCALES`，语言下拉只有「简体中文」；切 `en` 返回 400。
@@ -18,17 +18,17 @@
 
 | 文件 | 缺译 | 说明 |
 | --- | --- | --- |
-| `backend/console/index.html` | 1167 | 30 个 pane 的静态文案；外壳 + 概览已做完，剩余 28 个 pane |
-| `backend/console/tabs.js` | 733 | 页签切换、命令面板、各类长提示 |
-| `backend/console/models.js` | 176 | 模型页卡片、下载/加载状态与提示 |
-| `backend/console/panels/data.js` | 143 | 备份 / 迁移 / 数据库 / 审计 |
-| `backend/console/panels/observe.js` | 128 | 调用记录、诊断 |
-| `backend/console/panels/ops.js` | 101 | 部署、算力、网络 |
+| `backend/console/index.html` | 604 | 30 个 pane 的静态文案；外壳 + 概览已做完，剩余 28 个 pane |
+| `backend/console/tabs.js` | 725 | 页签切换、命令面板、各类长提示 |
+| `backend/console/models.js` | 174 | 模型页卡片、下载/加载状态与提示 |
+| `backend/console/panels/data.js` | 134 | 备份 / 迁移 / 数据库 / 审计 |
+| `backend/console/panels/observe.js` | 125 | 调用记录、诊断 |
+| `backend/console/panels/ops.js` | 97 | 部署、算力、网络 |
 | `backend/console/panels/content.js` | 105 | 知识库、资料、记忆 |
 | `backend/console/panels/people.js` | 77 | 用户、伙伴、小队、服务台 |
 | `backend/console/session.js` | 86 | 用户端会话相关（控制台引用部分） |
-| `backend/console/panels/tools.js` | 77 | 工具、MCP |
-| `backend/console/panels/prompts.js` | 63 | 提示词、预设、技能 |
+| `backend/console/panels/tools.js` | 72 | 工具、MCP |
+| `backend/console/panels/prompts.js` | 61 | 提示词、预设、技能 |
 | `backend/console/setup-wizard.js` | 47 | 部署向导 |
 | 其余小文件 | 剩余零头 | `front.js`、`api.js`、`dom.js`、`panels/*` 其他 |
 
