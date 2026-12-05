@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 
 from ..db import execute, fetch_all, fetch_one
-from . import probe_http, secrets_store, upstream
+from . import agent_link, probe_http, secrets_store, upstream
 
 _active: dict[int, int] = {}
 _rr: dict[int, int] = {}
@@ -92,6 +92,9 @@ async def refresh_node(node: dict | int) -> dict[str, Any]:
         node = await fetch_one("SELECT * FROM cluster_nodes WHERE id=?", (node,)) or {}
     if not node:
         return {"ok": False, "detail": "节点不存在"}
+    if int(node.get("maintenance") or 0):
+        return {"ok": False, "models": [], "latency_ms": 0, "detail": "维护中，暂不探测",
+                "status": "maintenance", "node_id": node["id"]}
     result = await probe_node(node)
     now = time.time()
     status = "online" if result["ok"] else "offline"
@@ -124,7 +127,10 @@ def probe_due(node: dict, now: float | None = None) -> bool:
 
 
 async def refresh_all() -> list[dict[str, Any]]:
-    nodes = await fetch_all("SELECT * FROM cluster_nodes WHERE enabled=1 ORDER BY id")
+    # 代理节点（pair_state=active）的活/死以心跳为准，不再打 /v1/models：
+    # 否则一台关机的机器每 5 分钟还要等一次 8 秒超时。
+    nodes = await fetch_all(
+        "SELECT * FROM cluster_nodes WHERE enabled=1 AND pair_state<>'active' ORDER BY id")
     if not nodes:
         return []
     due = [n for n in nodes if probe_due(n)]
@@ -139,6 +145,13 @@ def _public_node(row: dict) -> dict[str, Any]:
         key = secrets_store.decrypt(row.get("api_key") or "")
     except Exception:
         key = ""
+    telemetry: dict[str, Any] = {}
+    try:
+        raw = json.loads(row.get("telemetry") or "{}")
+        telemetry = raw if isinstance(raw, dict) else {}
+    except Exception:
+        telemetry = {}
+    last_seen = float(row.get("last_seen_at") or 0)
     return {
         "id": row["id"],
         "name": row["name"],
@@ -159,6 +172,13 @@ def _public_node(row: dict) -> dict[str, Any]:
         "cooling_seconds": cooling_left(row),
         "note": row.get("note") or "",
         "active": active_count(row["id"]),
+        "pair_state": row.get("pair_state") or "manual",
+        "agent_version": row.get("agent_version") or "",
+        "has_agent": bool(row.get("token_hash")),
+        "maintenance": bool(int(row.get("maintenance") or 0)),
+        "last_seen_at": last_seen or None,
+        "seen_seconds": int(time.time() - last_seen) if last_seen else None,
+        "telemetry": telemetry,
     }
 
 
@@ -366,9 +386,10 @@ async def candidates(pool_name: str) -> tuple[dict | None, list[dict[str, Any]]]
     rows = await fetch_all(
         "SELECT m.id member_id,m.node_id,m.remote_model,m.weight member_weight,m.enabled member_enabled,"
         "n.name node_name,n.base_url,n.api_key,n.weight node_weight,n.status,n.max_concurrency,n.latency_ms,"
-        "n.cooldown_until,n.fail_count "
+        "n.cooldown_until,n.fail_count,n.maintenance,n.pair_state "
         "FROM cluster_members m JOIN cluster_nodes n ON n.id=m.node_id "
-        "WHERE m.pool_id=? AND m.enabled=1 AND n.enabled=1 ORDER BY m.id", (pool["id"],))
+        "WHERE m.pool_id=? AND m.enabled=1 AND n.enabled=1 AND n.maintenance=0 "
+        "AND n.pair_state<>'pending' ORDER BY m.id", (pool["id"],))
     items: list[dict[str, Any]] = []
     now = time.time()
     for row in rows:
@@ -433,6 +454,7 @@ async def candidates(pool_name: str) -> tuple[dict | None, list[dict[str, Any]]]
 async def _monitor_loop() -> None:
     while True:
         try:
+            await agent_link.sweep()
             await refresh_all()
         except asyncio.CancelledError:
             raise

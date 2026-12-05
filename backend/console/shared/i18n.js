@@ -344,9 +344,11 @@ export async function initI18n() {
 export async function setLocale(code) {
   try {
     await api("/api/i18n/admin/locale", { method: "PATCH", body: { locale: code } });
-    await initI18n();
   } catch (e) {
     fillSelect();
     throw e;
   }
+  // 整页翻译是「中文原文 → 译文」的单向替换，切回中文时原句已经找不回来了，
+  // 所以换语言后整页重载，保证任何方向切换都不会留下半中半英。
+  location.reload();
 }

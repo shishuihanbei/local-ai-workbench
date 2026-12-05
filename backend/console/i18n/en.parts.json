@@ -93,5 +93,6 @@
   "阿里云短信控制台": "Alibaba Cloud SMS console",
   "阿里云邮件推送": "Alibaba Cloud DirectMail",
   "附件上传与解析": "Attachment upload and parsing",
-  "页面即将自动刷新": "the page will refresh automatically"
+  "页面即将自动刷新": "the page will refresh automatically",
+  "利用率不支持": "utilization unavailable"
 }

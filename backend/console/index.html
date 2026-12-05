@@ -2014,6 +2014,31 @@ ollama pull qwen2.5:7b
 
     <section class="cards" id="clusterCards"></section>
 
+    <section class="panel" id="clusterAgentPanel">
+      <div class="panel-head">
+        <h2>节点代理（自动上报）</h2>
+        <div class="panel-tools">
+          <span class="hint">在那台机器上跑一条命令，CPU / 内存 / 显卡自动出现在下面的节点表里</span>
+          <button class="btn small" id="clusterPairBtn" title="生成一个 6 位配对码，10 分钟内有效">生成配对码</button>
+        </div>
+      </div>
+      <div id="clusterPairBox" hidden>
+        <div class="cluster-pair-code">
+          <span id="clusterPairCode" class="mono" title="点一下复制">------</span>
+          <span class="hint" id="clusterPairTtl"></span>
+        </div>
+        <pre class="cluster-pair-cmd" id="clusterPairCmd"></pre>
+        <p class="hint">配对码只能加一台机器，用过即作废。批准后代理会把令牌存到本机，以后重启不用再配对。</p>
+      </div>
+      <div class="table-wrap" id="clusterPendingWrap" hidden>
+        <table class="tbl">
+          <thead><tr><th>待批准机器</th><th>推理地址</th><th>代理版本</th><th>操作</th></tr></thead>
+          <tbody id="clusterPendingRows"></tbody>
+        </table>
+      </div>
+      <p class="hint" id="clusterPendingHint">没有待批准的机器。没有代理也可以手工填地址加节点，两种方式可混用。</p>
+    </section>
+
     <div class="cluster-grid">
       <section class="panel">
         <div class="panel-head">

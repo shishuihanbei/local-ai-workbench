@@ -29,6 +29,28 @@ document.addEventListener("click", async (ev) => {
       return;
     }
     if (t.id === "clusterNodeSave") { await clusterSaveNode(); return; }
+    if (t.id === "clusterPairBtn") { await clusterMakeCode(); return; }
+    if (t.dataset.clusterApprove) {
+      await api(`/api/admin/cluster/nodes/${t.dataset.clusterApprove}/approve`, { method: "POST" });
+      await loadClusterPage();
+      uiToast("已批准，代理几秒内会来领令牌");
+      return;
+    }
+    if (t.dataset.clusterReject) {
+      if (!await confirmInline("拒绝这台机器？它的代理会一直停在等批准。", "拒绝")) return;
+      await api(`/api/admin/cluster/nodes/${t.dataset.clusterReject}/reject`, { method: "POST" });
+      await loadClusterPage();
+      uiToast("已拒绝");
+      return;
+    }
+    if (t.dataset.clusterNodeMaint) {
+      const on = t.dataset.maintOn === "1";
+      await api(`/api/admin/cluster/nodes/${t.dataset.clusterNodeMaint}/maintenance`,
+        { method: "POST", body: JSON.stringify({ on }) });
+      await loadClusterPage();
+      uiToast(on ? "已标为维护，不再接新请求" : "已恢复接活");
+      return;
+    }
     if (t.id === "clusterNodeProbe") { await clusterProbe(); return; }
     if (t.id === "clusterNodeCancel") { resetClusterNodeForm(); return; }
     if (t.id === "clusterPoolSave") { await clusterSavePool(); return; }

@@ -1,6 +1,6 @@
 # 本地 AI 工作台
 
-> 当前版本 **0.16.1.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
+> 当前版本 **0.17.0.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
 
 单进程部署：FastAPI 后端 + 用户前端 + 管理控制台 + OpenAI 兼容 API。模型在本机运行，对话记录存本机 SQLite，不经过云端。
 
@@ -56,6 +56,8 @@ workbench/
 │   ├── core/auth/models/skills/…/*.js  12 个域脚本（见手册 4.1）
 │   ├── app.css / app.ui.css
 │   └── favicon.svg
+├── agent/
+│   └── workbench_agent.py   节点代理：单文件、只往外连，配对 + 心跳上报遥测
 ├── data/
 │   ├── workbench.db         账号、会话、消息、调用记录、API Key、第三方身份
 │   ├── config.json          端口、上游地址、模型目录等
@@ -405,13 +407,23 @@ llama.cpp、Ollama、LM Studio、vLLM 在部署页是**同一套按钮、同一�
 4. 新建模型池，填统一模型名，例如 `qwen3-8b-pool`，把节点逐个加为成员，填每台机器上的真实模型名。
 5. 调用时模型名填池名；地址仍是 `http://127.0.0.1:9100/v1`，API Key 用「API」页生成的用户 Key。
 
+也可以不填地址，改用**节点代理**自动接入（0.17.0.0 起）：
+
+1. 控制台「算力」页 →「节点代理（自动上报）」→ 生成配对码（6 位，10 分钟有效，只能用一次）。
+2. 在那台机器上跑：`python agent/workbench_agent.py --controller http://192.168.5.38:9100 --code 123456 --name nas`
+3. 回到控制台，在待批准列表里点「批准」；代理 3 秒内领到令牌并存到本机，之后重启不用再配对。
+4. 节点表里会直接显示这台机器的 CPU、内存、显卡利用率和显存、心跳时间，以及代理版本。
+
+代理只往外连控制台，**不监听端口、不执行远程命令、不读写控制台目录**；控制端只存令牌的 `sha256`，令牌只在批准后交给代理一次。装 `psutil` 才能看 CPU / 内存，有 `nvidia-smi` 才能看显卡，都没有也不影响加入与调度。
+
 **调度规则**
 
 - 加权最少连接：按 `当前并发 / 权重` 排序，越闲越优先；成员权重和节点权重相乘。
 - 轮询：按成员顺序轮流。
 - 在线节点优先，未检查节点次之，离线节点最后尝试。
 - 非流式和流式都支持故障转移；流式只在**还没有吐出第一个字**之前换机器，已经开始输出后中断不会重试，避免把半句话接到另一台机器。
-- 健康检查默认每 30 秒探测一次 `/v1/models`，也可以在页面点“检查全部”。
+- 健康检查默认每 30 秒探测一次 `/v1/models`，也可以在页面点“检查全部”；走节点代理的节点改成看心跳，90 秒没有心跳记离线，不再对关机机器反复发超时请求。
+- 节点可以标「维护」：维护中不接新请求，正在跑的不受影响；心跳照收，但状态不会被改回在线。
 
 **和「自定义 OpenAI 兼容」的区别**
 
@@ -863,7 +875,7 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 
 ## 数据库版本
 
-`data/workbench.db` 内有 `schema_migrations` 表，启动时按版本号执行迁移，不再依赖零散的 `ALTER TABLE`。新增迁移写在 `backend/db.py` 的 `MIGRATIONS` 列表里，必须按顺序追加，不改已执行过的迁移。当前最新是 34（`media_layer`，媒体素材表 `media_assets`）；33 是 `cluster_cooldown` 算力节点冷却；32 是 `audit_trace` 审计 Trace；31 是 `mcp_servers`；30 是 `tool_roles` 工具角色；29 是 `message_feedback` 消息反馈；28 是 `custom_tools` 自定义工具；27 是 `model_presets` 模型预设；26 是 `hybrid_assist` 任务运行路由字段与云端补强审计表 `assist_logs`；25 是 `task_p2_triggers` 任务触发与投递；24 是 `task_agent_fields`；23 是 `front_features` 前台功能开关；22 是 `prompt_center`；21 是 `generated_file_expiry`；20 是 `upload_parse_state`；19 是 `workbench_multi_skills`；18 是 `workbench_capabilities`；17 是 `workbench_templates`；16 是 `task_web`；15 是 `workbench_tasks`；此前 14 是生成本地文件、13 是协作套件、12 是内容安全、11 是算力池。
+`data/workbench.db` 内有 `schema_migrations` 表，启动时按版本号执行迁移，不再依赖零散的 `ALTER TABLE`。新增迁移写在 `backend/db.py` 的 `MIGRATIONS` 列表里，必须按顺序追加，不改已执行过的迁移。当前最新是 35（`cluster_agent`，节点代理的配对 / 令牌 / 遥测 / 维护态字段）；34 是 `media_layer` 媒体素材表 `media_assets`；33 是 `cluster_cooldown` 算力节点冷却；32 是 `audit_trace` 审计 Trace；31 是 `mcp_servers`；30 是 `tool_roles` 工具角色；29 是 `message_feedback` 消息反馈；28 是 `custom_tools` 自定义工具；27 是 `model_presets` 模型预设；26 是 `hybrid_assist` 任务运行路由字段与云端补强审计表 `assist_logs`；25 是 `task_p2_triggers` 任务触发与投递；24 是 `task_agent_fields`；23 是 `front_features` 前台功能开关；22 是 `prompt_center`；21 是 `generated_file_expiry`；20 是 `upload_parse_state`；19 是 `workbench_multi_skills`；18 是 `workbench_capabilities`；17 是 `workbench_templates`；16 是 `task_web`；15 是 `workbench_tasks`；此前 14 是生成本地文件、13 是协作套件、12 是内容安全、11 是算力池。
 
 评测云端补强和通用 Agent 时，先启动服务，再用同一批用例跑：
 
@@ -881,7 +893,7 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 .\\.venv\\Scripts\\python.exe -m pytest -q
 ```
 
-当前基线 **1020 passed / 2 skipped**（约 3 分 45 秒），覆盖健康检查、管理员初始化/登录、模型分类清单、未登录拦截、备份内容与恢复往返、迁移包和分享包内容校验、协作套件、文档生成、工作台定时任务的计划计算与增删改查，空闲占用相关的探活客户端、节点退避、硬件型号缓存、平台检测的事件失效与版本子进程缓存、引擎清单缓存、配置缓存保存后立即可见也有独立用例；媒体这一层从契约到调度都有用例：媒体条目与大小上限、任务状态机与重试规则、五种视频方言与四种生图服务的请求体、逐条 Key 的掩码 / 保持 / 清除、复杂度打分与「简单走免费、复杂走付费」、固定服务仍兜底、失败自动换下一条与全失败汇总、FFmpeg 探测与降级、素材库增删改查，以及 GPU 调度这一条线：设备扫描与核显判据、显存预算与层数估算（含用最小 GGUF 头构造的用例）、装载登记 / 停止释放 / 换模型释放的预留账本、预留账本按设备汇总、多卡挑卡与计划候选、诊断页的 GPU / 预留 / 装载优先分组断言、降档后按实际层数登记、纯 CPU 与「运行时自陈 CPU」不登记、进程被杀后预留自愈、诊断排序与挑卡一致、构建选择不挑 CUDA 包、运行时后端日志解析、运行时设备枚举（Vulkan 双卡含 uma / CUDA 单卡 / 无枚举返回空）、Apple 统一内存的设备类型与「只扣一次」预算、Ollama 的 CPU 与指定 NVIDIA 卡环境变量映射、界面语言只放出翻完的语言、GBK / UTF-8 控制台输出解码；遥测这一层：未知值不冒充 0、unsupported 原样透传、GPU 曲线键别名与降采样、时间范围映射、采样间隔随前后台自适应、聚合跨桶落库与冷启动回读；下载这一层：分段下载字节精确、SHA 不符删文件、服务器不支持 Range 退回单流、429 退避后完成、暂停后续传、取消清理分段、限速设置持久化、Provider URL 生成。
+当前基线 **1027 passed / 2 skipped**（约 3 分 45 秒），覆盖健康检查、管理员初始化/登录、模型分类清单、未登录拦截、备份内容与恢复往返、迁移包和分享包内容校验、协作套件、文档生成、工作台定时任务的计划计算与增删改查，空闲占用相关的探活客户端、节点退避、硬件型号缓存、平台检测的事件失效与版本子进程缓存、引擎清单缓存、配置缓存保存后立即可见也有独立用例；媒体这一层从契约到调度都有用例：媒体条目与大小上限、任务状态机与重试规则、五种视频方言与四种生图服务的请求体、逐条 Key 的掩码 / 保持 / 清除、复杂度打分与「简单走免费、复杂走付费」、固定服务仍兜底、失败自动换下一条与全失败汇总、FFmpeg 探测与降级、素材库增删改查，以及 GPU 调度这一条线：设备扫描与核显判据、显存预算与层数估算（含用最小 GGUF 头构造的用例）、装载登记 / 停止释放 / 换模型释放的预留账本、预留账本按设备汇总、多卡挑卡与计划候选、诊断页的 GPU / 预留 / 装载优先分组断言、降档后按实际层数登记、纯 CPU 与「运行时自陈 CPU」不登记、进程被杀后预留自愈、诊断排序与挑卡一致、构建选择不挑 CUDA 包、运行时后端日志解析、运行时设备枚举（Vulkan 双卡含 uma / CUDA 单卡 / 无枚举返回空）、Apple 统一内存的设备类型与「只扣一次」预算、Ollama 的 CPU 与指定 NVIDIA 卡环境变量映射、界面语言只放出翻完的语言、切语言整页重载、GBK / UTF-8 控制台输出解码；节点代理这一层：配对码一次性与按 IP 限流、注册 → 批准 → 领令牌、库里只存令牌哈希、心跳写入遥测与在线状态、维护态不被心跳改回在线且调度跳过、恢复后清掉维护备注、管理接口 on / maintenance 两种字段名、缺参数返回 400、老显卡利用率 `[N/A]` 仍保留显卡、超时无心跳记离线、代理节点不进 HTTP 探测；遥测这一层：未知值不冒充 0、unsupported 原样透传、GPU 曲线键别名与降采样、时间范围映射、采样间隔随前后台自适应、聚合跨桶落库与冷启动回读；下载这一层：分段下载字节精确、SHA 不符删文件、服务器不支持 Range 退回单流、429 退避后完成、暂停后续传、取消清理分段、限速设置持久化、Provider URL 生成。
 
 另有 5 条**浏览器交互冒烟**（Playwright），真起一个服务、真开浏览器点一遍：用户端登录、发消息收到流式回复、设置抽屉、控制台改品牌、分享页只读。它们默认跳过，因为要装浏览器内核：
 

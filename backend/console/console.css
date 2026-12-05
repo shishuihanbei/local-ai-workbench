@@ -1585,7 +1585,11 @@ body.guide-open { overflow: hidden; }
 .hero-cluster { background: linear-gradient(135deg, #1f335f 0%, #2f4e86 55%, #3d6a9e 100%); }
 .cluster-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, .9fr); gap: 20px; align-items: start; }
 .cluster-node-table td { vertical-align: middle; }
-.cluster-node-table .node-name { font-weight: 700; color: var(--text); }
+.cluster-node-table { min-width: 860px; }
+.cluster-node-table th:nth-child(1), .cluster-node-table td:nth-child(1) { min-width: 104px; }
+.cluster-node-table th:nth-child(2), .cluster-node-table td:nth-child(2) { min-width: 168px; white-space: nowrap; }
+.cluster-node-table th:nth-child(3), .cluster-node-table td:nth-child(3) { min-width: 190px; }
+.cluster-node-table .node-name { font-weight: 700; color: var(--text); word-break: keep-all; }
 .cluster-node-table .node-models { display: flex; gap: 4px; flex-wrap: wrap; max-width: 220px; }
 .cluster-node-table .node-models .badge { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cluster-form-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
@@ -1603,6 +1607,15 @@ body.guide-open { overflow: hidden; }
 .cluster-dist-item .bar { flex: 1; height: 8px; border-radius: 99px; background: #eef1f7; overflow: hidden; }
 .cluster-dist-item .bar span { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #6d8df7, #4f6ef7); }
 .cluster-dist-item .num { min-width: 38px; text-align: right; color: var(--muted); }
+.cluster-pair-code { display: flex; align-items: baseline; gap: 12px; margin: 4px 0 10px; }
+.cluster-pair-code span.mono { font-size: 30px; font-weight: 700; letter-spacing: 6px; color: var(--text); cursor: copy; }
+.cluster-pair-cmd { white-space: pre-wrap; word-break: break-all; background: #0f172a; color: #dbeafe; border-radius: 10px; padding: 12px 14px; font-size: 12px; line-height: 1.6; margin: 0 0 10px; max-height: 180px; overflow: auto; }
+.cluster-node-metrics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 5px; font-size: 11.5px; color: var(--muted); }
+.cluster-node-metrics span { white-space: nowrap; }
+.cluster-node-metrics b { color: var(--text); font-weight: 600; }
+#clusterAgentPanel { margin-top: 18px; }
+#clusterNodeFormPanel .panel-head { flex-wrap: wrap; row-gap: 4px; }
+#clusterNodeFormPanel h2 { white-space: nowrap; }
 .cluster-offline td { opacity: .72; }
 .cluster-empty { text-align: center; color: var(--muted); padding: 26px 10px !important; }
 @media (max-width: 980px) {

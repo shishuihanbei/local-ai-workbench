@@ -30,7 +30,8 @@ from .errors import DEFAULT_CODE_BY_STATUS, API_VERSION, catalog, error_body
 from .version import ASSET_VERSION, VERSION
 from . import logbus
 from .db import init_db, close_shared
-from .routers import (admin, apikeys, auth, auth_admin, branding, chat, cluster, collab, database,
+from .routers import (admin, apikeys, auth, auth_admin, branding, chat, cluster,
+                      cluster_agent, collab, database,
                       downloads, engines,
                       files, front as front_admin, i18n, kb,
                       library, media as media_api, memory,
@@ -350,6 +351,7 @@ async def on_validation_error(request: Request, exc: RequestValidationError):
 for r in (auth.router, auth_admin.router, branding.router, users.router, chat.router, files.router, files.exports_router,
           models.router, kb.router, kb.my_router, library.admin_router, library.my_router,
           ops.router, system.router, admin.router, apikeys.router, cluster.router,
+          cluster_agent.router,
           database.router, openai_api.router, memory.router, my_memory.router,
           prompt_admin.router,
           front_admin.router, front_admin.admin_router,

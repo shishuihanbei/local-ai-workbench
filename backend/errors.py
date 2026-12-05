@@ -285,6 +285,7 @@ FRONT_ICON_INVALID = "front_icon_invalid"
 FRONT_ICON_NOT_FOUND = "front_icon_not_found"
 CLUSTER_NODE_INVALID = "cluster_node_invalid"
 CLUSTER_NODE_NOT_FOUND = "cluster_node_not_found"
+CLUSTER_BAD_REQUEST = "cluster_bad_request"
 ENGINE_UNKNOWN = "engine_unknown"
 ENGINE_CONFIG_INVALID = "engine_config_invalid"
 APIKEY_INVALID = "apikey_invalid"
@@ -545,6 +546,7 @@ CODE_LABELS: dict[str, str] = {
     "front_icon_not_found": "前台图标不存在",
     "cluster_node_invalid": "算力池节点配置不合法",
     "cluster_node_not_found": "算力池节点不存在",
+    "cluster_bad_request": "算力池请求参数不对",
     "engine_unknown": "未知的独立引擎",
     "engine_config_invalid": "引擎配置不合法",
     "apikey_invalid": "API 密钥配置不合法",
@@ -643,6 +645,7 @@ BUSINESS_CODES = (
     FRONT_ICON_NOT_FOUND,
     CLUSTER_NODE_INVALID,
     CLUSTER_NODE_NOT_FOUND,
+    CLUSTER_BAD_REQUEST,
     ENGINE_UNKNOWN,
     ENGINE_CONFIG_INVALID,
     APIKEY_INVALID,

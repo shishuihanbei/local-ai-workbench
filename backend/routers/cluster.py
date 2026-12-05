@@ -8,11 +8,11 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ..errors import (
-    CLUSTER_NODE_INVALID, CLUSTER_NODE_NOT_FOUND, error,
+    CLUSTER_NODE_INVALID, CLUSTER_NODE_NOT_FOUND, CLUSTER_BAD_REQUEST, error,
 )
 from ..db import audit
 from ..security import admin_user
-from ..services import cluster, secrets_store
+from ..services import agent_link, cluster, secrets_store
 
 router = APIRouter(prefix="/api/admin/cluster", tags=["cluster"])
 
@@ -84,18 +84,64 @@ def _public_pool(p: dict) -> dict:
 async def overview(user: dict = Depends(admin_user)):
     nodes = await cluster.list_nodes()
     pools = await cluster.list_pools()
+    pending = await agent_link.pending_nodes()
+    agents = sum(1 for n in nodes if n["has_agent"])
     stats = {
         "nodes": len(nodes),
         "online": sum(1 for n in nodes if n["status"] == "online"),
         "active": sum(n["active"] for n in nodes),
         "pools": sum(1 for p in pools if p["enabled"]),
         "pool_models": [p["name"] for p in pools if p["enabled"]],
+        "agents": agents,
+        "pending": len(pending),
+        "maintenance": sum(1 for n in nodes if n["maintenance"]),
     }
-    return {"nodes": nodes, "pools": pools, "stats": stats,
+    return {"nodes": nodes, "pools": pools, "stats": stats, "pending": pending,
+            "pair_ttl": int(agent_link.PAIR_TTL),
+            "seen_grace": int(agent_link.SEEN_GRACE),
             "strategies": [
                 {"key": "weighted_least", "label": "加权最少连接"},
                 {"key": "round_robin", "label": "轮询"},
             ]}
+
+
+@router.post("/pairing")
+async def new_pairing_code(user: dict = Depends(admin_user)):
+    """生成一次性配对码，给另一台机器上的代理用。"""
+    data = agent_link.new_code(int(user.get("id") or 0))
+    await audit(user, "cluster.pair.code", detail="生成节点配对码")
+    return {"ok": True, **data}
+
+
+@router.post("/nodes/{node_id}/approve")
+async def approve_node(node_id: int, user: dict = Depends(admin_user)):
+    try:
+        result = await agent_link.approve(node_id)
+    except ValueError as exc:
+        raise error(400, str(exc), CLUSTER_NODE_INVALID)
+    await audit(user, "cluster.node.approve", target=str(node_id))
+    return result
+
+
+@router.post("/nodes/{node_id}/reject")
+async def reject_node(node_id: int, user: dict = Depends(admin_user)):
+    await agent_link.reject(node_id)
+    await audit(user, "cluster.node.reject", target=str(node_id))
+    return {"ok": True}
+
+
+@router.post("/nodes/{node_id}/maintenance")
+async def toggle_maintenance(node_id: int, body: dict[str, Any], user: dict = Depends(admin_user)):
+    raw = body.get("on", body.get("maintenance"))
+    if raw is None:
+        raise error(400, "缺少 on 参数（true 进维护 / false 恢复）", CLUSTER_BAD_REQUEST)
+    try:
+        result = await agent_link.set_maintenance(node_id, bool(raw))
+    except ValueError as exc:
+        raise error(400, str(exc), CLUSTER_NODE_NOT_FOUND)
+    await audit(user, "cluster.node.maintenance", target=str(node_id),
+                detail="进入维护" if result["maintenance"] else "恢复接活")
+    return result
 
 
 @router.post("/probe")

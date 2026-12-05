@@ -1508,6 +1508,33 @@ async def _migration_034_media_layer(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_035_cluster_agent(db: aiosqlite.Connection) -> None:
+    """节点代理：短时配对码加入、心跳上报遥测、维护态。
+
+    - pair_state: manual（手工填地址）/ pending（等批准）/ active（代理已接管）
+    - token_hash: 代理心跳用的令牌，只存 sha256，明文只在批准时返回一次
+    - telemetry: 最近一次心跳里的 CPU/内存/GPU 快照（JSON）
+    - maintenance: 1 时调度直接跳过，界面显示「维护中」
+    """
+    await _add_column(db, "cluster_nodes", "pair_state",
+                      "pair_state TEXT NOT NULL DEFAULT 'manual'")
+    await _add_column(db, "cluster_nodes", "token_hash",
+                      "token_hash TEXT NOT NULL DEFAULT ''")
+    await _add_column(db, "cluster_nodes", "token_sealed",
+                      "token_sealed TEXT NOT NULL DEFAULT ''")
+    await _add_column(db, "cluster_nodes", "claim_hash",
+                      "claim_hash TEXT NOT NULL DEFAULT ''")
+    await _add_column(db, "cluster_nodes", "agent_version",
+                      "agent_version TEXT NOT NULL DEFAULT ''")
+    await _add_column(db, "cluster_nodes", "telemetry",
+                      "telemetry TEXT NOT NULL DEFAULT '{}'")
+    await _add_column(db, "cluster_nodes", "last_seen_at",
+                      "last_seen_at REAL NOT NULL DEFAULT 0")
+    await _add_column(db, "cluster_nodes", "maintenance",
+                      "maintenance INTEGER NOT NULL DEFAULT 0")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1543,6 +1570,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (32, "audit_trace", _migration_032_audit_trace),
     (33, "cluster_cooldown", _migration_033_cluster_cooldown),
     (34, "media_layer", _migration_034_media_layer),
+    (35, "cluster_agent", _migration_035_cluster_agent),
 ]
 
 

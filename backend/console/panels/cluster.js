@@ -5,9 +5,38 @@ import { api } from "../shared/api.js";
 import { esc, uiToast, $ } from "../shared/dom.js";
 
 function clusterStatusBadge(status) {
-  const m = { online: ["good", "在线"], offline: ["bad", "离线"], unknown: ["unknown", "未检查"] };
+  const m = {
+    online: ["good", "在线"], offline: ["bad", "离线"], unknown: ["unknown", "未检查"],
+    maintenance: ["warn", "维护中"], pending: ["unknown", "等批准"],
+  };
   const v = m[status] || m.unknown;
   return `<span class="badge ${v[0]}">${v[1]}</span>`;
+}
+
+function clusterBytes(mb) {
+  const value = Number(mb || 0);
+  if (!value) return "0";
+  return value >= 1024 ? (value / 1024).toFixed(1) + " GB" : Math.round(value) + " MB";
+}
+
+function clusterNodeMetrics(n) {
+  if (!n.has_agent) return "";
+  const t = n.telemetry || {};
+  const parts = [];
+  if (t.cpu !== undefined && t.cpu !== null) parts.push(`CPU <b>${Number(t.cpu).toFixed(0)}%</b>`);
+  if (Number(t.ram_total || 0) > 0) {
+    parts.push(`内存 <b>${clusterBytes(t.ram_used)}</b> / ${clusterBytes(t.ram_total)}`);
+  }
+  const gpu = (t.gpu || [])[0];
+  if (gpu) {
+    const mem = Number(gpu.mem_total || 0) ? ` · ${clusterBytes(gpu.mem_used)}/${clusterBytes(gpu.mem_total)}` : "";
+    const util = gpu.util_known === false ? "利用率不支持" : `<b>${Number(gpu.util || 0).toFixed(0)}%</b>`;
+    parts.push(`${esc(gpu.name || "GPU")} ${util}${mem}`);
+  }
+  if (n.seen_seconds !== null && n.seen_seconds !== undefined) {
+    parts.push(`心跳 ${n.seen_seconds < 60 ? n.seen_seconds + " 秒前" : Math.round(n.seen_seconds / 60) + " 分钟前"}`);
+  }
+  return parts.length ? `<div class="cluster-node-metrics">${parts.join("<span>·</span>")}</div>` : "";
 }
 
 function clusterStrategyLabel(key) {
@@ -25,13 +54,42 @@ function renderClusterCards(stats) {
   const box = $("clusterCards");
   if (!box) return;
   const cards = [
-    ["节点", String(stats.nodes || 0) + " 台", `${stats.online || 0} 台在线`],
+    ["节点", String(stats.nodes || 0), `在线 ${stats.online || 0}`],
     ["当前并发", String(stats.active || 0), "正在处理的请求"],
     ["模型池", String(stats.pools || 0), "对外统一模型名"],
-    ["入口", "/v1", "OpenAI 兼容"],
+    ["代理", String(stats.agents || 0), (stats.pending || 0) ? `${stats.pending} 台等批准` : "心跳上报遥测"],
   ];
   box.innerHTML = cards.map(([k, v, s]) =>
     `<div class="card"><div class="k">${esc(k)}</div><div class="v" style="font-size:20px">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join("");
+}
+
+function renderClusterPending(pending) {
+  const wrap = $("clusterPendingWrap");
+  const box = $("clusterPendingRows");
+  const hint = $("clusterPendingHint");
+  if (!wrap || !box || !hint) return;
+  const rows = pending || [];
+  wrap.hidden = !rows.length;
+  if (!rows.length) {
+    hint.textContent = "没有待批准的机器。没有代理也可以手工填地址加节点，两种方式可混用。";
+    box.innerHTML = "";
+    return;
+  }
+  hint.textContent = `${rows.length} 台机器等着批准。确认是你自己开的机器再点批准；不认识的直接拒绝。`;
+  box.innerHTML = rows.map((p) => `<tr>
+    <td><div class="node-name">${esc(p.name)}</div>${p.last_error ? `<div class="hint">${esc(p.last_error)}</div>` : ""}</td>
+    <td><span class="mono" style="font-size:12px">${esc(p.base_url)}</span></td>
+    <td>${esc(p.agent_version || "—")}</td>
+    <td><div class="row-actions">
+      <button class="btn small primary" data-cluster-approve="${p.id}">批准</button>
+      <button class="btn small danger" data-cluster-reject="${p.id}">拒绝</button>
+    </div></td>
+  </tr>`).join("");
+  // 有人等着批准时每 15 秒自己刷一次，管理员不用手动点
+  if (S.clusterPendingTimer) clearTimeout(S.clusterPendingTimer);
+  S.clusterPendingTimer = setTimeout(() => {
+    if (S.tab === "cluster") loadClusterPage().catch(() => {});
+  }, 15000);
 }
 
 function renderClusterNodes(nodes) {
@@ -43,8 +101,9 @@ function renderClusterNodes(nodes) {
     return;
   }
   const cooling = nodes.filter((n) => Number(n.cooling_seconds || 0) > 0).length;
-  $("clusterNodeHint").textContent = `共 ${nodes.length} 台，${nodes.filter((n) => n.status === "online").length} 台在线`
-    + (cooling ? `，${cooling} 台暂时摘除（失败/卡死后冷却）` : "") + "。状态每 30 秒自动检查一次。";
+  $("clusterNodeHint").textContent = cooling
+    ? `节点 ${nodes.length} · 在线 ${nodes.filter((n) => n.status === "online").length} · 暂时摘除 ${cooling}。状态每 30 秒自动检查一次。`
+    : `节点 ${nodes.length} · 在线 ${nodes.filter((n) => n.status === "online").length}。状态每 30 秒自动检查一次。`;
   box.innerHTML = nodes.map((n) => {
     const models = n.models || [];
     const badges = models.slice(0, 3).map((m) => `<span class="badge cat" title="${esc(m)}">${esc(m)}</span>`).join("")
@@ -55,14 +114,17 @@ function renderClusterNodes(nodes) {
       ? `<span class="badge warn">暂时摘除 ${Math.floor(cool / 60)}:${String(cool % 60).padStart(2, "0")}</span>`
       : "";
     const failing = Number(n.fail_count || 0) > 1 ? `<span class="badge bad">连续失败 ${Number(n.fail_count)} 次</span>` : "";
+    const maintBadge = n.maintenance ? `<span class="badge warn">维护中 · 不接活</span>` : "";
+    const agentBadge = n.has_agent ? `<span class="badge cat" title="由节点代理心跳上报">代理 ${esc(n.agent_version || "")}</span>` : "";
     return `<tr class="${n.status === "offline" && !cool ? "cluster-offline" : ""}">
       <td><div class="node-name">${esc(n.name)}</div>${n.note ? `<div class="hint">${esc(n.note)}</div>` : ""}</td>
       <td><span class="mono" style="font-size:12px">${esc(n.base_url)}</span><div class="hint">${n.has_key ? "已配 Key" : "无 Key"}</div></td>
-      <td>${clusterStatusBadge(n.status)} ${coolBadge}${failing}<div class="hint">${n.latency_ms ? n.latency_ms + " ms" : ""}${n.last_error ? `<br>${esc(n.last_error)}` : ""}</div></td>
+      <td>${clusterStatusBadge(n.status)} ${coolBadge}${failing}${maintBadge}${agentBadge}<div class="hint">${n.latency_ms ? n.latency_ms + " ms" : ""}${n.last_error ? `<br>${esc(n.last_error)}` : ""}</div>${clusterNodeMetrics(n)}</td>
       <td><div class="node-models">${badges || `<span class="hint">未读取到模型</span>`}</div></td>
       <td><span class="badge ok">w ${n.weight}</span> <span class="badge unknown">${n.active}/${n.max_concurrency}</span></td>
       <td><div class="row-actions">
         <button class="btn small" data-cluster-node-test="${n.id}">测试</button>
+        <button class="btn small" data-cluster-node-maint="${n.id}" data-maint-on="${n.maintenance ? "0" : "1"}" title="${n.maintenance ? "恢复接活" : "停止接新请求，正在跑的请求不受影响"}">${n.maintenance ? "恢复" : "维护"}</button>
         <button class="btn small" data-cluster-node-edit="${n.id}">编辑</button>
         <button class="btn small danger" data-cluster-node-del="${n.id}">删除</button>
       </div></td>
@@ -184,11 +246,46 @@ async function loadClusterPage() {
   renderClusterPools(d.pools || []);
   renderClusterDistribution(d.nodes || []);
   renderClusterEntry(d.pools || []);
+  renderClusterPending(d.pending || []);
+  if (S.clusterPair) renderClusterPair();
   if (!S.clusterMembersInit) {
     S.clusterMembersInit = true;
     S.clusterMembers = [clusterDefaultMember()];
   }
   renderClusterMembers();
+}
+
+function clusterPairCommand(code) {
+  const origin = location.origin;
+  return `python workbench_agent.py --controller ${origin} --code ${code} --name 这台机器的名字`;
+}
+
+function renderClusterPair() {
+  const box = $("clusterPairBox");
+  const codeEl = $("clusterPairCode");
+  const ttlEl = $("clusterPairTtl");
+  const cmdEl = $("clusterPairCmd");
+  if (!box || !codeEl || !ttlEl || !cmdEl) return;
+  if (!S.clusterPair) { box.hidden = true; return; }
+  const left = Math.max(0, Math.round((S.clusterPair.expires_at || 0) - Date.now() / 1000));
+  if (!left) {
+    box.hidden = true;
+    S.clusterPair = null;
+    return;
+  }
+  box.hidden = false;
+  codeEl.textContent = S.clusterPair.code;
+  ttlEl.textContent = `还剩 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}，只能用一次`;
+  cmdEl.textContent = clusterPairCommand(S.clusterPair.code);
+}
+
+async function clusterMakeCode() {
+  const d = await api("/api/admin/cluster/pairing", { method: "POST" });
+  S.clusterPair = { code: d.code, expires_at: d.expires_at };
+  renderClusterPair();
+  if (S.clusterPairTimer) clearInterval(S.clusterPairTimer);
+  S.clusterPairTimer = setInterval(renderClusterPair, 1000);
+  uiToast("配对码已生成，10 分钟内有效");
 }
 
 async function clusterSaveNode() {
@@ -292,6 +389,17 @@ function clusterFillPoolForm(pool) {
 }
 
 
+document.addEventListener("click", async (ev) => {
+  if (!ev.target || ev.target.id !== "clusterPairCode") return;
+  try {
+    await navigator.clipboard.writeText(ev.target.textContent.trim());
+    uiToast("配对码已复制");
+  } catch {
+    uiToast("复制失败，请手动选择文本", "bad");
+  }
+});
+
+
 document.addEventListener("change", (ev) => {
   const row = ev.target.closest(".cluster-member-row");
   if (!row) return;
@@ -335,6 +443,6 @@ function fillSkillIconSelect() {
 }
 
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
-Object.assign(window, { clusterDefaultMember, clusterFillNodeForm, clusterFillPoolForm, clusterProbe, clusterSaveNode, clusterSavePool, fillSkillIconSelect, loadClusterPage, renderClusterMembers, resetClusterNodeForm, resetClusterPoolForm });
+Object.assign(window, { clusterDefaultMember, clusterFillNodeForm, clusterFillPoolForm, clusterMakeCode, clusterPairCommand, clusterProbe, clusterSaveNode, clusterSavePool, fillSkillIconSelect, loadClusterPage, renderClusterMembers, renderClusterPair, renderClusterPending, resetClusterNodeForm, resetClusterPoolForm });
 
-export { SKILL_ICON_LABELS, clusterDefaultMember, clusterFillNodeForm, clusterFillPoolForm, clusterProbe, clusterSaveNode, clusterSavePool, clusterStatusBadge, clusterStrategyLabel, fillSkillIconSelect, loadClusterPage, renderClusterCards, renderClusterDistribution, renderClusterEntry, renderClusterMembers, renderClusterNodes, renderClusterPools, resetClusterNodeForm, resetClusterPoolForm };
+export { SKILL_ICON_LABELS, clusterDefaultMember, clusterFillNodeForm, clusterFillPoolForm, clusterMakeCode, clusterNodeMetrics, clusterPairCommand, clusterProbe, clusterSaveNode, clusterSavePool, clusterStatusBadge, clusterStrategyLabel, fillSkillIconSelect, loadClusterPage, renderClusterCards, renderClusterDistribution, renderClusterEntry, renderClusterMembers, renderClusterNodes, renderClusterPending, renderClusterPair, renderClusterPools, resetClusterNodeForm, resetClusterPoolForm };
