@@ -1591,6 +1591,11 @@ body.guide-open { overflow: hidden; }
 .cluster-node-table th:nth-child(3), .cluster-node-table td:nth-child(3) { min-width: 190px; }
 .cluster-node-table .node-name { font-weight: 700; color: var(--text); word-break: keep-all; }
 .cluster-node-table .node-models { display: flex; gap: 4px; flex-wrap: wrap; max-width: 220px; }
+.cluster-resource-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 2px 0 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-2); font-size: 12.5px; color: var(--muted); }
+.cluster-resource-bar[hidden] { display: none; }
+.cluster-resource-item { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.cluster-resource-item b { font-size: 13.5px; color: var(--text); font-weight: 650; }
+.cluster-resource-bar .hint { margin-left: auto; white-space: normal; }
 .cluster-node-table .node-models .badge { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cluster-form-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
 .cluster-form-foot .hint { flex: 1; min-width: 160px; }

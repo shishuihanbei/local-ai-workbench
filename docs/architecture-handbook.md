@@ -411,6 +411,8 @@ routing.resolve(user, requested_model):
 
 **流式重试阶段**（0.17.0.2）：算力池换节点只看「用户是否已经看到内容」，判定收在 `backend/services/upstream.py` 的 `sse_has_visible_output()`。正文、`reasoning_content`、`tool_calls` / `function_call`、`route_switch` 算已输出；`role` 首包、空 delta、usage 收尾、`finish_reason` 都不算。网页聊天（`chat_run.py`）和 OpenAI 兼容 API（`openai_api.py`）共用同一判定：未输出时记录节点失败并换下一位；已输出时保留半句、记失败并报错，不再重试，避免同一段回答写两遍。
 
+**副本池可用性与资源汇总**（0.18.0.0）：`list_pools()` 为每个成员计算 `available`（成员启用 + 节点启用 + 在线 + 非维护 + 不在冷却），池级给出 `replicas` / `available` / `degraded`；`candidates()` 在有未跑满副本时只保留这些副本，全部跑满才让请求按并发上限排队。`resource_summary(nodes)` 只合计在线且真有遥测的节点（离线最后一帧和空遥测都不算），结果放在 `/api/admin/cluster` 的 `stats.resources`，控制台资源条与本机单机资源分开显示。
+
 ### 5.4 知识库检索
 
 ```

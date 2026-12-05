@@ -3,6 +3,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "../shared/api.js";
 import { esc, uiToast, $ } from "../shared/dom.js";
+import { currentLocale } from "../shared/i18n.js";
 
 function clusterStatusBadge(status) {
   const m = {
@@ -65,6 +66,34 @@ function renderClusterCards(stats) {
   ];
   box.innerHTML = cards.map(([k, v, s]) =>
     `<div class="card"><div class="k">${esc(k)}</div><div class="v" style="font-size:20px">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join("");
+}
+
+function renderClusterResources(stats) {
+  const box = $("clusterResourceBar");
+  if (!box) return;
+  const r = (stats && stats.resources) || {};
+  if (!r.reporting) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const items = [["在线上报", `${r.reporting}`]];
+  if (r.cpu_avg !== null && r.cpu_avg !== undefined) {
+    items.push(["CPU 平均", `${Number(r.cpu_avg).toFixed(0)}%`]);
+  }
+  if (Number(r.ram_total_mb) > 0) {
+    items.push(["内存", `${clusterBytes(r.ram_used_mb)} / ${clusterBytes(r.ram_total_mb)}`]);
+  }
+  if (Number(r.gpu_count) > 0) {
+    items.push(["显卡", `${r.gpu_count}`]);
+    if (Number(r.vram_total_mb) > 0) {
+      items.push(["显存", `${clusterBytes(r.vram_used_mb)} / ${clusterBytes(r.vram_total_mb)}`]);
+    }
+  }
+  box.hidden = false;
+  box.innerHTML = items.map(([k, v]) =>
+    `<span class="cluster-resource-item"><span>${esc(k)}</span><b>${esc(v)}</b></span>`).join("")
+    + `<span class="hint">只合计在线且上报遥测的节点，不含本机单机资源</span>`;
 }
 
 function renderClusterPending(pending) {
@@ -144,15 +173,26 @@ function renderClusterPools(pools) {
     $("clusterPoolHint").textContent = "还没有模型池。先在下面把几台机器加进同一个池，再用池名调用。";
     return;
   }
-  $("clusterPoolHint").textContent = `${pools.length} 个池。池内机器必须跑同一个模型；池名会出现在 /v1/models 里。`;
+  $("clusterPoolHint").textContent = `${pools.length} 个池。池内每台机器是同一个模型的一份完整副本，池名会出现在 /v1/models 里。`;
   box.innerHTML = pools.map((p) => {
     const members = p.members || [];
-    const mHtml = members.slice(0, 4).map((m) =>
-      `<span class="badge ${m.enabled ? "cat" : "off"}" title="${esc(m.node_name)}">${esc(m.node_name)} · ${esc(m.remote_model)}</span>`).join(" ")
+    const mHtml = members.slice(0, 4).map((m) => {
+      const title = `${m.node_name} · ${m.remote_model} · ${m.active || 0}/${m.max_concurrency || 4}`;
+      return `<span class="badge ${m.available ? "cat" : "off"}" title="${esc(title)}">${esc(m.node_name)} · ${esc(m.remote_model)}</span>`;
+    }).join(" ")
       + (members.length > 4 ? ` <span class="badge unknown">+${members.length - 4}</span>` : "");
+    let replicaBadge;
+    if (!members.length) {
+      replicaBadge = `<span class="badge off">没有副本</span>`;
+    } else if (!p.replicas) {
+      replicaBadge = `<span class="badge off">没有可用副本</span>`;
+    } else {
+      const degraded = p.available < p.replicas;
+      replicaBadge = `<span class="badge ${degraded ? "warn" : "good"}" title="${degraded ? "有副本暂不可用，请求只会派给可用副本" : "所有副本都可用"}">副本 ${p.available}/${p.replicas} 可用</span>`;
+    }
     return `<tr>
       <td><div class="node-name">${esc(p.name)}</div>${p.note ? `<div class="hint">${esc(p.note)}</div>` : ""}</td>
-      <td>${esc(clusterStrategyLabel(p.strategy))}</td>
+      <td>${replicaBadge}<div class="hint">${esc(clusterStrategyLabel(p.strategy))}</div></td>
       <td><div class="node-models">${mHtml || `<span class="hint">没有成员</span>`}</div></td>
       <td>${esc(p.timeout)} 秒 / ${esc(p.retries)} 次</td>
       <td>${p.enabled ? `<span class="badge good">启用</span>` : `<span class="badge off">停用</span>`}</td>
@@ -182,14 +222,15 @@ function renderClusterEntry(pools) {
   const box = $("clusterExample");
   if (!box) return;
   const base = location.origin + "/v1";
-  const model = (pools.find((p) => p.enabled) || {}).name || "你的池名";
+  const en = currentLocale() === "en";
+  const model = (pools.find((p) => p.enabled) || {}).name || (en ? "your-pool-name" : "你的池名");
   box.textContent = `POST ${base}/chat/completions
-Authorization: Bearer <你的 API Key>
+Authorization: Bearer ${en ? "<your API key>" : "<你的 API Key>"}
 Content-Type: application/json
 
 {
   "model": "${model}",
-  "messages": [{"role": "user", "content": "你好"}],
+  "messages": [{"role": "user", "content": "${en ? "Hello" : "你好"}"}],
   "stream": false
 }`;
 }
@@ -246,6 +287,7 @@ async function loadClusterPage() {
   const d = await api("/api/admin/cluster");
   S.cluster = d;
   renderClusterCards(d.stats || {});
+  renderClusterResources(d.stats || {});
   renderClusterNodes(d.nodes || []);
   renderClusterPools(d.pools || []);
   renderClusterDistribution(d.nodes || []);

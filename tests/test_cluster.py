@@ -1,6 +1,7 @@
 """多机算力池：节点、模型池和统一模型名。"""
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -119,6 +120,128 @@ def test_cluster_node_and_pool_crud(client, admin_token):
     assert r.status_code == 200, r.text
     r = client.get("/api/admin/cluster", headers=headers)
     assert not any(n["name"] == "测试机-A" for n in r.json()["nodes"])
+
+
+def test_cluster_resource_summary_ignores_stale_and_empty():
+    from backend.services.cluster import resource_summary
+    nodes = [
+        {"status": "online", "telemetry": {
+            "cpu": 20, "ram_used": 1024, "ram_total": 4096,
+            "gpu": [{"mem_used": 512, "mem_total": 1024}]}},
+        {"status": "online", "telemetry": {
+            "cpu": 10, "ram_used": 512, "ram_total": 2048,
+            "gpu": [{"mem_used": 256, "mem_total": 1024}, {"mem_used": 0, "mem_total": 2048}]}},
+        {"status": "offline", "telemetry": {"cpu": 90, "ram_used": 8000, "ram_total": 8000}},
+        {"status": "online", "telemetry": {}},
+        {"status": "online", "telemetry": None},
+    ]
+    out = resource_summary(nodes)
+    assert out["reporting"] == 2
+    assert out["cpu_avg"] == 15.0
+    assert out["ram_used_mb"] == 1536
+    assert out["ram_total_mb"] == 6144
+    assert out["gpu_count"] == 3
+    assert out["vram_total_mb"] == 4096
+
+
+def _fake_server_with_hits():
+    class Counting(_FakeOpenAI):
+        hits = 0
+
+        def do_POST(self):
+            type(self).hits += 1
+            return super().do_POST()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Counting)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, Counting
+
+
+def test_cluster_pool_distributes_across_replicas(client, admin_token):
+    headers = auth(admin_token)
+    servers = []
+    nodes = []
+    for i in range(3):
+        server, thread, handler = _fake_server_with_hits()
+        servers.append((server, thread, handler))
+        nodes.append(client.post("/api/admin/cluster/nodes", headers=headers, json={
+            "name": f"pytest-replica-{i}",
+            "base_url": f"http://127.0.0.1:{server.server_address[1]}/v1",
+        }).json()["node"])
+    pool = client.post("/api/admin/cluster/pools", headers=headers, json={
+        "name": "pytest-replica-pool", "strategy": "round_robin", "retries": 1,
+        "members": [{"node_id": n["id"], "remote_model": "fake-model"} for n in nodes],
+    }).json()["pool"]
+    key = client.post("/api/api-keys", headers=headers,
+                      json={"name": "pytest-replica-key"}).json()["key"]
+    try:
+        for _ in range(3):
+            r = client.post("/v1/chat/completions", headers={"Authorization": "Bearer " + key}, json={
+                "model": pool["name"], "messages": [{"role": "user", "content": "轮询"}],
+                "stream": False,
+            })
+            assert r.status_code == 200, r.text
+        assert sorted(s[2].hits for s in servers) == [1, 1, 1]
+    finally:
+        client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+        for node in nodes:
+            client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        for server, thread, _ in servers:
+            server.shutdown(); thread.join(timeout=2)
+
+
+def test_cluster_overview_counts_available_replicas_and_resources(client, admin_token):
+    from backend.db import execute
+    from backend.services import cluster
+
+    headers = auth(admin_token)
+    a = client.post("/api/admin/cluster/nodes", headers=headers, json={
+        "name": "pytest-资源-A", "base_url": "http://127.0.0.1:19001/v1",
+        "max_concurrency": 1,
+    }).json()["node"]
+    b = client.post("/api/admin/cluster/nodes", headers=headers, json={
+        "name": "pytest-资源-B", "base_url": "http://127.0.0.1:19002/v1",
+    }).json()["node"]
+    c = client.post("/api/admin/cluster/nodes", headers=headers, json={
+        "name": "pytest-资源-C", "base_url": "http://127.0.0.1:19003/v1",
+    }).json()["node"]
+    pool = client.post("/api/admin/cluster/pools", headers=headers, json={
+        "name": "pytest-overview-pool", "retries": 1,
+        "members": [{"node_id": a["id"], "remote_model": "m"},
+                    {"node_id": b["id"], "remote_model": "m"},
+                    {"node_id": c["id"], "remote_model": "m"}],
+    }).json()["pool"]
+    telemetry = {
+        "cpu": 25, "ram_used": 2048, "ram_total": 8192,
+        "gpu": [{"name": "GTX", "mem_used": 512, "mem_total": 1024}],
+    }
+
+    async def mark():
+        await execute("UPDATE cluster_nodes SET status='online',telemetry=?,maintenance=0 WHERE id=?",
+                      (json.dumps(telemetry), a["id"]))
+        await execute("UPDATE cluster_nodes SET status='online',maintenance=0 WHERE id=?", (b["id"],))
+        await execute("UPDATE cluster_nodes SET status='online',maintenance=1 WHERE id=?", (c["id"],))
+
+    try:
+        asyncio.run(mark())
+        data = client.get("/api/admin/cluster", headers=headers).json()
+        row = next(p for p in data["pools"] if p["id"] == pool["id"])
+        assert row["replicas"] == 3 and row["available"] == 2 and row["degraded"] is True
+        assert data["stats"]["resources"]["reporting"] == 1
+        assert data["stats"]["resources"]["cpu_avg"] == 25.0
+
+        # 有闲置副本时，已跑满的副本不该继续接新请求。
+        cluster.begin(a["id"])
+        try:
+            _, items = asyncio.run(cluster.candidates(pool["name"]))
+            assert [i["node_id"] for i in items] == [b["id"]]
+        finally:
+            cluster.end(a["id"])
+    finally:
+        client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+        for node in (a, b, c):
+            client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
 
 
 def test_cluster_pool_routes_to_openai_compatible_node(client, admin_token):

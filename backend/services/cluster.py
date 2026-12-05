@@ -187,19 +187,87 @@ async def list_nodes() -> list[dict[str, Any]]:
     return [_public_node(r) for r in rows]
 
 
+def _as_float(value: Any) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def resource_summary(nodes: list[dict[str, Any]]) -> dict[str, Any]:
+    """集群资源合计：只统计「在线且真的有遥测」的节点。
+
+    手工填地址的节点没有 CPU / 内存数据，不能按 0 计入，否则会把平均值拉低；
+    离线节点的最后一帧遥测也已经过期，不计入。界面必须写明这是「在线上报节点」的
+    合计，避免和本机单机资源混在一起。
+    """
+    live = []
+    for n in nodes:
+        t = n.get("telemetry")
+        if str(n.get("status") or "") != "online" or not isinstance(t, dict):
+            continue
+        if t.get("cpu") is not None or t.get("ram_total") or t.get("gpu"):
+            live.append(n)
+    cpu: list[float] = []
+    ram_used = ram_total = 0.0
+    gpu_count = 0
+    vram_used = vram_total = 0.0
+    for node in live:
+        t = node["telemetry"]
+        if t.get("cpu") is not None:
+            cpu.append(max(0.0, min(100.0, _as_float(t.get("cpu")))))
+        ram_used += max(0.0, _as_float(t.get("ram_used")))
+        ram_total += max(0.0, _as_float(t.get("ram_total")))
+        for gpu in t.get("gpu") or []:
+            if not isinstance(gpu, dict):
+                continue
+            gpu_count += 1
+            vram_used += max(0.0, _as_float(gpu.get("mem_used")))
+            vram_total += max(0.0, _as_float(gpu.get("mem_total")))
+    return {
+        "reporting": len(live),
+        "cpu_avg": round(sum(cpu) / len(cpu), 1) if cpu else None,
+        "ram_used_mb": round(ram_used, 1),
+        "ram_total_mb": round(ram_total, 1),
+        "gpu_count": gpu_count,
+        "vram_used_mb": round(vram_used, 1),
+        "vram_total_mb": round(vram_total, 1),
+    }
+
+
 async def list_pools() -> list[dict[str, Any]]:
     pools = await fetch_all("SELECT * FROM cluster_pools ORDER BY id")
     out: list[dict[str, Any]] = []
+    now = time.time()
     for p in pools:
         members = await fetch_all(
             "SELECT m.id,m.node_id,m.remote_model,m.weight,m.enabled,"
-            "n.name node_name,n.status node_status,n.max_concurrency,n.base_url "
+            "n.name node_name,n.status node_status,n.max_concurrency,n.base_url,"
+            "n.enabled node_enabled,n.maintenance,n.cooldown_until,n.fail_count,"
+            "n.agent_version,n.token_hash "
             "FROM cluster_members m JOIN cluster_nodes n ON n.id=m.node_id "
             "WHERE m.pool_id=? ORDER BY m.id", (p["id"],))
+        available = 0
         for m in members:
             m["enabled"] = bool(m["enabled"])
             m["active"] = active_count(m["node_id"])
-        out.append({**p, "enabled": bool(p["enabled"]), "members": members})
+            cooling = max(0, int(float(m.get("cooldown_until") or 0) - now))
+            m["cooling_seconds"] = cooling
+            m["maintenance"] = bool(int(m.get("maintenance") or 0))
+            m["has_agent"] = bool(m.get("token_hash"))
+            m["available"] = bool(
+                m["enabled"] and int(m.get("node_enabled") or 0)
+                and str(m.get("node_status") or "") == "online"
+                and not m["maintenance"] and cooling == 0
+            )
+            if m["available"]:
+                available += 1
+            for secret in ("token_hash", "cooldown_until", "node_enabled", "fail_count"):
+                m.pop(secret, None)
+        enabled_members = sum(1 for m in members if m["enabled"])
+        out.append({**p, "enabled": bool(p["enabled"]), "members": members,
+                    "replicas": enabled_members, "available": available,
+                    "degraded": available < enabled_members})
     return out
 
 
@@ -438,6 +506,12 @@ async def candidates(pool_name: str) -> tuple[dict | None, list[dict[str, Any]]]
     usable = [i for i in items if not i["cooling"] and i["status"] != "offline"]
     if usable and len(usable) < len(items):
         items = usable
+    # 副本池语义：有没跑满的副本时，不把新请求排到已满的副本上。
+    # 全部跑满才保留它们，让请求按并发上限排队，而不是直接报「没有节点」。
+    if usable:
+        spare = [i for i in usable if i["active"] < i["max_concurrency"]]
+        if spare:
+            items = spare
     if pool.get("strategy") == "round_robin" and items:
         start = _rr.get(int(pool["id"]), 0) % len(items)
         items = items[start:] + items[:start]

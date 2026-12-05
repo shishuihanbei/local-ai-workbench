@@ -95,6 +95,7 @@ async def overview(user: dict = Depends(admin_user)):
         "agents": agents,
         "pending": len(pending),
         "maintenance": sum(1 for n in nodes if n["maintenance"]),
+        "resources": cluster.resource_summary(nodes),
     }
     return {"nodes": nodes, "pools": pools, "stats": stats, "pending": pending,
             "pair_ttl": int(agent_link.PAIR_TTL),

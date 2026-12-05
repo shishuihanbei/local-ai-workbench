@@ -463,5 +463,7 @@
   "，失败 {} 篇": ", {} failed",
   "节点 {} · 在线 {}。状态每 30 秒自动检查一次。": "Nodes {} · online {}. Status is checked every 30 seconds.",
   "节点 {} · 在线 {} · 暂时摘除 {}。状态每 30 秒自动检查一次。": "Nodes {} · online {} · {} temporarily out. Status is checked every 30 seconds.",
+  "副本 {}/{} 可用": "Replicas: {}/{} available",
+  "{} 个池。池内每台机器是同一个模型的一份完整副本，池名会出现在 /v1/models 里。": "Pools: {}. Each member is a full replica of the same model; the pool name appears in /v1/models.",
   "在线 {}": "{} online"
 }

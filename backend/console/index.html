@@ -2013,6 +2013,7 @@ ollama pull qwen2.5:7b
     </section>
 
     <section class="cards" id="clusterCards"></section>
+    <div class="cluster-resource-bar" id="clusterResourceBar" hidden></div>
 
     <section class="panel" id="clusterAgentPanel">
       <div class="panel-head">
@@ -2075,7 +2076,7 @@ ollama pull qwen2.5:7b
           <label class="checkline"><input type="checkbox" id="clusterNodeEnabled" checked> 启用这台机器</label>
           <div class="form-note">
             地址示例：Ollama <code>http://192.168.5.40:11434/v1</code>；LM Studio <code>http://192.168.5.41:1234/v1</code>；vLLM <code>http://192.168.5.42:8000/v1</code>。
-            先在浏览器直接打开 <code>地址/models</code>，能看到模型列表再保存。
+            先在浏览器直接打开服务地址下的 <code>/v1/models</code>，能看到模型列表再保存。
           </div>
         </div>
         <div class="cluster-form-foot">
