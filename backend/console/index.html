@@ -73,6 +73,7 @@
     <button class="tab active" data-tab="overview" data-i18n="nav.overview">概览</button>
     <button class="tab" data-tab="requests" title="调用记录">调用记录</button>
     <button class="tab" data-tab="diagnose" title="一键诊断：数据库、磁盘、端口、模型链路">诊断</button>
+    <button class="tab" data-tab="perf" title="CPU、内存、显卡实时监控">性能</button>
   </div>
 
   <div class="nav-group">
@@ -88,6 +89,7 @@
   <div class="nav-group">
     <div class="nav-group-title">模型与能力</div>
     <button class="tab" data-tab="models">模型</button>
+    <button class="tab" data-tab="downloads" title="高速下载器：分段并发、断点续传、限速">下载</button>
     <button class="tab" data-tab="providers">供应商</button>
     <button class="tab" data-tab="routes">路由</button>
     <button class="tab" data-tab="smart" title="规则 + 模型标签 + 失败备用">智能路由</button>
@@ -3598,6 +3600,110 @@ ollama pull qwen2.5:7b
     </section>
   </div>
 
+  <div class="tab-pane" id="pane-perf" hidden>
+    <section class="backup-hero page-hero">
+      <div class="backup-hero-text">
+        <span class="eyebrow">硬件实时监控 · 读不到就写不支持</span>
+        <h1>性能监控：CPU、内存、每块显卡</h1>
+        <p>采样间隔跟着前后台自动调整，前台看的时候更密。显卡利用率、温度、风扇、显存直接读驱动；驱动不支持的字段会显示“硬件不支持”，不会拿 0 冒充。</p>
+        <div class="hero-tags"><span>前台 2 秒</span><span>最小化 15 秒</span><span>每卡独立卡片</span></div>
+      </div>
+      <div class="backup-hero-mark"><strong>实时</strong><span>采集通道</span></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>采集通道</h2>
+        <div class="perf-range" id="perfProviders"></div>
+      </div>
+      <div class="perf-toolbar">
+        <button class="btn small active" data-perf-range="1m">1 分钟</button>
+        <button class="btn small" data-perf-range="5m">5 分钟</button>
+        <button class="btn small" data-perf-range="1h">1 小时</button>
+        <button class="btn small" data-perf-range="24h">24 小时</button>
+        <button class="btn small" data-perf-range="7d">7 天</button>
+        <button class="btn small" id="perfRefresh">立即刷新</button>
+      </div>
+      <canvas id="perfChart" class="perf-chart" height="220"></canvas>
+    </section>
+    <div id="perfBody" class="perf-cards"></div>
+  </div>
+
+  <div class="tab-pane" id="pane-downloads" hidden>
+    <section class="backup-hero page-hero">
+      <div class="backup-hero-text">
+        <span class="eyebrow">高速下载器 · 分段并发 · 断点续传</span>
+        <h1>下载：直链、GitHub、ModelScope、Hugging Face</h1>
+        <p>先探测服务器是否支持分段，支持就并发拉、断了从断点续；不支持就老实单流。遇到限流会退避并把并发砍半，最终 SHA-256 不对就删文件、不落到目标路径。</p>
+        <div class="hero-tags"><span>最多 8 段</span><span>限速可选</span><span>校验不过不落盘</span></div>
+      </div>
+      <div class="backup-hero-mark"><strong id="dlTotalSpeed">—</strong><span>当前总速度</span></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>新建下载</h2><span class="hint">保存目录留空则用模型目录</span></div>
+      <div class="dl-form">
+        <label>来源
+          <select id="dlKind">
+            <option value="https">直链 https</option>
+            <option value="github">GitHub Release</option>
+            <option value="modelscope">ModelScope</option>
+            <option value="huggingface">Hugging Face</option>
+          </select>
+        </label>
+        <label data-dl-kind="https">下载地址
+          <input id="dlUrl" placeholder="https://example.com/model.gguf">
+        </label>
+        <label data-dl-kind="github">仓库
+          <input id="dlRepo" placeholder="owner/repo">
+        </label>
+        <label data-dl-kind="github">Tag
+          <input id="dlTag" placeholder="标签或版本号，留空取最新">
+        </label>
+        <label data-dl-kind="github">资产名
+          <input id="dlAsset" placeholder="留空取第一个资产">
+        </label>
+        <label data-dl-kind="modelscope huggingface">仓库
+          <input id="dlRepo2" placeholder="owner/repo">
+        </label>
+        <label data-dl-kind="modelscope huggingface">文件路径
+          <input id="dlFile" placeholder="model.gguf">
+        </label>
+        <label data-dl-kind="modelscope huggingface">版本
+          <input id="dlRevision" placeholder="留空用默认分支">
+        </label>
+        <label>保存文件名
+          <input id="dlName" placeholder="留空自动取">
+        </label>
+        <label>保存目录
+          <input id="dlDest" placeholder="留空用默认目录">
+        </label>
+        <label>SHA-256
+          <input id="dlSha" placeholder="可选，填了就会校验">
+        </label>
+        <div class="dl-actions-row">
+          <button class="btn primary" id="dlCreate">开始下载</button>
+          <button class="btn" id="dlRefresh">刷新列表</button>
+          <span class="hint" id="dlDefaultDir"></span>
+        </div>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>限速</h2><span class="hint">百分比按实测峰值带宽折算</span></div>
+      <div class="dl-limit">
+        <select id="dlLimitMode">
+          <option value="unlimited">不限速</option>
+          <option value="percent">按带宽百分比</option>
+          <option value="mbps">固定 MB/s</option>
+        </select>
+        <input id="dlLimitValue" type="number" min="0" step="0.5" placeholder="数值">
+        <button class="btn small primary" id="dlSaveLimit">保存</button>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>任务</h2></div>
+      <div id="dlList" class="dl-list"></div>
+    </section>
+  </div>
+
   <div class="tab-pane" id="pane-plugins" hidden>
     <section class="backup-hero page-hero">
       <div class="backup-hero-text">
@@ -3925,6 +4031,8 @@ ollama pull qwen2.5:7b
 <script type="module" src="/console/panels/ops.js?v=__ASSET_VERSION__"></script>
 <script type="module" src="/console/panels/front.js?v=__ASSET_VERSION__"></script>
 <script type="module" src="/console/panels/plugins.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/perf.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/downloads.js?v=__ASSET_VERSION__"></script>
 
 <div class="cmd-backdrop" id="cmdBackdrop" hidden>
   <div class="cmd-card" role="dialog" aria-modal="true" aria-label="命令面板">

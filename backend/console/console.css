@@ -2942,3 +2942,42 @@ html[data-theme="dark"] .plugin-card { background: rgba(255, 255, 255, .03); }
 .svc-mode { display: flex; align-items: center; gap: 6px; }
 .svc-mode select { max-width: 220px; }
 .svc-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+
+/* ---- 性能监控 + 下载器（0.15.0.0 新增） ---- */
+.perf-range { display:flex; flex-wrap:wrap; gap:6px; }
+.perf-toolbar { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+.perf-toolbar .btn.active { border-color:var(--accent,#4f7cff); color:var(--accent,#4f7cff); }
+.perf-chart { width:100%; height:220px; display:block; background:rgba(127,127,127,.04); border-radius:12px; }
+.perf-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:14px; }
+.perf-card { border:1px solid var(--line,rgba(127,127,127,.2)); border-radius:14px; padding:14px 16px; background:var(--card,#fff); }
+.perf-card-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:10px; }
+.perf-card-head h3 { margin:0; font-size:15px; }
+.perf-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px 14px; }
+.perf-metric { display:flex; flex-direction:column; gap:4px; }
+.perf-metric > span { font-size:12px; color:var(--muted,#6b7280); }
+.perf-metric > b { font-size:16px; font-variant-numeric:tabular-nums; }
+.perf-bar { height:6px; border-radius:999px; background:rgba(127,127,127,.18); overflow:hidden; }
+.perf-bar > span { display:block; height:100%; background:#4f7cff; border-radius:999px; }
+.perf-bar > span.good { background:#22a06b; }
+.perf-empty { padding:18px; color:var(--muted,#6b7280); }
+.dl-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px 16px; }
+.dl-form label { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--muted,#6b7280); }
+.dl-form input, .dl-form select { height:36px; }
+.dl-actions-row { grid-column:1/-1; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.dl-limit { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.dl-limit input { width:120px; height:36px; }
+.dl-list { display:flex; flex-direction:column; gap:12px; }
+.dl-row { display:flex; gap:14px; justify-content:space-between; border:1px solid var(--line,rgba(127,127,127,.2)); border-radius:12px; padding:12px 14px; }
+.dl-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:6px; }
+.dl-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.dl-sub { display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--muted,#6b7280); }
+.dl-progress { height:8px; border-radius:999px; background:rgba(127,127,127,.18); overflow:hidden; }
+.dl-progress > span { display:block; height:100%; background:#22a06b; border-radius:999px; }
+.dl-path { font-size:12px; color:var(--muted,#6b7280); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dl-actions { display:flex; flex-direction:column; gap:6px; }
+.dl-empty { padding:18px; color:var(--muted,#6b7280); }
+
+.perf-card-head h3 { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; }
+.perf-card-head h3 span:first-child { color:var(--muted,#6b7280); font-weight:500; }
+.backup-hero-mark strong, .backup-hero-mark > span { display:block; }
+#perfProviders .badge span + span { margin-left:4px; }

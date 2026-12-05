@@ -30,10 +30,12 @@ from .errors import DEFAULT_CODE_BY_STATUS, API_VERSION, catalog, error_body
 from .version import ASSET_VERSION, VERSION
 from . import logbus
 from .db import init_db, close_shared
-from .routers import (admin, apikeys, auth, auth_admin, branding, chat, cluster, collab, database, engines,
+from .routers import (admin, apikeys, auth, auth_admin, branding, chat, cluster, collab, database,
+                      downloads, engines,
                       files, front as front_admin, i18n, kb,
                       library, media as media_api, memory,
                       models, my_memory, onboarding, openai_api, ops, plugins, prompts as prompt_admin, system,
+                      telemetry as telemetry_api,
                       update, upload_admin, users, workbench)
 
 LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -98,6 +100,17 @@ async def lifespan(app: FastAPI):
         log.exception("登录方式密钥迁移失败，仍可按明文兼容读取")
     logbus.start()
     try:
+        from .services import telemetry
+        await telemetry.start()
+        log.info("硬件遥测已启动（自适应采样，未打开监控页不跑 DXGI 探针）")
+    except Exception:
+        log.exception("硬件遥测启动失败，监控页将显示不可用")
+    try:
+        from .services import downloader
+        await downloader.start()
+    except Exception:
+        log.exception("下载器恢复失败，未完成任务需要手动重新开始")
+    try:
         from .services import plugins as plugin_host
         plugin_host.boot()
         st = plugin_host.state()
@@ -155,6 +168,16 @@ async def lifespan(app: FastAPI):
     except Exception:
         log.exception("桌面快捷方式创建失败，可在控制台部署页手动创建")
     yield
+    try:
+        from .services import downloader
+        await downloader.stop()
+    except Exception:
+        pass
+    try:
+        from .services import telemetry
+        await telemetry.stop()
+    except Exception:
+        pass
     try:
         from .services import retention
         await retention.stop()
@@ -332,7 +355,8 @@ for r in (auth.router, auth_admin.router, branding.router, users.router, chat.ro
           front_admin.router, front_admin.admin_router,
           engines.router,
           collab.router, collab.admin_router, workbench.router, upload_admin.router,
-          onboarding.router, update.router, i18n.router, plugins.router, media_api.router):
+          onboarding.router, update.router, i18n.router, plugins.router, media_api.router,
+          telemetry_api.router, downloads.router):
     app.include_router(r)
 
 

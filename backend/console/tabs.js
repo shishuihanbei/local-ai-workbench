@@ -106,6 +106,8 @@ const TITLES = {
   database: ["SQLite 主库 · 外部 MySQL/PG · 一键外迁", "数据库中心"],
   share: ["干净程序包 · 对方重建自己的数据", "网站分享"],
   diagnose: ["数据库 · 磁盘 · 端口 · 模型链路 · 配置与版本", "诊断"],
+  perf: ["CPU · 内存 · 每块显卡 · 自适应采样", "性能"],
+  downloads: ["直链 / GitHub / ModelScope / Hugging Face", "下载"],
   plugins: ["钩子挂进对话链路 · 总开关默认关闭", "插件"],
 };
 
@@ -1211,6 +1213,8 @@ async function switchTab(name) {
     }
   }
   closeNav();
+  if (window.stopPerfPage) window.stopPerfPage();
+  if (window.stopDownloadsPage) window.stopDownloadsPage();
   document.querySelectorAll(".tab-pane").forEach((p) => { p.hidden = p.id !== "pane-" + name; });
   const t = TITLES[name] || ["", ""];
   $("subtitle").textContent = t[0];
@@ -1265,6 +1269,8 @@ async function refreshCurrent() {
     else if (S.tab === "database") await loadDatabasePage();
     else if (S.tab === "share") await loadSharePage();
     else if (S.tab === "plugins") await loadPluginsPage();
+    else if (S.tab === "perf") await loadPerfPage();
+    else if (S.tab === "downloads") await loadDownloadsPage();
     else await loadAll();
     return { ok: true };
   } catch (e) {
