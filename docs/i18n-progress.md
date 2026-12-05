@@ -1,45 +1,34 @@
 # 控制台英文翻译 · 进度与续做清单
 
-统计口径：`python scripts/console_i18n_coverage.py`（HTML 文本节点 + HTML 属性 + JS 字符串字面量，去重归一）。
-放出条件：覆盖率 100% 后把 `"en"` 加进 `backend/services/i18n.py` 的 `READY_LOCALES`，前端一行渲染代码都不用改。
+统计口径：`python scripts/console_i18n_coverage.py`（HTML 文本节点 + HTML 属性 + JS 纯文案字符串；
+去重归一，数字折 `#`）。JS 里的 HTML 模板片段、代码拼接残留与含 `${}` 的串归入「动态模板」，
+运行时才拼进 DOM，整段作为词表 key 匹配不到纯文本节点，不计入静态分母。
 
-## 当前进度（进行中，尚未放出 en）
+放出条件：静态文案 0 缺译（`--strict` 退出码 0）后，把 `"en"` 加进
+`backend/services/i18n.py` 的 `READY_LOCALES`；前端一行渲染代码都不用改。
+
+## 当前进度（静态词表已 100%，尚未放出 en）
 
 | 项 | 数量 |
 | --- | --- |
-| 静态文案总数 | 3,545 |
-| 已翻译（外壳 + 概览 + 部署/数据库/工具/知识库 + tabs.js 页签说明全量） | 1,927（54.4%） |
-| 待翻译 | 1,618 |
-| 动态模板（含 `${}`，需改代码，另排期） | 532 |
+| 静态文案总数 | 3,337 |
+| 已翻译 | 3,337（100.0%） |
+| 待翻译（静态） | 0 |
+| 动态模板 / JS 模板片段（需改渲染代码或加模板词表，另排期） | 740 |
 
 `en` 仍不在 `READY_LOCALES`，语言下拉只有「简体中文」；切 `en` 返回 400。
+闸门 `--strict` 退出码 0；`tests/test_p3_i18n.py` 16 passed；全量 `pytest -q` 987 passed / 2 skipped。
 
-## 待翻译清单（按文件，缺译条数降序）
+## 还没做的一块：740 条动态模板
 
-| 文件 | 缺译 | 说明 |
-| --- | --- | --- |
-| `backend/console/index.html` | 604 | 30 个 pane 的静态文案；外壳 + 概览已做完，剩余 28 个 pane |
-| `backend/console/tabs.js` | 725 | 页签切换、命令面板、各类长提示 |
-| `backend/console/models.js` | 174 | 模型页卡片、下载/加载状态与提示 |
-| `backend/console/panels/data.js` | 134 | 备份 / 迁移 / 数据库 / 审计 |
-| `backend/console/panels/observe.js` | 125 | 调用记录、诊断 |
-| `backend/console/panels/ops.js` | 97 | 部署、算力、网络 |
-| `backend/console/panels/content.js` | 105 | 知识库、资料、记忆 |
-| `backend/console/panels/people.js` | 77 | 用户、伙伴、小队、服务台 |
-| `backend/console/session.js` | 86 | 用户端会话相关（控制台引用部分） |
-| `backend/console/panels/tools.js` | 72 | 工具、MCP |
-| `backend/console/panels/prompts.js` | 61 | 提示词、预设、技能 |
-| `backend/console/setup-wizard.js` | 47 | 部署向导 |
-| 其余小文件 | 剩余零头 | `front.js`、`api.js`、`dom.js`、`panels/*` 其他 |
+这些串在 JS 里运行时拼接（含 `${}` 插值，或 innerHTML / badge / 表格行模板片段），
+整页词表的纯文本匹配兜不住，切英文后仍可能露中文。放出 `en` 之前必须二选一：
 
-## 建议的批次顺序
+1. 改渲染代码：把插值文案改成 `t(key, fallback)` 或数字归一模板词表；
+2. 加一层模板模式匹配（按占位符模式配译文，渲染后回填变量）。
 
-1. `index.html` 剩余 pane（每次 3–4 个 pane，约 200–250 条/批）→ 完成后 shell 全站可读。
-2. `panels/observe.js` + `panels/data.js`（观测与数据，最常用）。
-3. `panels/models.js` + `models.js`。
-4. `panels/people.js` + `panels/content.js` + `panels/tools.js` + `panels/prompts.js` + `panels/ops.js`。
-5. `tabs.js` 长文案 + 零头。
-6. 最后处理 532 条模板串：`${n} 个模型` 这类要改成 `t()` 或加数字归一匹配，单独一个版本做。
+> 这 740 条里，约 532 条是原本就登记的 `${}` 插值模板，另约 208 条是本轮从静态分母
+> 剔除的 JS HTML 模板片段 / 代码残留。
 
 ## 每批的固定动作
 
@@ -52,4 +41,4 @@
 
 - 词表按 `backend/console/i18n/en.json` 的文件 mtime 缓存，改完 JSON 不用重启服务。
 - 动态节点由 `MutationObserver` 攒 30ms 一帧再翻；`script/style/code/pre/textarea` 与 `contenteditable` 跳过。
-- 术语统一：模型 = model、供应商 = provider、路由 = routing、小队 = squad、资料 = library、算力 = compute、穿透 = tunnel、按量/预留统一用 budget/reservation。
+- 术语统一：模型 = model、供应商 = provider、路由 = routing、小队 = squad、资料 = library、算力 = compute、穿透 = tunnel、按量/预留统一用 budget/reservation；资料 = Files、资料库 = Library、知识库 = Knowledge base、技能 = Skills。

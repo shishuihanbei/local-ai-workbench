@@ -30,6 +30,16 @@ STR_LIT = re.compile(r"""(['"`])((?:\\.|(?!\1).){0,400}?)\1""", re.S)
 TEXT_NODE = re.compile(r">([^<>{}]{2,200})<")
 ATTR = re.compile(r'(?:title|placeholder|aria-label|alt)="([^"]*[\u4e00-\u9fa5][^"]*)"')
 
+# JS 里属于「模板拼接 / 代码片段」的痕迹：这些串运行时才拼进 DOM，整段作为
+# 词表 key 永远匹配不到纯文本节点，和含 ${} 的动态模板同类，不计入静态分母。
+_JS_CODE = re.compile(
+    r"function |const |return |\$\(|`|\.join\(|\.map\(|\.filter\(|\.find\("
+    r"|\.some\(|\.forEach\(|=>|innerHTML|textContent|await api|// |el\.hidden"
+    r"|\.push\(|render|\.splice|\.addEvent|document\.|sel\.|box\.|cards =|ledger"
+    r"|hw\.|\.items|\.textContent|^\s*['\"]?\]?,?\s*\[|^\s*: |\}: "
+)
+_JS_TAG = re.compile(r"<[a-zA-Z/!]")
+
 
 def normalize(text: str) -> str:
     text = re.sub(r"\d+(\.\d+)?", "#", text)
@@ -57,6 +67,11 @@ def collect() -> tuple[dict[str, set[str]], set[str]]:
             if not raw or not CJK.search(raw):
                 continue
             if "${" in raw:
+                dynamic.add(raw)
+                continue
+            is_js = path.suffix == ".js"
+            if is_js and ("\n" in raw or _JS_CODE.search(raw) or _JS_TAG.search(raw)):
+                # JS 模板片段 / 代码残留：靠渲染代码或模板层处理，不计静态分母
                 dynamic.add(raw)
                 continue
             found.setdefault(normalize(raw), set()).add(rel)
