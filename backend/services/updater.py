@@ -297,6 +297,16 @@ def get_status() -> dict:
             except Exception:
                 pass
 
+    # 手工换代码（解压新版本、直接改 VERSION）不会重写 status.json，
+    # 里面可能还留着上一次「已更新到 vX」的记录。版本对不上就当没发生，
+    # 否则部署页会一直挂着一条过期提示，写的还是旧版本号。
+    done_to = str(data.get("to_version") or "")
+    if str(data.get("state") or "") == "done" and done_to and version_key(done_to) != version_key(VERSION):
+        data["state"] = "idle"
+        data["progress"] = 0
+        data["message"] = ""
+        data["stale"] = True
+
     if _APPLYING:
         data["busy"] = True
     return data

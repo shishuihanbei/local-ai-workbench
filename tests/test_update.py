@@ -1,6 +1,7 @@
 """自动更新：版本比较、Release 选择和更新包校验。"""
 from __future__ import annotations
 
+import json
 import time
 import zipfile
 from pathlib import Path
@@ -182,6 +183,38 @@ def test_get_status_keeps_live_update_runner(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "STATUS_FILE", status)
     st = updater.get_status()
     assert st["state"] == "applying"
+
+
+def test_get_status_drops_done_record_of_other_version(tmp_path, monkeypatch):
+    """手工换代码不会重写 status.json：里面写的旧版本「已更新」不能一直挂在部署页。"""
+    from backend.version import VERSION
+
+    status = tmp_path / "status.json"
+    status.write_text(
+        json.dumps({"state": "done", "progress": 100, "to_version": "0.0.0.1",
+                    "message": "已更新到 v0.0.0.1，页面即将自动刷新",
+                    "updated_at": time.time()}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(updater, "STATUS_FILE", status)
+    st = updater.get_status()
+    assert st["state"] == "idle" and st["message"] == "" and st["stale"] is True
+    assert st["current"] == VERSION
+
+
+def test_get_status_keeps_done_record_of_same_version(tmp_path, monkeypatch):
+    from backend.version import VERSION
+
+    status = tmp_path / "status.json"
+    status.write_text(
+        json.dumps({"state": "done", "progress": 100, "to_version": VERSION,
+                    "message": "已更新到当前版本", "updated_at": time.time()},
+                   ensure_ascii=False),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(updater, "STATUS_FILE", status)
+    st = updater.get_status()
+    assert st["state"] == "done" and not st.get("stale")
 
 
 def test_run_script_avoids_inherited_pipe(tmp_path, monkeypatch):
