@@ -32,8 +32,10 @@ if (!st || st.initialized) {
         S.cookieSession = hasCookie;
         applyAdminPermissions(me.user);
         applyBranding(S.branding, me.user.username);
-        showMain();
+        // 词表先就绪再进后台：否则表格首屏由 tr() 拼出来的句子还是中文，
+        // MutationObserver 只能逐片段补，容易留下半中半英。
         try { await initI18n(); } catch { /* 目录加载失败不阻塞进后台 */ }
+        showMain();
         try {
           const la = await api("/api/system/local-access");
           S.localClient = !!la.local;

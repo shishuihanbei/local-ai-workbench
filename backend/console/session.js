@@ -617,6 +617,21 @@ document.addEventListener("click", async (ev) => {
       }
       return;
     }
+    else if (t.dataset.mverify) {
+      const key = t.dataset.mverify;
+      t.disabled = true;
+      t.textContent = "核对中…";
+      try {
+        const r = await api(`/api/models/${encodeURIComponent(key)}/verify`, { method: "POST" });
+        uiToast(r.msg || "核对通过", "good");
+      } catch (e) {
+        uiToast(e.message);
+      } finally {
+        t.disabled = false;
+        t.textContent = "核对版本";
+      }
+      return;
+    }
     else if (t.dataset.mdel) {
       const key = t.dataset.mdel;
       const item = ((S.models && S.models.items) || []).find((m) => m.key === key) || {};

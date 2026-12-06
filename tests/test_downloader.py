@@ -242,7 +242,10 @@ def test_settings_persist(tmp_path, monkeypatch):
 def test_provider_urls():
     assert downloader._probe_url({"kind": "modelscope", "repo": "a/b", "file": "c.gguf"}).startswith(
         "https://modelscope.cn/api/v1/models/a/b/repo")
-    assert downloader._probe_url({"kind": "huggingface", "repo": "a/b", "file": "x.gguf"}) == \
+    assert downloader._probe_url({"kind": "huggingface", "repo": "a/b", "file": "x.gguf",
+                                  "endpoint": "https://huggingface.co"}) == \
         "https://huggingface.co/a/b/resolve/main/x.gguf"
+    assert downloader._probe_url({"kind": "huggingface", "repo": "a/b", "file": "x.gguf"}) == \
+        "https://hf-mirror.com/a/b/resolve/main/x.gguf"
     with pytest.raises(ValueError):
         downloader._probe_url({"kind": "huggingface", "repo": "a/b"})

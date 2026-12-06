@@ -55,6 +55,8 @@ DEFAULTS: dict[str, Any] = {
     "llama_bin": "",                 # 空 = 自动探测 <llama_dir>/llama-server(.exe)
     "hf_endpoint": os.getenv("WORKBENCH_HF_ENDPOINT") or "https://hf-mirror.com",
     "hf_token": os.getenv("HF_TOKEN") or "",   # 下载 gated 模型时可选
+    "download_xet_high_performance": False,    # 只有用户明确开极限模式才拉满 hf_xet
+    "hf_xet_mode": "auto",                     # auto=仅官方源用 Xet；on=强制；off=关闭
     "upstream_base": "http://127.0.0.1:8080/v1",
     "upstream_key": "sk-deepseek-local",
     "upstream_port": 8080,

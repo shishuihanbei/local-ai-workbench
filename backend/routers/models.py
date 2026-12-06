@@ -884,6 +884,22 @@ async def cancel_download(key: str, user: dict = Depends(admin_user)):
     return res
 
 
+@router.post("/{key}/verify")
+async def verify_model(key: str, user: dict = Depends(admin_user)):
+    """核对已下载仓库与源站 revision 是否一致（镜像换版后的手动检查）。"""
+    row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
+    if not row:
+        raise error(404, "模型不存在", MODEL_NOT_FOUND)
+    repo = model_repo(row["key"], row.get("repo") or "")
+    if not repo:
+        raise error(400, "这个模型不是整仓库下载，没有 revision 可核对", MODEL_NO_DOWNLOAD_SOURCE)
+    res = hf_models.verify(key, repo)
+    await audit(user, "model.verify", key, detail=str(res.get("msg", ""))[:300])
+    if not res.get("ok"):
+        raise error(409, res.get("msg", "核对不通过"), MODEL_DOWNLOAD_INCOMPLETE)
+    return res
+
+
 @router.get("/{key}/progress")
 async def progress(key: str, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT installable FROM models WHERE key=?", (key,))

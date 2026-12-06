@@ -23,6 +23,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -202,7 +203,9 @@ def _probe_url(source: dict[str, Any]) -> str:
         rev = source.get("revision") or "main"
         if not repo or not path:
             raise ValueError("huggingface provider requires repo and file")
-        return f"https://huggingface.co/{repo}/resolve/{rev}/{path}"
+        endpoint = str(source.get("endpoint") or load_config().get("hf_endpoint") or "https://hf-mirror.com").strip()
+        endpoint = endpoint.rstrip("/")
+        return f"{endpoint}/{repo}/resolve/{quote(str(rev), safe='')}/{quote(str(path), safe='/')}"
     url = source.get("url") or ""
     if not url:
         raise ValueError("download source requires url")
@@ -235,6 +238,14 @@ async def _resolve_source(source: dict[str, Any]) -> tuple[str, str, dict[str, s
     return probe, source.get("kind") or "https", headers
 
 
+def _sha_from_etag(value: str) -> str:
+    """ETag 里只有 64 位十六进制时才当成 SHA-256；MD5/弱 ETag 不当校验值。"""
+    text = str(value or "").strip().strip('"').removeprefix("W/").strip('"')
+    if text.lower().startswith("sha256:"):
+        text = text.split(":", 1)[1]
+    return text.lower() if re.fullmatch(r"[0-9a-fA-F]{64}", text) else ""
+
+
 async def _probe(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> dict[str, Any]:
     """一次 Range 0-0 探测，顺带量 RTT 与首字节。"""
     started = time.perf_counter()
@@ -245,6 +256,7 @@ async def _probe(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -
         info["ranges"] = (head.headers.get("accept-ranges", "").lower() == "bytes")
         info["total"] = int(head.headers.get("content-length") or 0)
         info["etag"] = head.headers.get("etag", "")
+        info["sha256"] = _sha_from_etag(info["etag"])
     except Exception:
         head = None
     started = time.perf_counter()
@@ -261,6 +273,10 @@ async def _probe(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -
                     info["total"] = int(m.group(1))
             elif status == 200:
                 info["total"] = info["total"] or int(resp.headers.get("content-length") or 0)
+            etag = (resp.headers.get("x-linked-etag") or resp.headers.get("etag") or "").strip()
+            if etag and not info.get("etag"):
+                info["etag"] = etag
+                info["sha256"] = _sha_from_etag(etag)
         if status in (429, 503) and attempt < 2:
             info["probe_retries"] = int(info.get("probe_retries") or 0) + 1
             await asyncio.sleep(0.2 * (attempt + 1))
@@ -386,6 +402,24 @@ async def _run(task: dict[str, Any]) -> None:
         task["headers"] = headers
         probe = await _probe(client, url, headers)
         task["probe"] = probe
+        old_etag = str(task.get("etag") or "")
+        new_etag = str(probe.get("etag") or "")
+        old_total = int(task.get("total") or 0)
+        new_total = int(probe.get("total") or 0)
+        source_changed = bool(old_etag and new_etag and old_etag != new_etag)
+        if source_changed or (old_total and new_total and old_total != new_total):
+            # 源文件在断点期间被替换：绝不能把旧分段拼到新文件上，直接丢弃重下。
+            for seg in task.get("segments") or []:
+                _seg_path(task, seg["i"]).unlink(missing_ok=True)
+            task["segments"] = []
+            task["done"] = 0
+            note = (note + " · 源文件已更新，旧分段已丢弃").strip(" ·")
+        task["etag"] = new_etag
+        sha = _sha_from_etag(new_etag)
+        if sha:
+            if task.get("sha256_expect") and str(task["sha256_expect"]).lower() != sha:
+                raise ValueError("源文件哈希与任务记录不一致，已停止；正在下载的文件不会写入目标路径")
+            task["sha256_expect"] = sha
         task["ranges"] = bool(probe.get("ranges"))
         task["total"] = int(probe.get("total") or 0)
         task["retries"] = int(task.get("retries") or 0) + int(probe.get("probe_retries") or 0)

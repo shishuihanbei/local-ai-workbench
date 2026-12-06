@@ -1,6 +1,7 @@
 /* 控制台 · 页签路由、页面教程、格式化 | 已迁到 ES Module，并从 shared 模块取请求层 */
 import { api, errorMessage, token } from "./shared/api.js";
 import { $, confirmInline, esc, uiToast } from "./shared/dom.js";
+import { translate as tr } from "./shared/i18n.js";
 
 /* ================================================================ 管理页签（M0–M2） */
 S.tab = "overview";
@@ -1065,7 +1066,7 @@ function tutorialHtml(t) {
       <p>${t.example.text}</p>
       <ol class="tutorial-steps">${(t.example.steps || []).map((s) => `<li>${s}</li>`).join("")}</ol>
     </div>
-    <div class="tutorial-note"><b>注意：</b>${t.note}</div>`;
+    <div class="tutorial-note"><b>${tr("注意：")}</b>${tr(t.note)}</div>`;
 }
 
 let guideReturnFocus = null;

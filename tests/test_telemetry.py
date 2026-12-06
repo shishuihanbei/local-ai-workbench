@@ -117,6 +117,25 @@ def test_rollup_persists_and_reloads(tmp_path, monkeypatch):
     assert T._state["agg"]["1m"], "冷启动应该把历史聚合读回内存"
 
 
+def test_cpu_temp_falls_back_to_acpi(monkeypatch):
+    import psutil
+    monkeypatch.setattr(psutil, "sensors_temperatures", lambda: {}, raising=False)
+    T._state["cpu_temp"].update(status="ok", temp=42.5, at=time.time(), error="")
+    temp = T._cpu_block()["temp"]
+    assert temp["v"] == 42.5
+    assert temp["src"] == "acpi"
+    assert temp["cf"] == "medium"
+
+
+def test_cpu_temp_permission_denied_is_not_zero(monkeypatch):
+    import psutil
+    monkeypatch.setattr(psutil, "sensors_temperatures", lambda: {}, raising=False)
+    T._state["cpu_temp"].update(status="permission_denied", temp=None, at=time.time())
+    temp = T._cpu_block()["temp"]
+    assert temp["v"] is None
+    assert temp["st"] == "permission_denied"
+
+
 def test_capabilities_reports_status_per_field():
     T._state["raw"].append(_sample(time.time()))
     caps = T.capabilities()

@@ -415,6 +415,8 @@ routing.resolve(user, requested_model):
 
 **节点 mTLS 与独立证书**（0.19.0.0）：`services/agent_tls.py` 管本地 CA、网关服务端证书和每节点客户端证书。浏览器仍走主端口 9100；独立的 9101 TLS 监听只转发 `/api/cluster/agent/*`，握手后按 SHA-256 指纹查 `cluster_nodes.cert_fingerprint` 并核对 `cert_revoked_at`，再用进程内随机 `X-Workbench-Proxy-Key` 转发给主应用；主应用不信任外部伪造的 `X-Workbench-*` 头。mTLS 配对的节点批准时签发 365 天客户端证书，私钥用 `secrets_store` 加密暂存，claim 或管理员下载 zip 后清空；节点一旦有指纹，心跳只能从证书入口来，纯令牌走 9100 会被 401 拒绝。吊销只写 `cert_revoked_at`，换证书重新签发并替换指纹，旧证书立即失效；`agent_tls_enforce` 控制是否连未绑定证书的旧节点也拒绝。
 
+**模型下载统一入口**（0.20.0.0）：单文件 GGUF 走 `services/downloader.py` 的分段任务（Range 探测 → 2–8 段 → 动态并发 → 大小 + SHA-256 校验，失败不落盘），`llama.download_model()` 只负责把模型行映射成任务和写 `downloads` 状态。整仓库走 `services/hf_models.py`：先读镜像 `/api/models/<repo>?blobs=true` 和官方同接口，拿到 commit sha 后钉 `revision` 下载；两边 sha 都有且不同直接拒绝，官方不可达时继续镜像但标记 `mirror_verified=false`，不谎称已校验。`hf_xet` 仅在官方 endpoint 自动启用，镜像设置 `HF_HUB_DISABLE_XET=1` 避免卡 CAS；`HF_XET_HIGH_PERFORMANCE` 默认关闭，只有 `download_xet_high_performance` 明确打开才设。完成写 `.workbench-downloaded`（repo / revision / endpoint / verified / xet / files / bytes），`hf_models.verify()` 拿标记 revision 与源站比对，控制台「核对版本」调用 `/api/models/{key}/verify`。
+
 ### 5.4 知识库检索
 
 ```

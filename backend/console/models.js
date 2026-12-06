@@ -309,7 +309,7 @@ async function pollEngineInstall(key) {
       const head = box.querySelector("span");
       const bar = box.querySelector(".engine-bar i");
       const log = box.querySelector(".engine-log");
-      if (head) head.textContent = `${p.step || "安装中"} ${p.pct || 0}%`;
+      if (head) head.textContent = `${tr(p.step || "安装中")} ${p.pct || 0}%`;
       if (bar) bar.style.width = `${Math.max(0, Math.min(100, Number(p.pct || 0)))}%`;
       if (log) log.textContent = p.msg || "";
     }
@@ -358,9 +358,22 @@ function statusBadge(m) {
 
 function adviceBadge(a) {
   const lvl = a && a.level ? a.level : "unknown";
-  const label = a ? a.label : "未知";
+  const label = a ? tr(a.label) : tr("未知");
+  // 后端把“能不能跑得动 / 日常建议 / Ollama 状态”用中文分号拼成一句。
+  // 前两段是一个整体模板（“能装进 …；日常对话建议 …”），不能先拆开翻，
+  // 否则模板匹配不上，会留下半句中文。
+  const raw = a ? String(a.text || "") : "";
+  const segs = raw.split("；");
+  let text = raw ? "" : tr("下载后可评估");
+  if (segs.length >= 2) {
+    text = tr(segs[0] + "；" + segs[1]);
+    for (let i = 2; i < segs.length; i++) text += "; " + tr(segs[i]);
+    if (/[\u4e00-\u9fa5]/.test(text)) text = segs.map((x) => tr(x)).join("; ");
+  } else if (raw) {
+    text = tr(raw);
+  }
   return `<span class="badge ${esc(lvl)}">${esc(label)}</span>
-          <div class="advice-text">${esc(a ? a.text : "下载后可评估")}</div>`;
+          <div class="advice-text">${esc(text)}</div>`;
 }
 
 function ollamaStatusLine(m) {
@@ -551,13 +564,14 @@ function renderModelPlatformFilter(data) {
   const sel = $("modelPlatform");
   if (!sel) return;
   const filters = (data.platform_filters || []).slice();
-  if (!filters.length) filters.push({ key: "all", label: "全部平台", count: (data.items || []).length });
+  if (!filters.length) filters.push({ key: "all", label: tr("全部平台"), count: (data.items || []).length });
   const rec = data.recommended_platform || "ollama";
   if (!S.modelPlatform || !filters.some((f) => f.key === S.modelPlatform)) {
     S.modelPlatform = filters.some((f) => f.key === rec) ? rec : "all";
   }
   sel.innerHTML = filters.map((f) => {
-    const label = f.key === rec ? `${f.label} (${tr("推荐")})` : f.label;
+    const base = tr(f.label);
+    const label = f.key === rec ? `${base} (${tr("推荐")})` : base;
     return `<option value="${esc(f.key)}">${esc(label)} · ${Number(f.count || 0)}</option>`;
   }).join("");
   sel.value = S.modelPlatform;
@@ -574,7 +588,7 @@ function renderModelRows() {
     return;
   }
   const platform = S.modelPlatform || "all";
-  const platformLabel = ((data.platform_filters || []).find((f) => f.key === platform) || {}).label || "全部平台";
+  const platformLabel = tr(((data.platform_filters || []).find((f) => f.key === platform) || {}).label || "全部平台");
   let filtered = S.modelCategory === "all"
     ? items
     : items.filter((m) => (m.category || "text") === S.modelCategory);
@@ -601,7 +615,7 @@ function renderModelRows() {
     if (!list.length) continue;
     if (S.modelCategory === "all") {
       const ready = list.filter(modelReady).length;
-      html.push(`<tr class="model-group"><td colspan="7"><span>${esc(label)}</span><em>${list.length} ${tr("个")}${ready ? ` · ${tr("已下载")} ${ready} ${tr("个")}` : ""}</em></td></tr>`);
+      html.push(`<tr class="model-group"><td colspan="7"><span>${esc(tr(label))}</span><em>${list.length} ${tr("个")}${ready ? ` · ${tr("已下载")} ${ready} ${tr("个")}` : ""}</em></td></tr>`);
     }
     for (const m of list) {
       const act = [];
@@ -620,12 +634,15 @@ function renderModelRows() {
             ? `用 ${m.engine_recommend || "独立引擎"} 下载整仓库到模型目录`
             : `先在「部署」页安装 ${m.engine_recommend || "独立引擎"}，装好后才能下载`;
           const label = running
-            ? `下载中…`
-            : (m.downloaded ? "重新下载" : (failed ? "重试下载" : (m.partial ? "继续下载" : "下载")));
-          act.push(`<button class="btn small" data-dl="${esc(m.key)}" ${(m.engine_ready && !running) ? "" : "disabled"} title="${esc(tip)}">${label}</button>`);
+            ? tr("下载中…")
+            : tr(m.downloaded ? "重新下载" : (failed ? "重试下载" : (m.partial ? "继续下载" : "下载")));
+          act.push(`<button class="btn small" data-dl="${esc(m.key)}" ${(m.engine_ready && !running) ? "" : "disabled"} title="${esc(tr(tip))}">${esc(label)}</button>`);
         }
-        if (m.homepage) act.push(`<a class="btn small" href="${esc(m.homepage)}" target="_blank" rel="noreferrer">查看项目</a>`);
-        else if (!m.engine_repo) act.push(`<span class="badge off">未接入</span>`);
+        if (m.downloaded && m.engine_repo && !running) {
+          act.push(`<button class="btn small ghost" data-mverify="${esc(m.key)}" title="${esc(tr("核对版本"))}">${esc(tr("核对版本"))}</button>`);
+        }
+        if (m.homepage) act.push(`<a class="btn small" href="${esc(m.homepage)}" target="_blank" rel="noreferrer">${esc(tr("查看项目"))}</a>`);
+        else if (!m.engine_repo) act.push(`<span class="badge off">${esc(tr("未接入"))}</span>`);
       } else {
         if (running) {
           act.push(dl.cancelable
@@ -672,7 +689,7 @@ function renderModelRows() {
               ? (m.engine === "Ollama" ? " · 本地已下载" : " · Ollama 未拉取，本地 GGUF 已下载")
               : (m.ollama_ready ? "" : " · 服务未启动"))));
       const oTag = m.ollama_tag
-        ? `<div class="sub">${m.engine === "Ollama" ? "tag：" : "Ollama："}${esc(m.ollama_tag)}${esc(oTagState)}</div>`
+        ? `<div class="sub">${m.engine === "Ollama" ? tr("tag：") : tr("Ollama：")}${esc(m.ollama_tag)}${esc(tr(oTagState))}</div>`
         : "";
       html.push(`<tr>
         <td>
@@ -682,9 +699,9 @@ function renderModelRows() {
           ${modelSpecChips(m)}
           ${modelPoints(m)}
         </td>
-        <td><span class="badge cat">${esc(m.category_label || modelCategoryLabel(m.category))}</span></td>
-        <td><div>${esc(m.engine || "—")}</div>${m.installable === false && m.engine !== "Ollama" ? `<div class="sub">推荐 ${esc(m.engine_recommend || "独立引擎")} · ${m.engine_ready ? "已安装" : "未安装"}</div>` : ""}${oTag}</td>
-        <td>${m.bytes ? mb(m.bytes) : (m.total_bytes ? "约 " + mb(m.total_bytes) : "—")}</td>
+        <td><span class="badge cat">${esc(tr(m.category_label || modelCategoryLabel(m.category)))}</span></td>
+        <td><div>${esc(m.engine || "—")}</div>${m.installable === false && m.engine !== "Ollama" ? `<div class="sub">${tr("推荐")} ${esc(m.engine_recommend || "独立引擎")} · ${m.engine_ready ? tr("已安装") : tr("未安装")}</div>` : ""}${oTag}</td>
+        <td>${m.bytes ? mb(m.bytes) : (m.total_bytes ? `${esc(tr("约"))} ${mb(m.total_bytes)}` : "—")}</td>
         <td>${statusBadge(m)}${ollamaStatusLine(m)}</td>
         <td>${adviceBadge(m.advice)}</td>
         <td class="right"><div class="row-actions">${act.join("")}</div></td>
@@ -1149,14 +1166,14 @@ function renderEngineSummary(items) {
       }
       guide = `
         <div class="engine-links"><a href="${esc(info.site)}" target="_blank" rel="noreferrer">官网</a><a href="${esc(info.download)}" target="_blank" rel="noreferrer">下载地址</a></div>
-        <div class="engine-cmd"><code>${esc(info.install)}</code><button class="btn tiny" data-copy-engine="${esc(info.key)}">复制</button></div>
-        <div class="engine-note">${esc(info.note)}</div>
+        <div class="engine-cmd"><code>${esc(tr(info.install))}</code><button class="btn tiny" data-copy-engine="${esc(info.key)}">复制</button></div>
+        <div class="engine-note">${esc(tr(info.note))}</div>
         ${info.blocked ? `<div class="engine-note warn">${esc(info.blocked)}</div>` : ""}
         <div class="engine-actions">${action}</div>
         <div class="engine-progress" data-engine-progress="${esc(info.key)}" ${running ? "" : "hidden"}>
-          <span>${esc(p.step || "安装中")} ${p.pct || 0}%</span>
+          <span>${esc(tr(p.step || "安装中"))} ${p.pct || 0}%</span>
           <div class="engine-bar"><i style="width:${Math.max(0, Math.min(100, Number(p.pct || 0)))}%"></i></div>
-          <div class="engine-log">${esc(p.msg || "")}</div>
+          <div class="engine-log">${esc(tr(p.msg || ""))}</div>
         </div>`;
     }
     return `

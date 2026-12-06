@@ -15,10 +15,11 @@ import httpx
 
 from ..config import CREATE_NO_WINDOW, IS_WINDOWS, LOG_DIR, load_config, llama_executable, model_file_path
 from ..db import execute, fetch_one
-from . import upstream
+from . import downloader, upstream
 
 LLAMA_LOG = LOG_DIR / "llama.log"
-_dl_tasks: dict[str, asyncio.Task] = {}
+_ACTIVE_STATES = {"queued", "probing", "running", "verifying"}
+_dl_synced: dict[str, float] = {}
 _PORT_FALLBACKS = (8080, 8081, 8082, 8083, 18080, 18081)
 
 
@@ -462,10 +463,23 @@ server = LlamaServer()
 
 
 # ---------------------------------------------------------------- 下载
+def _find_dl_task(key: str) -> dict[str, Any] | None:
+    """下载器里最新一条属于这个模型的任务。"""
+    for task in downloader.list_tasks().get("tasks") or []:
+        if (task.get("source") or {}).get("model_key") == key:
+            return task
+    return None
+
+
+def _task_state(task: dict[str, Any]) -> str:
+    state = str(task.get("state") or "queued")
+    return "running" if state in ("queued", "probing", "running", "verifying") else state
+
+
 def download_active(key: str) -> bool:
-    """该模型是否真的有下载任务在跑（进程内任务表，重启即失效）。"""
-    task = _dl_tasks.get(key)
-    return bool(task and not task.done())
+    """该模型是否真的有下载任务在跑（下载器任务表）。"""
+    task = _find_dl_task(key)
+    return bool(task and _task_state(task) == "running")
 
 
 async def download_model(key: str, url: str | None = None) -> dict[str, Any]:
@@ -477,67 +491,72 @@ async def download_model(key: str, url: str | None = None) -> dict[str, Any]:
     url = url or model_url(row["repo"] or "", row["filename"])
     target = model_file_path(cfg, row["filename"])
     target.parent.mkdir(parents=True, exist_ok=True)
-    if download_active(key):
-        return {"ok": False, "msg": "该模型正在下载中，请等进度跑完；重复点击不会重新开始"}
+    task = _find_dl_task(key)
+    if task:
+        state = _task_state(task)
+        if state == "running":
+            return {"ok": False, "msg": "该模型正在下载中，请等进度跑完；重复点击不会重新开始"}
+        if state == "paused":
+            downloader.resume(task["id"])
+            return {"ok": True, "msg": "已继续上次的下载", "id": task["id"], "task_id": task["id"]}
+
+    # 老版本单流下载留下的 .part 不再继续用；新下载器按 Range 分段重下，
+    # 两者格式不同，留着只会白占磁盘。
+    legacy = target.with_suffix(target.suffix + ".part")
+    legacy.unlink(missing_ok=True)
+
+    source: dict[str, Any] = {"model_key": key}
+    if row["repo"]:
+        source.update(kind="modelscope", repo=row["repo"], file=row["filename"], revision="master")
+    else:
+        source.update(kind="https", url=url)
 
     download_id = await execute(
         "INSERT INTO downloads(model_key,url,status,bytes,total,started_at) VALUES(?,?,?,?,?,?)",
         (key, url, "running", 0, row["total_bytes"], time.time()))
-
-    async def _run() -> None:
-        part = target.with_suffix(target.suffix + ".part")
-        have = part.stat().st_size if part.exists() else 0
-        headers = {"Range": f"bytes={have}-"} if have else {}
-        try:
-            async with httpx.AsyncClient(timeout=None, follow_redirects=True) as c:
-                async with c.stream("GET", url, headers=headers) as r:
-                    if r.status_code not in (200, 206):
-                        raise RuntimeError(f"HTTP {r.status_code}")
-                    total = int(r.headers.get("content-length") or 0) + (have if r.status_code == 206 else 0)
-                    if r.status_code == 200:
-                        have = 0
-                    # 206 是续传，追加写；200 是服务器不支持 Range，必须截断重写，
-                    # 否则旧 .part 的残留会被拼到新文件开头，得到一个必然损坏的超大文件。
-                    mode = "ab" if have else "wb"
-                    with open(part, mode) as f:
-                        last = 0.0
-                        async for chunk in r.aiter_bytes(1024 * 256):
-                            f.write(chunk)
-                            have += len(chunk)
-                            if time.time() - last > 1.2:
-                                last = time.time()
-                                await execute("UPDATE downloads SET bytes=?, total=? WHERE id=?",
-                                              (have, total, download_id))
-            part.replace(target)
-            await execute("UPDATE downloads SET status='done', bytes=?, total=?, finished_at=? WHERE id=?",
-                          (have, have, time.time(), download_id))
-        except asyncio.CancelledError:
-            # 用户主动取消：保留 .part，下次点“继续下载”会用 Range 续传。
-            await execute("UPDATE downloads SET status='interrupted', bytes=?, error=?, finished_at=? WHERE id=?",
-                          (have, "用户已取消下载", time.time(), download_id))
-            raise
-        except Exception as e:
-            await execute("UPDATE downloads SET status='error', error=?, finished_at=? WHERE id=?",
-                          (str(e)[:300], time.time(), download_id))
-        finally:
-            _dl_tasks.pop(key, None)
-
-    _dl_tasks[key] = asyncio.create_task(_run())
-    return {"ok": True, "msg": "已加入下载队列", "id": download_id}
+    try:
+        task = downloader.create(source, str(target), name=row["label"] or key)
+    except Exception as exc:  # noqa: BLE001
+        await execute("UPDATE downloads SET status='error', error=?, finished_at=? WHERE id=?",
+                      (f"无法创建下载任务：{exc}"[:300], time.time(), download_id))
+        return {"ok": False, "msg": f"无法创建下载任务：{exc}"}
+    st = downloader.get(task["id"]) or task
+    await execute("UPDATE downloads SET total=? WHERE id=? AND total=0",
+                  (int(st.get("total") or 0), download_id))
+    return {"ok": True, "msg": "已加入下载队列", "id": download_id, "task_id": task["id"]}
 
 
 async def cancel_download(key: str) -> dict[str, Any]:
-    """取消正在跑的 GGUF 下载；已下载的分片保留，方便下次续传。"""
-    task = _dl_tasks.get(key)
-    if not task or task.done():
+    """取消 GGUF 下载；已下载分段会被下载器清掉，下次重新下。"""
+    task = _find_dl_task(key)
+    if not task or _task_state(task) not in ("running", "paused"):
         return {"ok": False, "msg": "这个模型没有正在进行的下载任务"}
-    task.cancel()
+    downloader.cancel(task["id"])
+    await execute(
+        "UPDATE downloads SET status='interrupted', error=?, finished_at=? "
+        "WHERE id=(SELECT id FROM downloads WHERE model_key=? ORDER BY id DESC LIMIT 1)",
+        ("用户已取消下载", time.time(), key))
+    return {"ok": True, "msg": "已取消下载"}
+
+
+def _sync_download_row(key: str, task: dict[str, Any]) -> None:
+    """把下载器状态低频写回 downloads 表，供列表页/重启后仍能看到最近状态。"""
+    now = time.time()
+    last = _dl_synced.get(key) or 0
+    if now - last < 1.5:
+        return
+    _dl_synced[key] = now
+    state = _task_state(task)
+    db_state = {"running": "running", "paused": "interrupted", "done": "done",
+                "error": "error", "canceled": "interrupted"}.get(state, state)
     try:
-        await task
-    except asyncio.CancelledError:
+        asyncio.create_task(execute(
+            "UPDATE downloads SET status=?, bytes=?, total=?, error=?, finished_at=? "
+            "WHERE id=(SELECT id FROM downloads WHERE model_key=? ORDER BY id DESC LIMIT 1)",
+            (db_state, int(task.get("done") or 0), int(task.get("total") or 0),
+             str(task.get("error") or ""), now if state in ("done", "error", "canceled") else None, key)))
+    except RuntimeError:
         pass
-    _dl_tasks.pop(key, None)
-    return {"ok": True, "msg": "已取消下载，已下载的分片保留，可随时继续"}
 
 
 async def download_progress(key: str) -> dict[str, Any]:
@@ -546,20 +565,34 @@ async def download_progress(key: str) -> dict[str, Any]:
     if not row:
         return {}
     path = model_file_path(cfg, row["filename"])
+    task = _find_dl_task(key)
+    if task:
+        _sync_download_row(key, task)
+        total = int(task.get("total") or 0) or int(row["total_bytes"] or 0)
+        done = int(task.get("done") or 0)
+        state = _task_state(task)
+        return {
+            "bytes": done, "total": total,
+            "pct": min(100, round(done * 100 / total, 1)) if total else (100 if state == "done" else 0),
+            "status": state,
+            "speed": float(task.get("speed") or 0),
+            "eta": task.get("eta"),
+            "connections": int(task.get("connections") or 0),
+            "error": str(task.get("error") or ""),
+            "exists": state == "done" and path.exists(),
+            "task_id": task.get("id"),
+        }
     part = path.with_suffix(path.suffix + ".part")
     if part.exists():
-        size = part.stat().st_size        # 进行中/中断：以 .part 为准
+        size = part.stat().st_size        # 老版本留下的 .part：允许继续显示
     elif path.exists():
         size = path.stat().st_size
     else:
         size = 0
     expected = int(row["total_bytes"] or 0)
     last = await fetch_one("SELECT * FROM downloads WHERE model_key=? ORDER BY id DESC LIMIT 1", (key,))
-    active = download_active(key)
     total = expected or int((last or {}).get("total") or 0)
-    if active:
-        state = "running"
-    elif last and last["status"] == "running":
+    if last and last["status"] == "running":
         state = "interrupted"      # 进程重启/任务退出，记录仍停在 running，可点「继续下载」
     elif last:
         state = last["status"]

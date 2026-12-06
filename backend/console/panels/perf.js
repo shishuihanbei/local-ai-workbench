@@ -13,7 +13,7 @@ const STATUS_LABEL = {
   stale: "数据过期",
   unavailable: "不可用",
 };
-const PROVIDER_LABEL = { nvml: "NVIDIA 驱动", dxgi: "DXGI 显存预算", psutil: "系统采集" };
+const PROVIDER_LABEL = { nvml: "NVIDIA 驱动", dxgi: "DXGI 显存预算", psutil: "系统采集", acpi: "ACPI 温度" };
 
 function num(v, digits = 1) {
   if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
@@ -49,7 +49,7 @@ function selfText() {
 
 function providerChips() {
   const p = (S.snap && S.snap.providers) || {};
-  return ["psutil", "nvml", "dxgi"].map((key) => {
+  return ["psutil", "nvml", "dxgi", "acpi"].map((key) => {
     const item = p[key] || {};
     const ok = item.status === "ok";
     const title = item.error ? esc(item.error) : esc(PROVIDER_LABEL[key] || key);
@@ -68,7 +68,7 @@ function cpuBlock() {
     <div class="perf-card-head"><h3>整机</h3><span class="hint">采样间隔随前后台自动切换，前台更密</span></div>
     <div class="perf-grid">
       <div class="perf-metric"><span>CPU 占用</span><b>${leafText(cpu.usage, " %")}</b>${bar(cpu.usage && cpu.usage.v)}</div>
-      <div class="perf-metric"><span>CPU 温度</span><b>${leafText(cpu.temp, " °C")}</b><em class="hint">${esc((cpu.temp && cpu.temp.st) === "ok" ? "" : "Windows 下 psutil 读不到温度")}</em></div>
+      <div class="perf-metric"><span>CPU 温度</span><b>${leafText(cpu.temp, " °C")}</b><em class="hint">${esc(cpu.temp && cpu.temp.st === "ok" ? (cpu.temp.src === "acpi" ? "ACPI 热区，主板/机箱附近，不是核心温度" : "") : "驱动或权限不提供温度传感器")}</em></div>
       <div class="perf-metric"><span>内存占用</span><b>${leafText(mem.percent, " %")}</b>${bar(mem.percent && mem.percent.v)}</div>
       <div class="perf-metric"><span>内存已用</span><b>${leafText(mem.used, " GB")}</b></div>
       <div class="perf-metric"><span>网络下行</span><b>${leafText(io.net_rx, " MB/s", 2)}</b></div>
@@ -88,7 +88,7 @@ function gpuBlock(gpu) {
   const total = f.mem_total && f.mem_total.v;
   const pct = used && total ? (used / total) * 100 : 0;
   const dxgiNote = dxgi.budget && dxgi.budget.v === null
-    ? `<em class="hint">${esc(dxgi.budget.error || "该系统不支持查询显存预算")}</em>` : "";
+    ? `<em class="hint">${esc(dxgi.budget.error || "这张显卡或驱动不提供 WDDM 2.0 显存预算（老卡常见），不是工作台故障；模型页按估算值显示")}</em>` : "";
   return `<section class="perf-card">
     <div class="perf-card-head">
       <h3><span>显卡</span><span>${gpu.index}</span><span>·</span><span>${esc(gpu.name || "未命名")}</span></h3>

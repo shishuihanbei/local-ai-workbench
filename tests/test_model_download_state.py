@@ -84,7 +84,10 @@ def test_live_task_reports_running(client, admin_token, monkeypatch, empty_model
 
     key = "qwen3-8b"
     row_id = _insert_download(key, "running", 381943808, 5027782720)
+    fake = {"id": "fake-task", "state": "running", "done": 381943808,
+            "total": 5027782720, "speed": 1024.0, "eta": 60, "connections": 4}
     monkeypatch.setattr(llama, "download_active", lambda k: True)
+    monkeypatch.setattr(llama, "_find_dl_task", lambda k: dict(fake))
     try:
         assert _model(client, admin_token, key)["download"]["state"] == "running"
         p = client.get(f"/api/models/{key}/progress", headers=auth(admin_token))

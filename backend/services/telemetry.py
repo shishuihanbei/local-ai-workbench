@@ -47,6 +47,7 @@ _state: dict[str, Any] = {
     "last_persist": 0.0,
     "nvml": None,
     "dxgi": {"at": 0.0, "adapters": [], "error": "", "status": "unavailable"},
+    "cpu_temp": {"at": 0.0, "temp": None, "zones": [], "error": "", "status": UNAVAILABLE},
     "cpu_prev": None,
     "disk_prev": None,
     "net_prev": None,
@@ -206,6 +207,14 @@ def _cpu_block() -> dict[str, Any]:
                 temp = _leaf(None, UNSUPPORTED, "psutil", "low")
     except Exception as exc:
         temp = _leaf(None, _status_of(exc), "psutil", "low")
+    if temp.get("st") != OK:
+        # Windows 的 psutil 基本读不到温度，退到 ACPI 热区；它代表主板/机箱附近，
+        # 不是 CPU 核心温度，界面上会按 src=acpi 明确标注。
+        cache = _state["cpu_temp"]
+        if cache.get("status") == OK and time.time() - float(cache.get("at") or 0) < 90:
+            temp = _leaf(cache.get("temp"), OK, "acpi", "medium")
+        elif cache.get("status") == DENIED:
+            temp = _leaf(None, DENIED, "acpi", "low")
     return {
         "usage": _leaf(round(usage, 1), OK, "psutil"),
         "per_core": _leaf([round(x, 1) for x in per_core], OK, "psutil"),
@@ -287,6 +296,47 @@ async def _refresh_dxgi(force: bool = False) -> None:
     cache["adapters"] = data.get("adapters") or []
     cache["status"] = OK if any(a.get("status") == "ok" for a in cache["adapters"]) else UNAVAILABLE
     cache["error"] = "" if cache["status"] == OK else "budget query not supported by driver"
+
+
+# --------------------------------------------------------------------------- CPU 温度兜底
+async def _refresh_cpu_temp(force: bool = False) -> None:
+    """Windows 上 psutil 没有温度传感器时，用 ACPI 热区兜底。
+
+    30 秒一次、只在监控页可见时刷新；不按秒起子进程，也不假装这是 CPU 核心温度。
+    """
+    now = time.time()
+    cache = _state["cpu_temp"]
+    if not force and now - float(cache.get("at") or 0) < 30:
+        return
+    cache["at"] = now
+    if not sys.platform.startswith("win"):
+        cache.update(status=UNSUPPORTED, temp=None, zones=[], error="platform")
+        return
+    probe = Path(__file__).resolve().parent.parent / "tools" / "cpu_temp_probe.ps1"
+    if not probe.exists():
+        cache.update(status=UNAVAILABLE, temp=None, zones=[], error="probe missing")
+        return
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "powershell.exe", "-NoProfile", "-NonInteractive",
+            "-ExecutionPolicy", "Bypass", "-File", str(probe),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=8)
+    except Exception as exc:
+        cache.update(status=UNAVAILABLE, temp=None, zones=[], error=f"{type(exc).__name__}: {exc}")
+        return
+    try:
+        data = json.loads(out.decode("utf-8", "replace") or "{}")
+    except Exception:
+        cache.update(status=UNAVAILABLE, temp=None, zones=[], error="bad json")
+        return
+    if data.get("ok"):
+        cache.update(status=OK, temp=float(data.get("temp")), zones=data.get("zones") or [], error="")
+    elif str(data.get("error") or "") == "permission_denied":
+        cache.update(status=DENIED, temp=None, zones=[], error="permission_denied")
+    else:
+        cache.update(status=UNSUPPORTED, temp=None, zones=data.get("zones") or [],
+                     error=str(data.get("error") or "no thermal zone"))
 
 
 def _dxgi_for(index: int) -> dict[str, Any]:
@@ -492,6 +542,7 @@ async def _loop() -> None:
             _push(sample)
             if _state["visible_until"] > time.time():
                 await _refresh_dxgi()
+                await _refresh_cpu_temp()
             if time.time() - _state["last_persist"] > 60:
                 _state["last_persist"] = time.time()
                 await asyncio.to_thread(_flush_all)
@@ -519,6 +570,7 @@ async def start() -> None:
     await asyncio.to_thread(_load_history)
     _state["task"] = asyncio.create_task(_loop())
     await _refresh_dxgi(force=True)
+    await _refresh_cpu_temp(force=True)
 
 
 async def stop() -> None:
@@ -553,6 +605,8 @@ def snapshot() -> dict[str, Any]:
             "nvml": {"status": OK if (nvml and nvml.ok) else (UNSUPPORTED if nvml else UNAVAILABLE),
                      "driver": (nvml.driver if nvml else ""), "error": (nvml.error if nvml else "")},
             "dxgi": {"status": _state["dxgi"].get("status"), "error": _state["dxgi"].get("error")},
+            "acpi": {"status": _state["cpu_temp"].get("status"), "error": _state["cpu_temp"].get("error"),
+                     "temp": _state["cpu_temp"].get("temp")},
             "psutil": {"status": OK, "version": getattr(psutil, "__version__", "")},
         },
         "cpu": latest.get("cpu", {}),
