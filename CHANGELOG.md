@@ -1,5 +1,21 @@
 # 更新日志
 
+## 0.20.7.0 — 2026-12-07
+
+补齐「别人拿到能装能用」这一环：出 Windows 安装器和绿色版压缩包，不用先装 Git、不用会命令行。
+
+### 安装器
+
+- `scripts/build_release.ps1`：从 `backend\version.py` 读版本，把 `agent\ backend\ frontend\ deploy\ plugins\` 和启动/停止/更新/卸载/重置密码脚本、README/CHANGELOG/LICENSE 收进 `dist\payload`（排除 `__pycache__`、`data`、`tests`、`*.pyc`、`config.json`、`secret.key`），预建空的 `data` / `models` / `platforms` 目录并写 `VERSION.txt`；再压出 `dist\LocalAIWorkbench-<版本>-win-x64.zip` 与同名 `.sha256`。`-NoZip` 只准备 payload。
+- `deploy/windows/local-ai-workbench.iss`（Inno Setup 6）：装到 `%LOCALAPPDATA%\Local AI Workbench`，`PrivilegesRequired=lowest`，不需要管理员；开始菜单快捷方式 + 可选桌面图标 + 可选开机自启（HKCU Run）；安装完直接调 `start.ps1` 自举启动，`skipifsilent` 保证静默安装不弹浏览器；卸载先跑 `stop.ps1` 再删文件，`[UninstallDelete]` 清 `.venv`、`data\cache`、`data\logs`、`__pycache__`，保留 `models\`、`downloads\` 和对话库。
+- 绿色版入口：payload 根目录生成 `首次安装并启动.bat`，双击即走和源码一样的自举流程。
+
+### 验证
+
+- 打包：payload 244 个文件 / 6.6 MB；zip 2 MB，SHA-256 `24f45241…c2cfdb`。
+- 安装器：ISCC 编译 2.9 秒通过；静默安装到临时目录 246 个文件、`VERSION.txt` = 0.20.7.0；在装好的目录里跑 `start.ps1 -Port 9199 -NoBrowser`，自动建出 `.venv`（453 MB / 160 个包），`/api/health`、`/api/meta` 都返回 0.20.7.0，`/console/` 返回 200（199 KB）；`stop.ps1` 正常停服释放端口。
+- 卸载：程序文件清干净，只剩 `data\cache` 里的 pip 缓存（本次已加进 `[UninstallDelete]`），`models\`、`downloads\`、`platforms\` 空壳保留，符合「卸载不删用户模型和数据」的约定。
+
 ## 0.20.6.0 — 2026-12-07
 
 新增「导入本地模型」：在别处已经下好的 GGUF 可以登记进模型清单，只记绝对路径，不复制、不移动原文件；后台下载的模型仍留在原目录，不受影响。

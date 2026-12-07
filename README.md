@@ -1,6 +1,6 @@
 # 本地 AI 工作台
 
-> 当前版本 **0.20.6.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
+> 当前版本 **0.20.7.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
 
 单进程部署：FastAPI 后端 + 用户前端 + 管理控制台 + OpenAI 兼容 API。模型在本机运行，对话记录存本机 SQLite，不经过云端。
 
@@ -112,6 +112,27 @@ Linux / macOS：
 ./stop.sh
 ./restart.sh
 ```
+
+### Windows 安装器与绿色版（给别人的机器用）
+
+拿到的要不是源码，而是两个包，任选一个：
+
+- **`LocalAIWorkbench-<版本>-setup.exe`**：双击下一步。装到当前用户目录 `%LOCALAPPDATA%\Local AI Workbench`，全程不需要管理员；默认建开始菜单快捷方式，桌面图标和开机自启在向导里勾选。装完直接启动，第一次会自己建 `.venv`、装依赖（几分钟，看网速）。
+- **`LocalAIWorkbench-<版本>-win-x64.zip`**：绿色版，解压到任意目录（路径别带空格以外的怪字符就行），双击里面的 `首次安装并启动.bat`。
+
+两者内容一样，都是 `start.ps1` 那套自举逻辑，只是前者多了快捷方式和卸载入口。前提只有一条：机器上有 Python 3.10–3.13（装的时候勾 `Add python.exe to PATH`）。
+
+卸载：开始菜单「卸载 本地 AI 工作台」，或安装目录里的 `unins000.exe`。卸载会先停服务，然后删掉 `.venv`、`data\cache`、`data\logs`（这几项几百 MB，纯运行期垃圾）；**`models\`、`downloads\`、`data\workbench.db` 会保留**，重装后模型和对话还在。要彻底清空，卸载后手动删掉安装目录。
+
+自己出包（改完代码要发版时）：
+
+```powershell
+.\scripts\build_release.ps1                 # 出 dist\payload + 绿色版 zip + sha256
+.\scripts\build_release.ps1 -NoZip          # 只要 payload，给安装器用
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.20.7.0 deploy\windows\local-ai-workbench.iss
+```
+
+打包脚本只读 `backend/version.py` 里的 `VERSION`，不会自己改版本号；`dist\` 已在 `.gitignore` 里，产物不入库。
 
 ### Docker / NAS
 
