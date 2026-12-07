@@ -82,6 +82,7 @@ MEDIA_FILE_NOT_FOUND = "media_file_not_found"
 MEDIA_KIND_UNSUPPORTED = "media_kind_unsupported"
 VIDEO_CONFIG_INVALID = "video_config_invalid"
 MEDIA_GENERATE_FAILED = "media_generate_failed"
+MEDIA_CENTER_DISABLED = "media_center_disabled"
 
 # 知识库
 KB_DOC_NOT_FOUND = "kb_doc_not_found"
@@ -399,6 +400,7 @@ CODE_LABELS: dict[str, str] = {
     "media_kind_unsupported": "不支持这种媒体类型",
     "video_config_invalid": "视频生成配置不合法",
     "media_generate_failed": "生成失败，请检查引擎配置或换个提示词再试",
+    "media_center_disabled": "创作中心被关掉了：先打开总开关，系统才会下载模型、启动本地引擎",
     "kb_doc_not_found": "知识库文档不存在",
     "kb_quota_exceeded": "知识库文档数已到上限",
     "kb_extract_failed": "正文提取失败",
@@ -609,6 +611,7 @@ BUSINESS_CODES = (
     FEEDBACK_TARGET_INVALID, TTS_FAILED, AUDIO_NOT_FOUND,
     MEDIA_JOB_NOT_FOUND, MEDIA_JOB_NOT_RETRYABLE, MEDIA_ASSET_NOT_FOUND,
     MEDIA_FILE_NOT_FOUND, MEDIA_KIND_UNSUPPORTED, VIDEO_CONFIG_INVALID, MEDIA_GENERATE_FAILED,
+    MEDIA_CENTER_DISABLED,
     KB_DOC_NOT_FOUND, KB_QUOTA_EXCEEDED, KB_EXTRACT_FAILED, KB_IMPORT_FAILED,
     KB_CONTENT_REQUIRED, KB_TITLE_REQUIRED, KB_BACKUP_INVALID,
     KB_SEGMENT_NOT_FOUND, EMBEDDING_UNAVAILABLE,

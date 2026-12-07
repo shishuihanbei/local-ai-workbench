@@ -24,11 +24,11 @@ from ..errors import (
     MODEL_FILE_TOO_LARGE, MODEL_NO_DOWNLOAD_SOURCE, MODEL_NOT_ALLOWED,
     MODEL_NOT_DOWNLOADED, MODEL_NOT_FOUND, MODEL_REMOVE_FAILED, MODEL_START_FAILED,
     MODEL_STANDALONE_ENGINE, MODEL_TYPE_UNSUPPORTED, DISK_INSUFFICIENT,
-    ENGINE_NOT_READY, LOCAL_DEPLOY_DISABLED, error,
+    ENGINE_NOT_READY, LOCAL_DEPLOY_DISABLED, MEDIA_CENTER_DISABLED, error,
 )
 from ..services import (access, engine_install, engines, executor, hardware, hf_models, llama,
-                        model_fit, model_import, model_usage, online_models, platform_deploy,
-                        platform_models, platforms)
+                        media_center, model_fit, model_import, model_usage, online_models,
+                        platform_deploy, platform_models, platforms)
 
 router = APIRouter(prefix="/api/models", tags=["models"])
 
@@ -1002,6 +1002,10 @@ async def download(key: str, user: dict = Depends(admin_user)):
         raise error(404, "模型不存在", MODEL_NOT_FOUND)
     if (row.get("source_kind") or "") == "import":
         raise error(400, "这是导入的外部模型，不需要再下载；文件就在原来的盘上", MODEL_NO_DOWNLOAD_SOURCE)
+    eng = str(row.get("engine") or "").lower()
+    if not await media_center.enabled() and ("comfyui" in eng or "diffusers" in eng):
+        raise error(409, "创作中心还没开：先把「工具」页顶部的创作中心打开，再下载视觉模型；"
+                         "关着时不下载、不启动本地出图引擎", MEDIA_CENTER_DISABLED)
     cfg = load_config()
     if not int(row.get("installable", 1)):
         repo = model_repo(row["key"], row.get("repo") or "")

@@ -2388,6 +2388,22 @@ ollama pull qwen2.5:7b
         <pre class="tool-test-out" id="mcpCallOut">还没有试跑</pre>
       </div>
     </section>
+    <section class="panel" id="mediaCenterPanel">
+      <div class="panel-head">
+        <h2>创作中心</h2>
+        <span class="hint">关着：不下载视觉模型、不启动本地出图引擎；打开后才按需装</span>
+        <div class="row-actions"><button class="btn small" id="mediaCenterRefresh">刷新</button><button class="btn small" id="mediaCenterToggle" disabled>读取中…</button></div>
+      </div>
+      <div class="hint" id="mediaCenterBody">正在读创作中心状态…</div>
+      <div class="hint" id="mediaCenterInstall" hidden></div>
+      <div class="table-wrap" id="mediaMatrixWrap" hidden>
+        <table class="tbl">
+          <thead><tr><th>视频模型</th><th>类型</th><th>最低显存 / 内存</th><th>这台机器</th><th>说明</th></tr></thead>
+          <tbody id="mediaMatrixRows"></tbody>
+        </table>
+      </div>
+      <div class="hint" id="mediaMatrixHint">视频兼容矩阵按本机显存和内存判定；云端项不占本机显卡。判定只说明「跑不跑得动」，不代表一定出得来。</div>
+    </section>
     <section class="panel" id="imagePanel">
       <div class="panel-head">
         <h2>生图接口</h2>
@@ -2518,6 +2534,7 @@ ollama pull qwen2.5:7b
 
       <div class="vid-presets" id="vidPresets" hidden></div>
       <div class="vid-guide" id="vidGuide"></div>
+      <div class="hint" id="vidCompat">正在按这台机器的显卡和内存做预检…</div>
 
       <div class="form-grid vid-main">
         <label class="vid-field" id="vidKeyField"><span>API Key</span>

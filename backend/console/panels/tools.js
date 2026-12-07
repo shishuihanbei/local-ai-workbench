@@ -67,7 +67,127 @@ async function loadToolsAdmin() {
   if (typeof loadFfmpeg === "function") {
     try { await loadFfmpeg(); } catch (e) { /* 媒体工具状态读不到不影响主表 */ }
   }
+  if (typeof loadMediaCenter === "function") {
+    try { await loadMediaCenter(); } catch (e) { /* 创作中心状态读不到不影响主表 */ }
+  }
 }
+
+/* ---------- 创作中心：总开关 + 视频兼容矩阵 ---------- */
+async function loadMediaCenter() {
+  const body = $("mediaCenterBody");
+  const btn = $("mediaCenterToggle");
+  if (!body || !btn) return;
+  let d;
+  try {
+    d = await api("/api/media/center");
+  } catch (e) {
+    body.textContent = "创作中心状态读不到：" + (e.message || e);
+    return;
+  }
+  renderMediaCenter(d);
+}
+
+function renderMediaCenter(d) {
+  const body = $("mediaCenterBody");
+  const btn = $("mediaCenterToggle");
+  if (!body || !btn) return;
+  const on = !!d.enabled;
+  btn.disabled = false;
+  btn.textContent = on ? "已开启 · 点这里关闭" : "已关闭 · 点这里开启";
+  btn.dataset.enabled = on ? "1" : "0";
+  const eng = d.engine || {};
+  const hw = d.hardware || {};
+  const gpus = hw.gpus || [];
+  const gpuText = gpus.length
+    ? gpus.map((g) => `${esc(g.name || g.id || "显卡")}${g.vram_mb ? `（${Math.round(g.vram_mb / 1024 * 10) / 10}GB）` : "（显存读不到）"}`).join("、")
+    : (hw.note || "没有检测到可用显卡");
+  const lines = [
+    on ? "状态：已开启，允许下载视觉模型并启动本地出图引擎。" : "状态：已关闭，视觉模型不会下载，本地出图引擎不会启动；手动填的 ComfyUI 地址仍可使用。",
+    `显卡：${gpuText}`,
+    `内存：${hw.ram_free_gb || 0}GB 可用 / ${hw.ram_total_gb || 0}GB 总共`,
+    eng.reachable
+      ? `ComfyUI：${esc(eng.base_url || "")} 可达${eng.version ? `，版本 ${esc(eng.version)}` : ""}${eng.queue && (eng.queue.running || eng.queue.pending) ? `，队列 ${eng.queue.running || 0} 在跑 / ${eng.queue.pending || 0} 排队` : ""}`
+      : `ComfyUI：${esc(eng.base_url || "")} 未连上${eng.note ? `（${esc(eng.note)}）` : ""}`,
+  ];
+  body.innerHTML = lines.map((t) => `<div>${t}</div>`).join("");
+  const ins = $("mediaCenterInstall");
+  if (ins && d.install) {
+    ins.hidden = false;
+    ins.textContent = d.install.comfy_installed
+      ? `本地引擎目录：${d.install.comfy_dir}`
+      : `本地引擎还没装（${d.install.comfy_dir || "平台目录未配置"}）：开启后会按需安装，不预装。`;
+  }
+  const wrap = $("mediaMatrixWrap");
+  const rows = $("mediaMatrixRows");
+  if (wrap && rows && Array.isArray(d.matrix)) {
+    wrap.hidden = false;
+    const tag = { ok: ["可用", "ok"], warn: ["勉强", "warn"], block: ["不行", "bad"] };
+    rows.innerHTML = d.matrix.map((m) => {
+      const [txt, cls] = tag[m.verdict] || ["未知", ""];
+      const need = m.kind === "cloud"
+        ? "云端"
+        : `显存 ${m.vram_gb}GB / 内存 ${m.ram_gb}GB`;
+      const kind = m.kind === "cloud" ? "云端" : (m.kind === "i2v" ? "图生视频" : "文生视频");
+      return `<tr><td>${esc(m.label)}</td><td>${kind}</td><td>${need}</td>`
+        + `<td><span class="media-verdict ${cls}">${txt}</span> ${esc(m.reason || "")}</td>`
+        + `<td class="hint">${esc(m.note || "")}</td></tr>`;
+    }).join("");
+  }
+}
+
+async function toggleMediaCenter() {
+  const btn = $("mediaCenterToggle");
+  if (!btn || btn.disabled) return;
+  const next = btn.dataset.enabled !== "1";
+  btn.disabled = true;
+  btn.textContent = next ? "正在开启…" : "正在关闭…";
+  try {
+    const d = await api("/api/media/center", {
+      method: "PUT",
+      body: JSON.stringify({ enabled: next }),
+    });
+    renderMediaCenter(d);
+    uiToast(next ? "创作中心已开启" : "创作中心已关闭，之后不会再下载视觉模型");
+  } catch (e) {
+    btn.disabled = false;
+    uiToast("开关没存上：" + (e.message || e));
+  }
+}
+
+async function checkVideoCompat() {
+  const box = $("vidCompat");
+  if (!box) return;
+  const pick = (id, def) => {
+    const el = $(id);
+    const v = el ? String(el.value || "").trim() : "";
+    return v || def;
+  };
+  const preset = document.querySelector('input[name="vidMode"]:checked');
+  const mode = preset ? preset.value : "auto";
+  const provider = (mode === "fixed" && $("vidFixed") ? $("vidFixed").value : "") || "";
+  let width = 1280, height = 720;
+  const size = pick("vidSize", "1280x720");
+  const mm = /^(\d{2,4})\s*[x×*]\s*(\d{2,4})$/i.exec(size);
+  if (mm) { width = Number(mm[1]); height = Number(mm[2]); }
+  const seconds = Number(pick("vidSeconds", "5")) || 5;
+  const local = ["comfyui"].includes(String(provider).toLowerCase());
+  const model = local ? pick("vidModel", "") : "";
+  try {
+    const r = await api("/api/media/precheck", {
+      method: "POST",
+      body: JSON.stringify({ kind: "video", width, height, seconds, model, provider: local ? "comfyui" : provider }),
+    });
+    const head = r.ok ? (r.level === "warn" ? "⚠ 能试，但可能不稳" : "✔ 这台机器够用") : "✖ 这台机器跑不动";
+    box.innerHTML = `<b>${head}</b> ${(r.reasons || []).map(esc).join("；")}`
+      + ((r.suggestions || []).length ? `<br>建议：${r.suggestions.map(esc).join("；")}` : "");
+    box.dataset.ok = r.ok ? "1" : "0";
+    box.dataset.level = r.level || "";
+  } catch (e) {
+    box.textContent = "预检没做成：" + (e.message || e);
+    box.dataset.ok = "1";
+  }
+}
+
 
 async function loadToolTemplates() {
   const sel = $("toolTemplate");
@@ -981,10 +1101,10 @@ async function loadVideoConfig() {
   if (!$("vidPool") && !$("vidPresets")) return;
   const d = await api("/api/media/config");
   fillVideoForm(d.video || {});
+  checkVideoCompat().catch(() => {});
 }
 
-function videoItemFromForm() {
-  const base = poolFind("vid");
+function videoItemFromForm() {  const base = poolFind("vid");
   const item = { ...poolPlain(base),
     id: VID_EDIT || base.id || poolNewId(),
     provider: base.provider || "ark",
@@ -1074,6 +1194,10 @@ async function runVideoTest() {
   const prompt = poolVal("vid", "Prompt");
   if (!prompt) throw new Error("先写画面描述");
   const box = $("videoPreview");
+  const compat = $("vidCompat");
+  if (compat && compat.dataset.ok === "0") {
+    throw new Error("这台机器跑不动当前设置，先按上面的建议调小分辨率/时长，或换云端服务");
+  }
   box.innerHTML = '<div class="hint">提交任务…</div>';
   const v = videoItemFromForm();
   delete v.api_key_clear;
@@ -1232,6 +1356,8 @@ async function deleteMedia(id) {
 
 document.addEventListener("click", (ev) => {
   if (ev.target.closest("#saveImage")) saveImageConfig().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#mediaCenterToggle")) toggleMediaCenter().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#mediaCenterRefresh")) loadMediaCenter().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#generateImage")) runImage().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#refreshImage")) loadImageConfig().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#probeImage")) runImageProbe().catch((e) => uiToast(e.message, "bad"));
@@ -1481,9 +1607,17 @@ document.addEventListener("click", (ev) => {
   }
 });
 
+/* 视频表单改动后重算兼容性：分辨率/时长/服务换了，判定就得跟着变 */
+document.addEventListener("change", (ev) => {
+  if (!ev.target || !ev.target.closest) return;
+  if (ev.target.closest("#vidSize, #vidSeconds, #vidFixed, input[name='vidMode']")) {
+    checkVideoCompat().catch(() => {});
+  }
+});
+
 
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
 Object.assign(window, { loadToolsAdmin, loadVideoConfig, loadImageConfig, loadMediaLibrary, loadFfmpeg,
   loadMediaManifests, addPoolService, renderPool, refreshPoolRoute });
 
-export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, addPoolService, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imgItemFromForm, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, loadVideoConfig, loadMediaManifests, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, poolRowOp, poolSetMode, poolToggle, probeMcp, readMcpForm, readToolForm, refreshPoolRoute, renderFfmpeg, renderPool, renderPoolPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoItemFromForm };
+export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, addPoolService, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imgItemFromForm, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, loadVideoConfig, loadMediaManifests, loadMediaCenter, checkVideoCompat, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, poolRowOp, poolSetMode, poolToggle, probeMcp, readMcpForm, readToolForm, refreshPoolRoute, renderFfmpeg, renderPool, renderPoolPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoItemFromForm };

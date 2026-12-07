@@ -32,7 +32,7 @@ from . import logbus
 from .db import init_db, close_shared
 from .routers import (admin, agent_skills as agent_skills_api, agent_templates as agent_templates_api,
                       marketplace as marketplace_api, media_manifests as media_manifests_api,
-                      gpu_policy as gpu_policy_api,
+                      gpu_policy as gpu_policy_api, media_center as media_center_api,
                       apikeys, auth, auth_admin, branding, chat, cluster,
                       cluster_agent, collab, database,
                       downloads, engines,
@@ -375,6 +375,7 @@ for r in (auth.router, auth_admin.router, branding.router, users.router, chat.ro
           onboarding.router, update.router, plugins.router, media_api.router,
           telemetry_api.router, downloads.router, agent_skills_api.router,
           agent_templates_api.router, marketplace_api.router, media_manifests_api.router,
+        media_center_api.router,
           gpu_policy_api.router):
     app.include_router(r)
 

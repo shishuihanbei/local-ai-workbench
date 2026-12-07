@@ -3060,3 +3060,10 @@ html[data-theme="dark"] .market-search { background: rgba(255,255,255,.04); colo
 .perf-card-head h3 span:first-child { color:var(--muted,#6b7280); font-weight:500; }
 .backup-hero-mark strong, .backup-hero-mark > span { display:block; }
 #perfProviders .badge span + span { margin-left:4px; }
+
+/* 创作中心：视频兼容矩阵判定标签 */
+.media-verdict { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 12px;
+  border: 1px solid currentColor; margin-right: 6px; }
+.media-verdict.ok { color: #2f9e44; }
+.media-verdict.warn { color: #e67700; }
+.media-verdict.bad { color: #c92a2a; }
