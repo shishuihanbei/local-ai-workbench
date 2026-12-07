@@ -809,7 +809,6 @@ app/
 | engines.py | 47 | 3 | /api/engines | 独立引擎状态与安装 |
 | files.py | 140 | 7 | /api/chat/files、/api/files | 聊天附件上传预览、生成文件列表/下载 |
 | front.py | 111 | 6 | /api/front、/api/admin | 前台功能开关与图标库 |
-| i18n.py | 43 | 2 | /api/i18n | 界面语言目录与切换 |
 | kb.py | 639 | 31 | /api/kb、/api/my/kb | 知识库文档 CRUD 与检索（公共库 + 个人库） |
 | library.py | 355 | 18 | /api/library、/api/my/library | 资料库（总库管理员维护，个人库用户维护） |
 | media.py | 319 | 19 | /api/media | 统一媒体接口：视频任务、语音、素材库、媒体文件 |
@@ -906,7 +905,6 @@ app/
 | admission.py | 105 | 聊天生成准入控制：全局并发上限 + 单账号每分钟限流。 |
 | auth_oauth.py | 99 | QQ / 微信 OAuth 的真实换取逻辑。 |
 | parse_jobs.py | 99 | 后台附件重新解析任务：串行执行，控制台轮询进度。 |
-| i18n.py | 95 | 国际化骨架：消息目录、locale 解析与回退。 |
 | model_usage.py | 84 | 记录“本机 llama.cpp 正在生成”的会话，避免切换模型时把别人的回答掐断。 |
 | auth_identity.py | 70 | 认证身份：一个账号可绑定多种登录方式。 |
 | secrets_store.py | 70 | 供应商 API Key 的静态加密。 |
@@ -1401,12 +1399,11 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - **LM Studio 不接管**：它没有按请求选卡的稳定接口，文档与界面都写清楚，宁可说没做也不发一个猜的环境变量。
 - 验收：9 例构造用例（统一内存类型与预算、只扣一次、`plan` 走 Metal、Vulkan 双卡含 `uma`、CUDA 单卡、无枚举返回空、状态带 `devices`、Ollama CPU 策略、NVIDIA 序号映射与非 NVIDIA 不接管），全量 954 passed / 2 skipped。**真机结论仍待硬件**：两块 GTX 650 在本机运行时用不上 GPU，这批只能证明「无证据时不乱写」。
 
-#### H.15 界面语言只放出翻完的，控制台输出按 GBK 兜底（0.13.0.6）
+#### H.15 控制台输出的 GBK 兜底（0.13.0.6）
 
-- **半中半英的真因**：i18n 目录是骨架阶段的最小集合，`zh-CN` 与 `en` 各 12 个键；控制台其余几百条文案写死在中文里。把 `app_locale` 切成 `en` 后，只有顶栏和导航被替换成英文，正文仍是中文——比全中文更难读。目录本身没错，错在把没翻完的语言摆到下拉框里。
-- **口径**：新增 `i18n.READY_LOCALES`，只列已翻完的语言（当前仅 `zh-CN`）；`available()` 按它过滤下拉框，`ready()` 判断能否切换，`current_locale()` 对配置里残留的未就绪语言（早期切过 `en`）直接回落默认。`PATCH /api/i18n/admin/locale` 切到未就绪语言返回 400 并说明原因。`en` 目录保留，翻完把代码加进 `READY_LOCALES` 即可放出。
 - **控制台输出的 GBK 坑**：本机 Python 运行在 UTF-8 模式（`sys.flags.utf8_mode == 1`），`subprocess.run(..., text=True)` 用 UTF-8 解码；而 `schtasks`、`wmic` 在中文 Windows 上吐 GBK，reader 线程抛 `UnicodeDecodeError`，输出被吞、stderr 留下 traceback。新增 `proc_text.decode_console()`（UTF-8 → `mbcs` → 替换兜底），`hardware._run()` 与 `autostart._run()` 改走它。请求本来不会失败，改的是日志干净度与输出完整度。
-- 验收：3 例新用例（未就绪语言不列出且配置回正、切换被拒、四种字节串解码），全量 956 passed / 2 skipped；界面验收语言下拉只剩「简体中文」。
+- 验收：四种字节串解码用例，全量 956 passed / 2 skipped。
+- **后续（0.20.8.0）**：当时的界面语言切换连同英文词表已整体下线，界面固定简体中文，详见 H.17。
 
 #### H.16 根目录双击一键更新 / 恢复（0.13.0.7）
 
@@ -1419,14 +1416,12 @@ FFmpeg 收口（`backend/services/video_tools.py`）：
 - **失败可读**：回滚不成功时说清是「回滚成功」还是「失败且回滚失败」，并指向 `data/updates/apply.log`；找不到备份时明确「只有成功走过一次更新才会留下快照」，不假装成功。
 - 验收：25 例（菜单默认项/回滚分支/按编号挑备份/跨大版本必须打 yes、备份列表空与非空、已是最新、更新成功、失败带自动回滚提示、回滚确认与取消、容器拒绝、参数解析、进度文案、三个入口文件与 `update.bat` 的 UTF-8/pause），全量 981 passed / 2 skipped。现场冒烟：部署目录 `update.bat --auto` 真实查询 GitHub 得到「最新版本 v0.13.0.6 / 已经是最新版本」，`--list` 在无备份时给出说明，退出码 0。
 
-#### H.17 控制台英文：整页词表 + 覆盖率闸门（0.13.0.8）
+#### H.17 英文界面已下线，只保留简体中文（0.20.8.0）
 
-- **问题**：界面语言入口早就有了，但 `_CATALOGS` 里只有十来个键，切到 `en` 的结果是「顶栏英文、正文中文」。控制台的真实文案量：HTML 文本节点 1,609 条 + JS 字符串字面量 2,495 条，去重归一后 **3,545 条静态文案**（另有 532 条带 `${}` 的模板串，运行时才拼出来）。
-- **不选「逐处改成 `t(key)`」**：3,545 处调用点要改 27 个文件、几十个渲染函数，改动面比翻译本身还大，而且以后新写的中文照样会漏。
-- **选「整页词表」**：`backend/console/i18n/en.json` 存 `中文原文 → 英文`；`GET /api/i18n/locales` 在非默认语言下额外下发 `dict`；前端 `shared/i18n.js` 遍历文本节点与 `title / placeholder / aria-label / alt` 就地替换，`script / style / code / pre / textarea` 与 `contenteditable` 跳过，`MutationObserver` 把动态渲染的节点攒 30ms 一帧再翻。默认语言下发空表，整条链路直接返回，零开销。
-- **闸门**：`scripts/console_i18n_coverage.py` 按与前端一致的口径（strip + 合并空白 + 数字归一）算覆盖率，`--strict` 有缺译即退出码 1；`tests/test_p3_i18n.py` 断言「`en` 在 `READY_LOCALES` ⇔ 缺译 0 条」，以及「词表里不许有中文译文」。所以放出英文不需要改任何渲染代码，只改 `READY_LOCALES` 和词表。
-- **现状（0.13.0.8）**：外壳 + 概览 121 条已翻，全局 3.4%，`en` 仍关着。后续按页补：`index.html` 剩余页 → `panels/*.js` 的表格与提示 → `tabs.js` 的长文案。模板串（532 条）单独排期，翻它们必须动渲染代码。
-- **顺手修的**：DXGI 探针与 `vulkaninfo` 原文用 `text=True` 收输出，在 UTF-8 模式的 Python 下会在 reader 线程抛 `UnicodeDecodeError` 并吞掉结果；改成按字节收、`decode_console()` 依次尝试 UTF-8 与本地代码页。
+- **历史**：0.13.0.6 起用「整页词表」把控制台翻成英文（`backend/console/i18n/en.json` 存中文原文 → 英文，前端按文本节点就地替换），0.13.0.8 把词表补到 100%、动态模板与片段也补齐，`READY_LOCALES` 放出 `en`。
+- **决定**：维护两套词表等于每次改文案都要同步翻译，且用户实际只用中文。0.20.8.0 把整套英文能力删干净：删 `backend/console/i18n/`、`backend/services/i18n.py`、`backend/routers/i18n.py`、`app_locale` 配置、`language_unsupported` 错误码、覆盖率脚本与 `docs/i18n-progress.md`。
+- **前端怎么处理**：`backend/console/shared/i18n.js` 从翻译引擎缩成直通 shim，保留 `translate / t / currentLocale / dictSize / initI18n / setLocale` 几个导出名（几百处 `tr(...)` 调用点不动），一律原样返回中文；顶栏语言下拉与 `.locale-select` 样式删除；`boot.js` 不再初始化词表，`cluster.js`、`update.js` 里的 `en` 分支按中文单路收敛。
+- **谁来守**：`tests/test_zh_only_ui.py` 断言词表文件不存在、`/api/i18n/*` 返回 404、控制台 HTML/CSS 无语言开关、配置里没有 `app_locale`、错误码表里没有 `language_unsupported`。谁想把英文加回来，先红这条用例。
 
 （文档结束）
 

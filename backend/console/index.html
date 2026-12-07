@@ -23,8 +23,8 @@
   <div class="brand">
     <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18.5" cy="17.5" r="2.6"/></svg></div>
     <div>
-      <h1 data-i18n="app.title">管理控制台</h1>
-      <p id="subtitle" data-i18n="app.subtitle">调用观测 · 混合路由 · 本地部署</p>
+      <h1>管理控制台</h1>
+      <p id="subtitle">调用观测 · 混合路由 · 本地部署</p>
     </div>
   </div>
   <button class="btn ghost nav-toggle" id="navToggle" type="button" aria-controls="tabs" aria-expanded="false" title="打开页面导航">
@@ -32,10 +32,9 @@
     <span>导航</span>
   </button>
   <div class="top-actions">
-    <button class="theme-toggle" id="themeBtn" type="button" data-i18n-title="topbar.theme" title="切换深色 / 浅色（Ctrl+K 也能唤出命令面板）" aria-label="切换深色模式">
+    <button class="theme-toggle" id="themeBtn" type="button" title="切换深色 / 浅色（Ctrl+K 也能唤出命令面板）" aria-label="切换深色模式">
       <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.5 14.2a8.5 8.5 0 0 1-10.7-10.7 8.6 8.6 0 1 0 10.7 10.7Z"/></svg>
     </button>
-    <select class="locale-select" id="localeSelect" data-i18n-title="locale.label" title="界面语言" aria-label="界面语言"></select>
     <span class="api-tag" id="apiTag">API __VERSION__</span>
     <button class="btn ghost head-update" id="headerUpdateBtn" type="button" title="检查新版本并一键更新" hidden>
       <span class="head-update-dot" id="headerUpdateDot" hidden></span>
@@ -51,8 +50,8 @@
     </button>
     <button class="btn ghost" id="frontendBtn" hidden>前端页面</button>
     <button class="btn ghost" id="tunnelBtn" hidden>内网穿透</button>
-    <button class="btn ghost" id="refreshBtn" data-i18n="topbar.refresh" title="只刷新当前页签的数据，不会退出登录">刷新数据</button>
-    <button class="btn ghost" id="logoutBtn" hidden data-i18n="topbar.logout">退出</button>
+    <button class="btn ghost" id="refreshBtn" title="只刷新当前页签的数据，不会退出登录">刷新数据</button>
+    <button class="btn ghost" id="logoutBtn" hidden>退出</button>
   </div>
 </header>
 
@@ -70,7 +69,7 @@
 
   <div class="nav-group">
     <div class="nav-group-title">运行观测</div>
-    <button class="tab active" data-tab="overview" data-i18n="nav.overview">概览</button>
+    <button class="tab active" data-tab="overview">概览</button>
     <button class="tab" data-tab="requests" title="调用记录">调用记录</button>
     <button class="tab" data-tab="diagnose" title="一键诊断：数据库、磁盘、端口、模型链路">诊断</button>
     <button class="tab" data-tab="perf" title="CPU、内存、显卡实时监控">性能</button>
@@ -98,7 +97,7 @@
     <button class="tab" data-tab="presets" title="预设助手：用途提示词与推荐参数">预设</button>
     <button class="tab" data-tab="prompts" title="提示词中心">提示词</button>
     <button class="tab" data-tab="agents" title="智能体">智能体</button>
-    <button class="tab" data-tab="kb" data-i18n="nav.kb">知识库</button>
+    <button class="tab" data-tab="kb">知识库</button>
     <button class="tab" data-tab="library" title="资料库">资料</button>
     <button class="tab" data-tab="memory" title="长期记忆">记忆</button>
   </div>
@@ -2682,7 +2681,7 @@ ollama pull qwen2.5:7b
           <ul class="rag-pipe" id="ragPipe"></ul>
           <div class="rag-sub">
             <div class="rag-sub-head">
-              <span data-i18n="store.section">检索存储</span>
+              <span>检索存储</span>
               <span class="hint">当前使用的全文 / 向量索引后端；外部向量库为预留适配器</span>
             </div>
             <div class="rag-stores" id="ragStores"></div>

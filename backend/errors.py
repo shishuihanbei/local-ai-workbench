@@ -292,7 +292,6 @@ APIKEY_INVALID = "apikey_invalid"
 APIKEY_NOT_FOUND = "apikey_not_found"
 PLUGIN_NOT_FOUND = "plugin_not_found"
 ONBOARDING_START_FAILED = "onboarding_start_failed"
-LANGUAGE_UNSUPPORTED = "language_unsupported"
 LOGO_NOT_UPLOADED = "logo_not_uploaded"
 
 
@@ -553,7 +552,6 @@ CODE_LABELS: dict[str, str] = {
     "apikey_not_found": "密钥不存在或无权操作",
     "plugin_not_found": "插件不存在",
     "onboarding_start_failed": "部署向导启动失败",
-    "language_unsupported": "不支持的界面语言",
     "logo_not_uploaded": "尚未上传 Logo",
     "error": "未分类错误",
 }
@@ -652,7 +650,6 @@ BUSINESS_CODES = (
     APIKEY_NOT_FOUND,
     PLUGIN_NOT_FOUND,
     ONBOARDING_START_FAILED,
-    LANGUAGE_UNSUPPORTED,
     LOGO_NOT_UPLOADED,
 )
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from backend import errors
 from backend.routers import (
-    apikeys, branding, cluster, database, engines, front, i18n, onboarding,
+    apikeys, branding, cluster, database, engines, front, onboarding,
     ops, plugins, prompts, update, upload_admin, workbench,
 )
 
@@ -18,7 +18,7 @@ def auth(token: str) -> dict[str, str]:
 
 ROUTERS = [
     workbench, prompts, ops, upload_admin, update, database, front, cluster,
-    engines, apikeys, plugins, onboarding, i18n, branding,
+    engines, apikeys, plugins, onboarding, branding,
 ]
 
 
@@ -51,7 +51,7 @@ def test_new_codes_catalogued():
         errors.FRONT_ICON_NOT_FOUND, errors.CLUSTER_NODE_INVALID,
         errors.CLUSTER_NODE_NOT_FOUND, errors.ENGINE_UNKNOWN, errors.ENGINE_CONFIG_INVALID,
         errors.APIKEY_INVALID, errors.APIKEY_NOT_FOUND, errors.PLUGIN_NOT_FOUND,
-        errors.ONBOARDING_START_FAILED, errors.LANGUAGE_UNSUPPORTED, errors.LOGO_NOT_UPLOADED,
+        errors.ONBOARDING_START_FAILED, errors.LOGO_NOT_UPLOADED,
     ]
     for code in expected:
         assert code in codes, code
@@ -92,9 +92,3 @@ def test_logo_not_uploaded(client):
     r = client.get("/api/branding/logo")
     assert r.status_code == 404, r.text
     assert r.json()["code"] == errors.LOGO_NOT_UPLOADED
-
-
-def test_language_unsupported(client, admin_token):
-    r = client.patch("/api/i18n/admin/locale", headers=auth(admin_token), json={"locale": "xx"})
-    assert r.status_code == 400, r.text
-    assert r.json()["code"] == errors.LANGUAGE_UNSUPPORTED

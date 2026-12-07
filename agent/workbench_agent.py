@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.20.7.0"
+VERSION = "0.20.8.0"
 DEFAULT_INTERVAL = 15.0
 CLAIM_TIMEOUT = 15 * 60
 

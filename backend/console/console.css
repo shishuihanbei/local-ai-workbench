@@ -2713,11 +2713,6 @@ html[data-theme="dark"] .tp-get, html[data-theme="dark"] .bar { background-image
 }
 .theme-toggle:hover { color: var(--text); border-color: var(--line-strong); }
 .theme-toggle svg { width: 17px; height: 17px; }
-.locale-select {
-  height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px;
-  background: var(--card); color: var(--muted); cursor: pointer; font-size: 12.5px;
-}
-.locale-select:hover { color: var(--text); border-color: var(--line-strong); }
 
 /* ---------------------------------------------------------------- 命令面板 */
 .cmd-backdrop {

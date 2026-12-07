@@ -3,7 +3,6 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api, apiBlob } from "../shared/api.js";
 import { esc, uiToast, $ } from "../shared/dom.js";
-import { currentLocale } from "../shared/i18n.js";
 
 function clusterStatusBadge(status) {
   const m = {
@@ -276,15 +275,14 @@ function renderClusterEntry(pools) {
   const box = $("clusterExample");
   if (!box) return;
   const base = location.origin + "/v1";
-  const en = currentLocale() === "en";
-  const model = (pools.find((p) => p.enabled) || {}).name || (en ? "your-pool-name" : "你的池名");
+  const model = (pools.find((p) => p.enabled) || {}).name || "你的池名";
   box.textContent = `POST ${base}/chat/completions
-Authorization: Bearer ${en ? "<your API key>" : "<你的 API Key>"}
+Authorization: Bearer <你的 API Key>
 Content-Type: application/json
 
 {
   "model": "${model}",
-  "messages": [{"role": "user", "content": "${en ? "Hello" : "你好"}"}],
+  "messages": [{"role": "user", "content": "你好"}],
   "stream": false
 }`;
 }

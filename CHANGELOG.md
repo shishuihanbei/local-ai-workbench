@@ -1,5 +1,27 @@
 # 更新日志
 
+## 0.20.8.0 — 2026-12-07
+
+界面只保留简体中文：英文词表、语言下拉和切换接口整套删掉，不再维护两份文案。
+
+### 删掉的东西
+
+- 词表：`backend/console/i18n/`（`en.json` 4,380 条 + `en.tpl.json` 480 条 + `en.parts.json` 96 条）整个目录删除。
+- 后端：`backend/services/i18n.py`（locale 解析、词表加载与缓存）与 `backend/routers/i18n.py`（`GET /api/i18n/locales`、`PATCH /api/i18n/admin/locale`）删除，`main.py` 不再挂载。
+- 配置与错误码：默认配置去掉 `app_locale`；错误码 `language_unsupported`（含常量、文案、清单）一并删除。
+- 工具与文档：`scripts/console_i18n_coverage.py`、`scripts/console_i18n_templates.py`、`docs/i18n-progress.md` 删除，架构手册里 i18n 模块的两行表格与「整页词表」章节改写为下线说明。
+
+### 界面
+
+- 顶栏语言下拉与 `.locale-select` 样式移除，`index.html` 里 9 处 `data-i18n` / `data-i18n-title` 标注清掉，标题、副标题、刷新、退出、导航等直接写中文。
+- `backend/console/shared/i18n.js` 从翻译引擎缩成直通 shim：保留 `translate / t / currentLocale / dictSize / initI18n / setLocale` 导出名（几百处 `tr(...)` 调用点一处没动），一律原样返回中文；不再请求 `/api/i18n`、不再逐节点替换。
+- `boot.js` 去掉词表初始化；`panels/cluster.js` 的算力池示例与 `update.js` 的更新面板收敛成中文单路，删掉 `en` 分支与「英文界面只显示版本号」这类特例。
+
+### 测试
+
+- 新增 `tests/test_zh_only_ui.py`（6 例）：词表文件不存在、`/api/i18n/*` 返回 404、控制台 HTML/CSS 无语言开关、`shared/i18n.js` 不再拉词表也不再挂观察器、配置无 `app_locale`、错误码表无 `language_unsupported`。
+- `tests/test_p3_i18n.py` 整文件删除（它测的就是被删掉的词表与 READY_LOCALES）；`tests/test_p2_e7d_error_codes.py` 去掉 `LANGUAGE_UNSUPPORTED` 常量与切语言用例。
+
 ## 0.20.7.0 — 2026-12-07
 
 补齐「别人拿到能装能用」这一环：出 Windows 安装器和绿色版压缩包，不用先装 Git、不用会命令行。

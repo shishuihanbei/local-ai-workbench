@@ -4,7 +4,6 @@
  * 模块能读到全局词法绑定，所以调用方式不变。
  */
 import { api, token } from "./shared/api.js";
-import { initI18n } from "./shared/i18n.js";
 
 let st = null;
 try {
@@ -32,9 +31,6 @@ if (!st || st.initialized) {
         S.cookieSession = hasCookie;
         applyAdminPermissions(me.user);
         applyBranding(S.branding, me.user.username);
-        // 词表先就绪再进后台：否则表格首屏由 tr() 拼出来的句子还是中文，
-        // MutationObserver 只能逐片段补，容易留下半中半英。
-        try { await initI18n(); } catch { /* 目录加载失败不阻塞进后台 */ }
         showMain();
         try {
           const la = await api("/api/system/local-access");

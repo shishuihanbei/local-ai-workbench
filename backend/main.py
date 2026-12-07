@@ -33,7 +33,7 @@ from .db import init_db, close_shared
 from .routers import (admin, apikeys, auth, auth_admin, branding, chat, cluster,
                       cluster_agent, collab, database,
                       downloads, engines,
-                      files, front as front_admin, i18n, kb,
+                      files, front as front_admin, kb,
                       library, media as media_api, memory,
                       models, my_memory, onboarding, openai_api, ops, plugins, prompts as prompt_admin, system,
                       telemetry as telemetry_api,
@@ -369,7 +369,7 @@ for r in (auth.router, auth_admin.router, branding.router, users.router, chat.ro
           front_admin.router, front_admin.admin_router,
           engines.router,
           collab.router, collab.admin_router, workbench.router, upload_admin.router,
-          onboarding.router, update.router, i18n.router, plugins.router, media_api.router,
+          onboarding.router, update.router, plugins.router, media_api.router,
           telemetry_api.router, downloads.router):
     app.include_router(r)
 
