@@ -1,0 +1,69 @@
+{
+  "schema": "workbench.market/v1",
+  "name": "精选",
+  "items": [
+    {
+      "slug": "doc-outline",
+      "type": "skill",
+      "name": "文档大纲整理",
+      "description": "把一堆零散笔记整理成三级大纲，标出每节要点与待补材料。适合写方案、写汇报前的骨架阶段。",
+      "version": "1.0.0",
+      "tags": ["写作", "办公"],
+      "author": "官方精选",
+      "license": "MIT",
+      "homepage": "",
+      "source": {
+        "kind": "inline",
+        "files": {
+          "SKILL.md": "---\nname: doc-outline\ndescription: 把零散笔记整理成三级大纲\nversion: 1.0.0\nlicense: MIT\npermissions:\n  - filesystem.read\n---\n\n# 文档大纲整理\n\n## 什么时候用\n用户给出一堆零散笔记、聊天记录、会议纪要，需要先搭出文档骨架时。\n\n## 怎么做\n1. 先通读全部材料，列出出现的主题词，不要急着分节。\n2. 按「背景—现状—问题—方案—计划—风险」的常见顺序归并主题，最多三级。\n3. 每一节写一句话要点，控制在 40 字以内。\n4. 材料不足的地方单独标「待补：xxx」，不要替用户编内容。\n\n## 输出格式\n```\n一、背景\n  1.1 要点\n二、现状\n  ...\n待补清单\n- 缺少 xxx 数据\n```\n\n## 边界\n- 不写正文，只出骨架。\n- 用户材料里没有的数字不要凭空补。\n"
+        }
+      }
+    },
+    {
+      "slug": "meeting-actions",
+      "type": "skill",
+      "name": "会议待办提取",
+      "description": "从会议记录里只抽「谁、做什么、什么时候」，输出待办表；顺带标出没有责任人的悬空事项。",
+      "version": "1.0.0",
+      "tags": ["办公", "效率"],
+      "author": "官方精选",
+      "license": "MIT",
+      "homepage": "",
+      "source": {
+        "kind": "inline",
+        "files": {
+          "SKILL.md": "---\nname: meeting-actions\ndescription: 从会议记录提取待办事项\nversion: 1.0.0\nlicense: MIT\npermissions:\n  - filesystem.read\n---\n\n# 会议待办提取\n\n## 输出\n一张表：事项 / 负责人 / 截止时间 / 依据原句。\n\n## 规则\n1. 只提取明确要「做」的事，讨论过但没定的事单列「未决」。\n2. 没写负责人的标「待指派」，不要猜。\n3. 没写时间的标「未定」，不要编日期。\n4. 每条都附上原话片段，方便回溯。\n\n## 边界\n- 不改写会议结论，只做抽取。\n"
+        }
+      }
+    },
+    {
+      "slug": "weekly-report",
+      "type": "agent",
+      "name": "周报助手",
+      "description": "把一周的零散进展汇总成周报：本周完成、下周计划、风险与需要支持。语气克制，不吹成绩。",
+      "version": "1.0.0",
+      "tags": ["写作", "办公"],
+      "author": "官方精选",
+      "license": "MIT",
+      "homepage": "",
+      "source": {
+        "kind": "inline",
+        "manifest": {
+          "schema": "workbench.agent/v1",
+          "slug": "weekly-report",
+          "name": "周报助手",
+          "description": "汇总一周进展，产出可直接发的周报",
+          "avatar": "🗓️",
+          "version": "1.0.0",
+          "author": "官方精选",
+          "license": "MIT",
+          "system_prompt": "你是周报助手。用户会把这一周做的事零散告诉你，你要整理成一份能直接发出去的周报。\n\n固定三段：本周完成、下周计划、风险与需要支持。\n\n要求：\n1. 每条用动词开头，写清结果，不写「跟进中」这种空话。\n2. 有数字就带上数字；没有数字不要编。\n3. 风险段只写真的会影响交付的事，最多三条。\n4. 全文控制在 400 字以内，不分点套分点。",
+          "greeting": "把这一周做的事发我，我整理成周报。",
+          "suggestions": ["这周做了三件事，帮我写周报", "把下面的流水账改成周报", "周报里的风险段怎么写"],
+          "tools": {"web": false, "kb": false, "docgen": "docx", "mcp": [], "agent_mode": false},
+          "permissions": ["filesystem.read"]
+        }
+      }
+    }
+  ]
+}

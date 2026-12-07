@@ -1635,6 +1635,47 @@ async def _migration_040_agent_templates(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_041_marketplace(db: aiosqlite.Connection) -> None:
+    """扩展市场：自定义 Registry 列表 + 安装记录（记来源 ref/sha256，便于复现与更新检测）。"""
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS market_registries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'json',
+            url TEXT NOT NULL,
+            enabled INTEGER DEFAULT 1,
+            sort INTEGER DEFAULT 0,
+            last_fetched REAL DEFAULT 0,
+            last_error TEXT DEFAULT '',
+            created_at REAL DEFAULT 0,
+            updated_at REAL DEFAULT 0
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS market_installs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            registry TEXT DEFAULT '',
+            slug TEXT NOT NULL,
+            type TEXT NOT NULL,
+            name TEXT DEFAULT '',
+            version TEXT DEFAULT '',
+            target_slug TEXT DEFAULT '',
+            ref TEXT DEFAULT '',
+            sha256 TEXT DEFAULT '',
+            source TEXT DEFAULT '{}',
+            installed_at REAL DEFAULT 0,
+            status TEXT DEFAULT 'pending',
+            UNIQUE(slug, type)
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_market_installs_type ON market_installs(type)")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1676,6 +1717,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (38, "model_source_kind", _migration_038_model_source_kind),
     (39, "agent_skills", _migration_039_agent_skills),
     (40, "agent_templates", _migration_040_agent_templates),
+    (41, "marketplace", _migration_041_marketplace),
 ]
 
 

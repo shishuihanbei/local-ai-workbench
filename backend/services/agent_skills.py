@@ -342,7 +342,7 @@ def import_path(target: str, overwrite: bool = False) -> dict[str, Any]:
             _copy_dir_safely(src, staging)
             manifest = _manifest_from(staging, "dir", str(src), src.name.lower())
         elif src.is_file() and src.suffix.lower() == ".zip":
-            _extract_zip(src, staging)
+            extract_zip_safely(src, staging)
             manifest = _manifest_from(staging, "zip", str(src), src.stem.lower())
         else:
             raise ValueError("只支持目录或 .zip 文件")
@@ -390,7 +390,7 @@ def _copy_dir_safely(src: Path, dst: Path) -> None:
         shutil.copyfile(path, out)
 
 
-def _extract_zip(src: Path, dst: Path) -> None:
+def extract_zip_safely(src: Path, dst: Path) -> None:
     try:
         zf = zipfile.ZipFile(src)
     except zipfile.BadZipFile as exc:

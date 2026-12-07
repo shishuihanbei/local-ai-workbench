@@ -97,6 +97,7 @@
     <button class="tab" data-tab="presets" title="预设助手：用途提示词与推荐参数">预设</button>
     <button class="tab" data-tab="prompts" title="提示词中心">提示词</button>
     <button class="tab" data-tab="agents" title="智能体">智能体</button>
+    <button class="tab" data-tab="market" title="扩展市场：技能与智能体模板">市场</button>
     <button class="tab" data-tab="kb">知识库</button>
     <button class="tab" data-tab="library" title="资料库">资料</button>
     <button class="tab" data-tab="memory" title="长期记忆">记忆</button>
@@ -3823,6 +3824,74 @@ ollama pull qwen2.5:7b
     </section>
   </div>
 
+  <div class="tab-pane" id="pane-market" hidden>
+    <section class="backup-hero page-hero">
+      <div class="backup-hero-text">
+        <span class="eyebrow">扩展 · 装完还要审批</span>
+        <h1>扩展市场：技能与智能体模板</h1>
+        <p>精选目录随程序发布，离线也能看；自定义源支持 JSON 地址或本机文件。GitHub 来源只认固定 tag 或完整 commit，直链必须带 sha256，包体会先过一遍 ZIP 安全检查。安装完成后仍是「待审批」，权限要在技能页或智能体页逐项授予。</p>
+        <div class="hero-tags"><span>固定 ref</span><span>sha256 校验</span><span>装完待审批</span></div>
+      </div>
+      <div class="backup-hero-mark"><strong id="marketCount">0</strong><span>个扩展</span></div>
+    </section>
+
+    <section class="backup-status-panel">
+      <div class="status-line">
+        <b>找扩展</b>
+        <input class="market-search" id="marketSearch" placeholder="搜名称、描述或标签">
+        <select id="marketType">
+          <option value="">全部类型</option>
+          <option value="skill">技能</option>
+          <option value="agent">智能体模板</option>
+        </select>
+        <select id="marketTag"><option value="">全部标签</option></select>
+        <button class="btn small" id="marketRefreshBtn">重新拉取目录</button>
+      </div>
+      <div class="hint" id="marketHint">正在读取目录…</div>
+    </section>
+
+    <section class="backup-status-panel">
+      <div class="status-line">
+        <b>自定义源</b>
+        <span class="badge" id="marketRegBadge">0 个</span>
+      </div>
+      <div class="market-regs" id="marketRegs"></div>
+      <div class="form-grid">
+        <input id="marketRegName" placeholder="源名称，例如：团队内部扩展">
+        <select id="marketRegKind">
+          <option value="json">JSON 网址</option>
+          <option value="file">本机文件</option>
+        </select>
+        <input id="marketRegUrl" placeholder="https://…/registry.json 或 D:\path\registry.json">
+        <button class="btn small primary" id="marketRegAdd">添加源</button>
+        <div class="form-note">格式：{"schema":"workbench.market/v1","name":"…","items":[…]}。条目来源三选一：inline 内联、github 固定 ref、url 直链加 sha256。</div>
+      </div>
+    </section>
+
+    <section class="plugins-list" id="marketList">
+      <div class="plugin-empty">正在读取…</div>
+    </section>
+
+    <section class="backup-status-panel">
+      <div class="status-line">
+        <b>已安装</b>
+        <span class="badge" id="marketInstalledBadge">0 个</span>
+      </div>
+      <div class="plugins-list" id="marketInstalled">
+        <div class="plugin-empty">还没装过扩展</div>
+      </div>
+      <div class="hint">状态「待审批」表示包已经落在本地但还没授权。技能去「技能」页审批权限，智能体模板去「智能体」页批准后才会生成可用智能体。</div>
+    </section>
+
+    <section class="backup-status-panel" id="marketDetailPanel" hidden>
+      <div class="status-line">
+        <b id="marketDetailTitle">扩展详情</b>
+        <button class="btn small" id="marketDetailClose">收起</button>
+      </div>
+      <div class="mono" id="marketDetailBody">—</div>
+    </section>
+  </div>
+
   <div class="tab-pane" id="pane-agents" hidden>
     <section class="backup-hero page-hero">
       <div class="backup-hero-text">
@@ -4188,6 +4257,7 @@ ollama pull qwen2.5:7b
 <script type="module" src="/console/panels/plugins.js?v=__ASSET_VERSION__"></script>
 <script type="module" src="/console/panels/perf.js?v=__ASSET_VERSION__"></script>
 <script type="module" src="/console/panels/downloads.js?v=__ASSET_VERSION__"></script>
+<script type="module" src="/console/panels/market.js?v=__ASSET_VERSION__"></script>
 
 <div class="cmd-backdrop" id="cmdBackdrop" hidden>
   <div class="cmd-card" role="dialog" aria-modal="true" aria-label="命令面板">

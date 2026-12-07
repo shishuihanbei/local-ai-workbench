@@ -201,6 +201,12 @@ AGENT_TEMPLATE_INVALID = "agent_template_invalid"
 AGENT_TEMPLATE_EXISTS = "agent_template_exists"
 AGENT_TEMPLATE_NOT_FOUND = "agent_template_not_found"
 AGENT_TEMPLATE_CONFLICT = "agent_template_conflict"
+MARKET_REGISTRY_INVALID = "market_registry_invalid"
+MARKET_REGISTRY_NOT_FOUND = "market_registry_not_found"
+MARKET_ITEM_NOT_FOUND = "market_item_not_found"
+MARKET_INSTALL_FAILED = "market_install_failed"
+MARKET_DOWNLOAD_FAILED = "market_download_failed"
+MARKET_NOT_INSTALLED = "market_not_installed"
 CONTACT_EMAIL_INVALID = "contact_email_invalid"
 BRANDING_LOGO_INVALID = "branding_logo_invalid"
 SENSITIVE_WORD_REQUIRED = "sensitive_word_required"
@@ -488,6 +494,12 @@ CODE_LABELS: dict[str, str] = {
     "agent_template_exists": "同名 Agent 模板已存在",
     "agent_template_not_found": "Agent 模板不存在",
     "agent_template_conflict": "模板与已有智能体重名",
+    "market_registry_invalid": "扩展源配置不合规",
+    "market_registry_not_found": "扩展源不存在",
+    "market_item_not_found": "市场里没有这个扩展",
+    "market_install_failed": "扩展安装失败",
+    "market_download_failed": "扩展下载失败",
+    "market_not_installed": "这个扩展还没装过",
     "contact_email_invalid": "联系人邮箱格式不正确",
     "branding_logo_invalid": "品牌标识图片不合法",
     "sensitive_word_required": "敏感词不能为空",
@@ -618,6 +630,8 @@ BUSINESS_CODES = (
     AGENT_SKILL_EXISTS, AGENT_SKILL_NOT_FOUND, AGENT_SKILL_STATUS_INVALID,
     AGENT_TEMPLATE_PATH_REQUIRED, AGENT_TEMPLATE_INVALID, AGENT_TEMPLATE_EXISTS,
     AGENT_TEMPLATE_NOT_FOUND, AGENT_TEMPLATE_CONFLICT,
+    MARKET_REGISTRY_INVALID, MARKET_REGISTRY_NOT_FOUND, MARKET_ITEM_NOT_FOUND,
+    MARKET_INSTALL_FAILED, MARKET_DOWNLOAD_FAILED, MARKET_NOT_INSTALLED,
     BRANDING_LOGO_INVALID, SENSITIVE_WORD_REQUIRED, SENSITIVE_WORD_TOO_LONG,
     SENSITIVE_ACTION_INVALID, SENSITIVE_WORD_DUP, SENSITIVE_WORD_NOT_FOUND, PROMPT_REQUIRED,
     ASSISTANT_NOT_FOUND, TOOL_CONFIG_INVALID, TOOL_NOT_FOUND, MCP_CONFIG_INVALID,

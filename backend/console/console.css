@@ -2815,6 +2815,15 @@ html[data-theme="dark"] .attention-item.warn { background: rgba(240, 112, 102, .
 .plugin-hook-line em { font-style: normal; font-weight: 700; color: var(--text); }
 html[data-theme="dark"] .plugin-card { background: rgba(255, 255, 255, .03); }
 
+
+/* ---- 扩展市场（0.21.0.0） ---- */
+.market-search { min-width: 220px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 9px; font-size: 13px; background: var(--card); outline: none; }
+.market-search:focus { border-color: #b9c6f7; box-shadow: 0 0 0 3px rgba(79,110,247,.1); }
+.market-regs { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 14px; }
+.plugin-card-side { display: flex; flex-direction: column; gap: 8px; align-items: stretch; min-width: 96px; }
+.plugin-card-side .btn { white-space: nowrap; }
+html[data-theme="dark"] .market-search { background: rgba(255,255,255,.04); color: var(--text); }
+
 /* 视频生成面板：裸输入太糊，给每个字段一件小标签 */
 .vid-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .vid-field span { font-size: 11px; color: var(--muted); letter-spacing: .2px; }

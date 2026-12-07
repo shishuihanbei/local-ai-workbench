@@ -76,6 +76,7 @@ const TITLES = {
   org: ["前端页面 · Logo · 备案 · 安全水印", "外观"],
   moderation: ["敏感词 · 输入输出检测 · 命中记录", "内容安全"],
   agents: ["人格 · 提示词 · 推荐模型 · 可见范围", "智能体"],
+  market: ["精选目录 · 自定义源 · 安装与更新", "市场"],
   partners: ["账号 · 用户组 · 管理员角色 · 所属小队", "伙伴"],
   squads: ["成员 · 智能体 · 共享对话", "小队"],
   announcements: ["全员公告 · 置顶 · 启停", "公告"],
@@ -1270,6 +1271,7 @@ async function refreshCurrent() {
     else if (S.tab === "database") await loadDatabasePage();
     else if (S.tab === "share") await loadSharePage();
     else if (S.tab === "plugins") await loadPluginsPage();
+    else if (S.tab === "market") await loadMarketplacePage();
     else if (S.tab === "perf") await loadPerfPage();
     else if (S.tab === "downloads") await loadDownloadsPage();
     else await loadAll();
