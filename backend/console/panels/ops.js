@@ -80,7 +80,24 @@ document.addEventListener("click", async (ev) => {
     await deleteAgentSkill(asDel.dataset.asDel);
     return;
   }
+  const atApprove = ev.target.closest("[data-at-approve]");
+  if (atApprove) {
+    await approveAgentTemplate(atApprove.dataset.atApprove);
+    return;
+  }
+  const atDel = ev.target.closest("[data-at-del]");
+  if (atDel) {
+    await deleteAgentTemplate(atDel.dataset.atDel);
+    return;
+  }
 });
+
+if ($("atImportBtn")) {
+  $("atImportBtn").addEventListener("click", () => importAgentTemplate());
+  $("atRefreshBtn").addEventListener("click", () => loadAgentTemplates().catch((e) => uiToast(e.message || "刷新失败", "bad")));
+  $("atSampleBtn").addEventListener("click", () => fillAgentTemplateSample());
+  $("atSource").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey) importAgentTemplate(); });
+}
 
 if ($("asImportBtn")) {
   $("asImportBtn").addEventListener("click", () => importAgentSkill().catch((e) => uiToast(e.message || "导入失败", "bad")));
@@ -98,6 +115,114 @@ if ($("newSkillBtn")) {
   $("auditSearchBtn").addEventListener("click", () => { S.auditPage = 0; loadAuditPage().catch((e) => uiToast(e.message || "查询失败", "bad")); });
   $("auditPrev").addEventListener("click", () => { if (S.auditPage > 0) { S.auditPage -= 1; loadAuditPage().catch(() => {}); } });
   $("auditNext").addEventListener("click", () => { S.auditPage += 1; loadAuditPage().catch(() => {}); });
+}
+
+/* ---------------------------------------------------------------- Agent 模板 */
+S.agentTemplates = [];
+S.agentTemplateSample = null;
+
+async function loadAgentTemplates() {
+  if (!$("atRows")) return;
+  const d = await api("/api/admin/agent-templates");
+  S.agentTemplates = d.items || [];
+  S.agentTemplateSample = d.sample || null;
+  const pending = S.agentTemplates.filter((x) => x.status === "pending").length;
+  $("atHint").textContent = `已导入 ${S.agentTemplates.length} 个 · 待审批 ${pending} 个 · 已生成智能体 ${S.agentTemplates.filter((x) => x.agent_id).length} 个`;
+  if (d.limits && d.limits.dir) {
+    $("atLimits").textContent = `清单 schema ${d.schema}；提示词上限 ${d.limits.prompt} 字、技能 ${d.limits.skills} 个、建议 ${d.limits.suggestions} 条；存放到 ${d.limits.dir}。`;
+  }
+  renderAgentTemplates();
+}
+
+const AT_STATUS = {
+  pending: ["待审批", "cat"],
+  approved: ["已生成智能体", "good"],
+  rejected: ["已拒绝", "off"],
+};
+
+function renderAgentTemplates() {
+  const box = $("atRows");
+  if (!box) return;
+  const items = S.agentTemplates || [];
+  if (!items.length) {
+    box.innerHTML = `<tr><td colspan="5" class="hint">还没有模板。点「填示例」看清单长什么样，改成自己的再导入。</td></tr>`;
+    return;
+  }
+  box.innerHTML = items.map((t) => {
+    const [label, cls] = AT_STATUS[t.status] || [t.status, "off"];
+    const m = t.manifest || {};
+    const tools = m.tools || {};
+    const on = [];
+    if (tools.web) on.push("联网");
+    if (tools.kb) on.push("知识库");
+    if (tools.docgen) on.push({ docx: "Word", xlsx: "Excel", pptx: "PPT", pdf: "PDF" }[tools.docgen] || tools.docgen);
+    if (tools.mcp && tools.mcp.length) on.push("MCP " + tools.mcp.length + " 个");
+    const bind = [
+      m.model ? `模型：${esc(m.model)}` : "模型：沿用用户当前",
+      (m.skills || []).length ? `技能：${esc((m.skills || []).join("、"))}` : "",
+      on.length ? `工具：${esc(on.join("、"))}` : "",
+    ].filter(Boolean).join("<br>");
+    const warn = (t.warnings || []).length
+      ? `<span class="badge bad" title="${esc((t.warnings || []).join("\n"))}">${t.warnings.length} 条</span>`
+      : `<span class="hint">—</span>`;
+    const actions = [
+      `<button class="btn small" data-at-approve="${esc(t.slug)}">${t.status === "approved" ? "重新生成" : "批准并生成"}</button>`,
+      `<button class="btn small danger" data-at-del="${esc(t.slug)}">删除</button>`,
+    ].join("");
+    return `<tr>
+      <td><b>${esc(t.avatar || "🤖")} ${esc(t.name)}</b><div class="hint">${esc(t.slug)}${t.version ? " · v" + esc(t.version) : ""}${t.author ? " · " + esc(t.author) : ""}</div><div class="hint">${esc((t.description || "").slice(0, 70))}</div></td>
+      <td>${bind}</td>
+      <td>${warn}</td>
+      <td><span class="badge ${cls}">${esc(label)}</span>${t.agent_id ? `<div class="hint">agent #${t.agent_id}</div>` : ""}</td>
+      <td class="right">${actions}</td>
+    </tr>`;
+  }).join("");
+}
+
+async function importAgentTemplate() {
+  const source = ($("atSource").value || "").trim();
+  if (!source) { uiToast("请填模板路径，或点「填示例」后改成自己的 JSON", "bad"); return; }
+  $("atImportBtn").disabled = true;
+  try {
+    const item = await api("/api/admin/agent-templates/import", {
+      method: "POST",
+      body: JSON.stringify({ source, overwrite: $("atOverwrite").checked }),
+    });
+    uiToast(`已导入模板「${item.name}」${(item.warnings || []).length ? `，${item.warnings.length} 条提醒` : ""}`);
+    $("atSource").value = "";
+    await loadAgentTemplates();
+  } catch (e) {
+    uiToast(e.message || "模板导入失败", "bad");
+  } finally {
+    $("atImportBtn").disabled = false;
+  }
+}
+
+function fillAgentTemplateSample() {
+  if (!S.agentTemplateSample) { uiToast("示例还没加载完，稍等", "bad"); return; }
+  $("atSource").value = JSON.stringify(S.agentTemplateSample, null, 2);
+  uiToast("已填入示例，改 slug / name / 提示词后导入");
+}
+
+async function approveAgentTemplate(slug) {
+  try {
+    const item = await api(`/api/admin/agent-templates/${encodeURIComponent(slug)}/approve`, { method: "POST" });
+    uiToast(`已生成智能体「${item.name}」，用户端智能体下拉立刻可选`);
+    await Promise.all([loadAgentTemplates(), loadAgentsPage()]);
+  } catch (e) {
+    uiToast(e.message || "批准失败", "bad");
+  }
+}
+
+async function deleteAgentTemplate(slug) {
+  if (!(await confirmInline(`删除模板「${slug}」？它生成的智能体会一起删掉，手工建的智能体不受影响。`, "删除"))) return;
+  try {
+    await api(`/api/admin/agent-templates/${encodeURIComponent(slug)}`, { method: "DELETE" });
+    uiToast("模板已删除");
+    await Promise.all([loadAgentTemplates(), loadAgentsPage()]);
+  } catch (e) {
+    uiToast(e.message || "删除失败", "bad");
+  }
 }
 
 /* ---------------------------------------------------------------- 协作套件 */
@@ -798,6 +923,6 @@ document.addEventListener("change", async (ev) => {
 });
 
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
-Object.assign(window, { loadAgentsPage, loadAnnouncementsPage, loadAuditPage, loadConvSharesPage, loadParsingPage, loadPartnersPage, loadSquadsPage, loadTicketsPage, loadWebsearch });
+Object.assign(window, { approveAgentTemplate, deleteAgentTemplate, fillAgentTemplateSample, importAgentTemplate, loadAgentTemplates, loadAgentsPage, loadAnnouncementsPage, loadAuditPage, loadConvSharesPage, loadParsingPage, loadPartnersPage, loadSquadsPage, loadTicketsPage, loadWebsearch });
 
-export { addSquadAgent, addSquadMember, agentVisibilityText, createAnnouncement, createSquad, deleteAgent, deleteAnnouncement, downloadParseFile, editAgent, loadAgentConfig, loadAgentsPage, loadAnnouncementsPage, loadAuditPage, loadConvSharesPage, loadParsingPage, loadPartnersPage, loadSquadsPage, loadTicketsPage, loadWebsearch, openSquad, openTicket, parseStatusBadge, parseTypeLabel, pollParseJob, renderParseEngine, renderParseRows, renderParseStats, renderWebsearch, renderWebsearchResults, resetAgentEditor, saveAgent, saveAgentConfig, saveTicket, saveWebsearch, setParseBusy, showParsePreview, startParseJob, testWebsearch, toggleAnnouncement, updateParseSelection };
+export { addSquadAgent, addSquadMember, agentVisibilityText, approveAgentTemplate, createAnnouncement, deleteAgentTemplate, fillAgentTemplateSample, importAgentTemplate, loadAgentTemplates, createSquad, deleteAgent, deleteAnnouncement, downloadParseFile, editAgent, loadAgentConfig, loadAgentsPage, loadAnnouncementsPage, loadAuditPage, loadConvSharesPage, loadParsingPage, loadPartnersPage, loadSquadsPage, loadTicketsPage, loadWebsearch, openSquad, openTicket, parseStatusBadge, parseTypeLabel, pollParseJob, renderParseEngine, renderParseRows, renderParseStats, renderWebsearch, renderWebsearchResults, resetAgentEditor, saveAgent, saveAgentConfig, saveTicket, saveWebsearch, setParseBusy, showParsePreview, startParseJob, testWebsearch, toggleAnnouncement, updateParseSelection };

@@ -196,6 +196,11 @@ AGENT_SKILL_INVALID = "agent_skill_invalid"
 AGENT_SKILL_EXISTS = "agent_skill_exists"
 AGENT_SKILL_NOT_FOUND = "agent_skill_not_found"
 AGENT_SKILL_STATUS_INVALID = "agent_skill_status_invalid"
+AGENT_TEMPLATE_PATH_REQUIRED = "agent_template_path_required"
+AGENT_TEMPLATE_INVALID = "agent_template_invalid"
+AGENT_TEMPLATE_EXISTS = "agent_template_exists"
+AGENT_TEMPLATE_NOT_FOUND = "agent_template_not_found"
+AGENT_TEMPLATE_CONFLICT = "agent_template_conflict"
 CONTACT_EMAIL_INVALID = "contact_email_invalid"
 BRANDING_LOGO_INVALID = "branding_logo_invalid"
 SENSITIVE_WORD_REQUIRED = "sensitive_word_required"
@@ -478,6 +483,11 @@ CODE_LABELS: dict[str, str] = {
     "agent_skill_exists": "同名 Agent Skill 已存在",
     "agent_skill_not_found": "Agent Skill 不存在",
     "agent_skill_status_invalid": "Agent Skill 当前状态不允许该操作",
+    "agent_template_path_required": "请填写模板 JSON 路径或直接粘贴清单",
+    "agent_template_invalid": "Agent 模板不合规",
+    "agent_template_exists": "同名 Agent 模板已存在",
+    "agent_template_not_found": "Agent 模板不存在",
+    "agent_template_conflict": "模板与已有智能体重名",
     "contact_email_invalid": "联系人邮箱格式不正确",
     "branding_logo_invalid": "品牌标识图片不合法",
     "sensitive_word_required": "敏感词不能为空",
@@ -606,6 +616,8 @@ BUSINESS_CODES = (
     SKILL_ICON_INVALID, SKILL_NAME_TAKEN, SKILL_NOT_FOUND, CONTACT_EMAIL_INVALID,
     AGENT_SKILL_PATH_REQUIRED, AGENT_SKILL_IMPORT_FAILED, AGENT_SKILL_INVALID,
     AGENT_SKILL_EXISTS, AGENT_SKILL_NOT_FOUND, AGENT_SKILL_STATUS_INVALID,
+    AGENT_TEMPLATE_PATH_REQUIRED, AGENT_TEMPLATE_INVALID, AGENT_TEMPLATE_EXISTS,
+    AGENT_TEMPLATE_NOT_FOUND, AGENT_TEMPLATE_CONFLICT,
     BRANDING_LOGO_INVALID, SENSITIVE_WORD_REQUIRED, SENSITIVE_WORD_TOO_LONG,
     SENSITIVE_ACTION_INVALID, SENSITIVE_WORD_DUP, SENSITIVE_WORD_NOT_FOUND, PROMPT_REQUIRED,
     ASSISTANT_NOT_FOUND, TOOL_CONFIG_INVALID, TOOL_NOT_FOUND, MCP_CONFIG_INVALID,

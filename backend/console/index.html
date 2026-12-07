@@ -3840,6 +3840,27 @@ ollama pull qwen2.5:7b
         <tbody id="agentRows"></tbody></table>
       </div>
     </section>
+    <section class="panel" id="agentTemplatePanel">
+      <div class="panel-head">
+        <h2>Agent 模板导入</h2>
+        <span class="hint" id="atHint">workbench.agent/v1 · 批准后生成智能体</span>
+      </div>
+      <div class="filters">
+        <input id="atSource" placeholder="模板 JSON 路径、含 template.json 的目录，或直接粘贴 JSON" style="flex:1;min-width:320px" autocomplete="off">
+        <label class="checkline"><input id="atOverwrite" type="checkbox"> 覆盖同名模板</label>
+        <button class="btn primary small" id="atImportBtn">导入</button>
+        <button class="btn ghost small" id="atSampleBtn">填示例</button>
+        <button class="btn ghost small" id="atRefreshBtn">刷新</button>
+      </div>
+      <p class="hint" id="atLimits">清单字段是白名单：多写一个不认识的键就拒绝；模型没装、技能或 MCP 不存在只记警告。</p>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>模板</th><th>绑定</th><th>警告</th><th>状态</th><th class="right">操作</th></tr></thead>
+          <tbody id="atRows"></tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="panel">
       <div class="panel-head"><h2 id="agentEditorTitle">新建智能体</h2><span class="hint">名称唯一，提示词最多 4000 字</span></div>
       <div class="form-grid">

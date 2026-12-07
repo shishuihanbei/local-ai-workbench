@@ -1603,6 +1603,38 @@ async def _migration_039_agent_skills(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_040_agent_templates(db: aiosqlite.Connection) -> None:
+    """Agent 模板：清单入库，批准后落成一条 agents 记录（绑定模型/技能/工具）。"""
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            slug TEXT UNIQUE NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            avatar TEXT DEFAULT '',
+            model TEXT DEFAULT '',
+            version TEXT DEFAULT '',
+            license TEXT DEFAULT '',
+            author TEXT DEFAULT '',
+            manifest_json TEXT DEFAULT '{}',
+            warnings_json TEXT DEFAULT '[]',
+            source_path TEXT DEFAULT '',
+            path TEXT DEFAULT '',
+            status TEXT DEFAULT 'pending',
+            agent_id INTEGER,
+            note TEXT DEFAULT '',
+            created_at REAL DEFAULT 0,
+            updated_at REAL DEFAULT 0
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_agent_templates_status ON agent_templates(status)")
+    await _add_column(db, "agents", "template_slug", "template_slug TEXT DEFAULT ''")
+    await _add_column(db, "agents", "tools_json", "tools_json TEXT DEFAULT '{}'")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1643,6 +1675,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (37, "model_file_path", _migration_037_model_file_path),
     (38, "model_source_kind", _migration_038_model_source_kind),
     (39, "agent_skills", _migration_039_agent_skills),
+    (40, "agent_templates", _migration_040_agent_templates),
 ]
 
 

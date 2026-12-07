@@ -1243,7 +1243,7 @@ async function refreshCurrent() {
     else if (S.tab === "users") await loadUsers();
     else if (S.tab === "org") await loadOrgPage();
     else if (S.tab === "moderation") await loadModerationPage();
-    else if (S.tab === "agents") await loadAgentsPage();
+    else if (S.tab === "agents") { await loadAgentsPage(); await loadAgentTemplates(); }
     else if (S.tab === "partners") await loadPartnersPage();
     else if (S.tab === "squads") await loadSquadsPage();
     else if (S.tab === "announcements") await loadAnnouncementsPage();
