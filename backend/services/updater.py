@@ -47,9 +47,18 @@ _CHECK_CACHE: tuple[float, dict | None] = (0.0, None)
 _CHECK_TTL = 600.0
 _LATEST: dict | None = None
 _APPLYING = False
+# 下载/校验/备份阶段可以取消；代码替换一旦开始就不能安全中断。
+_CANCEL = threading.Event()
+_APPLY_LOCK = threading.Lock()
+# 这些阶段还没动旧代码，取消只会清掉下载包和临时解压目录。
+CANCELLABLE_STATES = {"downloading", "checking", "backup"}
 
 
 class UpdateError(RuntimeError):
+    pass
+
+
+class UpdateCancelled(UpdateError):
     pass
 
 
@@ -297,6 +306,24 @@ def get_status() -> dict:
             except Exception:
                 pass
 
+    # 取消请求发出后进程若被杀（或服务重启），状态会停在 cancelling；
+    # 此时没有更新线程会去写 cancelled，界面会永远显示“正在取消”。
+    # 超过 60 秒且当前进程已不在更新中，就按“已取消、版本未改动”收口。
+    if state == "cancelling" and not _APPLYING:
+        age = time.time() - float(data.get("updated_at") or 0)
+        if age > 60:
+            data["state"] = "cancelled"
+            data["progress"] = 0
+            data["message"] = "已取消更新，当前版本未改动"
+            data["error"] = ""
+            data["updated_at"] = time.time()
+            try:
+                tmp = STATUS_FILE.with_name("status.json.tmp")
+                tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp, STATUS_FILE)
+            except Exception:
+                pass
+
     # 手工换代码（解压新版本、直接改 VERSION）不会重写 status.json，
     # 里面可能还留着上一次「已更新到 vX」的记录。版本对不上就当没发生，
     # 否则部署页会一直挂着一条过期提示，写的还是旧版本号。
@@ -310,6 +337,46 @@ def get_status() -> dict:
     if _APPLYING:
         data["busy"] = True
     return data
+
+
+def _check_cancel() -> None:
+    if _CANCEL.is_set():
+        raise UpdateCancelled("更新已取消")
+
+
+def _cleanup_pending(tag: str) -> None:
+    """取消后清掉下载包、断点和临时解压目录；备份保留，仍可用于回滚。"""
+    ver = str(tag or "").lstrip("vV")
+    if not ver:
+        return
+    for name in (f"workbench-{ver}.zip", f"workbench-{ver}.zip.part"):
+        try:
+            (UPDATES_DIR / name).unlink(missing_ok=True)
+        except Exception:
+            pass
+    for path in UPDATES_DIR.glob(f"stage-{ver}-*"):
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def cancel_update() -> tuple[bool, str]:
+    """取消还没开始替换代码的更新；下载、校验、备份阶段都安全。"""
+    global _CANCEL
+    with _APPLY_LOCK:
+        status = get_status()
+        state = str(status.get("state") or "")
+        if state == "cancelling":
+            return True, "正在取消更新，已下载的临时文件会清理"
+        if state in ("applying", "restarting", "restoring"):
+            return False, "代码替换或重启已经开始，不能安全取消；请等待完成，或看 apply.log 处理"
+        if state not in CANCELLABLE_STATES and not _APPLYING:
+            return False, "当前没有正在下载或校验的更新"
+        if not _APPLYING and state not in CANCELLABLE_STATES:
+            return False, "当前没有可取消的更新"
+        _CANCEL.set()
+        _write_status(state="cancelling", progress=int(status.get("progress") or 0),
+                      message="正在取消更新，清理已下载的临时文件…", error="")
+        return True, "正在取消更新"
 
 
 def _backup_code() -> Path:
@@ -462,6 +529,7 @@ async def _download_zip(url: str, dest: Path) -> None:
         label = "直连" if idx == 0 else "加速"
         part = dest.with_name(dest.name + ".part")
         try:
+            _check_cancel()
             part.unlink(missing_ok=True)
             async with httpx.AsyncClient(follow_redirects=True,
                                          timeout=httpx.Timeout(60, connect=12, read=120)) as client:
@@ -472,13 +540,18 @@ async def _download_zip(url: str, dest: Path) -> None:
                     done = 0
                     with part.open("wb") as f:
                         async for chunk in r.aiter_bytes(1024 * 512):
+                            _check_cancel()
                             f.write(chunk)
                             done += len(chunk)
                             _download_progress(done, total, label)
+            _check_cancel()
             if not installer.looks_like_zip(part):
                 raise UpdateError("下载回来的不是 zip，可能被网络拦截或镜像返回了网页")
             os.replace(part, dest)
             return
+        except UpdateCancelled:
+            part.unlink(missing_ok=True)
+            raise
         except Exception as exc:
             part.unlink(missing_ok=True)
             errors.append(f"{label}失败：{type(exc).__name__}")
@@ -591,7 +664,7 @@ def start_rollback(backup_name: str = "") -> tuple[bool, str, dict]:
         if _APPLYING:
             return False, "已有更新/回滚正在进行，请稍候", {}
         state = get_status().get("state")
-        if state in ("downloading", "checking", "backup", "applying", "restarting", "restoring"):
+        if state in ("downloading", "checking", "backup", "applying", "restarting", "restoring", "cancelling"):
             return False, "已有更新/回滚正在进行，请稍候", {}
         _APPLYING = True
     info = {"backup": path.name, "version": tag}
@@ -617,29 +690,43 @@ def start_rollback(backup_name: str = "") -> tuple[bool, str, dict]:
 
 def _do_update(tag: str) -> None:
     global _APPLYING
+    zip_path = UPDATES_DIR / f"workbench-{tag.lstrip('vV')}.zip"
     try:
+        _check_cancel()
         current = VERSION
         info = _LATEST
         if not info or info.get("tag") != tag:
             raise UpdateError("目标版本已变化，请重新检查更新")
         if version_key(info["version"]) <= version_key(current):
             raise UpdateError("当前已经是最新版本")
-        zip_path = UPDATES_DIR / f"workbench-{tag.lstrip('vV')}.zip"
         UPDATES_DIR.mkdir(parents=True, exist_ok=True)
         _write_status(state="downloading", progress=1, target=tag, from_version=current,
                       to_version=info["version"], message="正在下载更新包…", error="")
         asyncio.run(_download_zip(info["download_url"], zip_path))
+        _check_cancel()
         _write_status(state="checking", progress=62, message="正在校验更新包…")
         src = _extract_and_validate(zip_path, tag)
+        _check_cancel()
         _write_status(state="backup", progress=68, message="正在备份当前程序代码…")
         backup = _backup_code()
-        _write_status(state="applying", progress=78, message="更新包已准备好，正在重启并替换代码…",
-                      backup=str(backup.relative_to(BASE_DIR)))
-        runner_pid = _spawn_runner(src, tag, backup, zip_path)
-        _write_status(state="applying", progress=80, message="正在停止旧服务…", runner_pid=runner_pid)
+        _check_cancel()
+        # 从这里开始真正动旧代码：取消请求必须和“写 applying + 起执行器”互斥，
+        # 否则用户点了取消，执行器却已经起来，界面却显示已取消。
+        with _APPLY_LOCK:
+            _check_cancel()
+            _write_status(state="applying", progress=78,
+                          message="更新包已准备好，正在重启并替换代码…",
+                          backup=str(backup.relative_to(BASE_DIR)))
+            runner_pid = _spawn_runner(src, tag, backup, zip_path)
+            _write_status(state="applying", progress=80, message="正在停止旧服务…",
+                          runner_pid=runner_pid)
+    except UpdateCancelled:
+        _cleanup_pending(tag)
+        _write_status(state="cancelled", progress=0, target=tag,
+                      message="已取消更新，当前版本未改动", error="",
+                      cancelled_at=time.time())
     except Exception as exc:
         _write_status(state="error", progress=0, message=f"更新失败：{exc}", error=str(exc))
-        _APPLYING = False
     finally:
         # 执行器已经独立跑起来了；状态由它在 data/updates/status.json 里维护。
         # 这里必须释放内存锁，否则更新失败且服务没重启时，控制台会一直显示“正在更新”，无法重试。
@@ -655,9 +742,11 @@ def start_update(tag: str) -> tuple[bool, str]:
         if _APPLYING:
             return False, "更新正在进行，请稍候"
         current_status = get_status()
-        if current_status.get("state") in ("downloading", "backup", "applying", "restarting"):
+        if current_status.get("state") in ("downloading", "checking", "backup",
+                                           "applying", "restarting", "restoring", "cancelling"):
             return False, "更新正在进行，请稍候"
         _APPLYING = True
+    _CANCEL.clear()
     _write_status(state="downloading", progress=0, target=tag,
                   from_version=VERSION, to_version=str(tag).lstrip("vV"),
                   message="准备下载更新包…", error="")

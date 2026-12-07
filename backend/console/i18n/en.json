@@ -4437,5 +4437,21 @@
   "未接入": "Not integrated",
   "约": "approx.",
   "开启后，上游 200 秒没有任何返回会自动中断；关掉后一直等，适合慢模型 / NAS，但界面可能长时间停在“正在生成”。": "When on, the request aborts after 200 seconds without any upstream data. When off, it waits indefinitely — useful for slow models or NAS, but the UI may stay on “Generating” for a long time.",
-  "上游空闲超时保护（200 秒）": "Upstream idle guard (200s)"
+  "上游空闲超时保护（200 秒）": "Upstream idle guard (200s)",
+  "正在取消…": "Cancelling…",
+  "正在取消更新，请稍候": "Cancelling the update, please wait",
+  "正在取消更新，清理已下载的临时文件…": "Cancelling the update and cleaning temporary files…",
+  "更新已取消": "Update cancelled",
+  "取消更新": "Cancel update",
+  "无法取消更新": "Unable to cancel the update",
+  "代码替换或重启已经开始，不能安全取消；请等待完成": "Code replacement or restart has started; it cannot be safely cancelled. Please wait for it to finish.",
+  "更新还没开始替换代码，点一下取消；已下载的临时文件会清理，当前版本不变": "Code replacement has not started. Click to cancel; downloaded temporary files will be removed and the current version stays unchanged.",
+  "代码替换或重启已经开始，不能中断；完成后会自动刷新": "Code replacement or restart has started and cannot be interrupted; the page will refresh when it finishes.",
+  "已取消，当前版本没有被改动；点一下重新检查": "Cancelled. The current version was not changed. Click to check again.",
+  "已取消更新，当前版本未改动": "Update cancelled; current version unchanged",
+  "已取消更新，当前版本没有被改动；点一下重新检查": "Update cancelled. The current version was not changed. Click to check again.",
+  "正在取消更新": "Cancelling the update",
+  "尚未安装": "Not installed yet",
+  "先部署 Ollama": "Deploy Ollama first",
+  "先在下方 Ollama 平台卡点“一键部署”": "Click One-click deploy on the Ollama card below first"
 }

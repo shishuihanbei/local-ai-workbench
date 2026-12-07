@@ -478,5 +478,8 @@
   "节点证书": "Node certificates",
   "证书地址": "Certificate addresses",
   "mTLS 入口已开启（{}）": "mTLS gateway enabled ({})",
-  "下载失败（HTTP {}）": "Download failed (HTTP {})"
+  "下载失败（HTTP {}）": "Download failed (HTTP {})",
+  "取消更新 {}%": "Cancel update {}%",
+  "取消更新{}？已经下载的临时文件会清理，当前版本不会改动。": "Cancel update{}? Downloaded temporary files will be removed; the current version stays unchanged.",
+  "取消更新{}": "Cancel update{}"
 }

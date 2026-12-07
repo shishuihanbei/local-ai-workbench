@@ -40,6 +40,14 @@ async def update_status(user: dict = Depends(admin_user)):
     return {"ok": True, **updater.get_status()}
 
 
+@router.post("/cancel")
+async def cancel_update(user: dict = Depends(admin_user)):
+    ok, msg = updater.cancel_update()
+    if not ok:
+        raise error(409, msg, UPDATE_CONFLICT)
+    return {"ok": True, "msg": msg}
+
+
 @router.post("/skip")
 async def skip_update(body: SkipBody | None = None, user: dict = Depends(admin_user)):
     info = updater._LATEST

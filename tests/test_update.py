@@ -131,6 +131,7 @@ def test_update_lock_released_after_runner_starts(monkeypatch):
     async def fake_download(*args, **kwargs):
         return None
 
+    updater._CANCEL.clear()
     monkeypatch.setattr(updater, "_download_zip", fake_download)
     monkeypatch.setattr(updater, "_extract_and_validate", lambda *args: updater.BASE_DIR / "data")
     monkeypatch.setattr(updater, "_backup_code", lambda: updater.BASE_DIR / "data" / "fake.zip")
@@ -143,6 +144,96 @@ def test_update_lock_released_after_runner_starts(monkeypatch):
     updater._APPLYING = True
     updater._do_update("v0.10.1.4")
     assert updater._APPLYING is False
+
+
+def test_cancel_update_marks_cancelled_during_download(tmp_path, monkeypatch):
+    tag = _newer_tag()
+    updates = tmp_path / "updates"
+    updates.mkdir()
+    monkeypatch.setattr(updater, "UPDATES_DIR", updates)
+    monkeypatch.setattr(updater, "STATUS_FILE", updates / "status.json")
+    monkeypatch.setattr(updater, "_LATEST", {
+        "tag": tag, "version": tag.lstrip("vV"),
+        "download_url": "https://example.com/x.zip",
+    })
+
+    async def fake_download(*args, **kwargs):
+        raise updater.UpdateCancelled("用户取消")
+
+    monkeypatch.setattr(updater, "_download_zip", fake_download)
+    updater._CANCEL.clear()
+    updater._APPLYING = True
+    try:
+        updater._do_update(tag)
+    finally:
+        updater._CANCEL.clear()
+        updater._APPLYING = False
+    st = json.loads((updates / "status.json").read_text(encoding="utf-8"))
+    assert st["state"] == "cancelled"
+    assert "未改动" in st["message"]
+    assert updater._APPLYING is False
+
+
+def test_cancel_refuses_after_code_replacement_begins(tmp_path, monkeypatch):
+    updates = tmp_path / "updates"
+    updates.mkdir()
+    monkeypatch.setattr(updater, "UPDATES_DIR", updates)
+    monkeypatch.setattr(updater, "STATUS_FILE", updates / "status.json")
+    updater._CANCEL.clear()
+    updater._APPLYING = True
+    try:
+        updater._write_status(state="applying", progress=80,
+                              message="正在停止旧服务…", runner_pid=12345)
+        ok, msg = updater.cancel_update()
+        assert ok is False
+        assert "不能安全取消" in msg
+        assert updater._CANCEL.is_set() is False
+    finally:
+        updater._CANCEL.clear()
+        updater._APPLYING = False
+
+
+def test_get_status_unsticks_stale_cancelling(tmp_path, monkeypatch):
+    updates = tmp_path / "updates"
+    updates.mkdir()
+    monkeypatch.setattr(updater, "UPDATES_DIR", updates)
+    monkeypatch.setattr(updater, "STATUS_FILE", updates / "status.json")
+    updater._APPLYING = False
+    updater._CANCEL.clear()
+    try:
+        updater._write_status(state="cancelling", progress=10,
+                              message="正在取消更新，清理已下载的临时文件…")
+        p = updates / "status.json"
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        raw["updated_at"] = time.time() - 120
+        p.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+        st = updater.get_status()
+        assert st["state"] == "cancelled"
+        assert "未改动" in st["message"]
+    finally:
+        updater._CANCEL.clear()
+        updater._APPLYING = False
+
+
+def test_cancel_api_marks_cancelling(tmp_path, monkeypatch, client, admin_token):
+    updates = tmp_path / "updates"
+    updates.mkdir()
+    monkeypatch.setattr(updater, "UPDATES_DIR", updates)
+    monkeypatch.setattr(updater, "STATUS_FILE", updates / "status.json")
+    updater._CANCEL.clear()
+    updater._APPLYING = True
+    try:
+        updater._write_status(state="downloading", progress=10,
+                              target="v0.20.1.99", message="正在下载更新包…")
+        r = client.post("/api/system/update/cancel", headers=auth(admin_token))
+        assert r.status_code == 200, r.text
+        assert r.json()["ok"] is True
+        st = updater.get_status()
+        assert st["state"] == "cancelling"
+        assert updater._CANCEL.is_set() is True
+    finally:
+        updater._CANCEL.clear()
+        updater._APPLYING = False
 
 
 def test_get_status_recovers_dead_update_runner(tmp_path, monkeypatch):
@@ -354,9 +445,11 @@ def test_update_page_exposes_skip_and_rollback():
     html = (root / "backend" / "console" / "index.html").read_text(encoding="utf-8")
     js = (root / "backend" / "console" / "update.js").read_text(encoding="utf-8")
     for token in ('id="updateSkipBtn"', 'id="updateResumeBtn"',
-                  'id="updateRollbackBox"', 'id="updateRollbackBtn"'):
+                  'id="updateRollbackBox"', 'id="updateRollbackBtn"',
+                  'id="updateCancelBtn"'):
         assert token in html
-    for token in ("skipCurrent", "resumeSkipped", "rollbackCurrent", "loadRollback"):
+    for token in ("skipCurrent", "resumeSkipped", "rollbackCurrent", "loadRollback",
+                  "cancelUpdate", "UPDATE_CANCELLABLE_STATES"):
         assert token in js
 
 

@@ -2,7 +2,8 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "./shared/api.js";
 import { uiToast, confirmInline, $ } from "./shared/dom.js";
-const UPDATE_BUSY_STATES = new Set(["downloading", "checking", "backup", "applying", "restarting", "restoring"]);
+const UPDATE_BUSY_STATES = new Set(["downloading", "checking", "backup", "applying", "restarting", "restoring", "cancelling"]);
+const UPDATE_CANCELLABLE_STATES = new Set(["downloading", "checking", "backup"]);
 
 function setBadge(text, kind) {
   const badge = $("updateBadge");
@@ -25,17 +26,28 @@ function renderHeader(info, status) {
   if (tag && cur) tag.textContent = `API ${cur}`;
   const state = status && status.state;
   const busy = !!(status && (status.busy || UPDATE_BUSY_STATES.has(state)));
-  btn.classList.remove("warn", "bad", "busy");
+  btn.classList.remove("warn", "bad", "busy", "cancel");
   dot && (dot.hidden = true);
   if (busy) {
     const pct = Math.max(0, Math.min(100, Number(status.progress) || 0));
-    text.textContent = `更新中 ${pct}%`;
-    btn.classList.add("busy");
-    btn.disabled = true;
-    btn.title = "更新正在进行，服务会自动重启";
+    const cancellable = UPDATE_CANCELLABLE_STATES.has(state) || state === "cancelling";
+    if (state === "cancelling") text.textContent = "正在取消…";
+    else if (cancellable) text.textContent = `取消更新 ${pct}%`;
+    else text.textContent = `更新中 ${pct}%`;
+    btn.classList.add(cancellable ? "cancel" : "busy");
+    btn.disabled = !cancellable;
+    btn.title = cancellable
+      ? "更新还没开始替换代码，点一下取消；已下载的临时文件会清理，当前版本不变"
+      : "代码替换或重启已经开始，不能中断；完成后会自动刷新";
     return;
   }
   btn.disabled = false;
+  if (state === "cancelled") {
+    text.textContent = "更新已取消";
+    btn.classList.add("warn");
+    btn.title = "已取消更新，当前版本没有被改动；点一下重新检查";
+    return;
+  }
   if (state === "error") {
     text.textContent = "更新失败 · 重试";
     btn.classList.add("bad");
@@ -75,7 +87,8 @@ function setProgress(status) {
   if (!progress || !bar || !text) return;
   const pct = Math.max(0, Math.min(100, Number(status && status.progress) || 0));
   const show = !!status && (!!status.message || pct > 0) &&
-    (UPDATE_BUSY_STATES.has(status.state) || status.state === "done" || status.state === "error");
+    (UPDATE_BUSY_STATES.has(status.state) || status.state === "done" ||
+     status.state === "error" || status.state === "cancelled");
   progress.hidden = !show;
   bar.style.width = pct + "%";
   text.textContent = (status && status.message) || "";
@@ -152,7 +165,9 @@ function renderStatus(status) {
   const skipBtn = $("updateSkipBtn");
   const resumeBtn = $("updateResumeBtn");
   const rollbackBtn = $("updateRollbackBtn");
+  const cancelBtn = $("updateCancelBtn");
   const busy = !!status.busy || UPDATE_BUSY_STATES.has(status.state);
+  const cancellable = UPDATE_CANCELLABLE_STATES.has(status.state) || status.state === "cancelling";
   const hasUpdate = !!(S.update && S.update.has_update);
   const skipped = !!(S.update && S.update.skipped);
   if (applyBtn) {
@@ -163,6 +178,11 @@ function renderStatus(status) {
   if (skipBtn) skipBtn.disabled = busy;
   if (resumeBtn) resumeBtn.disabled = busy;
   if (rollbackBtn) rollbackBtn.disabled = busy;
+  if (cancelBtn) {
+    cancelBtn.hidden = !cancellable;
+    cancelBtn.disabled = status.state === "cancelling";
+    cancelBtn.textContent = status.state === "cancelling" ? "正在取消…" : "取消更新";
+  }
   if (status.state === "done") {
     if (hasUpdate) {
       setBadge("有新版本", "warn");
@@ -182,6 +202,8 @@ function renderStatus(status) {
     }
   } else if (status.state === "error") {
     setBadge("更新失败", "bad");
+  } else if (status.state === "cancelled") {
+    setBadge("已取消", "warn");
   } else if (busy) {
     setBadge(`更新中 ${Math.max(0, Math.min(100, Number(status.progress) || 0))}%`, "warn");
   }
@@ -254,7 +276,7 @@ async function pollUpdateStatus() {
     const busy = !!st.busy || UPDATE_BUSY_STATES.has(st.state);
     if (!busy) {
       stopUpdatePoll();
-      if (st.state === "done" || st.state === "error") await loadUpdatePanel(false);
+      if (st.state === "done" || st.state === "error" || st.state === "cancelled") await loadUpdatePanel(false);
     }
   } catch (e) {
     if (S.updateStatus && UPDATE_BUSY_STATES.has(S.updateStatus.state)) {
@@ -333,6 +355,38 @@ async function applyUpdate() {
   } catch (e) {
     uiToast(e.message, "bad");
     if (btn) { btn.disabled = false; btn.textContent = `立即更新到 ${tag}`; }
+  }
+}
+
+async function cancelUpdate() {
+  const st = S.updateStatus || {};
+  if (st.state === "cancelling") { uiToast("正在取消更新，请稍候", "warn"); return; }
+  if (!UPDATE_CANCELLABLE_STATES.has(st.state)) {
+    uiToast("代码替换或重启已经开始，不能安全取消；请等待完成", "warn");
+    return;
+  }
+  const tag = st.target || (S.update && S.update.latest && S.update.latest.tag) || "";
+  const ok = await confirmInline(
+    `取消更新${tag ? ` ${tag}` : ""}？已经下载的临时文件会清理，当前版本不会改动。`,
+    "取消更新");
+  if (!ok) return;
+  const btn = $("updateCancelBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "正在取消…"; }
+  try {
+    const r = await api("/api/system/update/cancel", { method: "POST", body: {} });
+    if (!r.ok) {
+      uiToast(r.msg || "无法取消更新", "bad");
+      renderStatus(S.updateStatus);
+      return;
+    }
+    uiToast(r.msg || "正在取消更新", "good");
+    S.updateStatus = { ...(S.updateStatus || {}), state: "cancelling",
+      message: "正在取消更新，清理已下载的临时文件…" };
+    renderStatus(S.updateStatus);
+    startUpdatePoll();
+  } catch (e) {
+    uiToast(e.message, "bad");
+    renderStatus(S.updateStatus);
   }
 }
 
@@ -433,7 +487,13 @@ async function initHeaderUpdate() {
 function headerUpdateClick() {
   const btn = $("headerUpdateBtn");
   const label = $("headerUpdateText");
-  if (S.updateBusy) { uiToast("更新正在进行，请稍候", "warn"); return; }
+  if (S.updateBusy) {
+    const st = S.updateStatus || {};
+    if (st.state === "cancelling") { uiToast("正在取消更新，请稍候", "warn"); return; }
+    if (UPDATE_CANCELLABLE_STATES.has(st.state)) { cancelUpdate(); return; }
+    uiToast("代码替换或重启已经开始，不能安全取消；请等待完成", "warn");
+    return;
+  }
   if (runtimeBlocked(S.update)) { uiToast(S.update.runtime.reason, "warn"); return; }
   if (S.update && S.update.has_update) {
     applyUpdate();
@@ -474,6 +534,10 @@ document.addEventListener("click", (ev) => {
     loadUpdatePanel(true);
     return;
   }
+  if (t.id === "updateCancelBtn") {
+    cancelUpdate();
+    return;
+  }
   if (t.id === "updateApplyBtn") {
     applyUpdate();
     return;
@@ -500,4 +564,4 @@ document.addEventListener("click", (ev) => {
 /* ---- ESM 兼容桥：其他脚本按老名字调用这三个入口 ---- */
 Object.assign(window, { initHeaderUpdate, loadUpdatePanel, pollUpdateStatus });
 
-export { applyUpdate, headerUpdateClick, initHeaderUpdate, loadRollback, loadUpdatePanel, loadUpdateStatus, pollUpdateStatus, probeRestarted, renderHeader, renderInfo, renderStatus, resumeSkipped, rollbackCurrent, runtimeBlocked, setBadge, setError, setProgress, skipCurrent, startUpdatePoll, stopUpdatePoll };
+export { applyUpdate, cancelUpdate, headerUpdateClick, initHeaderUpdate, loadRollback, loadUpdatePanel, loadUpdateStatus, pollUpdateStatus, probeRestarted, renderHeader, renderInfo, renderStatus, resumeSkipped, rollbackCurrent, runtimeBlocked, setBadge, setError, setProgress, skipCurrent, startUpdatePoll, stopUpdatePoll };
