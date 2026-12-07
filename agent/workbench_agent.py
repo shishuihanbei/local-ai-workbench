@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.20.0.0"
+VERSION = "0.20.1.0"
 DEFAULT_INTERVAL = 15.0
 CLAIM_TIMEOUT = 15 * 60
 
@@ -480,5 +480,6 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
 

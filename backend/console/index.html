@@ -3822,6 +3822,7 @@ ollama pull qwen2.5:7b
       <div class="panel-head"><h2>通用助手</h2><span class="hint">豆包式自动检索 · 支持 Function Calling 时多轮调用工具；不支持时自动固定顺序兜底</span></div>
       <div class="form-grid">
         <label class="checkline"><input type="checkbox" id="agentModeOn"> 开启通用助手</label>
+        <label class="checkline" title="开启后，上游 200 秒没有任何返回会自动中断；关掉后一直等，适合慢模型 / NAS，但界面可能长时间停在“正在生成”。"><input type="checkbox" id="streamIdleGuard"> 上游空闲超时保护（200 秒）</label>
         <label class="checkline"><input type="checkbox" id="agentSemiOn"> 模型不支持工具调用时，启用半自主检索兜底</label>
         <label class="checkline"><input type="checkbox" id="agentToolKb"> 知识库检索</label>
         <label class="checkline"><input type="checkbox" id="agentToolLibrary"> 资料库检索</label>

@@ -395,6 +395,8 @@ async def meta():
                      "api_keys", "openai_api", "cluster", "workbench", "scheduled_tasks",
                      "generated_files", "plugins"],
         "token_auth": True,
+        "stream_idle_guard": bool(cfg.get("stream_idle_guard", True)),
+        "stream_idle_seconds": int(cfg.get("stream_idle_seconds") or 200),
     }
 
 

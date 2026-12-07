@@ -88,14 +88,63 @@ def test_web_sources_keep_visible_above_composer():
 
 
 def test_stalled_upstream_breaks_the_wait():
-    """上游卡住时不能一直「正在思考」：前端有 200 秒空转兜底，后端有读超时。"""
+    """上游卡住时不能一直「正在思考」：前端有空转兜底，后端有读超时，且都能后台关掉。"""
     generation = (FRONTEND / "generation.js").read_text(encoding="utf-8")
     chat = (BACKEND / "application" / "chat_run.py").read_text(encoding="utf-8")
 
     assert "IDLE_LIMIT_MS" in generation
+    assert "stream_idle_guard" in generation
     assert "idleKilled" in generation
     assert "已自动中断" in generation
+    assert "read=_stream_idle_seconds()" in chat
     assert "read=None" not in chat
     assert "STREAM_IDLE_SECONDS" in chat
+    assert "stream_idle_guard" in chat
     assert "没有任何返回" in chat
+
+
+def test_chat_meta_shows_split_tokens_and_speed():
+    """回答底部要能看出输入/输出 token 与解码速度，而不是只给一个总数。"""
+    messages = (FRONTEND / "messages.js").read_text(encoding="utf-8")
+    generation = (FRONTEND / "generation.js").read_text(encoding="utf-8")
+
+    assert "opts.tokens_in" in messages
+    assert "opts.tokens_out" in messages
+    assert "tok/s" in messages
+    assert "首字" in generation
+    assert "tokens_in" in generation
+    assert "tokens_out" in generation
+
+
+def test_idle_seconds_follow_the_switch(monkeypatch):
+    """开保护时后端提前 20 秒报错；关掉后不设读超时。"""
+    from backend.application import chat_run  # noqa: PLC0415
+
+    monkeypatch.setattr(chat_run, "load_config", lambda: {
+        "stream_idle_guard": True, "stream_idle_seconds": 200})
+    assert chat_run._stream_idle_seconds() == 180
+    monkeypatch.setattr(chat_run, "load_config", lambda: {
+        "stream_idle_guard": False, "stream_idle_seconds": 200})
+    assert chat_run._stream_idle_seconds() is None
+
+
+def test_stream_idle_guard_switch_round_trips(client, admin_token):
+    """后台关掉空闲保护后，/api/meta 要告诉前端别再 200 秒掐断。"""
+    from tests.conftest import auth  # noqa: PLC0415
+    from backend.config import load_config  # noqa: PLC0415
+
+    before = {k: load_config()[k] for k in ("stream_idle_guard", "stream_idle_seconds")}
+    try:
+        r = client.put("/api/system/settings", headers=auth(admin_token),
+                       json={"stream_idle_guard": False})
+        assert r.status_code == 200, r.text
+        assert "stream_idle_guard" in r.json()["changed"]
+        assert client.get("/api/system/settings", headers=auth(admin_token)).json()[
+            "stream_idle_guard"] is False
+        meta = client.get("/api/meta").json()
+        assert meta["stream_idle_guard"] is False
+        assert meta["stream_idle_seconds"] == 200
+    finally:
+        client.put("/api/system/settings", headers=auth(admin_token), json=before)
+        assert client.get("/api/meta").json()["stream_idle_guard"] is True
 

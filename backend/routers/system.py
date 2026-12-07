@@ -62,6 +62,7 @@ SETTING_KEYS = [
     "system_prompt", "tts_voice", "session_hours", "models_dir", "llama_dir", "llama_bin",
     "tunnel_target", "tunnel_provider", "tunnel_token", "tunnel_domain", "github_proxy", "kb_enabled", "kb_top_k",
     "library_enabled", "library_max_chars", "library_max_docs",
+    "stream_idle_guard", "stream_idle_seconds",
     "agent_mode_enabled", "agent_max_turns",
     "agent_tool_kb", "agent_tool_library", "agent_tool_web", "agent_tool_attachments",
     "agent_semi_enabled",

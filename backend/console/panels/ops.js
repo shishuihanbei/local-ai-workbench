@@ -105,6 +105,7 @@ async function loadAgentConfig() {
   const d = await api("/api/system/settings");
   const c = d || {};
   $("agentModeOn").checked = c.agent_mode_enabled !== false;
+  if ($("streamIdleGuard")) $("streamIdleGuard").checked = c.stream_idle_guard !== false;
   $("agentToolKb").checked = c.agent_tool_kb !== false;
   $("agentToolLibrary").checked = c.agent_tool_library !== false;
   $("agentToolWeb").checked = c.agent_tool_web !== false;
@@ -126,6 +127,7 @@ async function saveAgentConfig() {
   if (!Number.isInteger(sandboxMem) || sandboxMem < 0 || sandboxMem > 1024) throw new Error("沙箱内存上限只支持 0–1024 MB");
   const body = {
     agent_mode_enabled: $("agentModeOn").checked,
+    stream_idle_guard: $("streamIdleGuard") ? $("streamIdleGuard").checked : true,
     agent_semi_enabled: $("agentSemiOn").checked,
     agent_tool_kb: $("agentToolKb").checked,
     agent_tool_library: $("agentToolLibrary").checked,

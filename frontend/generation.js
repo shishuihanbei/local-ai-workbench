@@ -55,6 +55,13 @@
     const agent = S.agentId ? (S.agents.find((a) => Number(a.id) === Number(S.agentId)) || null) : null;
     if (!message && attachments.length) message = "请阅读这些附件并总结要点。";
     if (!message) return;
+    let idleGuard = true;
+    let idleSeconds = 200;
+    try {
+      const meta = await (await fetch("/api/meta", { credentials: "same-origin" })).json();
+      idleGuard = meta.stream_idle_guard !== false;
+      idleSeconds = Math.max(30, Math.min(1800, Number(meta.stream_idle_seconds || 200)));
+    } catch { /* 读不到就按默认保护，不能让页面无限转 */ }
     if (imageCount && !model.vision) {
       toast("当前模型不能直接看图：本轮只带 OCR 文字，换视觉模型后可看原图");
     }
@@ -91,7 +98,7 @@
     let gotDelta = false;
     let lastEventAt = Date.now();
     let idleKilled = false;
-    const IDLE_LIMIT_MS = 200 * 1000; /* 上游 200 秒一个字都不吐就当卡死，别让「正在思考」无限转 */
+    const IDLE_LIMIT_MS = idleGuard ? idleSeconds * 1000 : 0; /* 0 = 后台关掉了空闲超时保护 */
     const controller = new AbortController();
     S.abort = controller;
     S.stream = { assistant, controller };
@@ -141,7 +148,7 @@
       const sec = Math.floor((Date.now() - waitStarted) / 1000);
       const meta = $("#currentMeta");
       if (meta) meta.textContent = sec >= 5 ? `正在生成… 已等待 ${sec} 秒` : "正在生成…";
-      if (!idleKilled && Date.now() - lastEventAt > IDLE_LIMIT_MS) {
+      if (IDLE_LIMIT_MS && !idleKilled && Date.now() - lastEventAt > IDLE_LIMIT_MS) {
         idleKilled = true;
         controller.abort();
       }
@@ -295,7 +302,15 @@
               setAssistantText(assistant, content, false);
               renderActions(assistant, content, actionOpts);
             }
-            if (evt.ttft_ms) $("#currentMeta").textContent = `首字 ${(evt.ttft_ms / 1000).toFixed(1)}s · ${evt.tokens || 0} tokens`;
+            if (evt.ttft_ms) {
+              const tin = Number(evt.tokens_in || 0);
+              const tout = Number(evt.tokens_out || 0);
+              const totalMs = Number(evt.total_ms || 0);
+              const genMs = Math.max(1, totalMs - Number(evt.ttft_ms || 0));
+              const speed = tout > 0 && totalMs > 0 ? `${(tout / (genMs / 1000)).toFixed(1)} tok/s` : "—";
+              $("#currentMeta").textContent =
+                `首字 ${(evt.ttft_ms / 1000).toFixed(1)}s · 输入 ${tin} · 输出 ${tout} · ${speed}`;
+            }
             finishAssistantThinking(assistant);
             updateContextBar().catch(() => {});
             scrollBottom(fileDone);
@@ -304,8 +319,9 @@
       }
     } catch (e) {
       if (e.name === "AbortError" && idleKilled) {
-        const msg = `上游 ${Math.round(IDLE_LIMIT_MS / 1000)} 秒没有任何返回，已自动中断。`
-          + "模型可能卡在 NAS / CPU 上：重启那边的 Ollama，或换一个更小的模型再试。";
+        const msg = `上游 ${idleSeconds} 秒没有任何返回，已自动中断。`
+          + "模型可能卡在 NAS / CPU 上：重启那边的 Ollama，或换一个更小的模型再试；"
+          + "也可以在控制台「通用助手」里关掉「上游空闲超时保护」，让它继续等。";
         renderErrorCard(assistant, msg, true);
         toast("上游超时，已中断");
       } else if (e.name === "AbortError") {

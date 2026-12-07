@@ -252,12 +252,17 @@ function translateTree(root) {
     return;
   }
   if (root.nodeType !== 1) return;
-  if (skipped(root)) return;
+  // TEXTAREA 的正文是用户输入，必须跳过；但它的 placeholder 仍然是界面文案，
+  // 所以属性先翻，再决定要不要继续走进子树。
   walkAttrs(root);
+  if (skipped(root)) return;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
-    acceptNode: (n) => (n.nodeType === 1 && SKIP_TAGS.has(n.tagName)
-      ? NodeFilter.FILTER_REJECT
-      : NodeFilter.FILTER_ACCEPT),
+    acceptNode: (n) => {
+      if (n.nodeType !== 1) return NodeFilter.FILTER_ACCEPT;
+      // TEXTAREA 要进来翻 placeholder；它的正文由 walkText 的 skipped() 挡住。
+      if (n.tagName === "TEXTAREA") return NodeFilter.FILTER_ACCEPT;
+      return SKIP_TAGS.has(n.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+    },
   });
   const batch = [];
   while (walker.nextNode()) batch.push(walker.currentNode);

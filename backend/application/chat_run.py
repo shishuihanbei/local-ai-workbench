@@ -29,10 +29,25 @@ log = logging.getLogger(__name__)
 STREAM_IDLE_SECONDS = 180.0
 
 
+def _stream_idle_seconds() -> float | None:
+    """上游空闲读超时；后台关掉保护时返回 None，让慢模型一直等。"""
+    try:
+        cfg = load_config()
+        if not bool(cfg.get("stream_idle_guard", True)):
+            return None
+        configured = float(cfg.get("stream_idle_seconds") or 200)
+    except Exception:
+        return STREAM_IDLE_SECONDS
+    # 前端比后端多留 20 秒，让后端先返回可读的错误，而不是前端先掐断。
+    return max(30.0, min(1800.0, configured - 20.0))
+
+
 def _idle_timeout_error(who: str) -> str:
-    return (f"上游 {who} {int(STREAM_IDLE_SECONDS)} 秒没有任何返回，已判定卡死并中断。"
+    seconds = int(_stream_idle_seconds() or STREAM_IDLE_SECONDS)
+    return (f"上游 {who} {seconds} 秒没有任何返回，已判定卡死并中断。"
             "如果模型跑在 NAS 或纯 CPU 机器上，多半是模型进了内存但推理线程卡住："
-            "重启该机器上的 Ollama，或换一个更轻/更小的模型再试。")
+            "重启该机器上的 Ollama，或换一个更轻/更小的模型再试。"
+            "也可以在控制台「通用助手」里关掉「上游空闲超时保护」，让它继续等。")
 
 
 def _upstream_error(status: int, detail: str, model: str | None = None) -> str:
@@ -758,7 +773,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                     if item.get("model") and item.get("base"):
                         targets.append(item)
                 errors: list[str] = []
-                timeout = httpx.Timeout(connect=10, read=STREAM_IDLE_SECONDS, write=10, pool=10)
+                timeout = httpx.Timeout(connect=10, read=_stream_idle_seconds(), write=10, pool=10)
                 for idx, target in enumerate(targets):
                     tbase = str(target.get("base") or "").rstrip("/")
                     if not tbase:
@@ -852,7 +867,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 visible = False
                 try:
                     node_payload = {**payload, "model": candidate["model"]}
-                    timeout = httpx.Timeout(connect=10, read=STREAM_IDLE_SECONDS, write=10, pool=10)
+                    timeout = httpx.Timeout(connect=10, read=_stream_idle_seconds(), write=10, pool=10)
                     async with httpx.AsyncClient(timeout=timeout) as client:
                         async with client.stream(
                                 "POST", f"{candidate['base']}/chat/completions", json=node_payload,

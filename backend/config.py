@@ -57,6 +57,8 @@ DEFAULTS: dict[str, Any] = {
     "hf_token": os.getenv("HF_TOKEN") or "",   # 下载 gated 模型时可选
     "download_xet_high_performance": False,    # 只有用户明确开极限模式才拉满 hf_xet
     "hf_xet_mode": "auto",                     # auto=仅官方源用 Xet；on=强制；off=关闭
+    "stream_idle_guard": True,                 # 上游 200 秒无返回自动中断；关掉后慢模型可以一直等
+    "stream_idle_seconds": 200,                # 前端空闲上限；后端读超时自动减 20 秒先报错
     "upstream_base": "http://127.0.0.1:8080/v1",
     "upstream_key": "sk-deepseek-local",
     "upstream_port": 8080,

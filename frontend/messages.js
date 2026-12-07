@@ -740,8 +740,19 @@
     if (opts.model) parts.push(String(opts.model));
     const ms = Number(opts.total_ms || opts.ttft_ms || 0);
     if (ms > 0) parts.push(`${(ms / 1000).toFixed(1)}s`);
-    const tok = Number(opts.tokens_in || 0) + Number(opts.tokens_out || 0) || Number(opts.tokens || 0);
-    if (tok > 0) parts.push(`${tok} tokens`);
+    const tin = Number(opts.tokens_in || 0);
+    const tout = Number(opts.tokens_out || 0);
+    const tok = tin + tout || Number(opts.tokens || 0);
+    if (tin > 0 || tout > 0) {
+      parts.push(`输入 ${tin.toLocaleString()} · 输出 ${tout.toLocaleString()} tokens`);
+      const totalMs = Number(opts.total_ms || 0);
+      if (tout > 0 && totalMs > 0) {
+        const genMs = Math.max(1, totalMs - Number(opts.ttft_ms || 0));
+        parts.push(`${(tout / (genMs / 1000)).toFixed(1)} tok/s`);
+      }
+    } else if (tok > 0) {
+      parts.push(`${tok.toLocaleString()} tokens`);
+    }
     if (Number(opts.tool_rounds || 0) > 0) parts.push(`工具 ${opts.tool_rounds} 轮`);
     if (!parts.length) return;
     const line = document.createElement("div");

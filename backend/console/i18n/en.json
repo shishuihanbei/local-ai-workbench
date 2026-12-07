@@ -4435,5 +4435,7 @@
   "核对中…": "Verifying…",
   "核对通过": "Revision verified",
   "未接入": "Not integrated",
-  "约": "approx."
+  "约": "approx.",
+  "开启后，上游 200 秒没有任何返回会自动中断；关掉后一直等，适合慢模型 / NAS，但界面可能长时间停在“正在生成”。": "When on, the request aborts after 200 seconds without any upstream data. When off, it waits indefinitely — useful for slow models or NAS, but the UI may stay on “Generating” for a long time.",
+  "上游空闲超时保护（200 秒）": "Upstream idle guard (200s)"
 }
