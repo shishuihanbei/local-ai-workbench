@@ -1,5 +1,7 @@
 {
   "/ {} 个入口": "/ {} entry points",
+  "已装后端：{}": "Installed backends: {}",
+  "检测到可用 GPU 候选，但当前是 CPU 构建，建议重新安装 {} 版": "GPU backend candidate detected, but this is a CPU build; reinstall the {} build",
   "CPU {} threads · 无 AVX2": "CPU {} threads · no AVX2",
   "CPU {} 线程{}": "CPU {} threads{}",
   "Fallback retrieval · {} 步": "Fallback retrieval · {} steps",

@@ -318,11 +318,108 @@ def test_plan_uses_vulkan_on_nvidia_for_now(tmp_path):
     assert plan["backend"] == "vulkan"
 
 
+def test_plan_prefers_sycl_for_intel_igpu(tmp_path):
+    path = _write_gguf(tmp_path / "m.gguf")
+    dev = _device("integrated", 12000, 16000, vendor="intel", did="gpu0")
+    dev["backends"] = {"cuda": False, "vulkan": True, "sycl": True, "metal": False}
+    plan = gpu_memory.plan([dev], path, 4096)
+    assert plan["backend"] == "sycl"
+
+
+def test_plan_unknown_vendor_falls_back_to_vulkan(tmp_path):
+    path = _write_gguf(tmp_path / "m.gguf")
+    dev = _device("discrete", 24000, vendor="", did="gpu0")
+    dev["backends"] = {"cuda": False, "vulkan": True, "sycl": False, "metal": False}
+    plan = gpu_memory.plan([dev], path, 4096)
+    assert plan["backend"] == "vulkan"
+
+
+def test_plan_apple_unified_uses_metal(tmp_path):
+    path = _write_gguf(tmp_path / "m.gguf")
+    dev = _device("unified", 24000, vendor="apple", did="gpu0")
+    dev["backends"] = {"cuda": False, "vulkan": False, "sycl": False, "metal": True}
+    plan = gpu_memory.plan([dev], path, 4096)
+    assert plan["backend"] == "metal"
+
+
 def test_public_shape_is_frontend_safe():
     out = dev_mod.public([_device("discrete", 1024)])
     assert out[0]["id"] == "gpu0"
     assert set(out[0]) == {"id", "name", "vendor", "kind", "luid", "unified",
                            "backends", "memory"}
+
+
+# ------------------------------------------------------------------ 通用探测
+def test_unknown_vendor_offers_vulkan_as_guess():
+    cap = dev_mod._capabilities("", "discrete")
+    assert cap["vulkan"] is True and cap["guess"] is True
+    assert cap["cuda"] is False and cap["sycl"] is False and cap["metal"] is False
+
+
+def test_unknown_vendor_integrated_by_shared_memory():
+    # 读不到厂商但没有专用显存、全靠共享内存：按核显归类，不绑死品牌
+    assert dev_mod.device_kind("Mystery APU", "", 0, 8000) == "integrated"
+
+
+def test_registry_fills_devices_missing_from_dxgi(monkeypatch):
+    adapters = [_adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:0000A872", 0)]
+    prof = _profile([{"name": "Intel(R) UHD Graphics 730", "vram_mb": 0,
+                      "integrated": True, "used_mb": 0}])
+    monkeypatch.setattr(dev_mod, "run_dxgi_probe",
+                        lambda *a, **k: {"telemetry": "dxgi", "adapters": adapters, "error": ""})
+    dev_mod.invalidate()
+    out = dev_mod.scan(prof, ttl=0)
+    dev_mod.invalidate()
+
+    names = [d["name"] for d in out["devices"]]
+    assert "Intel(R) UHD Graphics 730" in names
+    reg = next(d for d in out["devices"] if d["name"] == "Intel(R) UHD Graphics 730")
+    assert reg["memory"]["source"] == "registry"
+    assert reg["memory"]["confidence"] == "estimate"
+    assert any("注册表" in w for w in out["warnings"])
+
+
+def test_duplicate_adapter_same_device_id_deduped(monkeypatch):
+    first = _adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:0000A872", 0)
+    first["device_id"] = 1234
+    second = dict(first)
+    second["local_budget_mb"] = 700  # 同一物理卡被重复枚举，预算更小的副本应被丢掉
+    monkeypatch.setattr(dev_mod, "run_dxgi_probe",
+                        lambda *a, **k: {"telemetry": "dxgi", "adapters": [first, second], "error": ""})
+    dev_mod.invalidate()
+    out = dev_mod.scan(_profile(), ttl=0)
+    dev_mod.invalidate()
+
+    assert len(out["devices"]) == 1
+    assert out["devices"][0]["memory"]["local_budget_mb"] == 984
+
+
+def test_registry_short_name_dedupes_against_dxgi(monkeypatch):
+    adapters = [_adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:0000A872", 0)]
+    prof = _profile([{"name": "GeForce GTX 650", "vram_mb": 1024,
+                      "integrated": False, "used_mb": 0}])
+    monkeypatch.setattr(dev_mod, "run_dxgi_probe",
+                        lambda *args, **kwargs: {"telemetry": "dxgi", "adapters": adapters, "error": ""})
+    dev_mod.invalidate()
+    out = dev_mod.scan(prof, ttl=0)
+    dev_mod.invalidate()
+
+    assert len(out["devices"]) == 1
+    assert out["devices"][0]["memory"]["source"] == "dxgi"
+
+
+def test_two_cards_different_device_id_kept(monkeypatch):
+    a = _adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:0000A872", 0)
+    a["device_id"] = 111
+    b = _adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:00014154", 1)
+    b["device_id"] = 222
+    monkeypatch.setattr(dev_mod, "run_dxgi_probe",
+                        lambda *args, **kwargs: {"telemetry": "dxgi", "adapters": [a, b], "error": ""})
+    dev_mod.invalidate()
+    out = dev_mod.scan(_profile(), ttl=0)
+    dev_mod.invalidate()
+
+    assert len(out["devices"]) == 2
 
 
 # ------------------------------------------------------------------ 接口

@@ -105,6 +105,32 @@ def test_resolve_build_auto_without_gpu_is_cpu(monkeypatch):
     assert "没有可用 GPU" in choice["reason"]
 
 
+def test_resolve_build_auto_unknown_vendor_uses_vulkan(monkeypatch):
+    def fake_scan(prof=None, ttl=30):
+        return {"devices": [{"name": "Mystery GPU", "vendor": "", "kind": "discrete",
+                             "backends": {"cuda": False, "vulkan": True, "sycl": False}}]}
+
+    monkeypatch.setattr("backend.services.inference_devices.scan", fake_scan)
+    choice = installer.resolve_build("auto")
+    assert choice["build"] == "vulkan"
+
+
+def test_installed_backends_scans_runtime_files(tmp_path):
+    (tmp_path / "ggml-cuda.dll").write_bytes(b"x")
+    (tmp_path / "ggml-vulkan.dll").write_bytes(b"x")
+    (tmp_path / "ggml-base.dll").write_bytes(b"x")
+    assert set(installer.installed_backends(tmp_path)) == {"cuda", "vulkan"}
+
+
+def test_installed_backends_empty_for_cpu_only(tmp_path):
+    (tmp_path / "ggml-cpu.dll").write_bytes(b"x")
+    assert installer.installed_backends(tmp_path) == []
+
+
+def test_installed_backends_missing_dir():
+    assert installer.installed_backends("Z:/nope/nope") == []
+
+
 # ------------------------------------------------------------------ 层数
 @pytest.mark.parametrize("ngl,expected", [
     (0, [0]),

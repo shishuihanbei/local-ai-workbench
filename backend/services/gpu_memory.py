@@ -347,11 +347,17 @@ def plan(devices: list[dict[str, Any]], model_path: str | Path, ctx: int,
 
     entries = ledger(devices, ram_free_mb=ram_free_mb)
     est = estimate(model_path, ctx, entries, dev["id"])
-    backend = "vulkan" if (dev.get("backends") or {}).get("vulkan") else "cpu"
-    if dev.get("kind") == "unified" or dev.get("vendor") == "apple":
-        backend = "metal" if (dev.get("backends") or {}).get("metal") else "cpu"
-    elif dev["kind"] == "discrete" and dev["vendor"] == "nvidia":
-        backend = "vulkan"  # 0.12 不发 CUDA 构建，先用 Vulkan；CUDA 留 0.13
+    backends = dev.get("backends") or {}
+    # 后端优先级：Metal(Apple 统一内存) > SYCL(Intel) > Vulkan(跨厂商通用) > CUDA(NVIDIA 兜底)。
+    # Vulkan 作为跨厂商通用栈优先于 CUDA，避免在没发 CUDA runtime 的构建上误判；
+    # 只取设备能力里标注为真的后端，都不命中再落 CPU。ngl 为 0 时无论哪个后端都按 CPU 记。
+    backend = "cpu"
+    for candidate in ("metal", "sycl", "vulkan", "cuda"):
+        if backends.get(candidate):
+            backend = candidate
+            break
+    if not est.get("ngl"):
+        backend = "cpu"
     return {
         "device_id": dev["id"], "backend": backend if est.get("ngl") else "cpu",
         "ngl": int(est.get("ngl") or 0), "ctx": int(ctx),

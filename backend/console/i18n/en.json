@@ -346,6 +346,7 @@
   "llama-server 进程已创建，正在等待模型加载完成。": "llama-server process created; waiting for the model to finish loading.",
   "llama.cpp 备用安装中": "Installing llama.cpp fallback",
   "llama.cpp 备用已就绪": "llama.cpp fallback ready",
+  "已装：CPU 构建（未带 GPU 后端运行库）": "Installed: CPU build (no GPU backend runtime)",
   "llama.cpp 程序": "llama.cpp app",
   "local_first（本地优先）": "local_first (local first)",
   "manual（手动指定）": "manual (explicit model)",

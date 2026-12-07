@@ -215,11 +215,22 @@ function renderInstall(st) {
   const buildLine = (!llama.installed && build.build)
     ? `<div class="mono">将安装：${esc(String(build.build).toUpperCase())} 版（${esc(build.reason || "")}）</div>`
     : "";
+  const installedBackends = Array.isArray(st.installed_backends) ? st.installed_backends : [];
+  const backendLine = llama.installed
+    ? (installedBackends.length
+      ? `<div class="mono">已装后端：${installedBackends.map((b) => esc(String(b).toUpperCase())).join(" / ")}</div>`
+      : `<div class="mono">已装：CPU 构建（未带 GPU 后端运行库）</div>`)
+    : "";
+  const mismatchLine = (llama.installed && !installedBackends.length && build.build && build.build !== "cpu")
+    ? `<div class="mono">检测到可用 GPU 候选，但当前是 CPU 构建，建议重新安装 ${esc(String(build.build).toUpperCase())} 版</div>`
+    : "";
   $("installInfo").innerHTML = `
     <div class="status-line"><span class="dot ${llama.installed ? "on" : ""}"></span>
       <b>${llama.installed ? "llama.cpp 备用已就绪" : "llama.cpp 备用安装中"}</b></div>
     <div class="mono">${esc(llama.installed ? (llama.path + (llama.version ? " · " + cleanVersion(llama.version) : "")) : "安装后会写入 " + llama.llama_dir)}</div>
     ${buildLine}
+    ${backendLine}
+    ${mismatchLine}
     <div class="mono">模型目录：${esc(st.models_dir)} ${st.models_dir_exists ? "（存在）" : "（不存在，会自动创建）"}</div>`;
 
   $("installBtn").hidden = !!llama.installed || !st.supported;

@@ -1,5 +1,26 @@
 # 更新日志
 
+## 0.20.4.0 — 2026-12-07
+
+把 GPU 探测和后端选择从「认本机这几张卡」改成跨机器通用：换一台有不同厂商核显 / 独显 / 老卡的机器，也能自动识别候选后端并在缺后端时回退 CPU，不再因为厂商不在白名单就误判成纯 CPU。
+
+### 通用设备探测
+
+- 设备分类不再绑死厂商：读不到厂商时按显存证据归类（无专用显存、全靠共享内存判为核显）；NVIDIA 读不到专用显存仍保守标 unknown，不误判。
+- 后端能力按专用栈绑定：CUDA 仅 NVIDIA、SYCL 仅 Intel、Metal 仅 Apple；Vulkan 作为跨厂商通用后端，已知厂商和读不到厂商的非软件设备都先列为候选，新增 `guess` 标记表示未实测、待启动日志确认。
+- DXGI 漏枚举的显示设备由注册表 / WMI 补齐，标 `source=registry`、`confidence=estimate`；跨来源按厂商 + 型号简写去重，同一张卡不会被账本算两遍；同 `vendor+device_id+名称` 的重复 adapter 只保留预算更大的一条。
+
+### 构建选择与已装后端识别
+
+- `auto` 选构建：Intel 核显优先 SYCL，其余（含未知厂商、老卡）走 Vulkan，没有可用后端才回退 CPU；显式配置可透传任意构建，不再只认 cpu / vulkan / sycl。
+- 新增已装后端运行库扫描：按 llama.cpp 目录里的 `ggml-*.dll / *.so` 识别 cuda / vulkan / sycl / metal / hip；部署页显示「已装后端」，检测到 GPU 候选但装的是 CPU 构建时给出重装提示。
+- 装载计划后端优先级改为 Metal > SYCL > Vulkan > CUDA，按设备能力取第一个可用；层数为 0 一律记 CPU。Vulkan 排在 CUDA 前，避免在没带 CUDA runtime 的构建上误判。
+
+### 测试
+
+- 新增未知厂商 Vulkan 候选、未知厂商核显归类、注册表补漏、同 device_id 去重、不同 device_id 保留、简写名跨来源去重、SYCL / Vulkan / Metal 后端选择、已装后端扫描、CPU-only 空识别、缺目录空识别、未知厂商 auto 选 Vulkan 等用例。
+- 全量回归 **1068 passed / 2 skipped**（约 4 分 36 秒）；`models.js` 通过 `node --check`，英文静态词表与动态模板覆盖率保持 100%。
+
 ## 0.20.3.0 — 2026-12-07
 
 修复「编辑重发」按钮点了没反应的问题。

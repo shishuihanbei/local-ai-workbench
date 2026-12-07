@@ -76,20 +76,23 @@ def device_kind(name: str, vendor: str, dedicated_mb: int, shared_mb: int,
 
     优先用证据组合：专用显存为 0 且共享显存明显更大 → 核显；
     专用显存充足 → 独显；证据互相矛盾 → unknown（宁可保守，也不要选错卡）。
+    厂商只作佐证，不绑死具体品牌：读不到厂商时按显存证据归类，标低置信度。
     """
     if integrated_hint is True and dedicated_mb <= 0:
         return "integrated"
     if dedicated_mb > 0 and shared_mb > 0:
         # 核显的"专用显存"只是固件 carve-out（通常 ≤2GB），远小于共享内存；
         # 门槛按 8 倍卡住，避免把 2GB 入门独显也当成核显。
-        if dedicated_mb < 4096 and dedicated_mb * 8 < shared_mb and vendor in ("intel", "amd"):
+        if dedicated_mb < 4096 and dedicated_mb * 8 < shared_mb and vendor in ("intel", "amd", ""):
             return "integrated"
         if dedicated_mb >= 512:
             return "discrete"
     if dedicated_mb >= 512:
         return "discrete"
     if dedicated_mb <= 0 and shared_mb > 0:
-        if vendor in ("intel", "amd", "apple"):
+        # NVIDIA 没有核显；读不到专用显存先保守落 unknown。
+        # Intel/AMD/Apple 以及未知厂商的核显/APU 按共享内存归类。
+        if vendor in ("intel", "amd", "apple", ""):
             return "integrated"
         return "unknown"
     if integrated_hint is False:
@@ -98,15 +101,26 @@ def device_kind(name: str, vendor: str, dedicated_mb: int, shared_mb: int,
 
 
 def _capabilities(vendor: str, kind: str, unified: bool = False) -> dict[str, Any]:
-    """能力标注，不是"已验证可用"；真正验证在层数规划与启动 smoke test 里。"""
+    """能力标注，不是"已验证可用"；真正验证在层数规划与启动 smoke test 里。
+
+    后端按厂商/平台绑定已知的专用栈（CUDA=NVIDIA、SYCL=Intel、Metal=Apple）；
+    Vulkan 是跨厂商通用后端，除 Apple 统一内存外，读得到厂商或读不到厂商的
+    非软件设备都先作为 Vulkan 候选，guess=True 表示未实测、待启动日志确认。
+    """
     if unified:
         # Apple 统一内存：只有 Metal，没有独立显存可谈
-        return {"cuda": False, "vulkan": False, "sycl": False, "metal": True}
+        return {"cuda": False, "vulkan": False, "sycl": False, "metal": True,
+                "guess": False}
+    is_darwin = platform.system().lower() == "darwin"
+    known = vendor in ("nvidia", "amd", "intel", "apple")
+    vulkan = not is_darwin and kind != "unknown" and vendor != "apple"
     return {
         "cuda": vendor == "nvidia" and kind != "unknown",
-        "vulkan": vendor in ("nvidia", "amd", "intel") and kind != "unknown",
+        "vulkan": vulkan,
         "sycl": vendor == "intel",
-        "metal": vendor == "apple" or platform.system().lower() == "darwin",
+        "metal": vendor == "apple" or is_darwin,
+        # 厂商读不到时，Vulkan 候选是按通用后端猜的，不是实测结论
+        "guess": vulkan and not known,
     }
 
 
@@ -156,10 +170,24 @@ def run_dxgi_probe(timeout: float = PROBE_TIMEOUT) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ 组装
+def _dedup_key(item: dict[str, Any]) -> str:
+    """同一物理卡被 DXGI 重复枚举时的去重键。
+
+    优先用 PCI 厂商+设备号+名称；设备号缺失（读不到）时退回 LUID，避免把两块
+    不同的卡误并成一块。
+    """
+    vid = str(item.get("vendor_id") or "")
+    did = str(item.get("device_id") or "")
+    name = str(item.get("name") or "").strip().lower()
+    if did and did != "0":
+        return f"{vid}:{did}:{name}"
+    return f"luid:{item.get('luid') or ''}"
+
+
 def _from_dxgi(adapters: list[dict[str, Any]], profile: dict[str, Any]) -> list[dict[str, Any]]:
     hints = {str(g.get("name") or "").strip().lower(): bool(g.get("integrated"))
              for g in (profile.get("gpus") or [])}
-    out: list[dict[str, Any]] = []
+    best: dict[str, dict[str, Any]] = {}
     for item in adapters:
         if item.get("software"):
             continue
@@ -170,7 +198,8 @@ def _from_dxgi(adapters: list[dict[str, Any]], profile: dict[str, Any]) -> list[
         dedicated = int(item.get("dedicated_video_mb") or 0)
         shared = int(item.get("shared_system_mb") or 0)
         kind = device_kind(name, vendor, dedicated, shared, hints.get(name.lower()))
-        out.append({
+        local_budget = int(item.get("local_budget_mb") or 0)
+        entry = {
             "name": name,
             "vendor": vendor,
             "kind": kind,
@@ -180,15 +209,51 @@ def _from_dxgi(adapters: list[dict[str, Any]], profile: dict[str, Any]) -> list[
             "memory": {
                 "dedicated_mb": dedicated,
                 "shared_mb": shared,
-                "local_budget_mb": int(item.get("local_budget_mb") or 0),
+                "local_budget_mb": local_budget,
                 "local_used_mb": int(item.get("local_used_mb") or 0),
                 "non_local_budget_mb": int(item.get("non_local_budget_mb") or 0),
                 "non_local_used_mb": int(item.get("non_local_used_mb") or 0),
                 "source": "dxgi",
                 "confidence": str(item.get("confidence") or "measured"),
             },
-        })
-    return out
+        }
+        key = _dedup_key(item)
+        prev = best.get(key)
+        # 重复枚举时保留预算更大的一条；预算相同保留先出现的
+        if prev is None or local_budget > int(prev["memory"]["local_budget_mb"] or 0):
+            best[key] = entry
+    return list(best.values())
+
+
+def _same_gpu_name(a: str, b: str) -> bool:
+    """两个来源对同一张卡的名字写法不同时判重。
+
+    注册表 DriverDesc 常简写为 "GeForce GTX 650"，DXGI 是
+    "NVIDIA GeForce GTX 650"；归一化后一方包含另一方即视为同一张卡。
+    """
+    na, nb = a.strip().lower(), b.strip().lower()
+    if not na or not nb:
+        return False
+    return na == nb or na in nb or nb in na
+
+
+def _merge_registry(devices: list[dict[str, Any]], profile: dict[str, Any]) -> list[dict[str, Any]]:
+    """把 DXGI 没枚举到、但注册表/WMI 能看到的显示设备补进清单。
+
+    DXGI 在部分驱动/远程会话下会漏掉核显或虚拟显示适配器；这些设备没有 WDDM
+    预算，只能按注册表容量估算，source 标 registry、confidence 标 estimate。
+    已经在 DXGI 清单里的同名（或同型号简写）设备不重复追加。
+    """
+    extra = _from_profile(profile, "registry")
+    for dev in extra:
+        dup = any(
+            d["vendor"] == dev["vendor"] and _same_gpu_name(d["name"], dev["name"])
+            for d in devices
+        )
+        if dup:
+            continue
+        devices.append(dev)
+    return devices
 
 
 def _from_profile(profile: dict[str, Any], source: str) -> list[dict[str, Any]]:
@@ -274,7 +339,7 @@ def scan(profile: dict[str, Any] | None = None, ttl: float = _CACHE_TTL) -> dict
     if IS_WINDOWS:
         probe = run_dxgi_probe()
         if probe.get("telemetry") == "dxgi" and probe.get("adapters"):
-            devices = _from_dxgi(probe["adapters"], prof)
+            devices = _merge_registry(_from_dxgi(probe["adapters"], prof), prof)
             telemetry = "dxgi"
         else:
             error = str(probe.get("error") or "")
@@ -311,12 +376,18 @@ def scan(profile: dict[str, Any] | None = None, ttl: float = _CACHE_TTL) -> dict
         if not mem.get("non_local_budget_mb") and mem.get("shared_mb"):
             mem["non_local_budget_mb"] = mem["shared_mb"]
 
+    warnings: list[str] = []
+    if telemetry not in ("dxgi", "vulkaninfo", "system-profiler"):
+        warnings.append("显存预算读不到，界面按估算显示")
+    registry_extra = [d for d in devices if d["memory"].get("source") == "registry"]
+    if registry_extra and telemetry == "dxgi":
+        warnings.append(f"{len(registry_extra)} 块显示设备未被 DXGI 枚举，按注册表估算")
+
     result = {
         "telemetry": telemetry,
         "devices": devices,
         "error": error,
-        "warnings": [] if telemetry in ("dxgi", "vulkaninfo", "system-profiler") else
-                    ["显存预算读不到，界面按估算显示"],
+        "warnings": warnings,
         "ts": int(now),
     }
     _CACHE = (now, result)

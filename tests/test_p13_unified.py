@@ -29,7 +29,8 @@ def test_unified_device_is_its_own_kind(monkeypatch):
     assert dev["memory"]["dedicated_mb"] == 0          # 没有独立显存，不能写成独显容量
     assert dev["memory"]["local_budget_mb"] == int(16 * 0.6 * 1024)
     caps = inference_devices._capabilities(dev["vendor"], dev["kind"], True)
-    assert caps == {"cuda": False, "vulkan": False, "sycl": False, "metal": True}
+    assert caps == {"cuda": False, "vulkan": False, "sycl": False, "metal": True,
+                    "guess": False}
 
 
 def test_unified_ledger_does_not_double_subtract(monkeypatch, tmp_path: Path):

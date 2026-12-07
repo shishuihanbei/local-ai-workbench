@@ -162,11 +162,13 @@ def asset_flavor(name: str) -> str:
 def resolve_build(explicit: str = "") -> dict:
     """决定装哪一版 llama.cpp。
 
-    显式配置优先；auto 时按设备能力：NVIDIA/AMD/Intel 都用 vulkan（本批不发 CUDA，留 0.13），
-    没显卡就 CPU。绝不因为"有 NVIDIA 卡"去挑 cuda 包——那会拖 CUDA runtime，装机体积翻倍。
+    显式配置优先；auto 时按设备能力挑跨厂商通用的 Vulkan，Intel 核显优先 SYCL，
+    没可用后端就 CPU。不绑死具体显卡型号：读得到厂商按厂商栈，读不到厂商也按
+    Vulkan 候选处理，真正能否跑起来由启动日志与 smoke test 确认。
+    绝不因为"有 NVIDIA 卡"去挑 cuda 包——那会拖 CUDA runtime，装机体积翻倍。
     """
     explicit = (explicit or "").strip().lower()
-    if explicit in ("cpu", "vulkan", "sycl"):
+    if explicit and explicit != "auto":
         return {"build": explicit, "reason": "配置指定"}
     try:
         from . import hardware, inference_devices
@@ -175,14 +177,47 @@ def resolve_build(explicit: str = "") -> dict:
         return {"build": "cpu", "reason": f"设备探测失败，装 CPU 版：{str(exc)[:60]}"}
     if not devices:
         return {"build": "cpu", "reason": "没有可用 GPU，装 CPU 版"}
+    # SYCL 是 Intel 专用栈，先挑；其余厂商（含读不到厂商的新品牌/老卡）走 Vulkan。
     for dev in devices:
         backends = dev.get("backends") or {}
-        vendor = dev.get("vendor")
-        if vendor == "intel" and backends.get("sycl") and dev.get("kind") == "integrated":
+        if dev.get("vendor") == "intel" and backends.get("sycl"):
             return {"build": "sycl", "reason": f"{dev.get('name')} 是 Intel 核显，用 SYCL 构建"}
+    for dev in devices:
+        backends = dev.get("backends") or {}
         if backends.get("vulkan"):
             return {"build": "vulkan", "reason": f"{dev.get('name')} 支持 Vulkan"}
     return {"build": "cpu", "reason": "设备没有可用的 GPU 后端，装 CPU 版"}
+
+
+# 已安装构建里能识别到的后端运行库文件关键词（Windows DLL / Linux so）
+_INSTALLED_BACKEND_MARKERS = (
+    ("cuda", ("cuda", "cudart")),
+    ("vulkan", ("vulkan",)),
+    ("sycl", ("sycl", "oneapi", "pi_level_zero")),
+    ("metal", ("metal", "mps")),
+    ("hip", ("hip", "rocm")),
+)
+
+
+def installed_backends(llama_dir: str | Path) -> list[str]:
+    """扫描已安装 llama.cpp 目录，识别实际带了哪些 GPU 后端运行库。
+
+    只看文件名关键词，不加载 DLL；目录不存在或只有 CPU 后端时返回空列表。
+    用于诊断"检测到 GPU 但装的是 CPU 构建"这种错配，而不是猜。
+    """
+    base = Path(llama_dir or "")
+    if not base.exists():
+        return []
+    found: set[str] = set()
+    suffixes = (".dll", ".so", ".dylib")
+    for f in base.iterdir():
+        if not f.is_file() or f.suffix.lower() not in suffixes:
+            continue
+        low = f.name.lower()
+        for backend, markers in _INSTALLED_BACKEND_MARKERS:
+            if any(m in low for m in markers):
+                found.add(backend)
+    return sorted(found)
 
 
 def _pick_asset(assets: list[dict], system: str, build: str = "auto") -> dict | None:
@@ -566,6 +601,7 @@ def status() -> dict:
         "install": STATE,
         "github_proxy": cfg.get("github_proxy") or "auto",
         "llama_build": resolve_build(str(cfg.get("llama_build") or "auto")),
+        "installed_backends": installed_backends(cfg["llama_dir"]),
         "installer_dir": str(INSTALLER_DIR),
         "offline_archive": str(local_archive() or ""),
     }
