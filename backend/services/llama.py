@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from ..config import CREATE_NO_WINDOW, IS_WINDOWS, LOG_DIR, load_config, llama_executable, model_file_path
+from ..config import CREATE_NO_WINDOW, IS_WINDOWS, LOG_DIR, load_config, llama_executable, model_file_path, model_row_path
 from ..db import execute, fetch_one
 from . import downloader, upstream
 
@@ -264,9 +264,11 @@ class LlamaServer:
             return False, "未知模型"
         if not int(row.get("installable", 1)):
             return False, "这个模型需要 Transformers / vLLM 等独立引擎，不能交给 llama.cpp 加载"
-        path = model_file_path(cfg, row["filename"])
+        path = model_row_path(cfg, row)
         expected = int(row["total_bytes"] or 0)
         if not path.exists():
+            if (row.get("source_kind") or "") == "import":
+                return False, f"导入的文件找不到了：{path}（原盘没挂上或路径变了）"
             return False, "模型文件不存在，请先下载"
         if path.suffix.lower() != ".gguf":
             return False, "llama.cpp 只能加载 .gguf 模型，请在模型页下载 GGUF 版本"
@@ -433,8 +435,10 @@ class LlamaServer:
         row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
         if not row or not int(row.get("installable", 1)):
             return False, "上次使用的模型不在可加载清单中"
-        path = model_file_path(cfg, row["filename"])
+        path = model_row_path(cfg, row)
         if not path.exists():
+            if (row.get("source_kind") or "") == "import":
+                return False, f"导入的文件找不到了：{path}（原盘没挂上或路径变了）"
             return False, "上次使用的模型文件不存在"
         expected = int(row["total_bytes"] or 0)
         if expected and path.stat().st_size + 1024 < expected:
@@ -507,7 +511,11 @@ async def download_model(key: str, url: str | None = None) -> dict[str, Any]:
 
     source: dict[str, Any] = {"model_key": key}
     if row["repo"]:
-        source.update(kind="modelscope", repo=row["repo"], file=row["filename"], revision="master")
+        kind = str(row.get("source_kind") or "modelscope").lower()
+        if kind == "huggingface":
+            source.update(kind="huggingface", repo=row["repo"], file=row["filename"], revision="main")
+        else:
+            source.update(kind="modelscope", repo=row["repo"], file=row["filename"], revision="master")
     else:
         source.update(kind="https", url=url)
 
@@ -564,7 +572,7 @@ async def download_progress(key: str) -> dict[str, Any]:
     row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
     if not row:
         return {}
-    path = model_file_path(cfg, row["filename"])
+    path = model_row_path(cfg, row)
     task = _find_dl_task(key)
     if task:
         _sync_download_row(key, task)

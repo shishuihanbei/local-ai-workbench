@@ -56,7 +56,7 @@ def _patch_start_deps(monkeypatch, model: Path, plan: dict) -> llama.LlamaServer
         return {"installable": 1, "filename": "m.gguf", "total_bytes": 0, "label": "M"}
 
     monkeypatch.setattr(llama, "fetch_one", fake_fetch_one)
-    monkeypatch.setattr(llama, "model_file_path", lambda cfg, fn: model)
+    monkeypatch.setattr(llama, "model_row_path", lambda cfg, row: model)
     monkeypatch.setattr(llama, "llama_executable", lambda cfg: "llama-server.exe")
     monkeypatch.setattr(llama, "load_config", lambda: {
         "ctx": 8192, "threads": 6, "upstream_port": 8080, "upstream_key": "k",

@@ -473,11 +473,11 @@ async def diagnose(user: dict = Depends(admin_user)):
         if len(devices) > 1:
             place = None
             try:
-                from ..config import model_file_path
+                from ..config import model_row_path
                 from ..services import platform_deploy
                 row = await platform_deploy._pick_local_model(cfg)
                 if row:
-                    mpath = model_file_path(cfg, str(row.get("filename") or ""))
+                    mpath = model_row_path(cfg, row)
                     place = gpu_memory.placement(
                         devices, mpath, int(cfg.get("ctx") or 8192),
                         preferred=str(cfg.get("gpu_device") or ""),

@@ -604,7 +604,8 @@ function renderModelRows() {
     ? items
     : items.filter((m) => (m.category || "text") === S.modelCategory);
   if (platform !== "all") {
-    filtered = filtered.filter((m) => (m.platform_keys || []).includes(platform));
+    // 导入的模型是用户自己盘上的 GGUF，和平台筛选无关，别让它刚导入就从列表里看不到
+    filtered = filtered.filter((m) => m.imported || (m.platform_keys || []).includes(platform));
   }
   if (S.modelOnlyReady) filtered = filtered.filter(modelReady);
   if (q) filtered = filtered.filter((m) => modelHaystack(m).includes(q));
@@ -634,7 +635,12 @@ function renderModelRows() {
       const running = dl.state === "running";
       const failed = dl.state === "error";
       const isDefault = !!(data.default_model && data.default_model === m.key);
-      if (m.download_method === "api" || m.api_direct) {
+      if (m.imported) {
+        // 导入的外部模型：文件在用户自己的盘上，动作只有「加载」和「移出清单」
+        if (m.loaded) act.push(`<span class="badge ok">${tr("使用中")}</span>`);
+        else if (m.downloaded) act.push(`<button class="btn small" data-load="${esc(m.key)}" title="${m.available === false ? "加载模型会重新开启本地部署" : ""}">${m.available === false ? tr("加载并开启") : tr("加载")}</button>`);
+        else act.push(`<span class="badge off" title="导入时记录的是别的盘上的路径；把盘接回来或重新导入即可">${tr("文件找不到")}</span>`);
+      } else if (m.download_method === "api" || m.api_direct) {
         act.push(`<span class="badge ok" title="远程 API 模型：只传请求，不下载模型文件">API 直连</span>`);
         if (m.available !== false) {
           act.push(`<a class="btn small ghost" href="/?model=${encodeURIComponent(m.key)}" target="_blank" rel="noreferrer" title="打开聊天页并选中这个远程模型">去聊天</a>`);
@@ -677,7 +683,11 @@ function renderModelRows() {
           act.push(`<a class="btn small ghost" href="/?model=${encodeURIComponent(chatKey)}" target="_blank" rel="noreferrer" title="打开聊天页并在模型下拉里选中这个模型">去聊天</a>`);
         }
       }
-      if (m.loaded && m.owned_by !== "cluster" && m.owned_by !== "platform") act.push(`<button class="btn small danger" disabled title="正在使用中，先加载别的模型或卸载再删除">删除副本</button>`);
+      if (!m.imported && m.loaded && m.owned_by !== "cluster" && m.owned_by !== "platform") act.push(`<button class="btn small danger" disabled title="正在使用中，先加载别的模型或卸载再删除">删除副本</button>`);
+      else if (m.owned_by !== "cluster" && m.owned_by !== "platform" && m.imported) {
+        // 导入的模型属于用户自己的目录：只移出清单，永远不删原文件
+        act.push(`<button class="btn small ghost" data-mrm="${esc(m.key)}" title="只是从这个清单里去掉，硬盘上的原文件不会被删除">${tr("移出清单")}</button>`);
+      }
       else if (m.owned_by !== "cluster" && m.owned_by !== "platform" && (modelReady(m) || m.partial || m.ollama_partial)) {
         act.push(`<button class="btn small danger" data-mdel="${esc(m.key)}" title="${m.partial && !modelReady(m) ? "清理没下完的分片" : "删除本地副本，清单保留，可重新下载"}">${m.partial && !modelReady(m) ? "清理半截" : "删除副本"}</button>`);
       }
@@ -705,8 +715,9 @@ function renderModelRows() {
       html.push(`<tr>
         <td>
           <div class="name">${esc(m.label || m.key)}</div>
-          <div class="sub">${esc(m.key)}${m.family && m.family !== m.label ? " · " + esc(m.family) : ""}${m.filename ? " · " + esc(m.filename) : ""}</div>
-          ${m.note ? `<div class="model-desc">${esc(m.note)}</div>` : ""}
+          <div class="sub">${esc(m.key)}${m.family && m.family !== m.label ? " · " + esc(tr(m.family)) : ""}${m.filename ? " · " + esc(m.filename) : ""}</div>
+          ${m.note ? `<div class="model-desc">${esc(tr(m.note))}</div>` : ""}
+          ${m.imported ? `<div class="sub model-import-path">${esc(tr("原文件"))}${tr("：")}${esc(m.file_path)}${m.file_missing ? ` · <b class="bad">${tr("文件找不到，原盘可能没接上")}</b>` : ""}</div>` : ""}
           ${modelSpecChips(m)}
           ${modelPoints(m)}
         </td>
@@ -1571,6 +1582,282 @@ async function refreshLight() {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refreshLight();
 });
+
+/* ------------------------------------------------------------ 在线找模型 */
+const ONLINE_SRC_LABEL = { modelscope: "魔搭 ModelScope", huggingface: "Hugging Face" };
+
+function onlineSelectedSources() {
+  const ms = $("onlineSrcMs"), hf = $("onlineSrcHf");
+  const out = [];
+  if (ms && ms.checked) out.push("modelscope");
+  if (hf && hf.checked) out.push("huggingface");
+  return out;
+}
+
+function openOnlineModal() {
+  const m = $("onlineModelModal");
+  if (!m) return;
+  m.hidden = false;
+  m.classList.add("open");
+  document.body.classList.add("guide-open");
+  setTimeout(() => { const q = $("onlineQuery"); if (q) q.focus(); }, 30);
+}
+
+function closeOnlineModal() {
+  const m = $("onlineModelModal");
+  if (!m) return;
+  m.hidden = true;
+  m.classList.remove("open");
+  document.body.classList.remove("guide-open");
+}
+
+function onlineSrcLabel(src) { return ONLINE_SRC_LABEL[src] || String(src || ""); }
+
+async function searchOnlineModels() {
+  const q = ($("onlineQuery") && $("onlineQuery").value || "").trim();
+  const box = $("onlineResults"), status = $("onlineStatus"), btn = $("onlineSearchBtn");
+  if (!q) { if (status) status.textContent = tr("先输入关键词再搜索"); return; }
+  const sources = onlineSelectedSources();
+  if (!sources.length) { if (status) status.textContent = tr("至少勾选一个模型来源"); return; }
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = tr("正在检索魔搭和 Hugging Face 镜像…");
+  if (box) box.innerHTML = "";
+  try {
+    const params = new URLSearchParams({ q, source: sources.join(",") });
+    const data = await api(`/api/models/online-search?${params}`);
+    const items = data.items || [];
+    const errs = (data.errors || []).length
+      ? ` · ${tr("部分来源不可用")}: ${(data.errors || []).join(", ")}` : "";
+    if (status) {
+      status.textContent = items.length
+        ? `${tr(`找到 ${items.length} 个候选；按本机内存、显存评估适配`)}${errs}`
+        : `${tr("没有找到匹配的模型，换个关键词试试")}${errs}`;
+    }
+    renderOnlineResults(items);
+  } catch (e) {
+    if (status) status.textContent = `${tr("检索失败")}：${e.message || e}`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderOnlineResults(items) {
+  const box = $("onlineResults");
+  if (!box) return;
+  S.onlineItems = items || [];
+  if (!S.onlineItems.length) { box.innerHTML = ""; return; }
+  box.innerHTML = S.onlineItems.map((it, i) => {
+    const advice = it.advice || {};
+    const pros = (it.pros || []).map((p) => `<li>${esc(p)}</li>`).join("");
+    const cons = (it.cons || []).map((c) => `<li>${esc(c)}</li>`).join("");
+    const meta = [
+      tr(modelCategoryLabel(it.category)),
+      it.size_bytes ? humanBytes(it.size_bytes) : "",
+      it.downloads ? `${it.downloads} ${tr("下载")}` : "",
+      it.likes ? `${it.likes} ${tr("赞")}` : "",
+      it.license ? String(it.license) : "",
+    ].filter(Boolean).join(" · ");
+    const reasonText = (it.reason_items || []).map(tr).join("; ");
+    const dl = it.downloadable
+      ? `<button class="btn small primary" data-odl="${i}">${tr("下载到本机")}</button>`
+      : `<span class="badge off" title="${esc(reasonText)}">${tr("暂不能下载")}${reasonText ? ` · ${esc(reasonText)}` : ""}</span>`;
+    const home = it.homepage
+      ? `<a class="btn small ghost" href="${esc(it.homepage)}" target="_blank" rel="noreferrer">${tr("查看项目")}</a>` : "";
+    return `<div class="online-card">
+      <div class="online-card-head">
+        <div class="online-card-title">
+          <b>${esc(it.label || it.repo)}</b>
+          <span class="badge ok">${esc(tr(onlineSrcLabel(it.source)))}</span>
+          ${adviceBadge(advice)}
+        </div>
+      </div>
+      <div class="online-card-meta">${esc(meta)}</div>
+      <div class="online-proscons">
+        <div class="online-col"><b>${tr("优点")}</b><ul>${pros || `<li>${tr("暂无")}</li>`}</ul></div>
+        <div class="online-col"><b>${tr("缺点 / 注意")}</b><ul>${cons || `<li>${tr("暂无")}</li>`}</ul></div>
+      </div>
+      <div class="online-actions">${home}${dl}</div>
+    </div>`;
+  }).join("");
+}
+
+async function onlineDownload(it, btn) {
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = tr("下载中…");
+  try {
+    const r = await api("/api/models/online-download", {
+      method: "POST",
+      body: JSON.stringify({
+        source: it.source, repo: it.repo, filename: it.filename,
+        size_bytes: it.size_bytes || 0, category: it.category || "text",
+        label: it.label || it.repo, note: it.note || "", homepage: it.homepage || "",
+      }),
+    });
+    if (r && r.msg) uiToast(r.msg);
+    closeOnlineModal();
+    await loadModelsTab();
+  } catch (e) {
+    uiToast(e.message || "下载失败", "bad");
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+function bindOnlineEvents() {
+  const open = $("onlineModelBtn"), close = $("onlineModelClose"), modal = $("onlineModelModal");
+  const query = $("onlineQuery"), search = $("onlineSearchBtn");
+  if (open) open.addEventListener("click", openOnlineModal);
+  if (close) close.addEventListener("click", closeOnlineModal);
+  if (modal) modal.addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-online-close]")) closeOnlineModal();
+    const btn = ev.target.closest("[data-odl]");
+    if (btn) {
+      const it = (S.onlineItems || [])[Number(btn.dataset.odl)];
+      if (it) onlineDownload(it, btn);
+    }
+  });
+  if (search) search.addEventListener("click", searchOnlineModels);
+  if (query) query.addEventListener("keydown", (ev) => { if (ev.key === "Enter") searchOnlineModels(); });
+}
+
+bindOnlineEvents();
+
+/* ------------------------------------------------------------ 导入本地模型 */
+function openImportModal() {
+  const m = $("importModelModal");
+  if (!m) return;
+  m.hidden = false;
+  m.classList.add("open");
+  document.body.classList.add("guide-open");
+  setTimeout(() => { const p = $("importPath"); if (p) p.focus(); }, 30);
+}
+
+function closeImportModal() {
+  const m = $("importModelModal");
+  if (!m) return;
+  m.hidden = true;
+  m.classList.remove("open");
+  document.body.classList.remove("guide-open");
+}
+
+function importPickedItems() {
+  return (S.importItems || []).filter((x) => x._pick && x.valid && !x.already);
+}
+
+function updateImportPicked() {
+  const n = importPickedItems().length;
+  const label = $("importPicked"), btn = $("importConfirmBtn");
+  if (label) label.textContent = tr(`已选 ${n} 个`);
+  if (btn) btn.disabled = n === 0;
+}
+
+async function scanImportPath() {
+  const path = (($("importPath") && $("importPath").value) || "").trim();
+  const box = $("importResults"), status = $("importStatus"), btn = $("importScanBtn");
+  if (!path) { if (status) status.textContent = tr("先填一个文件夹或 GGUF 文件的路径"); return; }
+  const recursive = !!($("importRecursive") && $("importRecursive").checked);
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = tr("正在扫描，单个大文件夹可能要等一会儿…");
+  if (box) box.innerHTML = "";
+  S.importItems = [];
+  updateImportPicked();
+  try {
+    const data = await api("/api/models/import-scan", {
+      method: "POST", body: JSON.stringify({ path, recursive }),
+    });
+    const items = data.items || [];
+    S.importItems = items.map((it) => ({ ...it, _pick: it.valid && !it.already }));
+    const bad = items.filter((x) => !x.valid).length;
+    if (status) {
+      status.textContent = items.length
+        ? `${tr(`扫描到 ${items.length} 个 GGUF 文件`)}${bad ? ` · ${tr(`其中 ${bad} 个不可用`)}` : ""}${data.truncated ? tr("；结果太多只显示前 300 个") : ""}`
+        : tr("这个路径下没有找到 .gguf 文件");
+    }
+    renderImportResults();
+    updateImportPicked();
+  } catch (e) {
+    if (status) status.textContent = `${tr("扫描失败")}：${e.message || e}`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function importParentDir(p) {
+  const s = String(p || "");
+  const i = Math.max(s.lastIndexOf("\\"), s.lastIndexOf("/"));
+  return i > 0 ? s.slice(0, i) : s;
+}
+
+function renderImportResults() {
+  const box = $("importResults");
+  if (!box) return;
+  const items = S.importItems || [];
+  if (!items.length) { box.innerHTML = ""; return; }
+  box.innerHTML = items.map((it, i) => {
+    const tags = [];
+    if (it.quant) tags.push(`<span class="badge cat">${esc(it.quant)}</span>`);
+    if (it.already) tags.push(`<span class="badge ok">${tr("已在清单")}</span>`);
+    else if (!it.valid) tags.push(`<span class="badge off">${tr("不可用")}</span>`);
+    const cls = it.valid && !it.already ? "" : " disabled";
+    const checked = it._pick ? " checked" : "";
+    return `<label class="import-row${cls}">
+      <input type="checkbox" data-ipick="${i}"${checked}${cls ? " disabled" : ""}>
+      <span class="import-main">
+        <b>${esc(it.name || it.path)}</b>
+        <span class="sub">${esc(importParentDir(it.path))}</span>
+        ${it.reason ? `<span class="import-why">${esc(tr(it.reason))}</span>` : ""}
+      </span>
+      <span class="import-meta">${it.size_bytes ? humanBytes(it.size_bytes) : ""}${tags.join("")}</span>
+    </label>`;
+  }).join("");
+}
+
+async function importSelected() {
+  const picked = importPickedItems();
+  if (!picked.length) return;
+  const btn = $("importConfirmBtn");
+  if (btn) { btn.disabled = true; btn.textContent = tr("导入中…"); }
+  try {
+    const r = await api("/api/models/import", {
+      method: "POST",
+      body: JSON.stringify({
+        items: picked.map((x) => ({ path: x.path, label: x.label || "", note: x.note || "",
+          category: x.category || "" })),
+      }),
+    });
+    uiToast(r.msg || tr("已导入"), r.skipped && r.skipped.length ? "bad" : "good");
+    closeImportModal();
+    await loadAll();
+  } catch (e) {
+    uiToast(e.message || tr("导入失败"), "bad");
+    if (btn) { btn.disabled = false; btn.textContent = tr("导入选中"); }
+  }
+}
+
+function bindImportEvents() {
+  const open = $("importModelBtn"), close = $("importModelClose"), modal = $("importModelModal");
+  const scan = $("importScanBtn"), ok = $("importConfirmBtn"), path = $("importPath");
+  if (open) open.addEventListener("click", openImportModal);
+  if (close) close.addEventListener("click", closeImportModal);
+  if (modal) {
+    modal.addEventListener("click", (ev) => {
+      if (ev.target.closest("[data-import-close]")) closeImportModal();
+    });
+    modal.addEventListener("change", (ev) => {
+      const box = ev.target.closest("[data-ipick]");
+      if (!box) return;
+      const item = (S.importItems || [])[Number(box.dataset.ipick)];
+      if (item) item._pick = !!box.checked;
+      updateImportPicked();
+    });
+  }
+  if (scan) scan.addEventListener("click", scanImportPath);
+  if (ok) ok.addEventListener("click", importSelected);
+  if (path) path.addEventListener("keydown", (ev) => { if (ev.key === "Enter") scanImportPath(); });
+}
+
+bindImportEvents();
 
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
 Object.assign(window, { bindShortcutModeEvents, createShortcuts, loadAll, loadDeployment, loadModelsTab, platformEndpointValues, platformSelection, pollEngineInstall, pollInstall, pollModelDownload, pollOllamaPull, pollOllamaWatch, pollPlatform, removeShortcuts, renderModelFilters, renderModelRows, renderPlatforms, saveShortcutMode, saveStorage, toggleAutostart });

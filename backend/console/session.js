@@ -632,6 +632,24 @@ document.addEventListener("click", async (ev) => {
       }
       return;
     }
+    else if (t.dataset.mrm) {
+      const key = t.dataset.mrm;
+      const item = ((S.models && S.models.items) || []).find((m) => m.key === key) || {};
+      const what = `${tr("把下面这个模型从清单里移出")}：${item.label || key}（${item.file_path || tr("原位置")}）。${tr("硬盘上的原文件不会被删除，需要时重新导入就行。")}`;
+      if (!await confirmInline(what, "移出清单")) return;
+      t.disabled = true;
+      t.textContent = "移出中…";
+      try {
+        await api(`/api/models/${encodeURIComponent(key)}`, { method: "DELETE" });
+        uiToast("已从清单移出，原文件没有动", "good");
+        await loadAll();
+      } catch (e) {
+        uiToast(e.message);
+        t.disabled = false;
+        t.textContent = "移出清单";
+      }
+      return;
+    }
     else if (t.dataset.mdel) {
       const key = t.dataset.mdel;
       const item = ((S.models && S.models.items) || []).find((m) => m.key === key) || {};

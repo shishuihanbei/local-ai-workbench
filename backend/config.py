@@ -9,7 +9,7 @@ import os
 import secrets
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 BASE_DIR = Path(__file__).resolve().parent.parent          # workbench/
 DATA_DIR = Path(os.getenv("WORKBENCH_DATA") or BASE_DIR / "data")
@@ -275,3 +275,16 @@ def llama_executable(cfg: dict[str, Any] | None = None) -> Path | None:
 def model_file_path(cfg: dict[str, Any], filename: str) -> Path:
     """cfg 可能是只带局部字段的副本（测试、临时配置），缺 models_dir 时回落默认目录。"""
     return Path(cfg.get("models_dir") or default_models_dir()) / filename
+
+
+def model_row_path(cfg: dict[str, Any], row: Mapping[str, Any] | None) -> Path:
+    """清单行对应的模型文件真实位置。
+
+    导入的外部模型把绝对路径写在 file_path 里，文件仍留在用户原来的盘上；
+    file_path 为空的历史行继续按 models_dir/filename 解析，行为不变。
+    """
+    row = row or {}
+    external = str(row.get("file_path") or "").strip()
+    if external:
+        return Path(external)
+    return model_file_path(cfg, str(row.get("filename") or ""))

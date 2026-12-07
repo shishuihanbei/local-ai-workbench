@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFil
 from pydantic import BaseModel
 
 from .. import model_guides, ollama_tags
-from ..config import load_config, model_file_path, save_config
+from ..config import load_config, model_file_path, model_row_path, save_config
 from ..db import (MODEL_CATALOG_EXTRAS, MODEL_SEED, OLLAMA_MODEL_CATALOG, audit, execute, executemany,
                   fetch_all, fetch_one, model_repo, model_url)
 from ..security import admin_user, current_user
@@ -27,7 +27,8 @@ from ..errors import (
     ENGINE_NOT_READY, LOCAL_DEPLOY_DISABLED, error,
 )
 from ..services import (access, engine_install, engines, executor, hardware, hf_models, llama,
-                        model_fit, model_usage, platform_deploy, platform_models, platforms)
+                        model_fit, model_import, model_usage, online_models, platform_deploy,
+                        platform_models, platforms)
 
 router = APIRouter(prefix="/api/models", tags=["models"])
 
@@ -247,7 +248,7 @@ def _storage_stats(cfg: dict, items: list[dict]) -> dict:
         if m.get("owned_by") not in (None, "local"):
             continue
         if (m.get("download_method") == "gguf" or m.get("installable")) and m.get("filename"):
-            path = model_file_path(cfg, m.get("filename") or "")
+            path = model_row_path(cfg, m)
             part = path.with_name(path.name + ".part")
             part_size = part.stat().st_size if part.exists() else 0
             if m.get("downloaded") and path.exists():
@@ -358,7 +359,7 @@ async def cleanup_partials(user: dict = Depends(admin_user)):
             # Ollama 的分片在 platforms 目录，由 cleanup_orphan_partials 统一处理
             continue
         if int(row.get("installable", 1)):
-            path = model_file_path(cfg, row.get("filename") or "")
+            path = model_row_path(cfg, row)
             part = path.with_name(path.name + ".part")
             if len(part.name) > 5 and part.name.endswith(".part") and part.is_file():
                 try:
@@ -401,7 +402,7 @@ async def set_default(body: DefaultBody, user: dict = Depends(admin_user)):
     if row:
         ready = False
         if int(row.get("installable", 1)):
-            path = model_file_path(cfg, row.get("filename") or "")
+            path = model_row_path(cfg, row)
             expected = int(row.get("total_bytes") or 0)
             ready = path.exists() and (not expected or path.stat().st_size + 1024 >= expected)
         elif (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
@@ -462,6 +463,161 @@ async def _catalog_context(cfg: dict, local_enabled: bool, ollama_ep: str) -> di
     return data
 
 
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", str(text or "").lower()).strip("-")
+
+
+class OnlineDownloadBody(BaseModel):
+    source: str
+    repo: str
+    filename: str
+    size_bytes: int = 0
+    category: str = "text"
+    label: str = ""
+    note: str = ""
+    homepage: str = ""
+
+
+@router.get("/online-search")
+async def online_search(q: str = "", source: str = "", limit: int = 12,
+                        user: dict = Depends(current_user)):
+    cfg = load_config()
+    ollama_ep = platforms.endpoints(cfg).get("ollama", "")
+    ctx = await _catalog_context(cfg, bool(cfg.get("local_enabled", True)), ollama_ep)
+    sources = [s.strip() for s in source.split(",") if s.strip()] or ["modelscope", "huggingface"]
+    res = await online_models.search(
+        q, sources, min(max(int(limit), 1), 20), ctx["prof"], int(cfg.get("ctx", 8192)),
+        True, str(cfg.get("hf_endpoint") or "https://hf-mirror.com"))
+    return res
+
+
+@router.post("/online-download")
+async def online_download(body: OnlineDownloadBody, user: dict = Depends(admin_user)):
+    if body.source not in ("modelscope", "huggingface"):
+        raise error(400, "不认识的模型来源", MODEL_NO_DOWNLOAD_SOURCE)
+    if not body.repo.strip() or not body.filename.strip():
+        raise error(400, "缺少仓库或文件名", MODEL_NO_DOWNLOAD_SOURCE)
+    cfg = load_config()
+    key = f"online-{_slug(body.repo)}-{_slug(Path(body.filename).stem)}"[:120]
+    row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
+    if not row:
+        dup = await fetch_one("SELECT * FROM models WHERE repo=? AND filename=?",
+                              (body.repo.strip(), body.filename.strip()))
+        if dup:
+            key = dup["key"]
+        else:
+            owner = body.repo.split("/")[0] if "/" in body.repo else body.repo
+            await execute(
+                "INSERT INTO models(key,label,family,note,filename,total_bytes,repo,fit,sort,"
+                "category,engine,homepage,installable,source_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (key, body.label or body.repo, owner, body.note, body.filename,
+                 int(body.size_bytes or 0), body.repo.strip(), "", 900,
+                 body.category or "text", "llama.cpp", body.homepage, 1, body.source))
+    path = model_file_path(cfg, body.filename)
+    _disk_guard(path.parent, int(body.size_bytes or 0), f"{body.label or body.repo} 下载")
+    res = await llama.download_model(key)
+    if not res.get("ok"):
+        raise error(400, res.get("msg", "下载失败"), MODEL_DOWNLOAD_FAILED)
+    await audit(user, "model.online_download", key, body.repo)
+    return res
+
+
+class ImportScanBody(BaseModel):
+    path: str = ""
+    recursive: bool = True
+
+
+class ImportEntry(BaseModel):
+    path: str
+    label: str = ""
+    note: str = ""
+    category: str = ""
+
+
+class ImportBody(BaseModel):
+    items: list[ImportEntry]
+
+
+@router.post("/import-scan")
+async def import_scan(body: ImportScanBody, user: dict = Depends(admin_user)):
+    """扫描一个文件夹或单个 GGUF，列出可导入的文件。只读，不动任何文件。"""
+    if not body.path.strip():
+        raise error(400, "先填要扫描的路径", MODEL_NOT_FOUND)
+    known_rows = await fetch_all("SELECT file_path FROM models WHERE file_path IS NOT NULL AND file_path<>''")
+    known = {str(r["file_path"]) for r in known_rows}
+    # 已经在模型目录里的同一文件也标成“已在清单”，免得导出一份重复行
+    cfg = load_config()
+    res = await asyncio.to_thread(model_import.scan, body.path, bool(body.recursive),
+                                  model_import.MAX_SCAN_RESULTS, known)
+    if not res.get("ok"):
+        raise error(400, res.get("msg") or "扫描失败", MODEL_NOT_FOUND)
+    for item in res.get("items") or []:
+        item["in_models_dir"] = Path(item["path"]).parent == Path(
+            cfg.get("models_dir") or "").resolve()
+    return res
+
+
+def _unique_key(base: str, taken: set[str]) -> str:
+    key = base
+    n = 2
+    while key in taken:
+        key = f"{base}-{n}"[:60]
+        n += 1
+    return key
+
+
+@router.post("/import")
+async def import_models(body: ImportBody, user: dict = Depends(admin_user)):
+    """把外部 GGUF 登记进清单：不复制、不移动，只记绝对路径。"""
+    if not body.items:
+        raise error(400, "先选要导入的模型", MODEL_NOT_FOUND)
+    cfg = load_config()
+    rows = await fetch_all("SELECT key,file_path FROM models")
+    taken = {str(r["key"]) for r in rows}
+    imported: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    for entry in body.items:
+        try:
+            path = model_import.normalize_path(entry.path)
+        except ValueError as exc:
+            skipped.append({"path": entry.path, "reason": str(exc)})
+            continue
+        if not path.is_file():
+            skipped.append({"path": entry.path, "reason": "文件不存在"})
+            continue
+        info = await asyncio.to_thread(model_import.inspect_file, path)
+        if not info["valid"]:
+            skipped.append({"path": entry.path, "reason": info["reason"] or "不是可用的 GGUF"})
+            continue
+        abs_path = str(path)
+        dup = await fetch_one("SELECT key FROM models WHERE file_path=?", (abs_path,))
+        if dup:
+            skipped.append({"path": entry.path, "reason": f"已经在清单里（{dup['key']}）"})
+            continue
+        label = (entry.label or info.get("label") or path.stem).strip()
+        category = (entry.category or info.get("category") or "text").strip()
+        if category not in ("text", "code", "vision"):
+            category = "text"
+        key = _unique_key(model_import.make_key(label, path), taken)
+        taken.add(key)
+        await execute(
+            "INSERT INTO models(key,label,family,note,filename,total_bytes,repo,fit,sort,"
+            "category,engine,homepage,installable,source_kind,file_path) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (key, label, "本地导入", entry.note or info.get("note") or "",
+             path.name, int(info["size_bytes"]), "", "unknown", 95,
+             category, "llama.cpp", "", 1, "import", abs_path))
+        imported.append({"key": key, "label": label, "path": abs_path,
+                         "bytes": int(info["size_bytes"]), "category": category,
+                         "quant": info.get("quant") or ""})
+    await audit(user, "model.import", f"{len(imported)} 个",
+                "; ".join(x["path"] for x in imported)[:600])
+    msg = f"已导入 {len(imported)} 个模型，文件仍留在原位置"
+    if skipped:
+        msg += f"；{len(skipped)} 个跳过"
+    return {"ok": True, "imported": imported, "skipped": skipped, "msg": msg}
+
+
 @router.get("")
 async def catalog(user: dict = Depends(current_user)):
     cfg = load_config()
@@ -496,8 +652,9 @@ async def catalog(user: dict = Depends(current_user)):
         o_pulled = bool(o_tag and ollama_tags.tag_in(o_tag, ollama_ids))
         o_state = platform_deploy.pull_state(o_tag) if o_tag else dict(platform_deploy.PULL_FIELDS)
         engine_info = None
+        external_missing = False
         if installable:
-            path = model_file_path(cfg, r["filename"])
+            path = model_row_path(cfg, r)
             part = path.with_suffix(path.suffix + ".part")
             expected = int(r["total_bytes"] or 0)
             exists = path.exists()
@@ -531,6 +688,7 @@ async def catalog(user: dict = Depends(current_user)):
             dl_error = str(dl.get("error") or "")
             dl_started = float(dl.get("started_at") or 0)
             pct_val = min(100, round(size * 100 / expected, 1)) if expected else (100 if complete else 0)
+            external_missing = bool((r.get("file_path") or "").strip()) and not exists
         else:
             engine_info = engines.describe(engine, engine_state)
             expected = 0
@@ -608,12 +766,17 @@ async def catalog(user: dict = Depends(current_user)):
             "partial": partial,
             "bytes": size,
             "pct": pct_val,
+            # 导入的外部模型：文件在用户原来的盘上，移出清单也不会删它
+            "imported": (r.get("source_kind") or "") == "import",
+            "file_path": r.get("file_path") or "",
+            "file_missing": external_missing,
             "download": {"state": dl_state, "pct": pct_val, "bytes": size,
                          "total": dl_total, "error": dl_error,
                          "started_at": dl_started, "cancelable": bool(installable)},
             "download_method": "gguf" if installable else ("ollama" if is_ollama else "repo"),
             "available": local_enabled,
-            "loaded": bool(installable and local_enabled and status["model"] in (r["key"], r.get("alias") or "")),
+            "loaded": bool(installable and local_enabled and str(status["model"] or "")
+                           and str(status["model"]) in (r["key"], r.get("alias") or "")),
             "owned_by": "local",
             "download_url": model_url(repo, r["filename"]) if installable else "",
             "advice": advice,
@@ -837,6 +1000,8 @@ async def download(key: str, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
     if not row:
         raise error(404, "模型不存在", MODEL_NOT_FOUND)
+    if (row.get("source_kind") or "") == "import":
+        raise error(400, "这是导入的外部模型，不需要再下载；文件就在原来的盘上", MODEL_NO_DOWNLOAD_SOURCE)
     cfg = load_config()
     if not int(row.get("installable", 1)):
         repo = model_repo(row["key"], row.get("repo") or "")
@@ -953,9 +1118,12 @@ async def select(body: SelectBody, user: dict = Depends(current_user)):
         raise error(404, "模型不存在", MODEL_NOT_FOUND)
     if not int(row.get("installable", 1)):
         raise error(400, "该模型需要独立引擎，不能在当前工作台切换", MODEL_STANDALONE_ENGINE)
-    path = model_file_path(cfg, row["filename"])
+    path = model_row_path(cfg, row)
     expected = int(row["total_bytes"] or 0)
     if not path.exists():
+        if (row.get("source_kind") or "") == "import":
+            raise error(400, f"导入的文件找不到了：{path}。移动硬盘没插或盘符变了？请重新导入。",
+                        MODEL_NOT_DOWNLOADED)
         raise error(400, "模型尚未下载", MODEL_NOT_DOWNLOADED)
     if expected and path.stat().st_size + 1024 < expected:
         raise error(400, "模型尚未下载完整", MODEL_DOWNLOAD_INCOMPLETE)
@@ -1072,9 +1240,15 @@ async def _check_model_idle(key: str, row: dict, cfg: dict) -> None:
 
 
 async def _discard_copy(key: str, row: dict, cfg: dict) -> dict:
-    """删除本地副本，但保留清单行；返回释放字节。"""
+    """删除本地副本，但保留清单行；返回释放字节。
+
+    导入的模型文件属于用户自己的目录，这里一律不动，只提示移出清单。
+    """
+    if (row.get("source_kind") or "") == "import":
+        return {"ok": False, "bytes": 0,
+                "msg": "这是导入的外部模型，程序不会删你原盘上的文件；不需要时点「移出清单」即可"}
     if int(row.get("installable", 1)):
-        path = model_file_path(cfg, row.get("filename") or "")
+        path = model_row_path(cfg, row)
         if not row.get("filename"):
             return {"ok": False, "msg": "这个模型没有登记本地文件名"}
         part = path.with_name(path.name + ".part")
@@ -1116,7 +1290,10 @@ async def discard_model(key: str, user: dict = Depends(admin_user)):
 
 @router.delete("/{key}")
 async def delete_model(key: str, remove_file: bool = False, user: dict = Depends(admin_user)):
-    """移出模型清单。本地副本还在时拒绝，避免用户以为文件被删了。"""
+    """移出模型清单。本地副本还在时拒绝，避免用户以为文件被删了。
+
+    导入的外部模型例外：移出清单永远不碰原文件，所以不需要先删副本。
+    """
     row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
     if not row:
         raise error(404, "模型不存在", MODEL_NOT_FOUND)
@@ -1126,9 +1303,12 @@ async def delete_model(key: str, remove_file: bool = False, user: dict = Depends
         res = await _discard_copy(key, row, cfg)
         if not res.get("ok"):
             raise error(409, res.get("msg") or "删除本地副本失败", MODEL_REMOVE_FAILED)
+    imported = (row.get("source_kind") or "") == "import"
     present = False
-    if int(row.get("installable", 1)):
-        path = model_file_path(cfg, row.get("filename") or "")
+    if imported:
+        present = False  # 外部文件不属于本程序管理，移出清单不算“还有副本”
+    elif int(row.get("installable", 1)):
+        path = model_row_path(cfg, row)
         part = path.with_name(path.name + ".part")
         present = bool(row.get("filename")) and (path.exists() or part.exists())
     elif (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):

@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from ..config import BASE_DIR, DATA_DIR, LOG_DIR, load_config, model_file_path, save_config
+from ..config import BASE_DIR, DATA_DIR, LOG_DIR, load_config, model_file_path, model_row_path, save_config
 from ..db import audit, fetch_all, fetch_one
 from .. import ollama_tags
 from ..security import admin_user, any_user_or_none, current_user, user_from_any_token
@@ -601,7 +601,7 @@ async def _plan_for_current_model(devices: list[dict], ram_free_mb: int = 0) -> 
     filename = str(row.get("filename") or "")
     if not filename.lower().endswith(".gguf"):
         return None
-    path = model_file_path(cfg, filename)
+    path = model_row_path(cfg, row)
     if not path.exists():
         return None
     try:
@@ -685,7 +685,7 @@ async def _pick_local_model(cfg: dict) -> dict | None:
         filename = str(row.get("filename") or "")
         if not filename.lower().endswith(".gguf"):
             continue
-        path = model_file_path(cfg, filename)
+        path = model_row_path(cfg, row)
         expected = int(row["total_bytes"] or 0)
         if not path.exists():
             continue

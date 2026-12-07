@@ -101,9 +101,9 @@ def _local_ready(row: dict[str, Any], cfg: dict[str, Any], tags: set[str] | None
     Ollama tag、没下载完的仓库都不出现在 /v1/models 里，也不会因为客户端
     读列表就触发任何下载。
     """
-    from ..config import model_file_path
+    from ..config import model_row_path
     if int(row.get("installable", 1)):
-        path = model_file_path(cfg, row.get("filename") or "")
+        path = model_row_path(cfg, row)
         expected = int(row.get("total_bytes") or 0)
         return bool(path.is_file() and (not expected or path.stat().st_size + 1024 >= expected))
     tag = str(row.get("ollama_tag") or ollama_tags.tag_for(

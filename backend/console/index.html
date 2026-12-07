@@ -2203,6 +2203,8 @@ ollama pull qwen2.5:7b
           <select class="model-platform" id="modelPlatform" title="按部署平台筛选模型"></select>
           <input class="model-search" id="modelSearch" placeholder="搜索模型、系列、用途或优缺点" autocomplete="off" spellcheck="false">
           <span class="hint" id="modelHint"></span>
+          <button class="btn small" id="onlineModelBtn" title="从魔搭 ModelScope 和 Hugging Face 镜像在线检索模型，按本机配置判断是否适合">在线找模型</button>
+          <button class="btn small" id="importModelBtn" title="把已经在别的盘下好的 GGUF 登记进清单：只记路径，不复制、不移动文件">导入本地模型</button>
           <button class="btn small" id="refreshModels" title="把内置清单里缺失的模型补回来，不覆盖已有模型">更新</button>
         </div>
       </div>
@@ -3998,6 +4000,56 @@ ollama pull qwen2.5:7b
       <span>说明只讲本页功能与操作，不会改动任何配置</span>
       <button class="btn small primary" id="guideModalOk" type="button">知道了</button>
     </footer>
+  </article>
+</div>
+
+<div class="guide-modal" id="onlineModelModal" hidden>
+  <div class="guide-backdrop" data-online-close></div>
+  <article class="guide-dialog online-dialog" role="dialog" aria-modal="true" aria-labelledby="onlineModalTitle">
+    <header class="guide-dialog-head">
+      <div>
+        <span class="guide-kicker">在线模型库</span>
+        <h2 id="onlineModalTitle">在线找模型</h2>
+      </div>
+      <button class="iconbtn guide-close" id="onlineModelClose" type="button" title="关闭">×</button>
+    </header>
+    <div class="guide-dialog-body">
+      <div class="online-search-row">
+        <input id="onlineQuery" class="online-query" placeholder="输入模型名或用途，如 qwen2.5、coder、vision" autocomplete="off" spellcheck="false">
+        <label class="online-src"><input type="checkbox" id="onlineSrcMs" checked> 魔搭 ModelScope</label>
+        <label class="online-src"><input type="checkbox" id="onlineSrcHf" checked> Hugging Face</label>
+        <button class="btn small primary" id="onlineSearchBtn">搜索</button>
+      </div>
+      <div class="online-status" id="onlineStatus">先输入关键词，从魔搭和 Hugging Face 镜像检索；结果会按这台机器的内存、显存给出适配结论。</div>
+      <div class="online-results" id="onlineResults"></div>
+    </div>
+  </article>
+</div>
+
+<div class="guide-modal" id="importModelModal" hidden>
+  <div class="guide-backdrop" data-import-close></div>
+  <article class="guide-dialog online-dialog" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <header class="guide-dialog-head">
+      <div>
+        <span class="guide-kicker">本地模型导入</span>
+        <h2 id="importModalTitle">导入本地模型</h2>
+      </div>
+      <button class="iconbtn guide-close" id="importModelClose" type="button" title="关闭">×</button>
+    </header>
+    <div class="guide-dialog-body">
+      <p class="import-lead">把你已经在别的盘下好的 <code>.gguf</code> 登记进清单。文件不会被复制或移动，原来通过后台下载的模型也不受影响；哪天把移动硬盘拔了，清单里会提示文件找不到，接回来就能用。</p>
+      <div class="online-search-row">
+        <input id="importPath" class="online-query" placeholder="例如 E:\models 或 E:\models\Qwen2.5-7B-Q4_K_M.gguf" autocomplete="off" spellcheck="false">
+        <label class="online-src"><input type="checkbox" id="importRecursive" checked> 包含子目录</label>
+        <button class="btn small primary" id="importScanBtn">扫描</button>
+      </div>
+      <div class="online-status" id="importStatus">填一个文件夹或单个 GGUF 文件的完整路径，点「扫描」先看看有什么。扫描只读，不会动文件。</div>
+      <div class="import-results" id="importResults"></div>
+      <div class="import-actions">
+        <span class="hint" id="importPicked">已选 0 个</span>
+        <button class="btn small primary" id="importConfirmBtn" disabled>导入选中</button>
+      </div>
+    </div>
   </article>
 </div>
 

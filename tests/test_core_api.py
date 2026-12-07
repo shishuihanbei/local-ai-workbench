@@ -219,7 +219,7 @@ def test_select_refuses_while_another_user_generating(client, admin_token, monke
 
     fake = tmp_path / "model.gguf"
     fake.write_bytes(b"x" * 16)
-    monkeypatch.setattr(models_router, "model_file_path", lambda cfg, name: fake)
+    monkeypatch.setattr(models_router, "model_row_path", lambda cfg, row: fake)
     old_bytes = asyncio.run(_model_total_bytes("7b"))
     asyncio.run(execute("UPDATE models SET total_bytes=0 WHERE key='7b'"))
 

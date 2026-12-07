@@ -146,7 +146,9 @@ CREATE TABLE IF NOT EXISTS models (
     category TEXT DEFAULT 'text',
     engine TEXT DEFAULT 'llama.cpp',
     homepage TEXT DEFAULT '',
-    installable INTEGER NOT NULL DEFAULT 1
+    installable INTEGER NOT NULL DEFAULT 1,
+    source_kind TEXT DEFAULT 'modelscope',
+    file_path TEXT DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS providers (
@@ -811,6 +813,8 @@ async def _migration_001_model_columns(db: aiosqlite.Connection) -> None:
     await _add_column(db, "models", "engine", "engine TEXT DEFAULT 'llama.cpp'")
     await _add_column(db, "models", "homepage", "homepage TEXT DEFAULT ''")
     await _add_column(db, "models", "installable", "installable INTEGER NOT NULL DEFAULT 1")
+    await _add_column(db, "models", "source_kind", "source_kind TEXT DEFAULT 'modelscope'")
+    await _add_column(db, "models", "file_path", "file_path TEXT DEFAULT ''")
     await _add_column(db, "users", "allowed_models", "allowed_models TEXT DEFAULT '*'")
 
 
@@ -1554,6 +1558,18 @@ async def _migration_036_cluster_mtls(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_037_model_file_path(db: aiosqlite.Connection) -> None:
+    """导入的模型存在原盘上：记绝对路径，不往模型目录搬文件。"""
+    await _add_column(db, "models", "file_path", "file_path TEXT DEFAULT ''")
+    await db.commit()
+
+
+async def _migration_038_model_source_kind(db: aiosqlite.Connection) -> None:
+    """旧库补 source_kind：0.20.5.0 起在线下载与导入都按来源区分，缺列会插不进去。"""
+    await _add_column(db, "models", "source_kind", "source_kind TEXT DEFAULT 'modelscope'")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1591,6 +1607,8 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (34, "media_layer", _migration_034_media_layer),
     (35, "cluster_agent", _migration_035_cluster_agent),
     (36, "cluster_mtls", _migration_036_cluster_mtls),
+    (37, "model_file_path", _migration_037_model_file_path),
+    (38, "model_source_kind", _migration_038_model_source_kind),
 ]
 
 

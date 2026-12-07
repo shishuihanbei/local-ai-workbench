@@ -483,5 +483,11 @@
   "下载失败（HTTP {}）": "Download failed (HTTP {})",
   "取消更新 {}%": "Cancel update {}%",
   "取消更新{}？已经下载的临时文件会清理，当前版本不会改动。": "Cancel update{}? Downloaded temporary files will be removed; the current version stays unchanged.",
-  "取消更新{}": "Cancel update{}"
+  "取消更新{}": "Cancel update{}",
+  "找到 {} 个候选；按本机内存、显存评估适配": "Found {} candidates; scored for this machine's RAM and VRAM",
+  "已选 {} 个": "{} selected",
+  "扫描到 {} 个 GGUF 文件": "Found {} GGUF files",
+  "其中 {} 个不可用": "{} of them unusable",
+  "已经在清单里（{}）": "Already in the catalog ({})",
+  "显存 {} 可全量放 GPU，推理速度约 {} tok/s 以上": "Fits fully in {} of VRAM; about {} tok/s or more"
 }

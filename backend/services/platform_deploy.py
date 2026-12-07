@@ -1337,7 +1337,7 @@ async def _deploy_vllm(key: str, endpoint: str = "", force: bool = False) -> tup
 
 
 async def _pick_local_model(cfg: dict) -> dict | None:
-    from ..config import model_file_path
+    from ..config import model_row_path
     rows = await fetch_all("SELECT * FROM models ORDER BY sort,key")
     preferred = str(cfg.get("model") or "")
     if preferred:
@@ -1349,7 +1349,7 @@ async def _pick_local_model(cfg: dict) -> dict | None:
         filename = str(row.get("filename") or "")
         if not filename.lower().endswith(".gguf"):
             continue
-        path = model_file_path(cfg, filename)
+        path = model_row_path(cfg, row)
         expected = int(row["total_bytes"] or 0)
         if not path.exists():
             continue
