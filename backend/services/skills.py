@@ -9,7 +9,7 @@ import sqlite3
 from typing import Any
 
 from ..config import DB_PATH
-from . import prompts
+from . import agent_skills, prompts
 
 SKILLS: list[dict[str, Any]] = [
     {
@@ -132,7 +132,12 @@ def _all() -> list[dict[str, Any]]:
             "overridden": prompts.get(key, "") != skill["prompt"],
         }
         builtin.append(item)
-    return builtin + _CUSTOM
+    # Agent Skill：只并进「已批准且启用」的，选中后同样注入正文；脚本一律不执行
+    return builtin + _CUSTOM + agent_skills.cached_chat_skills()
+
+
+def reload_agent_skills() -> None:
+    agent_skills.reload_cache()
 
 
 def list_public() -> list[dict[str, str]]:

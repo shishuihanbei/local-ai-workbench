@@ -65,7 +65,31 @@ document.addEventListener("click", async (ev) => {
     await deleteSkillAdmin(del.dataset.skillDel);
     return;
   }
+  const asOpen = ev.target.closest("[data-as-open]");
+  if (asOpen) {
+    openAgentSkillDetail(asOpen.dataset.asOpen);
+    return;
+  }
+  const asToggle = ev.target.closest("[data-as-toggle]");
+  if (asToggle) {
+    await toggleAgentSkill(asToggle.dataset.asToggle, asToggle.dataset.enabled === "1");
+    return;
+  }
+  const asDel = ev.target.closest("[data-as-del]");
+  if (asDel) {
+    await deleteAgentSkill(asDel.dataset.asDel);
+    return;
+  }
 });
+
+if ($("asImportBtn")) {
+  $("asImportBtn").addEventListener("click", () => importAgentSkill().catch((e) => uiToast(e.message || "导入失败", "bad")));
+  $("asRefreshBtn").addEventListener("click", () => loadAgentSkills().catch((e) => uiToast(e.message || "刷新失败", "bad")));
+  $("asApproveBtn").addEventListener("click", () => approveAgentSkill());
+  $("asRejectBtn").addEventListener("click", () => rejectAgentSkill());
+  $("asDetailClose").addEventListener("click", () => { $("asDetail").hidden = true; });
+  $("asPath").addEventListener("keydown", (ev) => { if (ev.key === "Enter") importAgentSkill(); });
+}
 
 if ($("newSkillBtn")) {
   $("newSkillBtn").addEventListener("click", () => openSkillEditor(null));

@@ -1249,7 +1249,7 @@ async function refreshCurrent() {
     else if (S.tab === "announcements") await loadAnnouncementsPage();
     else if (S.tab === "tickets") await loadTicketsPage();
     else if (S.tab === "conv-shares") await loadConvSharesPage();
-    else if (S.tab === "skills") await loadSkillsAdmin();
+    else if (S.tab === "skills") { await loadSkillsAdmin(); await loadAgentSkills(); }
     else if (S.tab === "tools") await loadToolsAdmin();
     else if (S.tab === "presets") await loadPresetsAdmin();
     else if (S.tab === "prompts") await loadPromptsPage();

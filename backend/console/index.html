@@ -1030,6 +1030,41 @@
       </div>
     </section>
 
+    <section class="panel" id="agentSkillPanel">
+      <div class="panel-head">
+        <h2>Agent Skill 导入</h2>
+        <span class="hint" id="asHint">标准 SKILL.md 技能包 · 导入后先待审批</span>
+      </div>
+      <div class="filters">
+        <input id="asPath" placeholder="本机技能目录或 .zip 的完整路径" autocomplete="off" style="flex:1;min-width:280px">
+        <label class="checkline"><input id="asOverwrite" type="checkbox"> 覆盖同名技能</label>
+        <button class="btn primary small" id="asImportBtn">导入</button>
+        <button class="btn ghost small" id="asRefreshBtn">刷新</button>
+      </div>
+      <p class="hint" id="asLimits">导入只解析 SKILL.md 与目录结构，脚本一律不执行；批准后才出现在用户端技能菜单。</p>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>技能</th><th>来源</th><th>权限声明</th><th>状态</th><th class="right">操作</th></tr></thead>
+          <tbody id="asRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" id="asDetail" hidden>
+      <div class="panel-head">
+        <h2 id="asDetailTitle">技能详情</h2>
+        <span class="hint" id="asDetailMeta"></span>
+      </div>
+      <p class="hint" id="asDetailDesc"></p>
+      <div id="asPermBox" class="form-grid"></div>
+      <div id="asFilesBox" class="hint" style="margin-top:10px;white-space:pre-wrap"></div>
+      <div class="row-actions editor-actions">
+        <button class="btn primary" id="asApproveBtn">批准并启用</button>
+        <button class="btn ghost" id="asRejectBtn">拒绝</button>
+        <button class="btn ghost" id="asDetailClose">关闭</button>
+      </div>
+    </section>
+
     <section class="panel usage-guide">
       <div class="panel-head"><h2>使用说明</h2><span class="hint">技能只在服务端拼提示词，不额外调用模型</span></div>
       <ol class="migrate-steps">

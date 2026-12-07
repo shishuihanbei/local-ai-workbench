@@ -30,7 +30,7 @@ from .errors import DEFAULT_CODE_BY_STATUS, API_VERSION, catalog, error_body
 from .version import ASSET_VERSION, VERSION
 from . import logbus
 from .db import init_db, close_shared
-from .routers import (admin, apikeys, auth, auth_admin, branding, chat, cluster,
+from .routers import (admin, agent_skills as agent_skills_api, apikeys, auth, auth_admin, branding, chat, cluster,
                       cluster_agent, collab, database,
                       downloads, engines,
                       files, front as front_admin, kb,
@@ -370,7 +370,7 @@ for r in (auth.router, auth_admin.router, branding.router, users.router, chat.ro
           engines.router,
           collab.router, collab.admin_router, workbench.router, upload_admin.router,
           onboarding.router, update.router, plugins.router, media_api.router,
-          telemetry_api.router, downloads.router):
+          telemetry_api.router, downloads.router, agent_skills_api.router):
     app.include_router(r)
 
 

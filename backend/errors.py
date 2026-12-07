@@ -190,6 +190,12 @@ SKILL_BUILTIN_DUP = "skill_builtin_dup"
 SKILL_ICON_INVALID = "skill_icon_invalid"
 SKILL_NAME_TAKEN = "skill_name_taken"
 SKILL_NOT_FOUND = "skill_not_found"
+AGENT_SKILL_PATH_REQUIRED = "agent_skill_path_required"
+AGENT_SKILL_IMPORT_FAILED = "agent_skill_import_failed"
+AGENT_SKILL_INVALID = "agent_skill_invalid"
+AGENT_SKILL_EXISTS = "agent_skill_exists"
+AGENT_SKILL_NOT_FOUND = "agent_skill_not_found"
+AGENT_SKILL_STATUS_INVALID = "agent_skill_status_invalid"
 CONTACT_EMAIL_INVALID = "contact_email_invalid"
 BRANDING_LOGO_INVALID = "branding_logo_invalid"
 SENSITIVE_WORD_REQUIRED = "sensitive_word_required"
@@ -466,6 +472,12 @@ CODE_LABELS: dict[str, str] = {
     "skill_icon_invalid": "图标不在可选范围内",
     "skill_name_taken": "同名技能已存在",
     "skill_not_found": "自定义技能不存在",
+    "agent_skill_path_required": "请填写 Agent Skill 目录或压缩包路径",
+    "agent_skill_import_failed": "Agent Skill 导入失败",
+    "agent_skill_invalid": "Agent Skill 不合规",
+    "agent_skill_exists": "同名 Agent Skill 已存在",
+    "agent_skill_not_found": "Agent Skill 不存在",
+    "agent_skill_status_invalid": "Agent Skill 当前状态不允许该操作",
     "contact_email_invalid": "联系人邮箱格式不正确",
     "branding_logo_invalid": "品牌标识图片不合法",
     "sensitive_word_required": "敏感词不能为空",
@@ -592,6 +604,8 @@ BUSINESS_CODES = (
     AUDIT_RECORD_NOT_FOUND, TRACE_ID_REQUIRED, TRACE_NOT_FOUND, PROVIDER_NAME_TAKEN,
     PROVIDER_NOT_FOUND, PROVIDER_NO_MODELS, PROVIDER_CONFIG_INVALID, SKILL_NAME_REQUIRED, SKILL_BUILTIN_DUP,
     SKILL_ICON_INVALID, SKILL_NAME_TAKEN, SKILL_NOT_FOUND, CONTACT_EMAIL_INVALID,
+    AGENT_SKILL_PATH_REQUIRED, AGENT_SKILL_IMPORT_FAILED, AGENT_SKILL_INVALID,
+    AGENT_SKILL_EXISTS, AGENT_SKILL_NOT_FOUND, AGENT_SKILL_STATUS_INVALID,
     BRANDING_LOGO_INVALID, SENSITIVE_WORD_REQUIRED, SENSITIVE_WORD_TOO_LONG,
     SENSITIVE_ACTION_INVALID, SENSITIVE_WORD_DUP, SENSITIVE_WORD_NOT_FOUND, PROMPT_REQUIRED,
     ASSISTANT_NOT_FOUND, TOOL_CONFIG_INVALID, TOOL_NOT_FOUND, MCP_CONFIG_INVALID,

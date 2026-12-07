@@ -1570,6 +1570,39 @@ async def _migration_038_model_source_kind(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_039_agent_skills(db: aiosqlite.Connection) -> None:
+    """P15：Agent Skill 导入表。权限清单只做声明+审批记录，脚本一律不执行。"""
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_skills (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            slug TEXT UNIQUE NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            version TEXT DEFAULT '',
+            license TEXT DEFAULT '',
+            source_kind TEXT DEFAULT 'dir',
+            source_path TEXT DEFAULT '',
+            body TEXT DEFAULT '',
+            frontmatter_json TEXT DEFAULT '{}',
+            permissions_json TEXT DEFAULT '{}',
+            granted_json TEXT DEFAULT '[]',
+            files_json TEXT DEFAULT '[]',
+            scripts_json TEXT DEFAULT '[]',
+            path TEXT DEFAULT '',
+            status TEXT DEFAULT 'pending',
+            enabled INTEGER DEFAULT 0,
+            note TEXT DEFAULT '',
+            created_at REAL DEFAULT 0,
+            updated_at REAL DEFAULT 0,
+            checked_at REAL DEFAULT 0
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_agent_skills_status ON agent_skills(status)")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1609,6 +1642,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (36, "cluster_mtls", _migration_036_cluster_mtls),
     (37, "model_file_path", _migration_037_model_file_path),
     (38, "model_source_kind", _migration_038_model_source_kind),
+    (39, "agent_skills", _migration_039_agent_skills),
 ]
 
 

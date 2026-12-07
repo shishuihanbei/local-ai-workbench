@@ -514,7 +514,165 @@ async function deleteSkillAdmin(id) {
   await loadSkillsAdmin();
 }
 
-/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
-Object.assign(window, { closeSkillEditor, deleteSkillAdmin, insertPromptQuickRow, loadPromptsPage, loadSkillsAdmin, openSkillEditor, previewPromptDraft, promptAssetByKey, renderPromptList, renderPromptQuick, resetPromptDraft, restorePromptVersion, savePromptDraft, saveSkillAdmin, selectPrompt, setPromptDirty, syncPromptPage, toggleSkillAdmin, updatePromptCounter });
+/* ---------------------------------------------------------------- Agent Skill 导入 */
+const AS_STATUS = {
+  pending: ["待审批", "cat"],
+  approved: ["已批准", "good"],
+  rejected: ["已拒绝", "off"],
+};
+const AS_PERM_LABEL = {
+  "filesystem.read": "读文件", "filesystem.write": "写文件",
+  network: "联网", shell: "执行命令", system: "系统管理",
+};
 
-export { PROMPT_FORMAT_LABEL, PROMPT_GROUP_LABEL, PROMPT_GROUP_ORDER, PROMPT_KIND_CLASS, closeSkillEditor, collectPromptWorkbench, deleteSkillAdmin, fillPromptPreviewSkills, insertPromptQuickRow, loadPromptsPage, loadSkillsAdmin, openSkillEditor, previewPromptDraft, promptAssetByKey, promptBadgesFor, promptEditorNoteFor, promptMatches, promptQuickRow, promptStateText, promptTokenCount, renderPromptChain, renderPromptEditor, renderPromptList, renderPromptQuick, renderPromptStats, renderPromptVersions, renderPromptWorkbench, renderSkillAdminRows, resetPromptDraft, restorePromptVersion, savePromptDraft, saveSkillAdmin, selectPrompt, setPromptDirty, showPromptEmpty, syncPromptPage, toggleSkillAdmin, updatePromptCounter };
+async function loadAgentSkills() {
+  if (!$("asRows")) return;
+  const d = await api("/api/admin/agent-skills");
+  S.agentSkills = d.items || [];
+  S.asPermissions = d.permissions || [];
+  S.asLimits = d.limits || {};
+  const pending = S.agentSkills.filter((x) => x.status === "pending").length;
+  $("asHint").textContent = `已导入 ${S.agentSkills.length} 个 · 待审批 ${pending} 个 · 用户端可见 ${S.agentSkills.filter((x) => x.status === "approved" && x.enabled).length} 个`;
+  if (S.asLimits.dir) {
+    $("asLimits").textContent = `技能存放：${S.asLimits.dir}　单包上限 ${S.asLimits.total_mb}MB / ${S.asLimits.files} 个文件；脚本一律不执行，批准后才进用户端菜单。`;
+  }
+  renderAgentSkills();
+}
+
+function renderAgentSkills() {
+  const box = $("asRows");
+  const items = S.agentSkills || [];
+  if (!items.length) {
+    box.innerHTML = `<tr><td colspan="5" class="hint">还没有导入 Agent Skill。填上面一行路径，指向含 SKILL.md 的目录或 .zip。</td></tr>`;
+    return;
+  }
+  box.innerHTML = items.map((s) => {
+    const [label, cls] = AS_STATUS[s.status] || [s.status, "off"];
+    const state = `<span class="badge ${cls}">${esc(label)}</span>`
+      + (s.status === "approved"
+        ? ` <span class="badge ${s.enabled ? "good" : "off"}">${s.enabled ? "已启用" : "已停用"}</span>` : "")
+      + (s.missing && s.missing.length ? ` <span class="badge bad">文件缺失</span>` : "")
+      + (s.has_scripts ? ` <span class="badge off">含脚本·不执行</span>` : "");
+    const perms = (s.permissions || []).length
+      ? s.permissions.map((p) => `<span class="badge cat">${esc(AS_PERM_LABEL[p] || p)}</span>`).join(" ")
+        + (s.unknown_permissions && s.unknown_permissions.length
+          ? ` <span class="badge bad" title="${esc(s.unknown_permissions.join(", "))}">未知权限 ${s.unknown_permissions.length}</span>` : "")
+      : `<span class="hint">未声明</span>`;
+    const actions = [
+      `<button class="btn small" data-as-open="${esc(s.slug)}">${s.status === "approved" ? "详情 / 授权" : "审批"}</button>`,
+      s.status === "approved"
+        ? `<button class="btn small" data-as-toggle="${esc(s.slug)}" data-enabled="${s.enabled ? 1 : 0}">${s.enabled ? "停用" : "启用"}</button>`
+        : "",
+      `<button class="btn small danger" data-as-del="${esc(s.slug)}">删除</button>`,
+    ].filter(Boolean).join("");
+    return `<tr>
+      <td><b>${esc(s.name)}</b><div class="hint">${esc(s.slug)}${s.version ? " · v" + esc(s.version) : ""}${s.license ? " · " + esc(s.license) : ""}</div><div class="hint">${esc((s.description || "").slice(0, 80))}${(s.description || "").length > 80 ? "…" : ""}</div></td>
+      <td>${s.source_kind === "zip" ? "压缩包" : "目录"}<div class="hint" title="${esc(s.path || "")}">${esc((s.source_path || s.path || "").slice(0, 46))}</div></td>
+      <td>${perms}</td>
+      <td>${state}</td>
+      <td class="right">${actions}</td>
+    </tr>`;
+  }).join("");
+}
+
+function openAgentSkillDetail(slug) {
+  const item = (S.agentSkills || []).find((x) => x.slug === slug);
+  if (!item) return;
+  S.asOpen = slug;
+  $("asDetail").hidden = false;
+  $("asDetailTitle").textContent = `授权：${item.name}`;
+  $("asDetailMeta").textContent = `${item.slug} · ${item.source_kind === "zip" ? "压缩包" : "目录"} · 正文 ${item.body_chars} 字`;
+  $("asDetailDesc").textContent = item.description || "";
+  const declared = item.permissions || [];
+  const permHtml = declared.length
+    ? declared.map((p) => `<label class="checkline"><input type="checkbox" data-as-perm="${esc(p)}"${(item.granted || []).includes(p) ? " checked" : ""}> ${esc(AS_PERM_LABEL[p] || p)} <span class="hint">${esc(p)}</span></label>`).join("")
+    : `<p class="hint">作者没有声明任何权限。它只会把说明文本带进对话，不碰文件和网络。</p>`;
+  const unknown = item.unknown_permissions || [];
+  const unknownHtml = unknown.length
+    ? `<p class="hint" style="grid-column:1/-1">不认识的权限声明（不会授予）：${esc(unknown.join(", "))}</p>` : "";
+  const tools = (item.tools || []).length
+    ? `<p class="hint" style="grid-column:1/-1">声明使用的工具：${esc(item.tools.join(", "))}</p>` : "";
+  $("asPermBox").innerHTML = permHtml + unknownHtml + tools;
+  const files = item.files || [];
+  const scripts = item.scripts || [];
+  $("asFilesBox").textContent = [
+    `文件 ${files.length} 个：${files.slice(0, 8).map((f) => f.path).join("、")}${files.length > 8 ? " …" : ""}`,
+    scripts.length ? `脚本 ${scripts.length} 个（只登记，不执行）：${scripts.join("、")}` : "没有脚本目录",
+    item.note ? `备注：${item.note}` : "",
+  ].filter(Boolean).join("\n");
+  $("asApproveBtn").hidden = false;
+  $("asRejectBtn").hidden = false;
+  $("asDetail").scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+async function importAgentSkill() {
+  const path = ($("asPath").value || "").trim().replace(/^"|"$/g, "");
+  if (!path) { uiToast("请先填写技能目录或 .zip 的路径", "bad"); return; }
+  $("asImportBtn").disabled = true;
+  try {
+    const item = await api("/api/admin/agent-skills/import", {
+      method: "POST",
+      body: JSON.stringify({ path, overwrite: $("asOverwrite").checked }),
+    });
+    uiToast(`已导入「${item.name}」，待审批`);
+    $("asPath").value = "";
+    await loadAgentSkills();
+    openAgentSkillDetail(item.slug);
+  } catch (e) {
+    uiToast(e.message || "导入失败", "bad");
+  } finally {
+    $("asImportBtn").disabled = false;
+  }
+}
+
+async function approveAgentSkill() {
+  if (!S.asOpen) return;
+  const granted = Array.from($("asPermBox").querySelectorAll("[data-as-perm]"))
+    .filter((el) => el.checked).map((el) => el.dataset.asPerm);
+  try {
+    await api(`/api/admin/agent-skills/${encodeURIComponent(S.asOpen)}/approve`, {
+      method: "POST", body: JSON.stringify({ granted }),
+    });
+    uiToast("已批准，用户端技能菜单已更新");
+    $("asDetail").hidden = true;
+    await loadAgentSkills();
+  } catch (e) { uiToast(e.message || "批准失败", "bad"); }
+}
+
+async function rejectAgentSkill() {
+  if (!S.asOpen) return;
+  if (!(await confirmInline(`拒绝「${S.asOpen}」？拒绝后不会出现在用户端，文件仍保留可复查。`, "拒绝"))) return;
+  try {
+    await api(`/api/admin/agent-skills/${encodeURIComponent(S.asOpen)}/reject`, {
+      method: "POST", body: JSON.stringify({ note: "" }),
+    });
+    uiToast("已拒绝");
+    $("asDetail").hidden = true;
+    await loadAgentSkills();
+  } catch (e) { uiToast(e.message || "操作失败", "bad"); }
+}
+
+async function toggleAgentSkill(slug, enabled) {
+  try {
+    await api(`/api/admin/agent-skills/${encodeURIComponent(slug)}/enabled`, {
+      method: "POST", body: JSON.stringify({ enabled: !enabled }),
+    });
+    uiToast(enabled ? "已停用" : "已启用");
+    await loadAgentSkills();
+  } catch (e) { uiToast(e.message || "操作失败", "bad"); }
+}
+
+async function deleteAgentSkill(slug) {
+  if (!(await confirmInline(`删除 Agent Skill「${slug}」？导入的副本会被删掉，原始目录不受影响。`, "删除"))) return;
+  try {
+    await api(`/api/admin/agent-skills/${encodeURIComponent(slug)}`, { method: "DELETE" });
+    uiToast("已删除");
+    $("asDetail").hidden = true;
+    await loadAgentSkills();
+  } catch (e) { uiToast(e.message || "删除失败", "bad"); }
+}
+
+/* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
+Object.assign(window, { approveAgentSkill, closeSkillEditor, deleteAgentSkill, deleteSkillAdmin, importAgentSkill, loadAgentSkills, openAgentSkillDetail, rejectAgentSkill, toggleAgentSkill, insertPromptQuickRow, loadPromptsPage, loadSkillsAdmin, openSkillEditor, previewPromptDraft, promptAssetByKey, renderPromptList, renderPromptQuick, resetPromptDraft, restorePromptVersion, savePromptDraft, saveSkillAdmin, selectPrompt, setPromptDirty, syncPromptPage, toggleSkillAdmin, updatePromptCounter });
+
+export { PROMPT_FORMAT_LABEL, PROMPT_GROUP_LABEL, PROMPT_GROUP_ORDER, PROMPT_KIND_CLASS, approveAgentSkill, closeSkillEditor, collectPromptWorkbench, deleteAgentSkill, deleteSkillAdmin, importAgentSkill, loadAgentSkills, openAgentSkillDetail, rejectAgentSkill, toggleAgentSkill, fillPromptPreviewSkills, insertPromptQuickRow, loadPromptsPage, loadSkillsAdmin, openSkillEditor, previewPromptDraft, promptAssetByKey, promptBadgesFor, promptEditorNoteFor, promptMatches, promptQuickRow, promptStateText, promptTokenCount, renderPromptChain, renderPromptEditor, renderPromptList, renderPromptQuick, renderPromptStats, renderPromptVersions, renderPromptWorkbench, renderSkillAdminRows, resetPromptDraft, restorePromptVersion, savePromptDraft, saveSkillAdmin, selectPrompt, setPromptDirty, showPromptEmpty, syncPromptPage, toggleSkillAdmin, updatePromptCounter };
