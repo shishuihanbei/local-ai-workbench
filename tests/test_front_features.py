@@ -115,3 +115,13 @@ def test_front_frontend_mount_points_or_feature_center_cover_all_features():
     assert "front-icon-slot" in css
     assert "FRONT_TAB_FEATURE" in app
     assert "applyFrontFeatures" in app
+
+
+def test_user_message_resend_uses_current_conversation():
+    """编辑重发必须用 S.cid；曾误写成不存在的 S.conversationId，导致 404 后按钮像失效。"""
+    root = Path(__file__).resolve().parents[1]
+    src = (root / "frontend" / "messages.js").read_text(encoding="utf-8")
+    assert "/api/chat/conversations/${S.cid}/truncate" in src
+    assert "S.conversationId" not in src
+    # 内容没改也可以重发，不能静默关闭弹窗
+    assert "text === original.trim()" not in src

@@ -565,12 +565,11 @@
     $("[data-edit-send]", box).addEventListener("click", async () => {
       const text = input.value.trim();
       if (!text) return toast("内容不能为空");
-      if (text === original.trim()) return close();
       const btn = $("[data-edit-send]", box);
       btn.disabled = true;
       btn.textContent = "处理中…";
       try {
-        await api(`/api/chat/conversations/${S.conversationId}/truncate`, {
+        await api(`/api/chat/conversations/${S.cid}/truncate`, {
           method: "POST", body: { message_id: mid },
         });
         let node = row;
