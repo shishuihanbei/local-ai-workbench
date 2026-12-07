@@ -729,7 +729,8 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "", seco
                            if gpu_policy.is_local_url(base) else gpu_policy.noop_session())
                 try:
                     async with session:
-                        submit = base.rstrip("/") + "/prompt"
+                        from . import comfy_adapter
+
                         payload = render_workflow(workflow, prompt=prompt, negative=negative,
                                                   width=width, height=height, seconds=seconds,
                                                   fps=fps, seed=0)
@@ -737,18 +738,25 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "", seco
                             raise RuntimeError("视频工作流模板解析失败，请检查 JSON 与占位符")
                         if on_progress:
                             on_progress(12, "提交 ComfyUI 工作流")
-                        resp = await client.post(submit, json=payload, timeout=60)
-                        if resp.status_code >= 300:
-                            raise RuntimeError(
-                                f"HTTP {resp.status_code}: {(resp.text or '')[:200]}")
-                        data = resp.json()
-                        items = await _comfy_video(client, base, data, max(60, timeout),
-                                                   on_progress)
-                        for got in items:
-                            got["meta"].update({"prompt": prompt, "model": model,
-                                                "seconds": seconds,
-                                                "resolution": f"{width}x{height}", "fps": fps})
-                        note = f"ComfyUI · {submit}（提交后轮询 /history 取片）"
+                        client_id = comfy_adapter.new_client_id()
+                        prompt_id = await comfy_adapter.submit(client, base, payload,
+                                                               client_id=client_id, timeout=60)
+                        found = await comfy_adapter.wait(
+                            client, base, prompt_id, client_id=client_id,
+                            timeout=max(60, timeout), on_progress=on_progress)
+                        items = []
+                        for entry in found:
+                            if entry.get("type") == "temp":
+                                continue
+                            got = await media.save_stream(client, entry["url"], kind="video",
+                                                          hint=entry.get("filename") or "",
+                                                          timeout=timeout)
+                            if got:
+                                got["meta"].update({"prompt": prompt, "model": model,
+                                                    "seconds": seconds,
+                                                    "resolution": f"{width}x{height}", "fps": fps})
+                                items.append(got)
+                        note = f"ComfyUI · {base}（WebSocket 进度 + /history 取片）"
                         if not items:
                             raise RuntimeError(
                                 "ComfyUI 跑完了但没有输出视频，检查工作流是否含视频合成节点")

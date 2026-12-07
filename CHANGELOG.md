@@ -1,5 +1,31 @@
 # 更新日志
 
+## 0.21.4.0 — 2026-12-07
+
+P14 第三步：ComfyUI 适配层，进度不再是一个转圈。
+
+### 新增
+
+- `backend/services/comfy_adapter.py`：
+  - 探活同时读版本（`/system_stats` 的 `comfyui_version`）、显卡显存、队列（几跑几排）。
+  - 提交带 `client_id` 并连 `/ws?clientId=`，把 `execution_start`、`executing`、`progress`、`execution_error`、`execution_interrupted` 翻译成「进度 + 一句人话」；WebSocket 连不上自动退回 `/history` 轮询，功能不减。
+  - 取消分两种：还在队列里就 `POST /queue {"delete":[id]}`，已经在跑才 `POST /interrupt`，不会误伤同机器上的别的任务；任务被取消或超时会顺手把远端也停掉。
+  - 产物读取兼容 `images` / `gifs` / `videos` 三类输出，节点级错误翻成可读异常。
+- 生图与视频的 ComfyUI 分支都改走适配层：真进度进任务卡，取消会传到 ComfyUI。
+- 新增 `POST /api/media/image/test`：控制台生图试跑改成任务卡（能看到采样进度、可取消），不再是一个长请求干等。
+- 控制台生图「测试连接」对 ComfyUI 会显示版本、队列与显卡空闲显存。
+
+### 改进
+
+- 对话降档只在「创作真的在占卡」时触发（有预留或 90 秒内用过卡），避免显存本来就紧张时无人在跑也降档。
+- 生图任务与视频任务共用一套进度卡：跑动时显示百分比、阶段和「取消任务」按钮，取消后状态落到「已取消」。
+- `requirements.txt` 显式声明 `websockets>=12.0`（之前是靠 uvicorn[standard] 间接带进来的）。
+
+### 测试
+
+- 新增 `tests/test_comfy_adapter.py`（13 例）：事件翻译、探活、提交校验、产物读取、队列取消 vs 中断、轮询等待、超时、主动取消、真 WebSocket 进度帧。
+- `tests/test_p11_media.py` 补 2 例：生图试跑必须带描述、任务卡能提交并取消。
+
 ## 0.21.3.0 — 2026-12-07
 
 P14 第二步：聊天和创作抢同一块显卡时，按三档策略决定谁先上、谁降档。

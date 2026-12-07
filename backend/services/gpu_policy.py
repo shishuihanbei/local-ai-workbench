@@ -52,6 +52,16 @@ def idle_seconds(kind: str) -> float:
     return max(0.0, time.time() - last)
 
 
+def creation_busy(window_s: float = ACTIVE_WINDOW_S) -> bool:
+    """创作是不是正在占卡：有预留，或刚刚用过卡。对话降档只看这个。"""
+    from . import gpu_memory
+
+    if idle_seconds("creation") < window_s:
+        return True
+    return any(str(k).startswith(("image", "video", "creation"))
+               for k in gpu_memory.reservations())
+
+
 def reset_activity() -> None:
     _ACTIVITY["chat"] = 0.0
     _ACTIVITY["creation"] = 0.0

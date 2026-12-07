@@ -346,6 +346,10 @@ class LlamaServer:
         try:
             from . import gpu_policy
 
+            mode = await gpu_policy.current_mode()
+            # 降档只发生在「创作真的在占卡」时；否则原始规划已经按账本算过了
+            if mode == "chat" or not gpu_policy.creation_busy():
+                return base
             plan = base.get("plan") or {}
             need = int(plan.get("need_gpu_mb") or plan.get("kv_mb") or 0)
             free = int(gpu_policy.free_vram_mb(str(cfg.get("gpu_device") or "")).get("mb") or 0)

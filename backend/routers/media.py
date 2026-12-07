@@ -5,9 +5,11 @@
 """
 from __future__ import annotations
 
+import base64
 import mimetypes
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse
 
@@ -127,6 +129,49 @@ async def test_video(body: dict, user: dict = Depends(admin_user)):
                           user_id=int(user.get("id") or 0),
                           params={"test": True})
     await audit(user, "media.video_test", "视频试跑", f"job={job['id']}")
+    return job
+
+
+@router.post("/image/test")
+async def test_image(body: dict, user: dict = Depends(admin_user)):
+    """控制台试跑生图：走任务卡，ComfyUI 的采样进度能实时看到，也能中途取消。"""
+    prompt = str(body.get("prompt") or "").strip()
+    if not prompt:
+        raise error(400, "先写画面描述", MEDIA_GENERATE_FAILED)
+    fields = {k: body.get(k) for k in ("provider", "base_url", "model", "api_key", "steps",
+                                       "ckpt", "timeout", "workflow", "tool", "negative")}
+    fields["size"] = body.get("size")
+    fields["service_id"] = body.get("service_id")
+
+    async def run(job: dict) -> list[dict]:
+        result = await image_gen.generate(
+            job["prompt"], on_progress=lambda p, s: job.update({"progress": p, "stage": s}),
+            **{k: v for k, v in fields.items() if v not in (None, "", 0)})
+        if not result.get("ok"):
+            raise RuntimeError(result.get("error") or "生图失败")
+        items = []
+        async with httpx.AsyncClient(timeout=90, follow_redirects=True) as client:
+            for url in result.get("images") or []:
+                if url.startswith("/api/"):
+                    # 引擎已经落到站内地址（生图服务自己缓存过），不用再下一遍
+                    got = media.item("image", url, name=url.rsplit("/", 1)[-1])
+                elif url.startswith("data:image/"):
+                    _, _, b64 = url.partition(",")
+                    got = media.save_bytes(base64.b64decode(b64 or ""), hint="image.png",
+                                           kind="image")
+                else:
+                    got = await media.save_stream(client, url, kind="image", hint=url)
+                if got:
+                    got["meta"].update({"prompt": prompt,
+                                        "provider": result.get("provider") or ""})
+                    items.append(got)
+        return items
+
+    job = gen_jobs.submit("image", run, prompt=prompt,
+                          provider=str(body.get("provider") or ""),
+                          model=str(body.get("model") or ""),
+                          user_id=int(user.get("id") or 0), params={"test": True})
+    await audit(user, "media.image_test", "生图试跑", f"job={job['id']}")
     return job
 
 

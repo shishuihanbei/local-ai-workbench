@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -418,7 +418,8 @@ async def generate(prompt: str, *, negative: str = "", size: str = "",
                    provider: str = "", base_url: str = "", model: str = "",
                    steps: int = 0, ckpt: str = "", timeout: int = 0,
                    api_key: str = "", workflow: str = "", tool: str = "",
-                   cfg: dict[str, Any] | None = None, service_id: str = "") -> dict[str, Any]:
+                   cfg: dict[str, Any] | None = None, service_id: str = "",
+                   on_progress: Callable[[int, str], None] | None = None) -> dict[str, Any]:
     """对外唯一入口：显式指定 provider 就单条跑；没指定就按服务池自动调度。"""
     prompt = (prompt or "").strip()
     if not prompt:
@@ -428,7 +429,7 @@ async def generate(prompt: str, *, negative: str = "", size: str = "",
         return await _generate_one(prompt, negative=negative, size=size, provider=provider,
                                    base_url=base_url, model=model, steps=steps, ckpt=ckpt,
                                    timeout=timeout, api_key=api_key, workflow=workflow,
-                                   tool=tool, cfg=cfg)
+                                   tool=tool, cfg=cfg, on_progress=on_progress)
     plan = route(prompt, size=size, cfg=cfg, service_id=service_id)
     if not plan["order"]:
         msg = plan["reason"]
@@ -443,7 +444,7 @@ async def generate(prompt: str, *, negative: str = "", size: str = "",
             steps=steps or int(item.get("steps") or 0), ckpt=str(item.get("ckpt") or ""),
             timeout=timeout or int(item.get("timeout") or 0),
             api_key=str(item.get("api_key") or ""), workflow=str(item.get("workflow") or ""),
-            tool=str(item.get("tool") or ""), cfg=cfg)
+            tool=str(item.get("tool") or ""), cfg=cfg, on_progress=on_progress)
         if result.get("ok"):
             result["service"] = {"id": item["id"], "name": item["name"],
                                  "provider": item["provider"], "tier": item["tier"]}
@@ -459,7 +460,8 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
                         provider: str = "", base_url: str = "", model: str = "",
                         steps: int = 0, ckpt: str = "", timeout: int = 0,
                         api_key: str = "", workflow: str = "", tool: str = "",
-                        cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+                        cfg: dict[str, Any] | None = None,
+                        on_progress: Callable[[int, str], None] | None = None) -> dict[str, Any]:
     """单条服务的执行体：按引擎分流并统一返回：ok / images / provider / dur_ms / error / text。"""
     base_cfg = current(cfg)
     prov = (provider or base_cfg["provider"]).lower()
@@ -519,22 +521,22 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
                            if gpu_policy.is_local_url(base) else gpu_policy.noop_session())
                 try:
                     async with session:
-                        submit = base + "/prompt"
+                        from . import comfy_adapter
+
                         payload = render_workflow(workflow, prompt=prompt, negative=negative,
                                                   width=width, height=height, steps=steps,
                                                   ckpt=ckpt) if workflow else None
                         payload = payload or _comfy_workflow(prompt, negative, width, height,
                                                              steps, ckpt)
-                        resp = await client.post(submit, json=payload,
-                                                 headers=upstream.json_headers(key))
-                        if resp.status_code >= 300:
-                            raise RuntimeError(
-                                f"HTTP {resp.status_code}: {(resp.text or '')[:200]}")
-                        data = resp.json()
-                        found = await custom_tools._comfy_images(
-                            client, submit, data, timeout, {"polls": 0})
-                        images = found
-                        note = f"ComfyUI · {submit}（提交后轮询 /history 取图）"
+                        client_id = comfy_adapter.new_client_id()
+                        prompt_id = await comfy_adapter.submit(client, base, payload,
+                                                               client_id=client_id,
+                                                               timeout=max(30, min(timeout, 120)))
+                        found = await comfy_adapter.wait(
+                            client, base, prompt_id, client_id=client_id,
+                            timeout=max(60, timeout), on_progress=on_progress)
+                        images = [x["url"] for x in found if x.get("type") != "temp"]
+                        note = f"ComfyUI · {base}（WebSocket 进度 + /history 取图）"
                 except gpu_policy.GpuBusy as exc:
                     raise RuntimeError(str(exc)) from exc
             elif prov == "sdwebui":
@@ -619,8 +621,25 @@ async def probe(provider: str, *, base_url: str = "", api_key: str = "", tool: s
     if not base:
         return {"ok": False, "status": 0, "message": "还没填服务地址", "hint": MANUAL_BASE_HINT}
     if prov == "comfyui":
-        url = base + "/system_stats"
-    elif prov == "sdwebui":
+        from . import comfy_adapter
+
+        async with httpx.AsyncClient(timeout=httpx.Timeout(max(10, timeout), connect=8),
+                                     follow_redirects=True) as client:
+            info = await comfy_adapter.probe(client, base, timeout=max(10, timeout))
+        if not info.get("ok"):
+            return {"ok": False, "status": 0, "message": "连不上 ComfyUI",
+                    "hint": info.get("note") or "检查地址、服务是否启动、防火墙是否放行", "info": info}
+        ver = info.get("version") or "未报版本"
+        queue = info.get("queue") or {}
+        bits = [f"队列 {int(queue.get('running') or 0)} 在跑 / {int(queue.get('pending') or 0)} 排队"]
+        for dev in (info.get("devices") or [])[:2]:
+            bits.append(f"{dev.get('name') or '显卡'} 空闲 {dev.get('vram_free_mb')}MB")
+        if info.get("note"):
+            bits.append(str(info["note"]))
+        return {"ok": True, "status": 200,
+                "message": f"ComfyUI {ver} 在线（版本、队列、显存都读到了）",
+                "hint": "；".join(bits), "info": info}
+    if prov == "sdwebui":
         url = base + "/sdapi/v1/options"
     else:
         url = _models_url(base)

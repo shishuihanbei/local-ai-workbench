@@ -271,3 +271,38 @@ def test_new_media_codes_catalogued():
         assert errors.CODE_LABELS.get(code)
     labeled = {row["code"]: row for row in errors.catalog()}
     assert errors.MEDIA_FILE_NOT_FOUND in labeled
+
+
+def test_media_image_test_requires_prompt(client, admin_token):
+    r = client.post("/api/media/image/test", json={"prompt": ""}, headers=auth(admin_token))
+    assert r.status_code == 400
+    assert r.json()["code"] == errors.MEDIA_GENERATE_FAILED
+
+
+def test_media_image_test_returns_job_and_cancels(client, admin_token, monkeypatch):
+    """生图试跑走任务卡：能拿到 job，取消接口能把它停下来。"""
+    import base64
+
+    async def fake_generate(prompt, **kw):
+        on_progress = kw.get("on_progress")
+        if on_progress:
+            on_progress(45, "采样 3/8")
+        await asyncio.sleep(0.4)
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 64).decode()
+        return {"ok": True, "provider": "comfyui", "images": ["data:image/png;base64," + png],
+                "dur_ms": 10, "error": "", "text": "ok"}
+
+    from backend.routers import media as media_router
+    monkeypatch.setattr(media_router.image_gen, "generate", fake_generate)
+    r = client.post("/api/media/image/test", json={"prompt": "一只猫", "provider": "comfyui"},
+                    headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    job = r.json()
+    assert job["kind"] == "image" and job["status"] in ("pending", "running")
+
+    seen = client.get(f"/api/media/jobs/{job['id']}", headers=auth(admin_token))
+    assert seen.status_code == 200
+    assert seen.json()["kind"] == "image"
+
+    cancel = client.delete(f"/api/media/jobs/{job['id']}", headers=auth(admin_token))
+    assert cancel.status_code in (200, 202), cancel.text

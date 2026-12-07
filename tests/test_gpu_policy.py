@@ -128,3 +128,17 @@ def _async(value):
     async def _inner(*args, **kwargs):
         return value
     return _inner
+
+
+def test_creation_busy_tracks_reservation_and_recent_activity():
+    """对话降档只看「创作是否真在占卡」，避免没人在跑也降档。"""
+    gpu_memory.clear_reservations()
+    gpu_policy.reset_activity()
+    assert gpu_policy.creation_busy() is False
+    gpu_policy.note_activity("creation")
+    assert gpu_policy.creation_busy() is True
+    gpu_policy.reset_activity()
+    gpu_memory.reserve("image:test", "gpu0", 256)
+    assert gpu_policy.creation_busy() is True
+    gpu_memory.clear_reservations()
+    assert gpu_policy.creation_busy() is False

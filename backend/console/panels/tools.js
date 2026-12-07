@@ -887,17 +887,14 @@ async function runImageProbe() {
 async function runImage() {
   const prompt = poolVal("img", "Prompt");
   if (!prompt) throw new Error("先写画面描述");
-  $("imagePreview").innerHTML = '<span class="hint">生成中… ComfyUI / SD 可能要几十秒</span>';
+  const box = $("imagePreview");
+  box.innerHTML = '<span class="hint">提交任务…</span>';
   const image = imgItemFromForm();
   delete image.api_key_clear;
   const body = { ...image, prompt, negative: poolRaw("img", "Negative") };
   ["id", "name", "tier", "enabled", "services", "mode", "fixed_id"].forEach((k) => { delete body[k]; });
-  const r = await api("/api/admin/image/generate", { method: "POST", body: JSON.stringify(body) });
-  const head = `<div class="hint">${r.ok ? "✅" : "❌"} ${esc(r.text || r.error || "")}</div>`;
-  const imgs = (r.images || []).slice(0, 4)
-    .map((src) => `<img class="tool-test-img" src="${esc(src)}" alt="生成结果">`).join("");
-  $("imagePreview").innerHTML = head + imgs;
-  if (r.ok) uiToast("生成成功");
+  const job = await api("/api/media/image/test", { method: "POST", body: JSON.stringify(body) });
+  watchJob(job.id, box, "image");
 }
 
 
@@ -1036,10 +1033,12 @@ async function runVideoProbe() {
   box.innerHTML = `<div class="hint">${icon} ${esc(r.message || "")}${r.hint ? `<br><small>${esc(r.hint)}</small>` : ""}</div>`;
 }
 
-function watchVideoJob(jobId, box) {
+function watchJob(jobId, box, kind) {
   const started = Date.now();
+  let job = null;
+  const cancelBtn = () => (job && ["pending", "running"].includes(job.status)
+    ? '<button class="btn small" data-job-cancel="' + esc(jobId) + '">取消任务</button>' : "");
   const tick = async () => {
-    let job;
     try {
       job = await api(`/api/media/jobs/${jobId}`);
     } catch (e) {
@@ -1047,25 +1046,29 @@ function watchVideoJob(jobId, box) {
       return;
     }
     if (job.status === "succeeded") {
-      const vids = (job.media || [])
-        .map((m) => `<video src="${esc(m.url)}" controls preload="metadata" playsinline
-          style="width:100%;max-width:480px;border-radius:10px;background:#000;margin-top:8px"></video>`)
-        .join("");
-      box.innerHTML = `<div class="hint">✅ 生成完成（${Number(job.elapsed_ms) || 0} 毫秒）</div>${vids}`;
+      const media = job.media || [];
+      const body = kind === "image"
+        ? media.map((m) => `<img class="tool-test-img" src="${esc(m.url)}" alt="生成结果">`).join("")
+        : media.map((m) => `<video src="${esc(m.url)}" controls preload="metadata" playsinline
+            style="width:100%;max-width:480px;border-radius:10px;background:#000;margin-top:8px"></video>`).join("");
+      box.innerHTML = `<div class="hint">✅ 生成完成（${Number(job.elapsed_ms) || 0} 毫秒）</div>${body}`;
       return;
     }
     if (job.status === "failed" || job.status === "cancelled") {
-      box.innerHTML = `<div class="hint">❌ ${esc(job.error || "生成失败")}</div>`;
+      box.innerHTML = `<div class="hint">${job.status === "cancelled" ? "已取消" : "❌ " + esc(job.error || "生成失败")}</div>`;
       return;
     }
     const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
     box.innerHTML = `<div class="hint">生成中 ${pct}% · ${esc(job.stage || "排队中")}</div>
       <div style="height:4px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:6px">
-        <i style="display:block;height:100%;width:${pct}%;background:var(--brand);transition:width .3s"></i></div>`;
+        <i style="display:block;height:100%;width:${pct}%;background:var(--brand);transition:width .3s"></i></div>
+      <div style="margin-top:8px">${cancelBtn()}</div>`;
     if (Date.now() - started < 25 * 60 * 1000) setTimeout(tick, 1500);
   };
   tick();
 }
+
+function watchVideoJob(jobId, box) { watchJob(jobId, box, "video"); }
 
 async function runVideoTest() {
   const prompt = poolVal("vid", "Prompt");
@@ -1462,6 +1465,19 @@ document.addEventListener("click", (ev) => {
   const del = ev.target.closest("[data-manifest-del]");
   if (del) {
     deleteManifest(del.getAttribute("data-manifest-del")).catch((e) => uiToast(e.message, "bad"));
+    return;
+  }
+  const cancel = ev.target.closest("[data-job-cancel]");
+  if (cancel) {
+    cancel.disabled = true;
+    cancel.textContent = "取消中…";
+    api(`/api/media/jobs/${encodeURIComponent(cancel.dataset.jobCancel)}`, { method: "DELETE" })
+      .then(() => uiToast("已请求取消"))
+      .catch((e) => {
+        uiToast(e.message, "bad");
+        cancel.disabled = false;
+        cancel.textContent = "取消任务";
+      });
   }
 });
 
