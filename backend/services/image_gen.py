@@ -513,19 +513,30 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
             elif prov == "comfyui":
                 if not base:
                     raise RuntimeError("还没填 ComfyUI 地址")
-                submit = base + "/prompt"
-                payload = render_workflow(workflow, prompt=prompt, negative=negative,
-                                          width=width, height=height, steps=steps,
-                                          ckpt=ckpt) if workflow else None
-                payload = payload or _comfy_workflow(prompt, negative, width, height, steps, ckpt)
-                resp = await client.post(submit, json=payload, headers=upstream.json_headers(key))
-                if resp.status_code >= 300:
-                    raise RuntimeError(f"HTTP {resp.status_code}: {(resp.text or '')[:200]}")
-                data = resp.json()
-                found = await custom_tools._comfy_images(
-                    client, submit, data, timeout, {"polls": 0})
-                images = found
-                note = f"ComfyUI · {submit}（提交后轮询 /history 取图）"
+                from . import gpu_policy
+                need_mb = int(base_cfg.get("vram_mb") or 4096)
+                session = (gpu_policy.creation_session(need_mb)
+                           if gpu_policy.is_local_url(base) else gpu_policy.noop_session())
+                try:
+                    async with session:
+                        submit = base + "/prompt"
+                        payload = render_workflow(workflow, prompt=prompt, negative=negative,
+                                                  width=width, height=height, steps=steps,
+                                                  ckpt=ckpt) if workflow else None
+                        payload = payload or _comfy_workflow(prompt, negative, width, height,
+                                                             steps, ckpt)
+                        resp = await client.post(submit, json=payload,
+                                                 headers=upstream.json_headers(key))
+                        if resp.status_code >= 300:
+                            raise RuntimeError(
+                                f"HTTP {resp.status_code}: {(resp.text or '')[:200]}")
+                        data = resp.json()
+                        found = await custom_tools._comfy_images(
+                            client, submit, data, timeout, {"polls": 0})
+                        images = found
+                        note = f"ComfyUI · {submit}（提交后轮询 /history 取图）"
+                except gpu_policy.GpuBusy as exc:
+                    raise RuntimeError(str(exc)) from exc
             elif prov == "sdwebui":
                 if not base:
                     raise RuntimeError("还没填 WebUI 地址")

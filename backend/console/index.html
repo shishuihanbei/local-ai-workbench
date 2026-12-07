@@ -3745,6 +3745,14 @@ ollama pull qwen2.5:7b
       </div>
       <canvas id="perfChart" class="perf-chart" height="220"></canvas>
     </section>
+    <section class="panel" id="gpuPolicyPanel">
+      <div class="panel-head">
+        <h2>显卡调度策略</h2>
+        <span class="hint" id="gpuPolicyHint">聊天和创作共用一块卡时，谁先上、谁降档</span>
+      </div>
+      <div class="perf-toolbar" id="gpuModes"></div>
+      <div class="hint" id="gpuReserved">显存预留读取中…</div>
+    </section>
     <div id="perfBody" class="perf-cards"></div>
   </div>
 

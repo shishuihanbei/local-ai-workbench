@@ -298,7 +298,7 @@ class LlamaServer:
         if port != preferred:
             cfg["upstream_port"] = port
         port_note = f"（端口 {preferred} 不可用，已改用 {port}）" if port != preferred else ""
-        attempt = self._plan_layers(cfg, path)
+        attempt = await self._plan_layers_for_start(cfg, path)
         ngl = attempt["ngl"]
         notes: list[str] = []
         if attempt.get("reason"):
@@ -340,8 +340,31 @@ class LlamaServer:
         self.error = last_error
         return False, last_error
 
+    async def _plan_layers_for_start(self, cfg: dict, path: Path) -> dict[str, Any]:
+        """按设备账本算能放几层，再按显卡调度策略决定要不要降档。"""
+        base = self._plan_layers(cfg, path)
+        try:
+            from . import gpu_policy
+
+            plan = base.get("plan") or {}
+            need = int(plan.get("need_gpu_mb") or plan.get("kv_mb") or 0)
+            free = int(gpu_policy.free_vram_mb(str(cfg.get("gpu_device") or "")).get("mb") or 0)
+            hint = await gpu_policy.chat_layer_hint(int(base.get("ngl") or 0),
+                                                   need_mb=need, free_mb=free)
+        except Exception:
+            return base
+        if hint.get("verdict") == "grant":
+            return base
+        lowered = int(hint.get("ngl") or 0)
+        if lowered >= int(base.get("ngl") or 0):
+            return base
+        merged = dict(base)
+        merged["ngl"] = lowered
+        merged["reason"] = "；".join(x for x in (base.get("reason"), hint.get("reason")) if x)
+        return merged
+
     def _plan_layers(self, cfg: dict, path: Path) -> dict[str, Any]:
-        """按设备账本算能放几层。算不出来就退回配置里的 gpu_layers（老行为）。"""
+        """原始层数规划：只看显存账本，不看调度策略。"""
         explicit = int(cfg.get("gpu_layers") or 0)
         policy = str(cfg.get("gpu_policy") or "auto")
         if policy == "cpu":

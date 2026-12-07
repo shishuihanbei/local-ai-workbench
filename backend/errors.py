@@ -210,6 +210,7 @@ MARKET_NOT_INSTALLED = "market_not_installed"
 MEDIA_MANIFEST_INVALID = "media_manifest_invalid"
 MEDIA_MANIFEST_NOT_FOUND = "media_manifest_not_found"
 MEDIA_WORKFLOW_UNSAFE = "media_workflow_unsafe"
+GPU_POLICY_INVALID = "gpu_policy_invalid"
 CONTACT_EMAIL_INVALID = "contact_email_invalid"
 BRANDING_LOGO_INVALID = "branding_logo_invalid"
 SENSITIVE_WORD_REQUIRED = "sensitive_word_required"
@@ -506,6 +507,7 @@ CODE_LABELS: dict[str, str] = {
     "media_manifest_invalid": "清单不合规",
     "media_manifest_not_found": "没有这个清单",
     "media_workflow_unsafe": "工作流里有不能直接放行的节点",
+    "gpu_policy_invalid": "显卡调度策略不认识",
     "contact_email_invalid": "联系人邮箱格式不正确",
     "branding_logo_invalid": "品牌标识图片不合法",
     "sensitive_word_required": "敏感词不能为空",
@@ -639,6 +641,7 @@ BUSINESS_CODES = (
     MARKET_REGISTRY_INVALID, MARKET_REGISTRY_NOT_FOUND, MARKET_ITEM_NOT_FOUND,
     MARKET_INSTALL_FAILED, MARKET_DOWNLOAD_FAILED, MARKET_NOT_INSTALLED,
     MEDIA_MANIFEST_INVALID, MEDIA_MANIFEST_NOT_FOUND, MEDIA_WORKFLOW_UNSAFE,
+    GPU_POLICY_INVALID,
     BRANDING_LOGO_INVALID, SENSITIVE_WORD_REQUIRED, SENSITIVE_WORD_TOO_LONG,
     SENSITIVE_ACTION_INVALID, SENSITIVE_WORD_DUP, SENSITIVE_WORD_NOT_FOUND, PROMPT_REQUIRED,
     ASSISTANT_NOT_FOUND, TOOL_CONFIG_INVALID, TOOL_NOT_FOUND, MCP_CONFIG_INVALID,

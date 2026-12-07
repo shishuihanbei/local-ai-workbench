@@ -723,24 +723,37 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "", seco
             if prov == "comfyui":
                 if not workflow.strip():
                     raise RuntimeError("还没配置 ComfyUI 视频工作流，请到控制台「视频生成」粘一份工作流 JSON")
-                submit = base.rstrip("/") + "/prompt"
-                payload = render_workflow(workflow, prompt=prompt, negative=negative, width=width,
-                                          height=height, seconds=seconds, fps=fps, seed=0)
-                if not payload:
-                    raise RuntimeError("视频工作流模板解析失败，请检查 JSON 与占位符")
-                if on_progress:
-                    on_progress(12, "提交 ComfyUI 工作流")
-                resp = await client.post(submit, json=payload, timeout=60)
-                if resp.status_code >= 300:
-                    raise RuntimeError(f"HTTP {resp.status_code}: {(resp.text or '')[:200]}")
-                data = resp.json()
-                items = await _comfy_video(client, base, data, max(60, timeout), on_progress)
-                for got in items:
-                    got["meta"].update({"prompt": prompt, "model": model, "seconds": seconds,
-                                        "resolution": f"{width}x{height}", "fps": fps})
-                note = f"ComfyUI · {submit}（提交后轮询 /history 取片）"
-                if not items:
-                    raise RuntimeError("ComfyUI 跑完了但没有输出视频，检查工作流是否含视频合成节点")
+                from . import gpu_policy
+                need_mb = int((cfg or {}).get("vram_mb") or 8192)
+                session = (gpu_policy.creation_session(need_mb)
+                           if gpu_policy.is_local_url(base) else gpu_policy.noop_session())
+                try:
+                    async with session:
+                        submit = base.rstrip("/") + "/prompt"
+                        payload = render_workflow(workflow, prompt=prompt, negative=negative,
+                                                  width=width, height=height, seconds=seconds,
+                                                  fps=fps, seed=0)
+                        if not payload:
+                            raise RuntimeError("视频工作流模板解析失败，请检查 JSON 与占位符")
+                        if on_progress:
+                            on_progress(12, "提交 ComfyUI 工作流")
+                        resp = await client.post(submit, json=payload, timeout=60)
+                        if resp.status_code >= 300:
+                            raise RuntimeError(
+                                f"HTTP {resp.status_code}: {(resp.text or '')[:200]}")
+                        data = resp.json()
+                        items = await _comfy_video(client, base, data, max(60, timeout),
+                                                   on_progress)
+                        for got in items:
+                            got["meta"].update({"prompt": prompt, "model": model,
+                                                "seconds": seconds,
+                                                "resolution": f"{width}x{height}", "fps": fps})
+                        note = f"ComfyUI · {submit}（提交后轮询 /history 取片）"
+                        if not items:
+                            raise RuntimeError(
+                                "ComfyUI 跑完了但没有输出视频，检查工作流是否含视频合成节点")
+                except gpu_policy.GpuBusy as exc:
+                    raise RuntimeError(str(exc)) from exc
             elif prov == "ark":
                 if not api_key:
                     raise RuntimeError("还没填 API Key。到火山方舟控制台创建一个，粘到「API Key」即可")

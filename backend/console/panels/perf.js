@@ -206,8 +206,29 @@ async function loadPerf(force = false) {
   }
 }
 
+async function loadGpuPolicy() {
+  const box = $("gpuModes");
+  if (!box) return;
+  const d = await api("/api/admin/gpu/policy");
+  S.gpu = d;
+  box.innerHTML = (d.modes || []).map((m) => `<button class="btn small${m.value === d.mode ? " active" : ""}"
+    data-gpu-mode="${esc(m.value)}" title="${esc(m.help || "")}">${esc(m.label)}</button>`).join("")
+    + `<span class="hint">${esc(d.help || "")}</span>`;
+  const free = d.free || {};
+  const res = d.reserved || {};
+  const parts = [
+    `当前：${d.label || d.mode}`,
+    `显存预留 ${Math.round(Number(res.total_mb || 0))} MB（对话 ${Math.round(Number(res.chat_mb || 0))} / 创作 ${Math.round(Number(res.creation_mb || 0))}）`,
+    free.mb === undefined ? "" : `可用 ${Math.round(Number(free.mb || 0))} MB`,
+    free.note || "",
+    d.note || "",
+  ].filter(Boolean);
+  $("gpuReserved").textContent = parts.join(" · ");
+}
+
 export async function loadPerfPage() {
   await loadPerf(true);
+  loadGpuPolicy().catch(() => {});
   if (S.timer) clearInterval(S.timer);
   S.timer = setInterval(() => loadPerf(), 2000);
 }
@@ -225,6 +246,16 @@ document.addEventListener("click", (ev) => {
     loadPerf(true).catch((e) => uiToast(e.message, "bad"));
   }
   if (ev.target.closest("#perfRefresh")) loadPerf(true).catch((e) => uiToast(e.message, "bad"));
+  const mode = ev.target.closest("[data-gpu-mode]");
+  if (mode) {
+    api("/api/admin/gpu/policy", { method: "PUT", body: JSON.stringify({ mode: mode.dataset.gpuMode }) })
+      .then((d) => {
+        S.gpu = d;
+        uiToast("调度策略已切到「" + (d.label || d.mode) + "」");
+        return loadGpuPolicy();
+      })
+      .catch((e) => uiToast(e.message, "bad"));
+  }
 });
 
 Object.assign(window, { loadPerfPage, stopPerfPage });
