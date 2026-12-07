@@ -1700,6 +1700,31 @@ async def _migration_042_mcp_tools(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_043_media_manifests(db: aiosqlite.Connection) -> None:
+    """图片/视频创作的模型清单与工作流清单：导入即待审批，未知节点默认不跑。"""
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS media_manifests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            slug TEXT NOT NULL,
+            name TEXT DEFAULT '',
+            manifest_json TEXT DEFAULT '{}',
+            inspection_json TEXT DEFAULT '{}',
+            status TEXT DEFAULT 'pending',
+            note TEXT DEFAULT '',
+            fingerprint TEXT DEFAULT '',
+            created_at REAL DEFAULT 0,
+            updated_at REAL DEFAULT 0,
+            UNIQUE(kind, slug)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_media_manifests_status ON media_manifests(kind,status)")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1743,6 +1768,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (40, "agent_templates", _migration_040_agent_templates),
     (41, "marketplace", _migration_041_marketplace),
     (42, "mcp_tools", _migration_042_mcp_tools),
+    (43, "media_manifests", _migration_043_media_manifests),
 ]
 
 

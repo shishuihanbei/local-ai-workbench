@@ -207,6 +207,9 @@ MARKET_ITEM_NOT_FOUND = "market_item_not_found"
 MARKET_INSTALL_FAILED = "market_install_failed"
 MARKET_DOWNLOAD_FAILED = "market_download_failed"
 MARKET_NOT_INSTALLED = "market_not_installed"
+MEDIA_MANIFEST_INVALID = "media_manifest_invalid"
+MEDIA_MANIFEST_NOT_FOUND = "media_manifest_not_found"
+MEDIA_WORKFLOW_UNSAFE = "media_workflow_unsafe"
 CONTACT_EMAIL_INVALID = "contact_email_invalid"
 BRANDING_LOGO_INVALID = "branding_logo_invalid"
 SENSITIVE_WORD_REQUIRED = "sensitive_word_required"
@@ -500,6 +503,9 @@ CODE_LABELS: dict[str, str] = {
     "market_install_failed": "扩展安装失败",
     "market_download_failed": "扩展下载失败",
     "market_not_installed": "这个扩展还没装过",
+    "media_manifest_invalid": "清单不合规",
+    "media_manifest_not_found": "没有这个清单",
+    "media_workflow_unsafe": "工作流里有不能直接放行的节点",
     "contact_email_invalid": "联系人邮箱格式不正确",
     "branding_logo_invalid": "品牌标识图片不合法",
     "sensitive_word_required": "敏感词不能为空",
@@ -632,6 +638,7 @@ BUSINESS_CODES = (
     AGENT_TEMPLATE_NOT_FOUND, AGENT_TEMPLATE_CONFLICT,
     MARKET_REGISTRY_INVALID, MARKET_REGISTRY_NOT_FOUND, MARKET_ITEM_NOT_FOUND,
     MARKET_INSTALL_FAILED, MARKET_DOWNLOAD_FAILED, MARKET_NOT_INSTALLED,
+    MEDIA_MANIFEST_INVALID, MEDIA_MANIFEST_NOT_FOUND, MEDIA_WORKFLOW_UNSAFE,
     BRANDING_LOGO_INVALID, SENSITIVE_WORD_REQUIRED, SENSITIVE_WORD_TOO_LONG,
     SENSITIVE_ACTION_INVALID, SENSITIVE_WORD_DUP, SENSITIVE_WORD_NOT_FOUND, PROMPT_REQUIRED,
     ASSISTANT_NOT_FOUND, TOOL_CONFIG_INVALID, TOOL_NOT_FOUND, MCP_CONFIG_INVALID,

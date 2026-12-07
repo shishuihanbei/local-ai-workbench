@@ -2466,6 +2466,36 @@ ollama pull qwen2.5:7b
       <span class="hint" id="imageHint">当前没有保存过生图配置</span>
       <div class="img-preview" id="imagePreview"></div>
     </section>
+    <section class="panel" id="manifestPanel">
+      <div class="panel-head">
+        <h2>创作清单（模型 / 工作流）</h2>
+        <span class="hint">导入即待审批；工作流先体检节点，未知 custom node 默认不执行</span>
+        <div class="row-actions"><button class="btn small" id="refreshManifest">刷新</button></div>
+      </div>
+      <div class="form-grid">
+        <label class="vid-field"><span>清单类型</span>
+          <select id="manifestKind">
+            <option value="workflow">工作流（ComfyUI API 格式）</option>
+            <option value="model">模型（checkpoint / lora / vae 等）</option>
+          </select>
+        </label>
+        <div class="vid-actions">
+          <button class="btn" id="inspectManifest">先体检</button>
+          <button class="btn primary" id="importManifest">导入</button>
+        </div>
+      </div>
+      <div class="form-grid">
+        <textarea id="manifestJson" class="vid-wide" rows="8" placeholder='把清单 JSON 粘贴到这里；工作流要 ComfyUI「保存（API 格式）」导出的那一份'></textarea>
+      </div>
+      <pre class="tool-test-out" id="manifestOut">还没有导入</pre>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>名称</th><th>类型</th><th>状态</th><th>体检</th><th class="right">操作</th></tr></thead>
+          <tbody id="manifestRows"></tbody>
+        </table>
+      </div>
+      <div class="hint" id="manifestHint">清单只描述「要什么模型、要哪些节点、吃多少显存」，不会自己下载或启动引擎。</div>
+    </section>
     <section class="panel" id="videoPanel">
       <div class="panel-head">
         <h2>视频生成</h2>

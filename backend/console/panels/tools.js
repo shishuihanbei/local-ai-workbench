@@ -61,6 +61,9 @@ async function loadToolsAdmin() {
   if (typeof loadMediaLibrary === "function") {
     try { await loadMediaLibrary(); } catch (e) { /* 素材库读不到不影响主表 */ }
   }
+  if (typeof loadMediaManifests === "function") {
+    try { await loadMediaManifests(); } catch (e) { /* 创作清单读不到不影响主表 */ }
+  }
   if (typeof loadFfmpeg === "function") {
     try { await loadFfmpeg(); } catch (e) { /* 媒体工具状态读不到不影响主表 */ }
   }
@@ -1319,8 +1322,152 @@ document.addEventListener("input", (ev) => {
 });
 
 
+/* ---- 创作清单（模型 / 工作流）---- */
+let MANIFEST_ROWS = [];
+const MANIFEST_STATUS = { pending: "待审批", enabled: "已启用", disabled: "已停用" };
+
+function manifestKindLabel(it) {
+  const kind = (it.manifest || {}).kind || "";
+  return (it.kind === "workflow" ? "工作流 · " : "模型 · ") + (kind || "—");
+}
+
+function manifestInspectText(it) {
+  if (it.kind !== "workflow") return "—";
+  const insp = it.inspection || {};
+  const unknown = (insp.unknown_nodes || []).length;
+  const warns = (insp.warnings || []).length;
+  if (unknown) return `未知节点 ${unknown} 个`;
+  if (warns) return `${warns} 条提醒`;
+  return `通过 · ${Number(insp.node_count) || 0} 个节点`;
+}
+
+async function loadMediaManifests() {
+  const box = $("manifestRows");
+  if (!box) return;
+  const d = await api("/api/admin/media/manifests");
+  MANIFEST_ROWS = d.items || [];
+  box.innerHTML = MANIFEST_ROWS.length
+    ? MANIFEST_ROWS.map((it) => {
+        const badge = it.status === "enabled" ? "good" : it.status === "disabled" ? "bad" : "warn";
+        const toggle = it.status === "enabled"
+          ? `<button class="btn small" data-manifest-off="${esc(String(it.id))}">停用</button>`
+          : `<button class="btn small primary" data-manifest-on="${esc(String(it.id))}">启用</button>`;
+        return `<tr>
+        <td><b>${esc(it.name)}</b><br><small class="hint">${esc(it.slug)}</small></td>
+        <td>${esc(manifestKindLabel(it))}</td>
+        <td><span class="badge ${badge}">${esc(MANIFEST_STATUS[it.status] || it.status)}</span></td>
+        <td class="hint">${esc(manifestInspectText(it))}</td>
+        <td class="right">
+          ${toggle}
+          <button class="btn small" data-manifest-del="${esc(String(it.id))}">删除</button>
+        </td>
+      </tr>`;
+      }).join("")
+    : '<tr><td colspan="5" class="hint">还没有清单，把 JSON 粘到上面再点「导入」</td></tr>';
+}
+
+function manifestBody() {
+  const raw = ($("manifestJson").value || "").trim();
+  if (!raw) throw new Error("先把清单 JSON 粘进来");
+  let manifest;
+  try {
+    manifest = JSON.parse(raw);
+  } catch (e) {
+    throw new Error("JSON 解析失败：" + e.message);
+  }
+  return { kind: $("manifestKind").value, manifest };
+}
+
+async function inspectManifest() {
+  const body = manifestBody();
+  if (body.kind !== "workflow") throw new Error("模型清单没有节点可体检，直接导入即可");
+  const r = await api("/api/admin/media/manifests/inspect", {
+    method: "POST", body: JSON.stringify({ workflow: body.manifest.workflow || {} }),
+  });
+  const insp = r.inspection || {};
+  const lines = [
+    insp.ok ? "✅ 体检通过" : "⚠️ 体检不通过，暂不能启用",
+    `节点 ${insp.node_count || 0} 个：` + ((insp.nodes || []).join("、") || "—"),
+    insp.unknown_nodes && insp.unknown_nodes.length
+      ? "未知 custom node：" + insp.unknown_nodes.join("、") : "",
+    insp.models && insp.models.length ? "用到的模型：" + insp.models.join("、") : "",
+    insp.paths && insp.paths.length ? "写死的路径：" + insp.paths.join("、") : "",
+    insp.network && insp.network.length ? "联网输入：" + insp.network.join("、") : "",
+    ...(insp.warnings || []),
+  ].filter(Boolean);
+  $("manifestOut").textContent = lines.join("\n");
+}
+
+async function importManifest() {
+  const body = manifestBody();
+  const r = await api("/api/admin/media/manifests/import", {
+    method: "POST", body: JSON.stringify(body),
+  });
+  const item = r.item || {};
+  const insp = item.inspection || {};
+  const lines = [
+    `✅ 已导入「${item.name || item.slug}」，状态：${MANIFEST_STATUS[item.status] || item.status}`,
+    item.kind === "workflow" && insp.warnings && insp.warnings.length
+      ? "提醒：" + insp.warnings.join("；") : "",
+    item.kind === "workflow" && !insp.ok
+      ? "含未知节点或联网输入，点「启用」会被拒绝，先换掉这些节点。" : "",
+  ].filter(Boolean);
+  $("manifestOut").textContent = lines.join("\n");
+  await loadMediaManifests();
+}
+
+async function setManifestStatus(id, status) {
+  const r = await api(`/api/admin/media/manifests/${id}/status`, {
+    method: "POST", body: JSON.stringify({ status }),
+  });
+  uiToast(status === "enabled" ? "已启用" : "已停用");
+  $("manifestOut").textContent = `清单已${status === "enabled" ? "启用" : "停用"}：` +
+    ((r.item || {}).name || id);
+  await loadMediaManifests();
+}
+
+async function deleteManifest(id) {
+  const row = MANIFEST_ROWS.find((it) => String(it.id) === String(id));
+  if (row && !confirm(`删除清单「${row.name}」？`)) return;
+  await api(`/api/admin/media/manifests/${id}`, { method: "DELETE" });
+  uiToast("已删除");
+  await loadMediaManifests();
+}
+
+document.addEventListener("click", (ev) => {
+  if (ev.target.closest("#refreshManifest")) {
+    loadMediaManifests().catch((e) => uiToast(e.message, "bad"));
+    return;
+  }
+  if (ev.target.closest("#inspectManifest")) {
+    inspectManifest().catch((e) => { $("manifestOut").textContent = "❌ " + e.message; });
+    return;
+  }
+  if (ev.target.closest("#importManifest")) {
+    importManifest().catch((e) => { $("manifestOut").textContent = "❌ " + e.message; });
+    return;
+  }
+  const on = ev.target.closest("[data-manifest-on]");
+  if (on) {
+    setManifestStatus(on.getAttribute("data-manifest-on"), "enabled")
+      .catch((e) => uiToast(e.message, "bad"));
+    return;
+  }
+  const off = ev.target.closest("[data-manifest-off]");
+  if (off) {
+    setManifestStatus(off.getAttribute("data-manifest-off"), "disabled")
+      .catch((e) => uiToast(e.message, "bad"));
+    return;
+  }
+  const del = ev.target.closest("[data-manifest-del]");
+  if (del) {
+    deleteManifest(del.getAttribute("data-manifest-del")).catch((e) => uiToast(e.message, "bad"));
+  }
+});
+
+
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
 Object.assign(window, { loadToolsAdmin, loadVideoConfig, loadImageConfig, loadMediaLibrary, loadFfmpeg,
-  addPoolService, renderPool, refreshPoolRoute });
+  loadMediaManifests, addPoolService, renderPool, refreshPoolRoute });
 
-export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, addPoolService, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imgItemFromForm, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, loadVideoConfig, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, poolRowOp, poolSetMode, poolToggle, probeMcp, readMcpForm, readToolForm, refreshPoolRoute, renderFfmpeg, renderPool, renderPoolPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoItemFromForm };
+export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, addPoolService, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imgItemFromForm, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, loadVideoConfig, loadMediaManifests, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, poolRowOp, poolSetMode, poolToggle, probeMcp, readMcpForm, readToolForm, refreshPoolRoute, renderFfmpeg, renderPool, renderPoolPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoItemFromForm };

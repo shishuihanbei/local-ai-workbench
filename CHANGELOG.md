@@ -1,5 +1,26 @@
 # 更新日志
 
+## 0.21.2.0 — 2026-12-07
+
+P14 第一步：把「要什么模型、跑什么工作流」变成可校验的清单，工作流导入先体检。
+
+### 新增
+
+- 迁移 43：`media_manifests` 表，按 `kind`（model / workflow）+ `slug` 唯一，存清单正文、体检结果、状态与内容指纹。
+- `backend/services/media_manifest.py`：
+  - `MediaModelManifest`（`workbench.media-model/v1`）：kind、引擎、许可（名称/链接/是否可商用）、文件清单（强制 sha256、大小、下载地址）、依赖模型与节点、显存/内存/磁盘需求。
+  - `WorkflowManifest`（`workbench.workflow/v1`）：工作流类型、节点图（ComfyUI API 格式）、输入项、依赖与资源需求，导入时自动做一次体检。
+  - 体检口径：核心节点白名单（ComfyUI 自带）；未知 `class_type` 记 `unknown_nodes`，写死的绝对路径 / `..` 记 `paths`，URL、webhook、host 一类输入记 `network`，全部转成中文提醒。
+  - 启用闸门：含未知 custom node 或联网输入的工作流**不能启用**；清单内容一变，状态自动退回 `pending`，避免「改过节点图还沿用旧批准」。
+- 管理接口：`GET /api/admin/media/manifests`、`POST /inspect`（只体检不落库）、`POST /import`、`POST /{id}/status`、`DELETE /{id}`，审计 `media.manifest.*`。
+- 控制台「工具」页新增「创作清单」区块：粘贴 JSON、选类型、先体检 / 导入、列表显示体检结论与启用 / 停用 / 删除。
+
+### 说明
+
+- 清单只描述「要什么」，不会自己下载模型或拉起 ComfyUI；按需安装与引擎生命周期仍归创作中心那套。
+- 工作流只接受 ComfyUI「保存（API 格式）」的导出；界面格式（带 nodes/links 的那种）会被拒绝并给出提示。
+
+
 ## 0.21.1.0 — 2026-12-07
 
 P16 收尾：MCP 工具从「服务器级注册」细化到「逐个工具审批」。
