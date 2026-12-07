@@ -21,6 +21,7 @@ from typing import Any
 import httpx
 
 from ..db import fetch_all, fetch_one
+from . import mcp_tools
 from . import custom_tools
 
 log = logging.getLogger(__name__)
@@ -287,6 +288,9 @@ def _text_of(result: dict[str, Any]) -> str:
 
 
 async def call_tool(row: dict[str, Any], tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    if not await mcp_tools.allowed(row, tool):
+        return {"ok": False, "text": "", "images": [], "dur_ms": 0,
+                "error": f"工具「{tool}」还没在 MCP 面板批准，已拒绝调用"}
     timeout = max(5.0, min(180.0, float(row.get("timeout") or 30)))
     started = time.monotonic()
     try:
@@ -330,6 +334,13 @@ async def tool_defs(role: str = "") -> list[dict[str, Any]]:
         try:
             # 单台服务器最多等 8 秒；一台挂了不拖慢整条对话
             tools = await asyncio.wait_for(list_tools(row), timeout=8)
+            try:
+                await mcp_tools.sync(row.get("id"), tools)
+            except Exception as exc:  # 登记失败不影响本轮对话
+                log.warning("MCP 工具登记失败 %s：%s", row.get("name"), exc)
+            if int(row.get("tool_gate") or 0):
+                approved = await mcp_tools.approved_names(row.get("id"))
+                tools = [t for t in tools if t["name"] in approved]
             return tool_defs_for(row, tools)
         except Exception as exc:
             log.warning("MCP 服务器 %s 探测失败：%s", row.get("name"), exc)

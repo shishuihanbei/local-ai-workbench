@@ -1676,6 +1676,30 @@ async def _migration_041_marketplace(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_042_mcp_tools(db: aiosqlite.Connection) -> None:
+    """MCP 工具级审批：工具清单入库，服务器上开 tool_gate 后只放行已批准的工具。"""
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS mcp_tools (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            server_id INTEGER NOT NULL,
+            tool TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            schema_json TEXT DEFAULT '{}',
+            status TEXT DEFAULT 'pending',
+            note TEXT DEFAULT '',
+            first_seen REAL DEFAULT 0,
+            seen_at REAL DEFAULT 0,
+            reviewed_at REAL DEFAULT 0,
+            UNIQUE(server_id, tool)
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_mcp_tools_status ON mcp_tools(server_id,status)")
+    await _add_column(db, "mcp_servers", "tool_gate", "tool_gate INTEGER DEFAULT 0")
+    await db.commit()
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1718,6 +1742,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (39, "agent_skills", _migration_039_agent_skills),
     (40, "agent_templates", _migration_040_agent_templates),
     (41, "marketplace", _migration_041_marketplace),
+    (42, "mcp_tools", _migration_042_mcp_tools),
 ]
 
 

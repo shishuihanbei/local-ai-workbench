@@ -2362,6 +2362,7 @@ ollama pull qwen2.5:7b
           <option value="admin">仅管理员</option>
         </select>
         <label class="checkline"><input type="checkbox" id="mcpEnabled"> 启用（工具进模型清单）</label>
+        <label class="checkline"><input type="checkbox" id="mcpGate"> 逐工具审批（新工具默认不信任）</label>
         <textarea id="mcpHeaders" rows="2" placeholder='请求头 JSON，例如 {"Authorization":"Bearer xxx"}'></textarea>
         <button class="btn primary" id="saveMcp">保存</button>
         <button class="btn" id="probeMcp">探测工具</button>
@@ -2369,13 +2370,18 @@ ollama pull qwen2.5:7b
       </div>
       <span class="hint" id="mcpEditorHint">当前没有选中服务器</span>
       <div class="panel" id="mcpProbePanel" hidden>
-        <div class="panel-head"><h2>探测结果</h2><span class="hint">这些工具会以 mcp&lt;编号&gt;_ 前缀进模型工具清单</span></div>
+        <div class="panel-head">
+          <h2>探测结果</h2>
+          <span class="hint">工具以 mcp&lt;编号&gt;_ 前缀进清单；开了逐工具审批后，只有「已批准」的会进模型</span>
+          <div class="row-actions"><button class="btn small" id="mcpApproveAll">全部批准</button></div>
+        </div>
         <div class="table-wrap">
           <table class="tbl">
-            <thead><tr><th>工具</th><th>说明</th><th>参数</th><th class="right">试跑</th></tr></thead>
+            <thead><tr><th>工具</th><th>说明</th><th>参数</th><th>审批</th><th class="right">操作</th></tr></thead>
             <tbody id="mcpToolRows"></tbody>
           </table>
         </div>
+        <div class="hint" id="mcpGateHint">逐工具审批未开启：所有工具直接可用。打开后当前工具会被当作基线一次性确认，之后新出现的工具默认「待审批」。</div>
         <div class="form-grid">
           <input id="mcpCallArgs" placeholder='试跑参数 JSON，例如 {"path":"D:\\"}'>
         </div>

@@ -358,10 +358,13 @@ function fillMcpForm(it) {
   $("mcpTimeout").value = String(Number(it.timeout) || 30);
   $("mcpRoles").value = it.roles || "";
   $("mcpEnabled").checked = !!it.enabled;
+  $("mcpGate").checked = !!it.tool_gate;
   $("mcpEditorTitle").textContent = `编辑 MCP 服务器：${it.name}`;
   $("mcpEditorHint").textContent = `id=${it.id} · 保存后下一轮对话重新探测工具`;
   $("deleteMcp").disabled = false;
-  $("mcpProbePanel").hidden = true;
+  // 选中服务器就直接把已登记的工具清单摆出来：审批列不用先点「探测工具」才看得到
+  $("mcpProbePanel").hidden = false;
+  refreshMcpTools().catch(() => {});
 }
 
 function blankMcpForm() {
@@ -375,6 +378,7 @@ function blankMcpForm() {
   $("mcpTimeout").value = "30";
   $("mcpRoles").value = "";
   $("mcpEnabled").checked = false;
+  $("mcpGate").checked = false;
   $("mcpEditorTitle").textContent = "新建 MCP 服务器";
   $("mcpEditorHint").textContent = "stdio 例：npx / [\"-y\",\"@modelcontextprotocol/server-filesystem\",\"D:\\\\\"]";
   $("deleteMcp").disabled = true;
@@ -411,16 +415,65 @@ async function probeMcp() {
   $("mcpProbePanel").hidden = false;
   $("mcpToolRows").innerHTML = '<tr><td colspan="4" class="hint">连接中…stdio 首次启动可能要几秒</td></tr>';
   const r = await api(`/api/admin/mcp/${MCP_SELECTED}/probe`, { method: "POST" });
-  MCP_TOOLS = r.tools || [];
+  await refreshMcpTools();
+  $("mcpEditorHint").textContent = `探测完成：${(r.tools || []).length} 个工具 · ${Number(r.dur_ms) || 0} ms`;
+}
+
+const MCP_STATUS = { approved: "已批准", pending: "待审批", rejected: "已驳回" };
+
+async function refreshMcpTools() {
+  if (!MCP_SELECTED) return;
+  const d = await api(`/api/admin/mcp/${MCP_SELECTED}/tools`);
+  MCP_TOOLS = d.tools || [];
+  const gate = !!d.gate;
+  if ($("mcpGate")) $("mcpGate").checked = gate;
+  if ($("mcpGateHint")) {
+    $("mcpGateHint").textContent = gate
+      ? "逐工具审批已开：只有「已批准」的工具会进模型清单；服务器新冒出来的工具默认待审批，需要在这里放行。"
+      : "逐工具审批未开启：所有工具直接可用。打开后当前工具会被当作基线一次性确认，之后新出现的工具默认「待审批」。";
+  }
   $("mcpToolRows").innerHTML = MCP_TOOLS.length
-    ? MCP_TOOLS.map((t) => `<tr>
-        <td><b>${esc(t.name)}</b></td>
+    ? MCP_TOOLS.map((t) => {
+        const badge = t.status === "approved" ? "good" : t.status === "rejected" ? "bad" : "warn";
+        const review = t.status === "approved"
+          ? `<button class="btn small" data-mcp-review="rejected" data-mcp-tool="${esc(t.tool)}">撤销</button>`
+          : `<button class="btn small primary" data-mcp-review="approved" data-mcp-tool="${esc(t.tool)}">批准</button>`;
+        return `<tr>
+        <td><b>${esc(t.tool)}</b></td>
         <td>${esc(t.description || "—")}</td>
-        <td class="hint">${esc(Object.keys((t.inputSchema || {}).properties || {}).join("、") || "—")}</td>
-        <td class="right"><button class="btn small" data-mcp-try="${esc(t.name)}">试跑</button></td>
-      </tr>`).join("")
-    : '<tr><td colspan="4" class="hint">连上了，但这个服务器没有声明任何工具</td></tr>';
-  $("mcpEditorHint").textContent = `探测完成：${MCP_TOOLS.length} 个工具 · ${Number(r.dur_ms) || 0} ms`;
+        <td class="hint">${esc(Object.keys((t.schema || {}).properties || {}).join("、") || "—")}</td>
+        <td><span class="badge ${badge}">${MCP_STATUS[t.status] || esc(t.status)}</span></td>
+        <td class="right">
+          ${review}
+          <button class="btn small" data-mcp-try="${esc(t.tool)}">试跑</button>
+        </td>
+      </tr>`;
+      }).join("")
+    : '<tr><td colspan="5" class="hint">连上了，但这个服务器没有声明任何工具</td></tr>';
+}
+
+async function reviewMcpTool(tool, status) {
+  if (!MCP_SELECTED) throw new Error("先选中服务器");
+  await api(`/api/admin/mcp/${MCP_SELECTED}/tools/${encodeURIComponent(tool)}/review`,
+    { method: "POST", body: JSON.stringify({ status }) });
+  await refreshMcpTools();
+  uiToast(status === "approved" ? `已批准 ${tool}` : `已撤销 ${tool}`);
+}
+
+async function toggleMcpGate(on) {
+  if (!MCP_SELECTED) throw new Error("先保存服务器再开逐工具审批");
+  const r = await api(`/api/admin/mcp/${MCP_SELECTED}/gate`, {
+    method: "POST", body: JSON.stringify({ enabled: !!on }),
+  });
+  await refreshMcpTools();
+  uiToast(on ? `已开启逐工具审批，当前工具按基线放行 ${Number(r.approved) || 0} 个` : "已关闭逐工具审批，所有工具恢复可用");
+}
+
+async function approveAllMcpTools() {
+  if (!MCP_SELECTED) throw new Error("先选中服务器");
+  const r = await api(`/api/admin/mcp/${MCP_SELECTED}/tools/approve-all`, { method: "POST" });
+  await refreshMcpTools();
+  uiToast(`已批准 ${Number(r.approved) || 0} 个工具`);
 }
 
 async function callMcpTool(tool) {
@@ -451,7 +504,23 @@ async function deleteMcpServer() {
   await loadMcpServers();
 }
 
+document.addEventListener("change", (ev) => {
+  if (ev.target.id === "mcpGate") toggleMcpGate(ev.target.checked).catch((e) => {
+    ev.target.checked = !ev.target.checked;
+    uiToast(e.message, "bad");
+  });
+});
+
 document.addEventListener("click", (ev) => {
+  if (ev.target.closest("#mcpApproveAll")) {
+    approveAllMcpTools().catch((e) => uiToast(e.message, "bad"));
+    return;
+  }
+  const review = ev.target.closest("[data-mcp-review]");
+  if (review) {
+    reviewMcpTool(review.dataset.mcpTool, review.dataset.mcpReview).catch((e) => uiToast(e.message, "bad"));
+    return;
+  }
   const edit = ev.target.closest("[data-mcp-edit]");
   if (edit) {
     const hit = MCP_ROWS.find((it) => it.id === Number(edit.dataset.mcpEdit));

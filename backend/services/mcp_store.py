@@ -6,10 +6,10 @@ import time
 from typing import Any
 
 from ..db import execute, fetch_all, fetch_one
-from . import custom_tools, mcp_client
+from . import custom_tools, mcp_client, mcp_tools
 
 FIELDS = ("name", "transport", "command", "args", "url", "headers", "timeout",
-          "roles", "enabled")
+          "roles", "enabled", "tool_gate")
 
 
 def row_out(row: dict[str, Any]) -> dict[str, Any]:
@@ -21,6 +21,7 @@ def row_out(row: dict[str, Any]) -> dict[str, Any]:
     item["args"] = str(item.get("args") or "[]")
     item["headers"] = str(item.get("headers") or "{}")
     item["roles"] = str(item.get("roles") or "")
+    item["tool_gate"] = bool(int(row.get("tool_gate") or 0))
     item["updated_at"] = float(row.get("updated_at") or 0)
     return item
 
@@ -150,5 +151,6 @@ async def remove(sid: int) -> bool:
     if not row:
         return False
     await execute("DELETE FROM mcp_servers WHERE id=?", (int(sid),))
+    await mcp_tools.delete_for_server(int(sid))
     mcp_client.clear_cache(int(sid))
     return True

@@ -20,7 +20,7 @@ from ..config import load_config, save_config
 from ..repo import observability
 from ..security import admin_user
 from ..services import (assist, branding, custom_tools, image_gen, mcp_client,
-                        mcp_store, moderation, presets, secrets_store, skills,
+                        mcp_store, mcp_tools, moderation, presets, secrets_store, skills,
                         smart_routing, upstream)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -1664,6 +1664,82 @@ async def probe_mcp(sid: int, user: dict = Depends(admin_user)):
     dur = int((time.monotonic() - started) * 1000)
     await audit(user, "mcp.probe", row["name"], f"tools={len(tools)} dur={dur}ms")
     return {"ok": True, "tools": tools, "dur_ms": dur}
+
+
+class McpGate(BaseModel):
+    enabled: bool
+
+
+class McpToolReview(BaseModel):
+    status: str = Field(default="approved", max_length=10)
+    note: str = Field(default="", max_length=200)
+
+
+@router.get("/mcp/{sid}/tools")
+async def list_mcp_tools(sid: int, refresh: bool = False,
+                         user: dict = Depends(admin_user)):
+    """工具清单：refresh=true 时先连一次服务器把新工具登记进来。"""
+    row = await mcp_store.get_row(sid)
+    if not row:
+        raise error(404, "MCP 服务器不存在", MCP_SERVER_NOT_FOUND)
+    synced = 0
+    err = ""
+    if refresh:
+        try:
+            tools = await mcp_client.probe(row)
+            synced = await mcp_tools.sync(int(sid), tools)
+        except Exception as exc:  # noqa: BLE001
+            err = str(exc)[:240]
+    return {"gate": bool(row.get("tool_gate")), "tools": await mcp_tools.list_for(int(sid)),
+            "synced": synced, "error": err,
+            "statuses": list(mcp_tools.STATUSES)}
+
+
+@router.post("/mcp/{sid}/gate")
+async def set_mcp_gate(sid: int, body: McpGate, user: dict = Depends(admin_user)):
+    """开逐工具审批：把当前已知工具一次性确认当基线，之后新工具必须单独批。"""
+    row = await mcp_store.get_row(sid)
+    if not row:
+        raise error(404, "MCP 服务器不存在", MCP_SERVER_NOT_FOUND)
+    if body.enabled:
+        try:
+            tools = await mcp_client.probe(row)
+            await mcp_tools.sync(int(sid), tools, baseline=True)
+        except Exception:  # 连不上也允许先开，已有登记照样当基线
+            pass
+        approved = await mcp_tools.gate_on(int(sid))
+    else:
+        await mcp_tools.gate_off(int(sid))
+        approved = 0
+    await audit(user, "mcp.gate", row["name"], f"enabled={body.enabled} approved={approved}")
+    fresh = await mcp_store.get_row(sid)
+    return {"ok": True, "gate": bool((fresh or {}).get("tool_gate")), "approved": approved}
+
+
+@router.post("/mcp/{sid}/tools/approve-all")
+async def approve_all_mcp_tools(sid: int, user: dict = Depends(admin_user)):
+    row = await mcp_store.get_row(sid)
+    if not row:
+        raise error(404, "MCP 服务器不存在", MCP_SERVER_NOT_FOUND)
+    done = await mcp_tools.approve_all(int(sid))
+    await audit(user, "mcp.tool.approve_all", row["name"], f"approved={done}")
+    return {"ok": True, "approved": done}
+
+
+@router.post("/mcp/{sid}/tools/{tool}/review")
+async def review_mcp_tool(sid: int, tool: str, body: McpToolReview,
+                          user: dict = Depends(admin_user)):
+    row = await mcp_store.get_row(sid)
+    if not row:
+        raise error(404, "MCP 服务器不存在", MCP_SERVER_NOT_FOUND)
+    try:
+        await mcp_tools.set_status(int(sid), tool, body.status, body.note)
+    except KeyError as exc:
+        raise error(404, "这个工具还没登记，先刷新工具清单", MCP_SERVER_NOT_FOUND) from exc
+    except ValueError as exc:
+        raise error(400, str(exc), MCP_CONFIG_INVALID) from exc
+    await audit(user, f"mcp.tool.{body.status}", f"{row['name']}/{tool}", body.note)
+    return {"ok": True, "tool": tool, "status": body.status}
 
 
 @router.post("/mcp/{sid}/call")
