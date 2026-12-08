@@ -70,7 +70,10 @@ def test_engine_catalog_has_install_guide(client, admin_token):
     assert tr["one_click"] is True
 
 
-def test_engine_install_rejects_unknown_and_manual(client, admin_token):
+def test_engine_install_rejects_unknown_and_manual(client, admin_token, monkeypatch):
+    # 这台机器上是否真的装了 ComfyUI 不该影响这条断言：把探测结果钉成「都没装」
+    from backend.services import engines
+    monkeypatch.setattr(engines, "status", lambda: {"installed": {}, "platform": ""})
     r = client.post("/api/engines/no-such-engine/install", headers=auth(admin_token))
     assert r.status_code == 404
     r = client.post("/api/engines/comfyui/install", headers=auth(admin_token))

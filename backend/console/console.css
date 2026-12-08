@@ -3091,3 +3091,9 @@ html[data-theme="dark"] .market-search { background: rgba(255,255,255,.04); colo
 .img-divider { display: flex; align-items: center; gap: 10px; margin: 16px 0 10px;
   color: var(--muted); font-size: 12px; }
 .img-divider::before, .img-divider::after { content: ""; flex: 1; height: 1px; background: var(--line-soft); }
+
+/* 精选工作流卡片（创作中心内） */
+.curated { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px;
+  padding: 12px 14px; background: var(--card-2); display: flex; flex-direction: column; gap: 6px; }
+.curated-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.curated-title { font-size: 14px; font-weight: 600; margin-bottom: 2px; }

@@ -23,6 +23,7 @@ class _Server:
         self.fail_first = 0
         self.fail_status = 429
         self.hits = 0
+        self.etag = ""
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -35,6 +36,8 @@ class _Server:
                 self.send_response(code)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Accept-Ranges", "bytes" if outer.ranges else "none")
+                if outer.etag:
+                    self.send_header("ETag", outer.etag)
                 for k, v in (headers or {}).items():
                     self.send_header(k, v)
                 self.end_headers()
@@ -64,6 +67,8 @@ class _Server:
                     self.send_header("Content-Length", str(len(chunk)))
                     self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
                     self.send_header("Accept-Ranges", "bytes")
+                    if outer.etag:
+                        self.send_header("ETag", outer.etag)
                     self.end_headers()
                     self._stream(chunk)
                     return
@@ -237,6 +242,65 @@ def test_settings_persist(tmp_path, monkeypatch):
     downloader._state["settings"] = {}
     again = downloader._settings()
     assert again["limit_mode"] == "mbps"
+
+
+def test_opaque_etag_does_not_abort_and_checksum_is_authoritative(tmp_path: Path):
+    """HF 的 Xet CDN 会把 ETag 填成自己的对象 ID：长得像 SHA-256 但不是文件哈希。
+
+    这种源不能被「ETag 与期望哈希不一致」直接拦死，要靠整文件 SHA-256 说话。
+    """
+    payload = bytes((i * 11) % 241 for i in range(384 * 1024))
+    with _Server(payload) as server:
+        server.etag = "ab" * 32  # 64 位十六进制，但不是这份内容的哈希
+
+        async def run():
+            task = downloader.create({"kind": "https", "url": server.url},
+                                     str(tmp_path / "opaque.bin"), "opaque.bin",
+                                     hashlib.sha256(payload).hexdigest())
+            return await _wait(task["id"])
+
+        done = asyncio.run(run())
+    assert done["state"] == "done", done
+    assert done["etag_is_content_hash"] is False
+    assert done["checksum_ok"] is True
+    assert done["sha256_expect"] == hashlib.sha256(payload).hexdigest()
+    assert "ETag" in done["note"]
+    assert (tmp_path / "opaque.bin").read_bytes() == payload
+
+
+def test_opaque_etag_without_expected_hash_completes_unverified(tmp_path: Path):
+    payload = b"q" * (320 * 1024)
+    with _Server(payload) as server:
+        server.etag = "cd" * 32
+
+        async def run():
+            task = downloader.create({"kind": "https", "url": server.url},
+                                     str(tmp_path / "noexpect.bin"), "noexpect.bin")
+            return await _wait(task["id"])
+
+        done = asyncio.run(run())
+    assert done["state"] == "done", done
+    # 用户没给期望哈希时，ETag 不能被冒充成校验值，否则会平白报校验失败
+    assert done["checksum_ok"] is None
+    assert (tmp_path / "noexpect.bin").read_bytes() == payload
+
+
+def test_etag_matching_expected_hash_is_trusted(tmp_path: Path):
+    payload = b"m" * (256 * 1024)
+    digest = hashlib.sha256(payload).hexdigest()
+    with _Server(payload) as server:
+        server.etag = digest
+
+        async def run():
+            task = downloader.create({"kind": "https", "url": server.url},
+                                     str(tmp_path / "match.bin"), "match.bin", digest)
+            return await _wait(task["id"])
+
+        done = asyncio.run(run())
+    assert done["state"] == "done", done
+    assert done["etag_is_content_hash"] is True
+    assert done["checksum_ok"] is True
+    assert done.get("sha256_from_etag") is not True
 
 
 def test_provider_urls():

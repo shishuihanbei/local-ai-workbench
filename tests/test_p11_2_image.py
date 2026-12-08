@@ -115,6 +115,103 @@ def test_builtin_workflow_shape():
     assert flow["prompt"]["9"]["class_type"] == "SaveImage"
 
 
+# ---------------------------------------------------------------- CPU 跑 ComfyUI 时别被显存闸门挡住
+
+class _FakeClient:
+    pass
+
+
+def _patch_probe(monkeypatch, devices):
+    from backend.services import comfy_adapter
+
+    async def fake_probe(client, base, timeout=8.0):
+        return {"devices": devices}
+
+    monkeypatch.setattr(comfy_adapter, "probe", fake_probe)
+
+
+def test_comfy_runs_on_cpu_when_engine_reports_cpu(monkeypatch):
+    _patch_probe(monkeypatch, [{"type": "cpu", "name": "cpu"}])
+    assert asyncio.run(image_gen._comfy_runs_on_cpu(_FakeClient(), "http://127.0.0.1:8188")) is True
+
+
+def test_comfy_not_cpu_when_engine_has_gpu(monkeypatch):
+    _patch_probe(monkeypatch, [{"type": "cuda", "name": "GeForce RTX 4090"}])
+    assert asyncio.run(image_gen._comfy_runs_on_cpu(_FakeClient(), "http://127.0.0.1:8188")) is False
+
+
+def test_comfy_probe_failure_is_conservative(monkeypatch):
+    from backend.services import comfy_adapter
+
+    async def boom(client, base, timeout=8.0):
+        raise RuntimeError("连不上")
+
+    monkeypatch.setattr(comfy_adapter, "probe", boom)
+    assert asyncio.run(image_gen._comfy_runs_on_cpu(_FakeClient(), "http://127.0.0.1:8188")) is False
+
+
+def test_cpu_comfy_skips_vram_gate(monkeypatch):
+    """975MB 的老卡 + CPU 推理：显存闸门不该再拦，否则永远出不了图。"""
+    from backend.services import gpu_policy
+
+    _patch_probe(monkeypatch, [{"type": "cpu", "name": "cpu"}])
+
+    class Marker:
+        kind = "noop"
+
+    class Gate:
+        kind = "gate"
+
+        def __enter__(self):
+            raise AssertionError("CPU 推理不该走显存闸门")
+
+        def __exit__(self, *exc):
+            return False
+
+        async def __aenter__(self):
+            raise AssertionError("CPU 推理不该走显存闸门")
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(gpu_policy, "noop_session", lambda: Marker())
+    monkeypatch.setattr(gpu_policy, "creation_session", lambda need_mb, owner="", preferred="": Gate())
+    got = asyncio.run(image_gen._comfy_session(_FakeClient(), "http://127.0.0.1:8188", 4096))
+    assert got.kind == "noop"
+
+
+def test_gpu_comfy_still_gated(monkeypatch):
+    from backend.services import gpu_policy
+
+    _patch_probe(monkeypatch, [{"type": "cuda", "name": "GTX 650"}])
+
+    class Marker:
+        def __init__(self, kind):
+            self.kind = kind
+
+    monkeypatch.setattr(gpu_policy, "noop_session", lambda: Marker("noop"))
+    monkeypatch.setattr(gpu_policy, "creation_session",
+                        lambda need_mb, owner="", preferred="": Marker("gate"))
+    got = asyncio.run(image_gen._comfy_session(_FakeClient(), "http://127.0.0.1:8188", 4096))
+    assert got.kind == "gate"
+
+
+def test_remote_comfy_never_gated(monkeypatch):
+    from backend.services import gpu_policy
+
+    _patch_probe(monkeypatch, [{"type": "cuda", "name": "远端卡"}])
+
+    class Marker:
+        def __init__(self, kind):
+            self.kind = kind
+
+    monkeypatch.setattr(gpu_policy, "noop_session", lambda: Marker("noop"))
+    monkeypatch.setattr(gpu_policy, "creation_session",
+                        lambda need_mb, owner="", preferred="": Marker("gate"))
+    got = asyncio.run(image_gen._comfy_session(_FakeClient(), "http://10.0.0.8:8188", 4096))
+    assert got.kind == "noop"
+
+
 # ---------------------------------------------------------------- 探活（只做本地校验）
 
 def test_probe_rejects_unknown_provider():

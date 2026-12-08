@@ -400,6 +400,36 @@ def _ref_bytes(reference: str) -> tuple[bytes, str]:
     return raw, f"ref.{ext}"
 
 
+async def _comfy_runs_on_cpu(client: httpx.AsyncClient, base: str) -> bool:
+    """问一下 ComfyUI 现在挂在哪个设备上。
+
+    跑在 CPU 上（`--cpu`、或这张老卡压根没有可用的 CUDA）时，显存闸门毫无意义：
+    984MB 的老卡也一样能出图，只是慢。探不到就按「不是 CPU」保守处理，闸门照常生效。
+    """
+    from . import comfy_adapter
+
+    try:
+        snap = await comfy_adapter.probe(client, base, timeout=6)
+    except Exception:
+        return False
+    devices = [d for d in (snap.get("devices") or []) if isinstance(d, dict)]
+    if not devices:
+        return False
+    return all((d.get("type") or "").lower() == "cpu" for d in devices)
+
+
+async def _comfy_session(client: httpx.AsyncClient, base: str, need_mb: int,
+                        on_cpu: bool | None = None):
+    """显存闸门只对「真的用显卡」的本机 ComfyUI 生效。"""
+    from . import gpu_policy
+
+    if on_cpu is None:
+        on_cpu = await _comfy_runs_on_cpu(client, base)
+    if not gpu_policy.is_local_url(base) or on_cpu:
+        return gpu_policy.noop_session()
+    return gpu_policy.creation_session(need_mb)
+
+
 async def _comfy_with_reference(client: httpx.AsyncClient, base: str, payload: dict[str, Any],
                                 reference: str, adapter) -> dict[str, Any]:
     """把参考图塞进工作流的 LoadImage 节点。没有这个节点就别硬装成图生图。"""
@@ -581,14 +611,17 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
             elif prov == "comfyui":
                 if not base:
                     raise RuntimeError("还没填 ComfyUI 地址")
+                from . import comfy_adapter
                 from . import gpu_policy
                 need_mb = int(base_cfg.get("vram_mb") or 4096)
-                session = (gpu_policy.creation_session(need_mb)
-                           if gpu_policy.is_local_url(base) else gpu_policy.noop_session())
+                on_cpu = await _comfy_runs_on_cpu(client, base)
+                session = await _comfy_session(client, base, need_mb, on_cpu=on_cpu)
+                if on_cpu:
+                    # CPU 出图没有「90 秒」这种奢侈：512×512/20 步在老 i7 上约 40 秒/步，
+                    # 一张就要十几分钟，宽松给到 20 分钟，别让默认超时把正常任务判死
+                    timeout = max(int(timeout or 0), 1200)
                 try:
                     async with session:
-                        from . import comfy_adapter
-
                         payload = render_workflow(workflow, prompt=prompt, negative=negative,
                                                   width=width, height=height, steps=steps,
                                                   ckpt=ckpt) if workflow else None

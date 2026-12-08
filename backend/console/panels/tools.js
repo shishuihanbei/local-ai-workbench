@@ -85,6 +85,7 @@ async function loadMediaCenter() {
     return;
   }
   renderMediaCenter(d);
+  loadCurated().catch(() => {});
 }
 
 function renderMediaCenter(d) {
@@ -152,6 +153,107 @@ async function toggleMediaCenter() {
     btn.disabled = false;
     uiToast("开关没存上：" + (e.message || e));
   }
+}
+
+/* ---------- 精选工作流（SD 1.5）：先预检、再下载、下完能直接挂到生图面板 ---------- */
+function curBytes(n) {
+  const v = Number(n) || 0;
+  if (v >= 1073741824) return `${(v / 1073741824).toFixed(2)} GB`;
+  if (v >= 1048576) return `${(v / 1048576).toFixed(1)} MB`;
+  if (v >= 1024) return `${(v / 1024).toFixed(0)} KB`;
+  return `${v.toFixed(0)} B`;
+}
+
+async function loadCurated() {
+  const box = $("mediaCurated");
+  if (!box) return;
+  try {
+    renderCurated(await api("/api/media/curated"));
+  } catch (e) {
+    const sum = $("mediaCuratedSummary");
+    if (sum) sum.textContent = "精选工作流状态读不到：" + (e.message || e);
+  }
+}
+
+function renderCurated(d) {
+  const btnP = $("mediaCuratedPrepare");
+  const btnA = $("mediaCuratedApply");
+  if (!btnP || !btnA) return;
+  const wf = d.workflow || {};
+  const fit = d.fit || {};
+  const file = d.file || {};
+  const dl = d.download || null;
+  const sum = $("mediaCuratedSummary");
+  if (sum) {
+    sum.textContent = `${wf.name || "精选文生图"} · 节点只用核心集（${(wf.nodes || []).join("、")}）· ${curBytes((d.model || {}).bytes)}`;
+  }
+  const fitBox = $("mediaCuratedFit");
+  if (fitBox) {
+    const lv = fit.level || "";
+    const need = (fit.required || {}).vram_mb || 0;
+    const mine = (fit.hardware || {}).vram_mb || 0;
+    if (lv === "block") {
+      fitBox.innerHTML = `<span class="media-verdict bad">跑不动</span> ${esc((fit.reasons || []).join("；"))}；不会去下载模型`;
+    } else if (lv === "warn") {
+      fitBox.innerHTML = `<span class="media-verdict warn">勉强</span> 512×512 建议 ${need}MB 显存，本机 ${mine}MB：${esc((fit.reasons || []).join("；"))}`;
+    } else {
+      fitBox.innerHTML = `<span class="media-verdict ok">够用</span> 512×512、20 步建议 ${need}MB 显存，本机 ${mine}MB`;
+    }
+  }
+  const fileBox = $("mediaCuratedFile");
+  if (fileBox) {
+    const name = (d.model || {}).filename || "模型";
+    const expected = curBytes((d.model || {}).bytes);
+    if (d.ready) {
+      fileBox.textContent = `模型已就绪：${name}（${expected}），sha256 已校验，位置 ${file.path}`;
+    } else if (dl && ["queued", "probing", "running", "paused", "verifying"].includes(dl.state)) {
+      const stateTxt = { queued: "排队", probing: "探测", running: "下载中", paused: "已暂停", verifying: "校验中" }[dl.state] || dl.state;
+      fileBox.textContent = `${stateTxt} ${dl.pct || 0}%（${curBytes(dl.done)} / ${curBytes(dl.total || (d.model || {}).bytes)}${dl.speed ? `，${curBytes(dl.speed)}/s` : ""}）`;
+    } else if (dl && dl.state === "error") {
+      fileBox.textContent = `上次下载失败：${dl.error || "原因没记下来"}；再点一次会重试`;
+    } else {
+      fileBox.textContent = `模型还没下载：${name}（${expected}），点「下载模型」走统一下载器`;
+    }
+  }
+  const blocked = (fit.level || "") === "block";
+  const busy = !!(dl && ["queued", "probing", "running", "paused", "verifying"].includes(dl.state));
+  btnP.disabled = busy;
+  btnP.textContent = d.ready ? "已就绪 · 重新检查" : (busy ? "下载中…" : (blocked ? "这台机器跑不动" : "下载模型"));
+  btnA.disabled = !d.ready;
+  btnA.textContent = d.ready ? "挂到生图面板" : "先下模型";
+}
+
+async function prepareCurated() {
+  const btn = $("mediaCuratedPrepare");
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = "准备中…";
+  try {
+    const d = await api("/api/media/curated/prepare", { method: "POST", body: "{}" });
+    renderCurated(d);
+    uiToast(d.note || "已开始准备精选工作流");
+  } catch (e) {
+    btn.disabled = false;
+    renderCurated(await api("/api/media/curated").catch(() => ({ fit: {}, workflow: {}, model: {}, file: {} })));
+    uiToast(e.message || "准备失败", "bad");
+  }
+  loadMediaCenter().catch(() => {});
+}
+
+async function applyCurated() {
+  const btn = $("mediaCuratedApply");
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = "正在挂…";
+  try {
+    const d = await api("/api/media/curated/apply", { method: "POST", body: "{}" });
+    uiToast(d.note || "已挂到生图面板");
+    if (typeof loadImageConfig === "function") await loadImageConfig();
+  } catch (e) {
+    uiToast(e.message || "挂到生图面板失败", "bad");
+  }
+  btn.disabled = false;
+  loadCurated().catch(() => {});
 }
 
 async function checkVideoCompat() {
@@ -1493,6 +1595,8 @@ document.addEventListener("click", (ev) => {
   }
   if (ev.target.closest("#mediaCenterToggle")) toggleMediaCenter().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#mediaCenterRefresh")) loadMediaCenter().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#mediaCuratedPrepare")) prepareCurated().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#mediaCuratedApply")) applyCurated().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#generateImage")) runImage().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#refreshImage")) loadImageConfig().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#probeImage")) runImageProbe().catch((e) => uiToast(e.message, "bad"));
@@ -1762,6 +1866,7 @@ document.addEventListener("change", (ev) => {
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
 Object.assign(window, { loadToolsAdmin, loadVideoConfig, loadImageConfig, loadMediaLibrary, loadFfmpeg,
   loadMediaManifests, loadMediaCenter, checkVideoCompat, checkImageCompat, syncImgSizeHint,
-  imgSizeFromForm, addPoolService, renderPool, refreshPoolRoute });
+  imgSizeFromForm, addPoolService, renderPool, refreshPoolRoute,
+  loadCurated, prepareCurated, applyCurated, renderCurated });
 
-export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, addPoolService, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imgItemFromForm, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, loadVideoConfig, loadMediaManifests, loadMediaCenter, checkVideoCompat, checkImageCompat, syncImgSizeHint, imgSizeFromForm, clearRef, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, poolRowOp, poolSetMode, poolToggle, probeMcp, readMcpForm, readToolForm, refreshPoolRoute, renderFfmpeg, renderPool, renderPoolPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoItemFromForm };
+export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, addPoolService, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imgItemFromForm, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, loadVideoConfig, loadMediaManifests, loadMediaCenter, loadCurated, prepareCurated, applyCurated, renderCurated, checkVideoCompat, checkImageCompat, syncImgSizeHint, imgSizeFromForm, clearRef, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, poolRowOp, poolSetMode, poolToggle, probeMcp, readMcpForm, readToolForm, refreshPoolRoute, renderFfmpeg, renderPool, renderPoolPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoItemFromForm };

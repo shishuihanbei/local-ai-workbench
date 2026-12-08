@@ -350,8 +350,11 @@ async def wait(client: httpx.AsyncClient, base: str, prompt_id: str, *,
     try:
         while True:
             if time.monotonic() - started > timeout:
+                # 别把自己判死就把队列留给下一个任务：CPU 出图一张十几分钟，
+                # 半途放弃的活必须真停掉，否则后面所有生成都排在它后面
+                await asyncio.shield(cancel(client, b, prompt_id))
                 raise ComfyError(f"等了 {int(timeout)} 秒还没出结果，"
-                                 "工作流可能太重或被别的任务堵着")
+                                 "工作流可能太重或被别的任务堵着（已帮你停掉这个任务）")
             if should_stop and should_stop():
                 await cancel(client, b, prompt_id)
                 raise ComfyError("任务已取消")

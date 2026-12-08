@@ -137,6 +137,7 @@ def _new_task(source: dict[str, Any], dest: Path, name: str, sha256: str = "") -
         "sha256_expect": sha256,
         "sha256_actual": "",
         "checksum_ok": None,
+        "etag_is_content_hash": None,  # None=还没探测；False=源端 ETag 不是文件哈希，只能靠整文件校验
         "probe": {},
         "mirror_used": "",
         "note": "",
@@ -416,11 +417,19 @@ async def _run(task: dict[str, Any]) -> None:
             note = (note + " · 源文件已更新，旧分段已丢弃").strip(" ·")
         task["etag"] = new_etag
         sha = _sha_from_etag(new_etag)
-        if sha:
-            if task.get("sha256_expect") and str(task["sha256_expect"]).lower() != sha:
-                raise ValueError("源文件哈希与任务记录不一致，已停止；正在下载的文件不会写入目标路径")
-            task["sha256_expect"] = sha
+        expect = str(task.get("sha256_expect") or "").lower()
+        if sha and expect and expect != sha:
+            # 有些源把 ETag 填成自家对象 ID（HF 的 Xet CDN、部分镜像都会这样），
+            # 它长得像 SHA-256 但不是文件内容的哈希。这种情况不能当成「源文件被换了」直接中止，
+            # 只把 ETag 标成不可信，真正的判定留给下载完成后的整文件 SHA-256 校验。
+            task["etag_is_content_hash"] = False
+            note = (note + " · 源端 ETag 不是文件哈希，跳过 ETag 校验，下载完再核 SHA-256").strip(" ·")
+        elif sha:
+            task["etag_is_content_hash"] = True
+        # ETag 一概不当校验值：它只在两次探测之间比对，用来发现断点期间源文件被换掉；
+        # 内容是否对得上，只认整文件 SHA-256（用户给了期望值才会校验）。
         task["ranges"] = bool(probe.get("ranges"))
+        task["note"] = note
         task["total"] = int(probe.get("total") or 0)
         task["retries"] = int(task.get("retries") or 0) + int(probe.get("probe_retries") or 0)
         if not task["total"]:
@@ -464,7 +473,8 @@ async def _run(task: dict[str, Any]) -> None:
             # 服务器中途不认 Range：清掉分段，退回单流重来一次
             for seg in task["segments"]:
                 _seg_path(task, seg["i"]).unlink(missing_ok=True)
-            task["segments"], task["note"] = [], (note + " · 服务器不支持 Range，已退回单流")
+            base_note = task.get("note") or note
+            task["segments"], task["note"] = [], (base_note + " · 服务器不支持 Range，已退回单流")
             _save(task)
             await client.aclose()
             _state["_handoff"] = True

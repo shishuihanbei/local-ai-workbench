@@ -2403,6 +2403,21 @@ ollama pull qwen2.5:7b
         </table>
       </div>
       <div class="hint" id="mediaMatrixHint">视频兼容矩阵按本机显存和内存判定；云端项不占本机显卡。判定只说明「跑不跑得动」，不代表一定出得来。</div>
+
+      <div class="curated" id="mediaCurated">
+        <div class="curated-head">
+          <div>
+            <div class="curated-title">精选文生图 · SD 1.5</div>
+            <div class="hint" id="mediaCuratedSummary">正在读精选工作流状态…</div>
+          </div>
+          <div class="row-actions">
+            <button class="btn small" id="mediaCuratedPrepare" disabled>读取中…</button>
+            <button class="btn small primary" id="mediaCuratedApply" disabled>挂到生图面板</button>
+          </div>
+        </div>
+        <div class="hint" id="mediaCuratedFit"></div>
+        <div class="hint" id="mediaCuratedFile"></div>
+      </div>
     </section>
     <section class="panel" id="imagePanel">
       <div class="panel-head">
