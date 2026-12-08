@@ -253,6 +253,8 @@ ADMIN_PATH_PERMISSIONS: list[tuple[str, str]] = [
     ("/api/admin/routes", "routes"),
     ("/api/admin/auth-providers", "auth"),
     ("/api/admin/audit", "audit"),
+    # 诊断包里有日志与配置，导出比"看体检结果"更敏感：单独要求审计权限
+    ("/api/admin/diagnose/bundle", "audit"),
     ("/api/admin/skills", "skills"),
     ("/api/admin/prompts", "prompts"),
     ("/api/admin/front-features", "front"),

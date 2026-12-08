@@ -1,6 +1,6 @@
 /* 控制台 · 一键诊断：把 /api/admin/diagnose 的结果按分组渲染成红黄绿清单 */
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
-import { api } from "../shared/api.js";
+import { api, apiBlob } from "../shared/api.js";
 import { esc, uiToast } from "../shared/dom.js";
 
 "use strict";
@@ -15,9 +15,39 @@ async function loadDiagnosePage() {
     run.dataset.bound = "1";
     run.addEventListener("click", () => runDiagnose());
   }
+  const bundle = q("#diagBundle");
+  if (bundle && !bundle.dataset.bound) {
+    bundle.dataset.bound = "1";
+    bundle.addEventListener("click", () => downloadDiagnoseBundle());
+  }
   const box = q("#diagGroups");
   if (box && !box.dataset.items) {
     box.innerHTML = `<div class="diag-empty">还没有检查结果，点「开始体检」。</div>`;
+  }
+}
+
+/** 生成并下载脱敏诊断包：先 POST 拿文件名，再用 apiBlob 取二进制，避免 cookie/CSRF 干扰。 */
+async function downloadDiagnoseBundle() {
+  const btn = q("#diagBundle");
+  if (btn) { btn.disabled = true; btn.textContent = "正在打包…"; }
+  try {
+    const r = await api("/api/admin/diagnose/bundle", { method: "POST", body: {} });
+    if (!r || !r.name) throw new Error("没拿到诊断包文件名");
+    const { blob } = await apiBlob(`/api/admin/diagnose/bundle/${encodeURIComponent(r.name)}`);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = r.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    const kb = Math.max(1, Math.round((r.size_bytes || blob.size || 0) / 1024));
+    uiToast(`诊断包已下载：${kb} KB，打码 ${r.redactions || 0} 处`);
+  } catch (e) {
+    uiToast(e.message || "诊断包没生成成功", "bad");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "下载诊断包"; }
   }
 }
 
@@ -84,4 +114,4 @@ function renderDiagnose(d) {
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
 Object.assign(window, { loadDiagnosePage });
 
-export { DIAG_ICON, loadDiagnosePage, renderDiagnose, runDiagnose };
+export { DIAG_ICON, downloadDiagnoseBundle, loadDiagnosePage, renderDiagnose, runDiagnose };

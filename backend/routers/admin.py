@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from ..errors import (
@@ -19,9 +20,9 @@ from ..db import MIGRATIONS, audit, execute, fetch_all, fetch_one
 from ..config import load_config, save_config
 from ..repo import observability
 from ..security import admin_user
-from ..services import (assist, branding, custom_tools, image_gen, mcp_client,
-                        mcp_store, mcp_tools, moderation, presets, secrets_store, skills,
-                        smart_routing, upstream)
+from ..services import (assist, branding, custom_tools, diagnose_bundle as diagnose_bundle_service,
+                        image_gen, mcp_client, mcp_store, mcp_tools, moderation, presets,
+                        secrets_store, skills, smart_routing, upstream)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -591,6 +592,34 @@ async def diagnose(user: dict = Depends(admin_user)):
         "worst": sorted((i["status"] for i in items), key=lambda s: order[s])[0] if items else "ok",
     }
     return {"items": items, "summary": summary, "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+
+
+@router.post("/diagnose/bundle")
+async def diagnose_bundle_create(user: dict = Depends(admin_user)):
+    """把这次体检 + 配置 + 日志尾部打成一个脱敏 zip，给人转发用。
+
+    体检结果当场重跑一遍（不读缓存），包里只放脱敏后的文本，不含数据库与聊天正文。
+    """
+    snapshot = await diagnose(user)
+    try:
+        res = diagnose_bundle_service.build(snapshot)
+    except ValueError as exc:
+        raise error(400, str(exc), "diagnose_bundle_too_large")
+    except OSError as exc:
+        raise error(500, f"写诊断包失败：{exc}", "diagnose_bundle_write_failed")
+    await audit(user, "diagnose.bundle", res["name"],
+                f"{res['size_bytes']}B redactions={res['redactions']}")
+    return res
+
+
+@router.get("/diagnose/bundle/{name}")
+async def diagnose_bundle_file(name: str, user: dict = Depends(admin_user)):
+    """下载已生成的诊断包；文件名做全量校验，拒绝路径穿越。"""
+    path = diagnose_bundle_service.resolve(name)
+    if not path:
+        raise error(404, "诊断包不存在或已被清理，请重新生成", "diagnose_bundle_not_found")
+    return FileResponse(path, media_type="application/zip", filename=name)
+
 
 
 @router.get("/requests/{rid}")

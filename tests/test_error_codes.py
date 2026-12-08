@@ -14,7 +14,14 @@ def auth(token: str) -> dict[str, str]:
 
 
 def test_unauthorized_carries_code(client):
-    r = client.get("/api/models")
+    # 共享客户端可能已带着前面用例登录的会话；这条要验"未登录"，先摘 cookie 再还原
+    saved = dict(client.cookies)
+    client.cookies.clear()
+    try:
+        r = client.get("/api/models")
+    finally:
+        for name, value in saved.items():
+            client.cookies.set(name, value)
     assert r.status_code == 401
     body = r.json()
     assert body["code"] == "unauthorized"
