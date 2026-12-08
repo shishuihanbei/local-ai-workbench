@@ -83,6 +83,7 @@ MEDIA_KIND_UNSUPPORTED = "media_kind_unsupported"
 VIDEO_CONFIG_INVALID = "video_config_invalid"
 MEDIA_GENERATE_FAILED = "media_generate_failed"
 MEDIA_CENTER_DISABLED = "media_center_disabled"
+MEDIA_COMFY_FAILED = "media_comfy_failed"
 MEDIA_MODEL_NOT_FIT = "media_model_not_fit"
 MEDIA_MODEL_MISSING = "media_model_missing"
 
@@ -403,6 +404,7 @@ CODE_LABELS: dict[str, str] = {
     "video_config_invalid": "视频生成配置不合法",
     "media_generate_failed": "生成失败，请检查引擎配置或换个提示词再试",
     "media_center_disabled": "创作中心被关掉了：先打开总开关，系统才会下载模型、启动本地引擎",
+    "media_comfy_failed": "本地出图引擎没启动起来：看引擎日志，或在创作中心里点「启动」重试",
     "media_model_not_fit": "这台机器跑不动这个模型：不下载，先换云端或换台机器",
     "media_model_missing": "模型文件还没下载完整，先等它下完",
     "kb_doc_not_found": "知识库文档不存在",
@@ -615,7 +617,7 @@ BUSINESS_CODES = (
     FEEDBACK_TARGET_INVALID, TTS_FAILED, AUDIO_NOT_FOUND,
     MEDIA_JOB_NOT_FOUND, MEDIA_JOB_NOT_RETRYABLE, MEDIA_ASSET_NOT_FOUND,
     MEDIA_FILE_NOT_FOUND, MEDIA_KIND_UNSUPPORTED, VIDEO_CONFIG_INVALID, MEDIA_GENERATE_FAILED,
-    MEDIA_CENTER_DISABLED, MEDIA_MODEL_NOT_FIT, MEDIA_MODEL_MISSING,
+    MEDIA_CENTER_DISABLED, MEDIA_COMFY_FAILED, MEDIA_MODEL_NOT_FIT, MEDIA_MODEL_MISSING,
     KB_DOC_NOT_FOUND, KB_QUOTA_EXCEEDED, KB_EXTRACT_FAILED, KB_IMPORT_FAILED,
     KB_CONTENT_REQUIRED, KB_TITLE_REQUIRED, KB_BACKUP_INVALID,
     KB_SEGMENT_NOT_FOUND, EMBEDDING_UNAVAILABLE,

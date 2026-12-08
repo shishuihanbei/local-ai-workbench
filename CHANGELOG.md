@@ -1,5 +1,32 @@
 # 更新日志
 
+## 0.21.8.0 — 2026-12-08
+
+P14 第四步：ComfyUI 按需启停——不开创作中心就不动它，开了也是「用完就收工」，不再常驻吃内存。
+
+### 新增
+
+- **引擎当受管进程**：新增 `comfy_lifecycle`，装没装（`platforms/comfyui/main.py`）、跑没跑（`/system_stats` 探测）、是不是我们起的（状态文件里的 pid 还活着）三件事分开判断，状态文件落在 `data/comfy/state.json`，日志写 `data/comfy/comfyui.log`。
+- **按需启动**：用户点生成或准备模型时，装好了但没在跑就自动拉起来（`--listen 127.0.0.1 --port 8188`，没有可用 NVIDIA 显卡自动加 `--cpu`），不用用户自己去敲命令；创作中心关着时一律不启动，并明说「创作中心关着」。
+- **空闲自动收工**：默认空闲 30 分钟自动停（`media.comfy_auto_stop_minutes`，0 表示不自动停，上限 24 小时），只停我们自己拉起来的进程，用户手动开的 ComfyUI 不动。
+- **关掉创作中心就立刻停引擎**：总开关一关，顺手把引擎收掉，符合「关着不占资源」。
+- **控制台卡片多一行引擎控制**：精选工作流卡片下显示「运行中 / 没在跑 · CPU 模式 / 版本 / 已空闲 N 分钟」，配「启动 / 停止」按钮和「空闲自动停」下拉（15 分钟 / 30 分钟 / 1 小时 / 不自动停）。
+- **引擎解释器可以指定**：ComfyUI 依赖装在别的虚拟环境里时（真机上就是 `D:\AI\comfyui-env`，而 ComfyUI 目录里没有 venv），自动找会落到工作台自己的解释器，一起来就 `ModuleNotFoundError: No module named 'comfy_aimdo'`。现在卡片里多一个「引擎解释器」输入框，填那个 `python.exe` 路径就存成 `media.comfy_python`；留空则自动挑「真的能 import 到 ComfyUI 依赖」的那个解释器。
+- 新增接口：`GET /api/media/comfy`（状态，顺带做一次空闲收工判定）、`POST /api/media/comfy/start`、`POST /api/media/comfy/stop`、`PUT /api/media/comfy/auto-stop`、`PUT /api/media/comfy/python`；新增错误码 `media_comfy_failed`。
+
+### 修复
+
+- **启动等待不再卡死工作台**：拉引擎时要在 45 秒内轮询 `/system_stats`，原来用的是阻塞的 `time.sleep`，会把整个事件循环钉住；改成 `await asyncio.sleep`，等待期间其它请求照常响应。
+- **要不要 `--cpu` 听 torch 的，不再只看有没有显卡**：真机上的 GTX 650 是 Kepler（sm_30），`nvidia-smi` 认得出显卡，但装的 torch 是 CPU 版，按「有卡就上卡」直接 `AssertionError: Torch not compiled with CUDA enabled` 起不来。现在先问这个解释器里的 `torch.cuda.is_available()`，为假才加 `--cpu`，探不到再退回 `nvidia-smi` 的老办法——换台机器也能自己判断。
+- **不是我们起的进程不许乱停**：状态文件里没有 pid 时，「停止」只做无副作用的礼貌请求，不会去杀用户手动开的 ComfyUI。
+- **启动失败不再是哑巴**：日志里出现 `ModuleNotFoundError` 时，错误文案直接点明「这个解释器缺 ComfyUI 的依赖，去填引擎解释器」。
+
+### 说明
+
+- 自动收工只认「我们起的 + 空闲超阈值」两个条件同时成立，避免把正在排队出图的任务掐掉。
+- 新增 24 条单测覆盖：未安装不启动、关着拒绝启动、已在跑不重复拉起、拉不起来不抛给生成任务、外来进程不自动停、阈值 0 永不自动停、关开关即停、解释器显式指定/不存在拒绝/自动挑能 import 的，以及 5 个接口的成功与失败分支。
+- 真机验收（0.21.8.0，i7-3770 + GTX 650）：手动开的 ComfyUI 状态显示「运行中 · 不是我起的，停止不会动它」；杀掉后点「启动」28 秒拉起（pid 记录在 `data/comfy/state.json`、`started_by_us=true`、`device=cpu`）；点「停止」后 8188 立刻关闭；关掉创作中心总开关，引擎随之停掉、8188 关闭；关着时点启动被拒绝并提示「创作中心关着」。
+
 ## 0.21.7.0 — 2026-12-08
 
 P14 第五步：一个开箱可用的精选文生图工作流，模型走统一高速下载器，硬件不够就不下载。

@@ -86,6 +86,100 @@ async function loadMediaCenter() {
   }
   renderMediaCenter(d);
   loadCurated().catch(() => {});
+  loadComfyLifecycle().catch(() => {});
+}
+
+async function loadComfyLifecycle() {
+  if (!$("mediaComfyState")) return;
+  try {
+    renderComfyLifecycle(await api("/api/media/comfy"));
+  } catch (e) {
+    const box = $("mediaComfyState");
+    if (box) box.textContent = "引擎状态读不到：" + (e.message || e);
+  }
+}
+
+function renderComfyLifecycle(d) {
+  const box = $("mediaComfyState");
+  const start = $("mediaComfyStart");
+  const stop = $("mediaComfyStop");
+  const idle = $("mediaComfyIdle");
+  if (!box) return;
+  const dev = d.device === "cpu" ? "CPU 模式（这台机器没有可用显卡）" : (d.device === "cuda" ? "显卡（" + (d.device_name || "CUDA") + "）" : "");
+  if (!d.installed) {
+    box.textContent = "ComfyUI 还没装：先点上面「下载模型」时会把引擎一起装好";
+  } else if (d.running) {
+    const mine = !!d.started_by_us;
+    box.textContent = `引擎运行中${dev ? " · " + dev : ""}${d.version ? " · 版本 " + d.version : ""}`
+      + `${mine && d.idle_seconds != null ? ` · 已空闲 ${Math.round(d.idle_seconds / 60)} 分钟` : ""}`
+      + `${mine ? "" : "（这个进程不是产品拉起来的，点「停止」不会动它）"}`;
+  } else {
+    box.textContent = `引擎没在跑${dev ? " · " + dev : ""}：出图时会自动拉起，也可以直接点「启动」`;
+  }
+  if (start) { start.disabled = !d.installed || d.running; start.textContent = "启动"; }
+  if (stop) { stop.disabled = !d.running; }
+  if (idle) idle.value = String(d.auto_stop_minutes || 0);
+  const py = $("mediaComfyPython");
+  const pyHint = $("mediaComfyPythonHint");
+  if (py && document.activeElement !== py) py.value = d.python || "";
+  if (pyHint) {
+    pyHint.textContent = d.python
+      ? `引擎解释器：${d.python}`
+      : "引擎解释器：自动找（先看 ComfyUI 目录里的 venv，再看工作台的）";
+  }
+}
+
+async function comfySavePython() {
+  const box = $("mediaComfyPython");
+  if (!box) return;
+  const path = (box.value || "").trim();
+  try {
+    const d = await api("/api/media/comfy/python", { method: "PUT", body: JSON.stringify({ path }) });
+    renderComfyLifecycle(d);
+    uiToast(path ? "解释器已保存" : "已改回自动查找解释器");
+  } catch (e) {
+    uiToast(e.message || "保存解释器失败", "bad");
+  }
+}
+
+async function comfyStart() {
+  const btn = $("mediaComfyStart");
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = "启动中…";
+  try {
+    const d = await api("/api/media/comfy/start", { method: "POST", body: "{}" });
+    renderComfyLifecycle(d);
+    uiToast("ComfyUI 已经起来了");
+  } catch (e) {
+    uiToast(e.message || "启动失败", "bad");
+    renderComfyLifecycle(await api("/api/media/comfy").catch(() => ({ installed: false })));
+  }
+}
+
+async function comfyStop() {
+  const btn = $("mediaComfyStop");
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = "停止中…";
+  try {
+    const d = await api("/api/media/comfy/stop", { method: "POST", body: "{}" });
+    renderComfyLifecycle(d);
+    uiToast("ComfyUI 已停止，显存/内存已释放");
+  } catch (e) {
+    uiToast(e.message || "停止失败", "bad");
+  }
+  loadComfyLifecycle().catch(() => {});
+}
+
+async function comfySetIdle(value) {
+  try {
+    const d = await api("/api/media/comfy/auto-stop", { method: "PUT", body: JSON.stringify({ minutes: Number(value) || 0 }) });
+    renderComfyLifecycle(d);
+    uiToast(Number(value) ? `空闲 ${value} 分钟后自动停` : "已关闭空闲自动停");
+  } catch (e) {
+    uiToast(e.message || "设置失败", "bad");
+  }
 }
 
 function renderMediaCenter(d) {
@@ -1597,6 +1691,9 @@ document.addEventListener("click", (ev) => {
   if (ev.target.closest("#mediaCenterRefresh")) loadMediaCenter().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#mediaCuratedPrepare")) prepareCurated().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#mediaCuratedApply")) applyCurated().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#mediaComfyStart")) comfyStart().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#mediaComfyStop")) comfyStop().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#mediaComfyPythonSave")) comfySavePython().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#generateImage")) runImage().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#refreshImage")) loadImageConfig().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#probeImage")) runImageProbe().catch((e) => uiToast(e.message, "bad"));
@@ -1860,6 +1957,7 @@ document.addEventListener("change", (ev) => {
     else IMG_SIZE_DIRTY = false;
     syncImgSizeHint();
   }
+  if (ev.target.id === "mediaComfyIdle") comfySetIdle(ev.target.value).catch(() => {});
 });
 
 
@@ -1867,6 +1965,6 @@ document.addEventListener("change", (ev) => {
 Object.assign(window, { loadToolsAdmin, loadVideoConfig, loadImageConfig, loadMediaLibrary, loadFfmpeg,
   loadMediaManifests, loadMediaCenter, checkVideoCompat, checkImageCompat, syncImgSizeHint,
   imgSizeFromForm, addPoolService, renderPool, refreshPoolRoute,
-  loadCurated, prepareCurated, applyCurated, renderCurated });
+  loadCurated, prepareCurated, applyCurated, renderCurated, loadComfyLifecycle, renderComfyLifecycle, comfyStart, comfyStop, comfySetIdle, comfySavePython });
 
-export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, addPoolService, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imgItemFromForm, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, loadVideoConfig, loadMediaManifests, loadMediaCenter, loadCurated, prepareCurated, applyCurated, renderCurated, checkVideoCompat, checkImageCompat, syncImgSizeHint, imgSizeFromForm, clearRef, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, poolRowOp, poolSetMode, poolToggle, probeMcp, readMcpForm, readToolForm, refreshPoolRoute, renderFfmpeg, renderPool, renderPoolPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoItemFromForm };
+export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, addPoolService, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imgItemFromForm, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, loadVideoConfig, loadMediaManifests, loadMediaCenter, loadCurated, prepareCurated, applyCurated, renderCurated, loadComfyLifecycle, renderComfyLifecycle, comfyStart, comfyStop, comfySetIdle, comfySavePython, checkVideoCompat, checkImageCompat, syncImgSizeHint, imgSizeFromForm, clearRef, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, poolRowOp, poolSetMode, poolToggle, probeMcp, readMcpForm, readToolForm, refreshPoolRoute, renderFfmpeg, renderPool, renderPoolPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoItemFromForm };

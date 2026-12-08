@@ -3097,3 +3097,8 @@ html[data-theme="dark"] .market-search { background: rgba(255,255,255,.04); colo
   padding: 12px 14px; background: var(--card-2); display: flex; flex-direction: column; gap: 6px; }
 .curated-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .curated-title { font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+.curated-engine { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 4px; flex-wrap: wrap; }
+.curated-engine .row-actions { display: flex; align-items: center; gap: 6px; }
+.mini-select { padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--card-2); color: inherit; font-size: 12px; }

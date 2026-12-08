@@ -2417,6 +2417,28 @@ ollama pull qwen2.5:7b
         </div>
         <div class="hint" id="mediaCuratedFit"></div>
         <div class="hint" id="mediaCuratedFile"></div>
+        <div class="curated-engine">
+          <span class="hint" id="mediaComfyState">正在读 ComfyUI 引擎状态…</span>
+          <span class="row-actions">
+            <button class="btn small" id="mediaComfyStart">启动</button>
+            <button class="btn small" id="mediaComfyStop">停止</button>
+            <label class="hint" for="mediaComfyIdle">空闲自动停</label>
+            <select id="mediaComfyIdle" class="mini-select">
+              <option value="15">15 分钟</option>
+              <option value="30" selected>30 分钟</option>
+              <option value="60">1 小时</option>
+              <option value="0">不自动停</option>
+            </select>
+          </span>
+        </div>
+        <div class="curated-engine">
+          <span class="hint" id="mediaComfyPythonHint">引擎解释器：自动找（先看 ComfyUI 目录里的 venv，再看工作台的）</span>
+          <span class="row-actions">
+            <input id="mediaComfyPython" class="mini-select" style="min-width:260px"
+                   placeholder="依赖装在别的虚拟环境里就填那个 python.exe 路径">
+            <button class="btn small" id="mediaComfyPythonSave">保存解释器</button>
+          </span>
+        </div>
       </div>
     </section>
     <section class="panel" id="imagePanel">

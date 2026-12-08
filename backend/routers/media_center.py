@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from ..db import audit
 from ..errors import MEDIA_CENTER_DISABLED, error
 from ..security import admin_user, current_user
-from ..services import media_center
+from ..services import comfy_lifecycle, media_center
 
 router = APIRouter(prefix="/api/media", tags=["media"])
 
@@ -42,6 +42,9 @@ async def put_center(body: CenterBody, user: dict = Depends(admin_user)) -> dict
     except Exception as exc:
         raise error(400, f"创作中心开关没存上：{str(exc)[:80]}", MEDIA_CENTER_DISABLED) from exc
     await audit(user, "media.center", "开" if body.enabled else "关")
+    if not body.enabled:
+        # 关掉创作中心，就顺手停掉我们自己拉起来的 ComfyUI：关着不占资源才叫真关
+        await comfy_lifecycle.on_center_disabled()
     data = await media_center.status()
     data["matrix"] = media_center.matrix()
     return data

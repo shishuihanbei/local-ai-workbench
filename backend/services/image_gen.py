@@ -613,6 +613,10 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
                     raise RuntimeError("还没填 ComfyUI 地址")
                 from . import comfy_adapter
                 from . import gpu_policy
+                if gpu_policy.is_local_url(base):
+                    # 按需启动：装好了但没在跑就别让用户自己去敲命令；创作中心关着就不动它
+                    from . import comfy_lifecycle
+                    await comfy_lifecycle.ensure_running(reason="image")
                 need_mb = int(base_cfg.get("vram_mb") or 4096)
                 on_cpu = await _comfy_runs_on_cpu(client, base)
                 session = await _comfy_session(client, base, need_mb, on_cpu=on_cpu)
@@ -640,6 +644,9 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
                             timeout=max(60, timeout), on_progress=on_progress)
                         images = [x["url"] for x in found if x.get("type") != "temp"]
                         note = f"ComfyUI · {base}（WebSocket 进度 + /history 取图）"
+                    if gpu_policy.is_local_url(base):
+                        from . import comfy_lifecycle
+                        await comfy_lifecycle.touch()
                 except gpu_policy.GpuBusy as exc:
                     raise RuntimeError(str(exc)) from exc
             elif prov == "sdwebui":
