@@ -13,7 +13,7 @@ from ..errors import (
 )
 from ..db import audit
 from ..security import admin_user
-from ..services import agent_link, agent_tls, cluster, secrets_store
+from ..services import agent_link, agent_tls, cluster, cluster_preflight, secrets_store
 
 router = APIRouter(prefix="/api/admin/cluster", tags=["cluster"])
 
@@ -76,6 +76,14 @@ class PoolPatch(BaseModel):
     members: list[MemberBody] | None = None
 
 
+class ShardBody(BaseModel):
+    node_ids: list[int] = Field(default_factory=list)
+    engine: str = "vllm"
+    tp: int = 1
+    pp: int = 1
+    samples: int = 5
+
+
 def _public_pool(p: dict) -> dict:
     if not p:
         return {}
@@ -111,6 +119,42 @@ async def overview(user: dict = Depends(admin_user)):
                 {"key": "weighted_least", "label": "加权最少连接"},
                 {"key": "round_robin", "label": "轮询"},
             ]}
+
+
+@router.get("/shard")
+async def shard_home(user: dict = Depends(admin_user)):
+    """跨节点分片预检的入口数据：引擎兼容矩阵 + 现有节点 + 链路档位。"""
+    nodes = await cluster.list_nodes()
+    return {
+        "engines": cluster_preflight.matrix(),
+        "nodes": cluster_preflight.node_options(nodes),
+        "links": [{"key": k, "label": v} for k, v in cluster_preflight.LINK_LABEL.items()],
+        "limits": {"nodes": 8, "samples": 5, "parallel": 8},
+        "note": "本版只做兼容矩阵与网络预检，不会自动启动 vLLM / llama.cpp 分布式实例；"
+                "1GbE 只适合远程调用与副本池，不能据此承诺分片更快。",
+        "official": "https://docs.vllm.ai/en/latest/serving/parallelism_scaling/",
+    }
+
+
+@router.post("/shard/preflight")
+async def shard_preflight(body: ShardBody, user: dict = Depends(admin_user)):
+    """测一遍节点连通性 / RTT / 链路，给出「能试 / 谨慎 / 不建议」的预检结论。"""
+    ids = [int(x) for x in body.node_ids if int(x or 0) > 0]
+    if len(ids) < 2:
+        raise error(400, "跨节点预检至少选两台节点；单机不需要分片", CLUSTER_BAD_REQUEST)
+    if len(ids) > 8:
+        raise error(400, "一次最多选 8 台节点，别把预检变成压测", CLUSTER_BAD_REQUEST)
+    if not cluster_preflight.engine(body.engine):
+        raise error(400, f"不认识的推理引擎：{body.engine}", CLUSTER_BAD_REQUEST)
+    tp, pp = int(body.tp), int(body.pp)
+    if not (1 <= tp <= 8 and 1 <= pp <= 8):
+        raise error(400, "TP / PP 只能填 1–8", CLUSTER_BAD_REQUEST)
+    samples = int(body.samples or 5)
+    result = await cluster_preflight.preflight(ids, body.engine, tp=tp, pp=pp, samples=samples)
+    await audit(user, "cluster.shard.preflight",
+                detail=f"engine={body.engine} tp={tp} pp={pp} nodes={len(ids)} "
+                       f"verdict={result.get('verdict')}")
+    return result
 
 
 @router.post("/pairing")

@@ -32,6 +32,7 @@ document.addEventListener("click", async (ev) => {
     if (t.id === "clusterPairBtn") { await clusterMakeCode(); return; }
     if (t.id === "clusterTlsSave") { await clusterSaveSecurity(); return; }
     if (t.id === "clusterTlsCa") { await clusterDownloadCa(); return; }
+    if (t.id === "clusterShardRun") { await clusterShardRun(); return; }
     if (t.dataset.clusterNodeCert) {
       if (!await confirmInline("给这个节点签发新证书？下载后旧证书立即失效，代理要解压覆盖并重启才能继续上报。", "签发并下载")) return;
       await clusterDownloadCert(Number(t.dataset.clusterNodeCert));

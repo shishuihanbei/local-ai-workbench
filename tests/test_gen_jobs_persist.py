@@ -20,6 +20,9 @@ UID = 9999
 @pytest.fixture(autouse=True)
 def ensure_jobs_table():
     """有些用例不经过 app 启动，先保证表和索引存在。"""
+    gen_jobs._ACTIVE.clear()
+    gen_jobs._RECENT.clear()
+    gen_jobs._SLOTS.clear()
     con = sqlite3.connect(DATA_DIR / "workbench.db")
     try:
         con.execute("""CREATE TABLE IF NOT EXISTS gen_jobs (
@@ -36,6 +39,7 @@ def ensure_jobs_table():
     yield
     gen_jobs._ACTIVE.clear()
     gen_jobs._RECENT.clear()
+    gen_jobs._SLOTS.clear()
 
 
 def _wipe_memory():

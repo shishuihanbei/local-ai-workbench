@@ -95,6 +95,86 @@ function renderClusterResources(stats) {
     + `<span class="hint">只合计在线且上报遥测的节点，不含本机单机资源</span>`;
 }
 
+function renderClusterShardHome(d) {
+  const sel = $("clusterShardEngine");
+  const box = $("clusterShardNodes");
+  if (!sel || !box) return;
+  const data = d || {};
+  const engines = data.engines || [];
+  const prev = sel.value;
+  sel.innerHTML = engines.map((e) => {
+    const tag = e.blocked ? "（默认禁止当生产入口）" : "";
+    return `<option value="${esc(e.key)}">${esc(e.name)} · ${esc(e.status_label)}${esc(tag)}</option>`;
+  }).join("");
+  if (engines.some((e) => e.key === prev)) sel.value = prev;
+
+  const nodes = data.nodes || [];
+  if (!nodes.length) {
+    box.innerHTML = `<p class="hint">还没有节点。先在「节点」面板加入至少两台机器，再回来做跨节点预检。</p>`;
+    return;
+  }
+  box.innerHTML = `<div class="cluster-shard-node-head">选择参与预检的节点（至少两台）</div>`
+    + nodes.map((n) => {
+      const link = n.link || {};
+      const linkText = link.class === "unknown" ? "链路未知" : `链路 ${link.label}`;
+      return `<label class="checkline cluster-shard-node${n.status === "online" ? "" : " is-off"}">
+        <input type="checkbox" data-shard-node="${esc(String(n.id))}">
+        <span>${esc(n.name || ("节点 " + n.id))}</span>
+        <span class="badge ${n.status === "online" ? "good" : "bad"}">${n.status === "online" ? "在线" : "离线"}</span>
+        <span class="hint">${esc(linkText)}${n.has_agent ? "" : " · 手工节点"}</span>
+      </label>`;
+    }).join("");
+}
+
+function renderClusterShardResult(res) {
+  const box = $("clusterShardResult");
+  if (!box) return;
+  const d = res || {};
+  const verdict = d.verdict || "blocked";
+  const tone = verdict === "ok" ? "good" : (verdict === "warn" ? "warn" : "bad");
+  const vlabel = verdict === "ok" ? "可以试" : (verdict === "warn" ? "谨慎" : "不建议");
+  const checks = d.checks || [];
+  const checkTone = { ok: "good", warn: "warn", bad: "bad" };
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="cluster-shard-summary">
+      <span class="badge ${tone}">${vlabel}</span>
+      <div>${esc(d.summary || "")}</div>
+    </div>
+    ${checks.length ? `<div class="cluster-shard-checks">${checks.map((c) =>
+      `<div class="cluster-shard-check"><span class="badge ${checkTone[c.status] || "unknown"}">${esc(c.label)}</span><span>${esc(c.detail)}</span></div>`).join("")}</div>` : ""}
+    <p class="hint">${esc(d.start_note || "本版只做预检，不启动分布式实例。")}</p>`;
+}
+
+async function clusterShardRun() {
+  const box = $("clusterShardResult");
+  const ids = Array.from(document.querySelectorAll("[data-shard-node]"))
+    .filter((el) => el.checked).map((el) => Number(el.dataset.shardNode)).filter(Boolean);
+  if (ids.length < 2) {
+    uiToast("至少勾两台节点；单机不需要分片", "bad");
+    return;
+  }
+  const payload = {
+    node_ids: ids,
+    engine: $("clusterShardEngine").value,
+    tp: Number($("clusterShardTp").value) || 1,
+    pp: Number($("clusterShardPp").value) || 1,
+    samples: Number($("clusterShardSamples").value) || 5,
+  };
+  if (box) {
+    box.hidden = false;
+    box.innerHTML = `<p class="hint">正在逐台探测……每台打 ${payload.samples} 次小请求，最多几秒。</p>`;
+  }
+  const d = await api("/api/admin/cluster/shard/preflight", {
+    method: "POST", body: JSON.stringify(payload),
+  });
+  renderClusterShardResult(d);
+  uiToast(d.verdict === "bad" ? "预检完成：不建议启动，看下面的红项" :
+    (d.verdict === "warn" ? "预检完成：有警告，先补链路再试" : "预检完成：达到实验起点"),
+    d.verdict === "bad" ? "bad" : (d.verdict === "warn" ? "warn" : "ok"));
+}
+
+
 function renderClusterSecurity(s) {
   const enabled = $("clusterTlsEnabled");
   const enforce = $("clusterTlsEnforce");
@@ -336,15 +416,17 @@ function resetClusterPoolForm() {
 }
 
 async function loadClusterPage() {
-  const [d, sec] = await Promise.all([
+  const [d, sec, shard] = await Promise.all([
     api("/api/admin/cluster"),
     api("/api/admin/cluster/security").catch(() => null),
+    api("/api/admin/cluster/shard").catch(() => null),
   ]);
   S.cluster = d;
   S.clusterSecurity = sec || {};
   renderClusterCards(d.stats || {});
   renderClusterResources(d.stats || {});
   renderClusterSecurity(S.clusterSecurity);
+  renderClusterShardHome(shard || {});
   renderClusterNodes(d.nodes || []);
   renderClusterPools(d.pools || []);
   renderClusterDistribution(d.nodes || []);
@@ -597,6 +679,6 @@ function fillSkillIconSelect() {
 }
 
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
-Object.assign(window, { clusterDefaultMember, clusterDownloadCa, clusterDownloadCert, clusterFillNodeForm, clusterFillPoolForm, clusterMakeCode, clusterPairCommand, clusterProbe, clusterRevokeCert, clusterSaveNode, clusterSavePool, clusterSaveSecurity, fillSkillIconSelect, loadClusterPage, renderClusterMembers, renderClusterPair, renderClusterPending, renderClusterSecurity, resetClusterNodeForm, resetClusterPoolForm });
+Object.assign(window, { clusterDefaultMember, clusterDownloadCa, clusterDownloadCert, clusterFillNodeForm, clusterFillPoolForm, clusterMakeCode, clusterPairCommand, clusterProbe, clusterRevokeCert, clusterSaveNode, clusterSavePool, clusterSaveSecurity, clusterShardRun, fillSkillIconSelect, loadClusterPage, renderClusterMembers, renderClusterPair, renderClusterPending, renderClusterSecurity, resetClusterNodeForm, resetClusterPoolForm });
 
 export { SKILL_ICON_LABELS, clusterDefaultMember, clusterDownloadCa, clusterDownloadCert, clusterFillNodeForm, clusterFillPoolForm, clusterMakeCode, clusterNodeMetrics, clusterPairCommand, clusterProbe, clusterRevokeCert, clusterSaveNode, clusterSavePool, clusterSaveSecurity, clusterStatusBadge, clusterStrategyLabel, fillSkillIconSelect, loadClusterPage, renderClusterCards, renderClusterDistribution, renderClusterEntry, renderClusterMembers, renderClusterNodes, renderClusterPending, renderClusterPair, renderClusterPools, renderClusterSecurity, resetClusterNodeForm, resetClusterPoolForm };

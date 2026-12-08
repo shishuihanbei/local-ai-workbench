@@ -143,13 +143,17 @@ async def measure_node(node: dict[str, Any], samples: int = 5, timeout: float = 
                     await asyncio.sleep(0.12)
     except Exception as exc:
         errors.append(type(exc).__name__)
+    # 第一次要建连接（可能还有 TLS 握手），它的耗时不是稳态 RTT；样本够就丢掉这一次。
+    received = len(rtts)
+    if received >= 2:
+        rtts = rtts[1:]
     result = stats(rtts)
     result.update({
         "ok": bool(rtts),
         "samples": samples,
         "rtts": [round(x, 2) for x in rtts],
         "errors": errors[-3:],
-        "loss_pct": round((samples - len(rtts)) / samples * 100, 1),
+        "loss_pct": round((samples - received) / samples * 100, 1),
     })
     return result
 
@@ -219,9 +223,9 @@ def evaluate(nodes: list[dict[str, Any]], measured: list[dict[str, Any]],
             notes = [f"平均 {avg} ms", f"P95 {net.get('p95_ms')} ms", f"抖动 {jitter} ms", f"丢包 {loss}%"]
             if loss > 0:
                 level = "bad"
-            elif avg is not None and avg > 20:
+            elif avg is not None and avg > 80:
                 level = "bad"
-            elif jitter > 5 or (avg is not None and avg > 5):
+            elif jitter > 20 or (avg is not None and avg > 30):
                 level = "warn"
             _check(checks, f"rtt:{node.get('id')}", f"{name} 网络", level, " · ".join(notes))
         link = links[i]
@@ -252,9 +256,9 @@ def evaluate(nodes: list[dict[str, Any]], measured: list[dict[str, Any]],
             else:
                 est = round((a.get("avg_ms") or 0) + (b.get("avg_ms") or 0), 2)
                 slow = links[i]["class"] if _rank(links[i]["class"]) <= _rank(links[j]["class"]) else links[j]["class"]
-                if slow in ("unknown", "sub-1gbe", "1gbe"):
+                if slow in ("sub-1gbe", "1gbe"):
                     status = "bad"
-                elif est > 30 or slow == "2.5gbe":
+                elif slow == "unknown" or est > 30 or slow == "2.5gbe":
                     status = "warn"
                 else:
                     status = "ok"

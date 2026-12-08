@@ -2202,6 +2202,33 @@ ollama pull qwen2.5:7b
       </section>
     </div>
 
+    <section class="panel" id="clusterShardPanel">
+      <div class="panel-head">
+        <h2>跨节点分片预检（实验）</h2>
+        <div class="panel-tools">
+          <span class="badge unknown">只预检 · 不启动</span>
+          <button class="btn small primary" id="clusterShardRun">开始预检</button>
+        </div>
+      </div>
+      <p class="hint">把一层层切到多台机器，需要同构硬件、引擎官方支持和低延迟网络。这里只列兼容矩阵、测节点连通性与链路，不会替你启动 vLLM / llama.cpp 的分布式实例；1GbE 只能算「不建议跨节点 TP」，不能据此承诺更快。</p>
+      <div class="cluster-shard-form">
+        <label>推理引擎
+          <select id="clusterShardEngine"></select>
+        </label>
+        <label>TP
+          <input id="clusterShardTp" type="number" min="1" max="8" value="2" title="张量并行度">
+        </label>
+        <label>PP
+          <input id="clusterShardPp" type="number" min="1" max="8" value="1" title="流水线并行度">
+        </label>
+        <label>探测次数
+          <input id="clusterShardSamples" type="number" min="2" max="12" value="5" title="每个节点打几次小请求">
+        </label>
+      </div>
+      <div class="cluster-shard-nodes" id="clusterShardNodes"></div>
+      <div class="cluster-shard-result" id="clusterShardResult" hidden></div>
+    </section>
+
     <section class="panel usage-guide">
       <div class="panel-head"><h2>它和「自定义 OpenAI 兼容」的区别</h2><span class="hint">一句话：一个地址 vs 一组地址</span></div>
       <div class="table-wrap">
