@@ -350,6 +350,28 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     name TEXT NOT NULL,
     applied_at REAL NOT NULL
 );
+
+-- 生成任务（图片/视频/语音）：只留最近若干条，任务一结束就从内存落库，重启不丢
+CREATE TABLE IF NOT EXISTS gen_jobs (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    progress INTEGER NOT NULL DEFAULT 0,
+    prompt TEXT,
+    provider TEXT,
+    model TEXT,
+    params TEXT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    media TEXT,
+    error TEXT,
+    stage TEXT,
+    created_at REAL NOT NULL,
+    started_at REAL,
+    finished_at REAL,
+    attempt INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_gen_jobs_created ON gen_jobs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gen_jobs_user ON gen_jobs(user_id, created_at DESC);
 """
 
 KB_SCHEMA = """

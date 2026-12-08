@@ -91,7 +91,7 @@ async def submit_video(body: dict, user: dict = Depends(current_user)):
     model = str(body.get("model") or "")
     size = str(body.get("size") or "")
     seconds = int(body.get("seconds") or 0)
-    job = gen_jobs.submit("video",
+    job = await gen_jobs.submit("video",
                           _video_runner(user, conversation_id, {
                               "provider": provider, "model": model, "size": size,
                               "seconds": seconds, "image": str(body.get("image") or "")}),
@@ -108,7 +108,7 @@ async def test_video(body: dict, user: dict = Depends(admin_user)):
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:
         raise error(400, "先写画面描述", MEDIA_GENERATE_FAILED)
-    job = gen_jobs.submit("video",
+    job = await gen_jobs.submit("video",
                           _video_runner(user, 0, {
                               "provider": body.get("provider"),
                               "service_id": body.get("service_id"),
@@ -178,7 +178,7 @@ async def test_image(body: dict, user: dict = Depends(admin_user)):
                     items.append(got)
         return items
 
-    job = gen_jobs.submit("image", run, prompt=prompt,
+    job = await gen_jobs.submit("image", run, prompt=prompt,
                           provider=str(body.get("provider") or ""),
                           model=str(body.get("model") or ""),
                           user_id=int(user.get("id") or 0), params={"test": True})
@@ -222,40 +222,40 @@ async def submit_audio(body: dict, user: dict = Depends(current_user)):
         raise error(400, "语音合成没有产出文件", TTS_FAILED)
     entry = await _record(entry, user, int(body.get("conversation_id") or 0))
     await audit(user, "media.audio", f"len={len(text)}", f"voice={voice} provider={provider}")
-    return gen_jobs.done("audio", [entry], prompt=text[:200], provider=provider,
+    return await gen_jobs.done("audio", [entry], prompt=text[:200], provider=provider,
                          model=voice, user_id=int(user.get("id") or 0))
 
 
-def _mine(job_id: str, user: dict) -> bool:
+async def _mine(job_id: str, user: dict) -> bool:
     """任务只给自己的主人看；管理员不例外，避免顺手翻别人生成的素材。
 
-    注意：`gen_jobs.get()` 返回的是给前端的快照（不含 user_id），归属必须按 id 查内部表。
+    注意：`gen_jobs.get()` 返回的是给前端的快照（不含 user_id），归属必须按 id 查任务表。
     """
-    return gen_jobs.owner(job_id) == int(user.get("id") or 0)
+    return await gen_jobs.owner(job_id) == int(user.get("id") or 0)
 
 
 @router.get("/jobs")
 async def list_jobs(kind: str = "", limit: int = 30, user: dict = Depends(current_user)):
-    items = gen_jobs.listing(int(user.get("id") or 0), kind=kind, limit=limit)
-    return {"items": items, "stats": gen_jobs.stats()}
+    items = await gen_jobs.listing(int(user.get("id") or 0), kind=kind, limit=limit)
+    return {"items": items, "stats": await gen_jobs.stats()}
 
 
 @router.get("/jobs/{job_id}")
 async def job_detail(job_id: str, user: dict = Depends(current_user)):
-    job = gen_jobs.get(job_id)
-    if not job or not _mine(job_id, user):
+    job = await gen_jobs.get(job_id)
+    if not job or not await _mine(job_id, user):
         raise error(404, "生成任务不存在或已被清理", MEDIA_JOB_NOT_FOUND)
     return job
 
 
 @router.post("/jobs/{job_id}/retry")
 async def retry_job(job_id: str, user: dict = Depends(current_user)):
-    job = gen_jobs.get(job_id)
-    if not job or not _mine(job_id, user):
+    job = await gen_jobs.get(job_id)
+    if not job or not await _mine(job_id, user):
         raise error(404, "生成任务不存在或已被清理", MEDIA_JOB_NOT_FOUND)
     if job["status"] not in ("failed", "cancelled"):
         raise error(409, "只有失败或已取消的任务可以重试", MEDIA_JOB_NOT_RETRYABLE)
-    fresh = gen_jobs.retry(job_id)
+    fresh = await gen_jobs.retry(job_id)
     if not fresh:
         raise error(409, "这个任务已经无法重试（服务可能重启过），请重新提交", MEDIA_JOB_NOT_RETRYABLE)
     return fresh
@@ -263,10 +263,10 @@ async def retry_job(job_id: str, user: dict = Depends(current_user)):
 
 @router.delete("/jobs/{job_id}")
 async def cancel_job(job_id: str, user: dict = Depends(current_user)):
-    job = gen_jobs.get(job_id)
-    if not job or not _mine(job_id, user):
+    job = await gen_jobs.get(job_id)
+    if not job or not await _mine(job_id, user):
         raise error(404, "生成任务不存在或已被清理", MEDIA_JOB_NOT_FOUND)
-    return gen_jobs.cancel(job_id) or job
+    return await gen_jobs.cancel(job_id) or job
 
 
 @router.get("/library")

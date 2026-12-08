@@ -59,24 +59,32 @@ def test_stabilize_keeps_local_items():
 
 def test_gen_jobs_done_and_get():
     entry = media.save_bytes(b"abc", hint="a.mp3", kind="audio")
-    job = gen_jobs.done("audio", [entry], prompt="念一段话")
-    assert job["status"] == "succeeded"
-    assert job["progress"] == 100
-    assert len(job["media"]) == 1
-    assert gen_jobs.get(job["id"])["status"] == "succeeded"
+
+    async def run():
+        job = await gen_jobs.done("audio", [entry], prompt="念一段话")
+        assert job["status"] == "succeeded"
+        assert job["progress"] == 100
+        assert len(job["media"]) == 1
+        return await gen_jobs.get(job["id"])
+
+    assert asyncio.run(run())["status"] == "succeeded"
 
 
 def test_gen_jobs_done_without_media_is_failed():
-    job = gen_jobs.done("audio", [], prompt="p")
+    job = asyncio.run(gen_jobs.done("audio", [], prompt="p"))
     assert job["status"] == "failed"
     assert job["error"]
 
 
 def test_gen_jobs_retry_only_when_failed():
-    failed = gen_jobs.done("audio", [], prompt="p")
-    assert gen_jobs.retry(failed["id"]) is None
-    ok = gen_jobs.done("audio", [media.save_bytes(b"z", hint="x.mp3", kind="audio")], prompt="p")
-    assert gen_jobs.retry(ok["id"]) is None
+    async def run():
+        failed = await gen_jobs.done("audio", [], prompt="p")
+        assert await gen_jobs.retry(failed["id"]) is None
+        ok = await gen_jobs.done("audio", [media.save_bytes(b"z", hint="x.mp3", kind="audio")],
+                                prompt="p")
+        assert await gen_jobs.retry(ok["id"]) is None
+
+    asyncio.run(run())
 
 
 def test_gen_jobs_submit_runs_runner():
@@ -86,13 +94,13 @@ def test_gen_jobs_submit_runs_runner():
             await asyncio.sleep(0)
             return [media.save_bytes(b"zz", hint="v.mp4", kind="video")]
 
-        job = gen_jobs.submit("video", runner, prompt="海边日落")
+        job = await gen_jobs.submit("video", runner, prompt="海边日落")
         for _ in range(60):
             await asyncio.sleep(0.05)
-            snap = gen_jobs.get(job["id"])
+            snap = await gen_jobs.get(job["id"])
             if snap["status"] in ("succeeded", "failed"):
                 return snap
-        return gen_jobs.get(job["id"])
+        return await gen_jobs.get(job["id"])
 
     snap = asyncio.run(run())
     assert snap["status"] == "succeeded"
@@ -104,13 +112,13 @@ def test_gen_jobs_failure_carries_reason():
         async def runner(job):
             raise RuntimeError("引擎没开")
 
-        job = gen_jobs.submit("video", runner, prompt="p")
+        job = await gen_jobs.submit("video", runner, prompt="p")
         for _ in range(60):
             await asyncio.sleep(0.05)
-            snap = gen_jobs.get(job["id"])
+            snap = await gen_jobs.get(job["id"])
             if snap["status"] in ("succeeded", "failed"):
                 return snap
-        return gen_jobs.get(job["id"])
+        return await gen_jobs.get(job["id"])
 
     snap = asyncio.run(run())
     assert snap["status"] == "failed"

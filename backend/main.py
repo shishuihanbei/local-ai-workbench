@@ -76,6 +76,13 @@ async def lifespan(app: FastAPI):
         log.exception("存储目录初始化失败，将使用配置里的原路径")
     await init_db()
     try:
+        from .services import gen_jobs
+        stale = await gen_jobs.recover()
+        if stale:
+            log.info("上次有 %s 个生成任务没跑完，已标成中断（可在任务列表看到原因）", stale)
+    except Exception:
+        log.exception("生成任务收尾失败，历史任务仍可查看")
+    try:
         from .services import prompts as prompt_registry
         seeded = await prompt_registry.seed_defaults(load_config().get("system_prompt") or "")
         if seeded:
