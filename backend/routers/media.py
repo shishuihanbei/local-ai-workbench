@@ -134,7 +134,10 @@ async def test_video(body: dict, user: dict = Depends(admin_user)):
 
 @router.post("/image/test")
 async def test_image(body: dict, user: dict = Depends(admin_user)):
-    """控制台试跑生图：走任务卡，ComfyUI 的采样进度能实时看到，也能中途取消。"""
+    """控制台试跑生图：走任务卡，ComfyUI 的采样进度能实时看到，也能中途取消。
+
+    body 里 count 决定一次几张（1~4），reference 是参考图 data URL —— 有它就图生图。
+    """
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:
         raise error(400, "先写画面描述", MEDIA_GENERATE_FAILED)
@@ -142,10 +145,18 @@ async def test_image(body: dict, user: dict = Depends(admin_user)):
                                        "ckpt", "timeout", "workflow", "tool", "negative")}
     fields["size"] = body.get("size")
     fields["service_id"] = body.get("service_id")
+    try:
+        count = max(1, min(int(body.get("count") or 1), 4))
+    except (TypeError, ValueError):
+        count = 1
+    reference = str(body.get("reference") or "").strip()
+    if reference and not reference.startswith("data:image/"):
+        raise error(400, "参考图只接受本地图片（data URL），别填网址", MEDIA_GENERATE_FAILED)
 
     async def run(job: dict) -> list[dict]:
         result = await image_gen.generate(
             job["prompt"], on_progress=lambda p, s: job.update({"progress": p, "stage": s}),
+            count=count, reference=reference,
             **{k: v for k, v in fields.items() if v not in (None, "", 0)})
         if not result.get("ok"):
             raise RuntimeError(result.get("error") or "生图失败")

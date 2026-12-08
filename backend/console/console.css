@@ -3067,3 +3067,27 @@ html[data-theme="dark"] .market-search { background: rgba(255,255,255,.04); colo
 .media-verdict.ok { color: #2f9e44; }
 .media-verdict.warn { color: #e67700; }
 .media-verdict.bad { color: #c92a2a; }
+
+/* 生图新手表单：大提示词框 + 示例 + 比例/清晰度/张数/参考图 */
+.img-beginner { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 14px; }
+.img-prompt { display: flex; flex-direction: column; gap: 6px; }
+.img-prompt span { font-size: 13px; color: var(--muted); font-weight: 600; }
+.img-prompt textarea { width: 100%; min-height: 78px; padding: 10px 12px; font-size: 14px;
+  line-height: 1.6; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); color: var(--text); resize: vertical; }
+.img-prompt textarea:focus { outline: none; border-color: var(--line-strong); }
+.img-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.img-chip { border: 1px dashed var(--line-strong); background: transparent; color: var(--muted);
+  border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.img-chip:hover { color: var(--text); border-color: var(--line); background: var(--card-2); }
+.img-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.img-opt { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.img-opt select { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--text); font-size: 13px; }
+.img-ref input[type=file] { font-size: 12px; color: var(--muted); }
+.img-ref-preview { display: flex; align-items: center; gap: 10px; }
+.img-ref-preview img { max-width: 120px; max-height: 120px; border-radius: 8px;
+  border: 1px solid var(--line); }
+.img-divider { display: flex; align-items: center; gap: 10px; margin: 16px 0 10px;
+  color: var(--muted); font-size: 12px; }
+.img-divider::before, .img-divider::after { content: ""; flex: 1; height: 1px; background: var(--line-soft); }

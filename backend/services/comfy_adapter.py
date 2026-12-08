@@ -160,6 +160,29 @@ def _node_errors(data: dict[str, Any]) -> str:
     return ""
 
 
+async def upload_image(client: httpx.AsyncClient, base: str, raw: bytes,
+                       filename: str = "ref.png", timeout: float = 30.0) -> str:
+    """把参考图放进 ComfyUI 的 input 目录，返回它给的图片名（给 LoadImage 用）。"""
+    b = base_of(base)
+    try:
+        resp = await client.post(f"{b}/upload/image",
+                                 files={"image": (filename, raw, "image/png")},
+                                 data={"overwrite": "true"}, timeout=timeout)
+    except Exception as exc:
+        raise ComfyError(f"参考图上传失败：{str(exc)[:120]}") from exc
+    if resp.status_code >= 300:
+        raise ComfyError(f"参考图被 ComfyUI 拒收（HTTP {resp.status_code}）："
+                         f"{(resp.text or '')[:160]}")
+    try:
+        data = resp.json()
+    except Exception:
+        data = {}
+    name = str((data or {}).get("name") or "")
+    if not name:
+        raise ComfyError("ComfyUI 上传成功但没返回文件名")
+    return name
+
+
 async def submit(client: httpx.AsyncClient, base: str, payload: dict[str, Any], *,
                  client_id: str = "", timeout: float = 30.0) -> str:
     """提交工作流，返回 prompt_id。校验失败直接抛可读错误。"""

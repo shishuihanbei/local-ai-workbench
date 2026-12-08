@@ -922,13 +922,14 @@ function fillImageEditor(row) {
   if ($("imgBase")) $("imgBase").value = row.base_url || "";
   if ($("imgModel")) $("imgModel").value = row.model || "";
   if ($("imgKey")) $("imgKey").value = "";
-  if ($("imgSize")) $("imgSize").value = row.size || "1024x1024";
+  if ($("imgSize")) $("imgSize").value = row.size || "";
   if ($("imgSteps")) $("imgSteps").value = String(Number(row.steps) || 20);
   if ($("imgTimeout")) $("imgTimeout").value = String(Number(row.timeout) || 90);
   if ($("imgCkpt")) $("imgCkpt").value = row.ckpt || "";
   if ($("imgNegative")) $("imgNegative").value = row.negative || "";
   if ($("imgTool")) $("imgTool").value = row.tool || "";
   if ($("imgWorkflow")) $("imgWorkflow").value = row.workflow || "";
+  adoptSavedSize(row.size);
   IMG_CLEAR_KEY = false;
   syncImageFields();
 }
@@ -956,6 +957,7 @@ async function loadImageConfig() {
   if (!$("imgPool") && !$("imgPresets") && !$("imgProvider")) return;
   const d = await api("/api/admin/image/config");
   fillImageForm(d.config || {});
+  syncImgSizeHint();
 }
 
 function imgItemFromForm() {
@@ -1007,15 +1009,142 @@ async function runImageProbe() {
 async function runImage() {
   const prompt = poolVal("img", "Prompt");
   if (!prompt) throw new Error("先写画面描述");
+  const compat = $("imgCompat");
+  if (compat && compat.dataset.block === "1") {
+    throw new Error("这台机器按当前清晰度跑不动，先往下调一档，或者关掉本机引擎改用云端");
+  }
   const box = $("imagePreview");
   box.innerHTML = '<span class="hint">提交任务…</span>';
   const image = imgItemFromForm();
   delete image.api_key_clear;
   const body = { ...image, prompt, negative: poolRaw("img", "Negative") };
   ["id", "name", "tier", "enabled", "services", "mode", "fixed_id"].forEach((k) => { delete body[k]; });
+  body.size = imgSizeFromForm();
+  body.count = Number(($("imgCount") || {}).value || 1);
+  if (IMG_REF) body.reference = IMG_REF;
   const job = await api("/api/media/image/test", { method: "POST", body: JSON.stringify(body) });
   watchJob(job.id, box, "image");
 }
+
+/* ---------- 新手表单：比例 × 清晰度 → 尺寸，张数，参考图 ---------- */
+
+// 比例与清晰度相乘得到像素；长边按档位封顶，短边按比例缩，避免出现 1365x768 这种怪尺寸
+const IMG_RATIOS = {
+  "1:1": [1, 1], "3:4": [3, 4], "4:3": [4, 3], "16:9": [16, 9], "9:16": [9, 16], "2:3": [2, 3],
+};
+const IMG_QUALITY = { fast: 512, standard: 768, hd: 1024, ultra: 1536 };
+let IMG_REF = "";
+// 高级里的「尺寸」只有在用户自己改过之后才算数；否则一直跟着比例+清晰度算
+let IMG_SIZE_DIRTY = false;
+
+function imgSizeFromForm() {
+  const manual = String(($("imgSize") || {}).value || "").trim();
+  if (IMG_SIZE_DIRTY && /^\d{2,4}\s*[x×*]\s*\d{2,4}$/i.test(manual)) {
+    const [w, h] = manual.split(/[x×*]/i).map((x) => Number(String(x).trim()));
+    if (w >= 64 && h >= 64) return `${w}x${h}`;
+  }
+  const ratio = IMG_RATIOS[($("imgRatio") || {}).value || "1:1"] || [1, 1];
+  const base = IMG_QUALITY[($("imgQuality") || {}).value || "standard"] || 768;
+  const [rw, rh] = ratio;
+  let w, h;
+  if (rw >= rh) { w = base; h = Math.round((base * rh) / rw); }
+  else { h = base; w = Math.round((base * rw) / rh); }
+  w = Math.max(64, Math.round(w / 8) * 8);
+  h = Math.max(64, Math.round(h / 8) * 8);
+  return `${w}x${h}`;
+}
+
+function syncImgSizeHint() {
+  // 没被手改过就把算出来的尺寸写回高级里，保存配置时存的就是这个
+  if (!IMG_SIZE_DIRTY && $("imgSize")) $("imgSize").value = imgSizeFromForm();
+  checkImageCompat().catch(() => {});
+}
+
+function adoptSavedSize(size) {
+  // 读回配置时尽量把「比例 + 清晰度」还原成保存时的样子；对不上就尊重手填尺寸
+  const text = String(size || "").trim();
+  const m = /^(\d{2,4})x(\d{2,4})$/i.exec(text);
+  if (!m) { IMG_SIZE_DIRTY = false; return; }
+  const w = Number(m[1]);
+  const h = Number(m[2]);
+  const ratio = Object.keys(IMG_RATIOS).find((k) => {
+    const [rw, rh] = IMG_RATIOS[k];
+    return Math.abs(w / h - rw / rh) < 0.03;
+  });
+  const base = Math.max(w, h);
+  const quality = Object.keys(IMG_QUALITY).find((k) => Math.abs(IMG_QUALITY[k] - base) <= 16);
+  if (ratio && quality) {
+    if ($("imgRatio")) $("imgRatio").value = ratio;
+    if ($("imgQuality")) $("imgQuality").value = quality;
+    IMG_SIZE_DIRTY = false;
+  } else {
+    IMG_SIZE_DIRTY = true;   // 保存的是自定义尺寸，不能被比例/清晰度悄悄改掉
+  }
+}
+
+async function checkImageCompat() {
+  const box = $("imgCompat");
+  if (!box) return;
+  const size = imgSizeFromForm();
+  const [w, h] = size.split("x").map(Number);
+  const steps = Number(($("imgSteps") || {}).value || 20) || 20;
+  const row = poolFind("img");
+  const prov = (row && row.provider) || "openai";
+  // 云端服务不占本机显存，只有本机引擎才需要预检
+  if (!["comfyui", "sdwebui"].includes(prov)) {
+    box.dataset.block = "0";
+    box.innerHTML = `<span class="hint">将生成 ${size}（云端服务，不占本机显卡）</span>`;
+    return;
+  }
+  try {
+    const r = await api("/api/media/precheck", {
+      method: "POST",
+      body: JSON.stringify({ kind: "image", width: w, height: h, steps }),
+    });
+    const head = r.level === "block" ? "✖ 这台机器跑不动" : (r.level === "warn" ? "⚠ 能试，但可能不稳" : "✔ 这台机器够用");
+    box.dataset.block = r.ok ? "0" : "1";
+    box.innerHTML = `<b>${head}</b> ${size} · 需要约 ${r.required.vram_mb}MB 显存`
+      + (r.reasons && r.reasons.length ? `<br>${r.reasons.map(esc).join("；")}` : "")
+      + ((r.suggestions || []).length ? `<br>建议：${r.suggestions.map(esc).join("；")}` : "");
+  } catch (e) {
+    box.dataset.block = "0";
+    box.textContent = "预检没做成：" + (e.message || e);
+  }
+}
+
+function readRefFile(file) {
+  // 只收图片，限 8MB —— 再大就 base64 塞不进去了
+  if (!file) return;
+  if (!/^image\//.test(file.type || "")) {
+    uiToast("参考图要选图片文件（png / jpg / webp）", "bad");
+    return;
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    uiToast(`参考图 ${(file.size / 1024 / 1024).toFixed(1)}MB，先压到 8MB 以内`, "bad");
+    return;
+  }
+  const rd = new FileReader();
+  rd.onload = () => {
+    IMG_REF = String(rd.result || "");
+    const pv = $("imgRefPreview");
+    if (pv) {
+      pv.hidden = false;
+      pv.innerHTML = `<img src="${IMG_REF}" alt="参考图"><span class="hint">${esc(file.name || "参考图")} · 已用作图生图</span>`;
+    }
+    if ($("imgRefClear")) $("imgRefClear").hidden = false;
+    uiToast("参考图已选好，生成时会走图生图");
+  };
+  rd.onerror = () => uiToast("这张图读不出来，换一张试试", "bad");
+  rd.readAsDataURL(file);
+}
+
+function clearRef() {
+  IMG_REF = "";
+  if ($("imgRefFile")) $("imgRefFile").value = "";
+  if ($("imgRefPreview")) { $("imgRefPreview").hidden = true; $("imgRefPreview").innerHTML = ""; }
+  if ($("imgRefClear")) $("imgRefClear").hidden = true;
+}
+
 
 
 /* ---------------- 视频生成 ---------------- */
@@ -1356,6 +1485,12 @@ async function deleteMedia(id) {
 
 document.addEventListener("click", (ev) => {
   if (ev.target.closest("#saveImage")) saveImageConfig().catch((e) => uiToast(e.message, "bad"));
+  if (ev.target.closest("#imgRefClear")) clearRef();
+  const chip = ev.target.closest("[data-img-example]");
+  if (chip) {
+    if ($("imgPrompt")) $("imgPrompt").value = chip.dataset.imgExample || "";
+    syncImgSizeHint();
+  }
   if (ev.target.closest("#mediaCenterToggle")) toggleMediaCenter().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#mediaCenterRefresh")) loadMediaCenter().catch((e) => uiToast(e.message, "bad"));
   if (ev.target.closest("#generateImage")) runImage().catch((e) => uiToast(e.message, "bad"));
@@ -1613,11 +1748,20 @@ document.addEventListener("change", (ev) => {
   if (ev.target.closest("#vidSize, #vidSeconds, #vidFixed, input[name='vidMode']")) {
     checkVideoCompat().catch(() => {});
   }
+  if (ev.target.id === "imgRefFile") {
+    readRefFile(ev.target.files && ev.target.files[0]);
+  }
+  if (ev.target.closest("#imgRatio, #imgQuality, #imgSteps, #imgSize")) {
+    if (ev.target.id === "imgSize") IMG_SIZE_DIRTY = true;
+    else IMG_SIZE_DIRTY = false;
+    syncImgSizeHint();
+  }
 });
 
 
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
 Object.assign(window, { loadToolsAdmin, loadVideoConfig, loadImageConfig, loadMediaLibrary, loadFfmpeg,
-  loadMediaManifests, addPoolService, renderPool, refreshPoolRoute });
+  loadMediaManifests, loadMediaCenter, checkVideoCompat, checkImageCompat, syncImgSizeHint,
+  imgSizeFromForm, addPoolService, renderPool, refreshPoolRoute });
 
-export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, addPoolService, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imgItemFromForm, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, loadVideoConfig, loadMediaManifests, loadMediaCenter, checkVideoCompat, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, poolRowOp, poolSetMode, poolToggle, probeMcp, readMcpForm, readToolForm, refreshPoolRoute, renderFfmpeg, renderPool, renderPoolPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoItemFromForm };
+export { DEFAULT_TOOL_SCHEMA, IMG_CONFIG, MCP_ROWS, MCP_SELECTED, MCP_TOOLS, TOOL_IS_BUILTIN, TOOL_ROWS, TOOL_SELECTED, TOOL_TEMPLATES, addPoolService, applyToolTemplate, blankMcpForm, blankToolForm, callMcpTool, deleteMcpServer, deleteTool, fillImageForm, fillMcpForm, fillToolForm, fillVideoForm, imgItemFromForm, imgPreset, installFfmpeg, loadFfmpeg, loadImageConfig, loadMcpServers, loadToolCalls, loadToolTemplates, loadToolsAdmin, loadVideoConfig, loadMediaManifests, loadMediaCenter, checkVideoCompat, checkImageCompat, syncImgSizeHint, imgSizeFromForm, clearRef, mcpDeleteBtn, mcpNewBtn, mcpProbeBtn, mcpRefreshBtn, mcpRowHtml, mcpSaveBtn, pollFfmpeg, poolRowOp, poolSetMode, poolToggle, probeMcp, readMcpForm, readToolForm, refreshPoolRoute, renderFfmpeg, renderPool, renderPoolPresets, roleLabel, runImage, runImageProbe, runVideoProbe, saveFfmpegPath, saveImageConfig, saveMcp, saveTool, saveVideoConfig, syncImageFields, syncVideoFields, testTool, toggleTool, toolCallsRefreshBtn, toolNewBtn, toolRefreshBtn, toolRowHtml, toolSaveBtn, toolTemplateSel, toolTestBtn, uniqueToolName, videoItemFromForm };

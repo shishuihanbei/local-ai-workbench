@@ -2411,6 +2411,57 @@ ollama pull qwen2.5:7b
         <div class="row-actions"><button class="btn small" id="refreshImage">刷新</button></div>
       </div>
 
+      <div class="img-beginner" id="imgBeginner">
+        <label class="img-prompt"><span>想画什么</span>
+          <textarea id="imgPrompt" rows="3" placeholder="用一句话说清楚就行，例如：一只橘猫趴在窗台上，午后的阳光，暖色调"></textarea>
+        </label>
+        <div class="img-chips" id="imgChips">
+          <span class="hint">没头绪就点一个：</span>
+          <button type="button" class="img-chip" data-img-example="一只橘猫趴在窗台上，午后阳光，暖色调，浅景深">橘猫</button>
+          <button type="button" class="img-chip" data-img-example="极简风格的产品图，白色背景，柔光，一瓶香水放在石面上">产品图</button>
+          <button type="button" class="img-chip" data-img-example="赛博朋克城市夜景，霓虹灯，雨夜街道，电影感">赛博城市</button>
+          <button type="button" class="img-chip" data-img-example="国风山水，远山淡雾，一叶小舟，水墨留白">国风山水</button>
+        </div>
+        <div class="img-opts">
+          <label class="img-opt"><span>比例</span>
+            <select id="imgRatio">
+              <option value="1:1">正方形 1:1</option>
+              <option value="3:4" selected>竖图 3:4</option>
+              <option value="4:3">横图 4:3</option>
+              <option value="16:9">宽屏 16:9</option>
+              <option value="9:16">手机竖屏 9:16</option>
+              <option value="2:3">海报 2:3</option>
+            </select>
+          </label>
+          <label class="img-opt"><span>清晰度</span>
+            <select id="imgQuality">
+              <option value="fast">快速（出图快，细节少）</option>
+              <option value="standard" selected>标准（日常够用）</option>
+              <option value="hd">高清（慢一些，细节多）</option>
+              <option value="ultra">超清（最慢，最吃显卡）</option>
+            </select>
+          </label>
+          <label class="img-opt"><span>张数</span>
+            <select id="imgCount">
+              <option value="1" selected>1 张</option>
+              <option value="2">2 张</option>
+              <option value="4">4 张</option>
+            </select>
+          </label>
+          <label class="img-opt img-ref"><span>参考图（可选，选了就是图生图）</span>
+            <input id="imgRefFile" type="file" accept="image/png,image/jpeg,image/webp">
+            <button type="button" class="btn small" id="imgRefClear" hidden>移除</button>
+          </label>
+        </div>
+        <div class="img-ref-preview" id="imgRefPreview" hidden></div>
+        <div class="hint" id="imgCompat">填好描述后，这里会显示这台机器跑不跑得动</div>
+        <div class="vid-actions">
+          <button class="btn primary" id="generateImage">开始生成</button>
+          <button class="btn" id="probeImage">测试连接</button>
+          <button class="btn" id="saveImage">保存配置</button>
+        </div>
+      </div>
+      <div class="img-divider"><span>下面是服务配置和高级参数，一般不用动</span></div>
       <div class="svc-pool" id="imgPool"></div>
       <div class="svc-route">
         <label class="svc-mode"><input type="radio" name="imgMode" value="auto"> 自动调度（按描述复杂度挑）</label>
@@ -2447,7 +2498,7 @@ ollama pull qwen2.5:7b
       <details class="vid-adv" id="imgAdvanced">
         <summary>高级设置 · 一般不用动</summary>
         <div class="form-grid">
-          <label class="vid-field"><span>尺寸</span>
+          <label class="vid-field"><span>尺寸（填了就盖过上面的比例+清晰度）</span>
             <input id="imgSize" placeholder="1024x1024" maxlength="20">
           </label>
           <label class="vid-field"><span>步数</span>
@@ -2471,14 +2522,6 @@ ollama pull qwen2.5:7b
         </div>
       </details>
 
-      <div class="form-grid">
-        <textarea id="imgPrompt" class="vid-wide" rows="3" placeholder="试跑用的画面描述，例如：一只橘猫趴在窗台上，午后阳光"></textarea>
-        <div class="vid-actions">
-          <button class="btn primary" id="saveImage">保存配置</button>
-          <button class="btn" id="probeImage">测试连接</button>
-          <button class="btn" id="generateImage">试跑生成</button>
-        </div>
-      </div>
       <span class="hint" id="imageHint">当前没有保存过生图配置</span>
       <div class="img-preview" id="imagePreview"></div>
     </section>

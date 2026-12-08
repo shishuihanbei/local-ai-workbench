@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import time
 from typing import Any, Callable
@@ -372,15 +373,53 @@ def _openai_url(base: str) -> str:
     return base + "/v1/images/generations"
 
 
-def _models_url(base: str) -> str:
-    base = base.rstrip("/")
-    if base.endswith("/v1"):
-        return base + "/models"
-    return base + "/v1/models"
+def _openai_edits_url(base: str) -> str:
+    """同一网关下的图生图（改图）入口：把 generations 换成 edits。"""
+    gen = _openai_url(base)
+    return gen.replace("/images/generations", "/images/edits")
+
+
+def _ref_bytes(reference: str) -> tuple[bytes, str]:
+    """参考图统一成 (字节, 文件名)。只认 data URL；http 地址由调用方先下好。"""
+    ref = (reference or "").strip()
+    if not ref.startswith("data:"):
+        raise RuntimeError("参考图格式不认识：请重新选一张本地图片")
+    head, _, payload = ref.partition(",")
+    mime = "image/png"
+    if ";" in head:
+        mime = head[5:].split(";", 1)[0] or mime
+    ext = {"image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}.get(mime, "png")
+    try:
+        raw = base64.b64decode(payload or "")
+    except Exception as exc:
+        raise RuntimeError(f"参考图解码失败：{str(exc)[:80]}") from exc
+    if not raw:
+        raise RuntimeError("参考图是空的，重选一张")
+    if len(raw) > 12 * 1024 ** 2:
+        raise RuntimeError(f"参考图 {len(raw) / 1024 / 1024:.1f}MB 太大，先压到 12MB 以内")
+    return raw, f"ref.{ext}"
+
+
+async def _comfy_with_reference(client: httpx.AsyncClient, base: str, payload: dict[str, Any],
+                                reference: str, adapter) -> dict[str, Any]:
+    """把参考图塞进工作流的 LoadImage 节点。没有这个节点就别硬装成图生图。"""
+    raw, filename = _ref_bytes(reference)
+    name = await adapter.upload_image(client, base, raw, filename)
+    nodes = payload.get("prompt") or {}
+    ids = [k for k, v in nodes.items()
+           if isinstance(v, dict) and str(v.get("class_type") or "") == "LoadImage"]
+    if not ids:
+        raise RuntimeError(
+            "这个工作流里没有 LoadImage 节点，不能接收参考图；"
+            "可以换一个带参考图节点的工作流，或者去掉参考图改用文生图")
+    for nid in ids:
+        inputs = nodes[nid].setdefault("inputs", {})
+        inputs["image"] = name
+    return payload
 
 
 def _comfy_workflow(prompt: str, negative: str, width: int, height: int,
-                    steps: int, ckpt: str) -> dict[str, Any]:
+                    steps: int, ckpt: str, batch_size: int = 1) -> dict[str, Any]:
     return {
         "prompt": {
             "3": {"class_type": "KSampler", "inputs": {
@@ -390,7 +429,7 @@ def _comfy_workflow(prompt: str, negative: str, width: int, height: int,
                 "latent_image": ["5", 0]}},
             "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
             "5": {"class_type": "EmptyLatentImage",
-                  "inputs": {"width": width, "height": height, "batch_size": 1}},
+                  "inputs": {"width": width, "height": height, "batch_size": max(1, batch_size)}},
             "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
             "7": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["4", 1]}},
             "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
@@ -398,6 +437,14 @@ def _comfy_workflow(prompt: str, negative: str, width: int, height: int,
                   "inputs": {"filename_prefix": "wb", "images": ["8", 0]}},
         }
     }
+
+
+def _models_url(base: str) -> str:
+    base = base.rstrip("/")
+    if base.endswith("/v1"):
+        return base + "/models"
+    return base + "/v1/models"
+
 
 
 def render_workflow(template: str, *, prompt: str, negative: str, width: int, height: int,
@@ -419,9 +466,14 @@ async def generate(prompt: str, *, negative: str = "", size: str = "",
                    steps: int = 0, ckpt: str = "", timeout: int = 0,
                    api_key: str = "", workflow: str = "", tool: str = "",
                    cfg: dict[str, Any] | None = None, service_id: str = "",
+                   count: int = 1, reference: str = "",
                    on_progress: Callable[[int, str], None] | None = None) -> dict[str, Any]:
-    """对外唯一入口：显式指定 provider 就单条跑；没指定就按服务池自动调度。"""
+    """对外唯一入口：显式指定 provider 就单条跑；没指定就按服务池自动调度。
+
+    count：一次要几张（1~4）；reference：参考图 data URL，给了就走图生图。
+    """
     prompt = (prompt or "").strip()
+    count = max(1, min(int(count or 1), 4))
     if not prompt:
         return {"ok": False, "provider": "", "images": [], "dur_ms": 0,
                 "error": "画面描述不能为空", "text": "画面描述不能为空"}
@@ -429,7 +481,8 @@ async def generate(prompt: str, *, negative: str = "", size: str = "",
         return await _generate_one(prompt, negative=negative, size=size, provider=provider,
                                    base_url=base_url, model=model, steps=steps, ckpt=ckpt,
                                    timeout=timeout, api_key=api_key, workflow=workflow,
-                                   tool=tool, cfg=cfg, on_progress=on_progress)
+                                   tool=tool, cfg=cfg, count=count, reference=reference,
+                                   on_progress=on_progress)
     plan = route(prompt, size=size, cfg=cfg, service_id=service_id)
     if not plan["order"]:
         msg = plan["reason"]
@@ -444,7 +497,8 @@ async def generate(prompt: str, *, negative: str = "", size: str = "",
             steps=steps or int(item.get("steps") or 0), ckpt=str(item.get("ckpt") or ""),
             timeout=timeout or int(item.get("timeout") or 0),
             api_key=str(item.get("api_key") or ""), workflow=str(item.get("workflow") or ""),
-            tool=str(item.get("tool") or ""), cfg=cfg, on_progress=on_progress)
+            tool=str(item.get("tool") or ""), cfg=cfg, count=count, reference=reference,
+            on_progress=on_progress)
         if result.get("ok"):
             result["service"] = {"id": item["id"], "name": item["name"],
                                  "provider": item["provider"], "tier": item["tier"]}
@@ -460,7 +514,8 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
                         provider: str = "", base_url: str = "", model: str = "",
                         steps: int = 0, ckpt: str = "", timeout: int = 0,
                         api_key: str = "", workflow: str = "", tool: str = "",
-                        cfg: dict[str, Any] | None = None,
+                        cfg: dict[str, Any] | None = None, count: int = 1,
+                        reference: str = "",
                         on_progress: Callable[[int, str], None] | None = None) -> dict[str, Any]:
     """单条服务的执行体：按引擎分流并统一返回：ok / images / provider / dur_ms / error / text。"""
     base_cfg = current(cfg)
@@ -491,12 +546,22 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
             if prov == "openai":
                 if not base:
                     raise RuntimeError("还没填接口地址")
-                url = _openai_url(base)
-                body: dict[str, Any] = {"prompt": prompt, "size": size, "n": 1,
+                body: dict[str, Any] = {"prompt": prompt, "size": size, "n": max(1, count),
                                         "response_format": "url"}
                 if model:
                     body["model"] = model
-                resp = await client.post(url, json=body, headers=upstream.json_headers(key))
+                if reference:
+                    # 有参考图就走改图入口（/images/edits，multipart）
+                    raw, filename = _ref_bytes(reference)
+                    url = _openai_edits_url(base)
+                    files = {"image": (filename, raw, "image/png")}
+                    data = {k: str(v) for k, v in body.items()}
+                    resp = await client.post(url, data=data, files=files,
+                                             headers=upstream.auth_header(key),
+                                             timeout=max(60, timeout))
+                else:
+                    url = _openai_url(base)
+                    resp = await client.post(url, json=body, headers=upstream.json_headers(key))
                 if resp.status_code >= 300:
                     raise RuntimeError(f"HTTP {resp.status_code}: {(resp.text or '')[:200]}")
                 try:
@@ -511,7 +576,8 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
                         src = "data:image/png;base64," + str(item["b64_json"])
                     if src:
                         images.append(src)
-                note = f"{PROVIDER_LABEL[prov]} · {url}"
+                note = (f"{PROVIDER_LABEL[prov]} · {url}"
+                        + ("（图生图）" if reference else ""))
             elif prov == "comfyui":
                 if not base:
                     raise RuntimeError("还没填 ComfyUI 地址")
@@ -527,7 +593,11 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
                                                   width=width, height=height, steps=steps,
                                                   ckpt=ckpt) if workflow else None
                         payload = payload or _comfy_workflow(prompt, negative, width, height,
-                                                             steps, ckpt)
+                                                             steps, ckpt,
+                                                             batch_size=max(1, count))
+                        if reference:
+                            payload = await _comfy_with_reference(
+                                client, base, payload, reference, comfy_adapter)
                         client_id = comfy_adapter.new_client_id()
                         prompt_id = await comfy_adapter.submit(client, base, payload,
                                                                client_id=client_id,
@@ -542,17 +612,29 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
             elif prov == "sdwebui":
                 if not base:
                     raise RuntimeError("还没填 WebUI 地址")
-                url = base + "/sdapi/v1/txt2img"
-                resp = await client.post(url, json={
-                    "prompt": prompt, "negative_prompt": negative,
-                    "width": width, "height": height, "steps": steps, "batch_size": 1,
-                }, headers=upstream.json_headers(key))
+                if reference:
+                    # 有参考图走图生图：init_images 传 base64，重绘幅度固定 0.65
+                    raw, _ = _ref_bytes(reference)
+                    url = base + "/sdapi/v1/img2img"
+                    resp = await client.post(url, json={
+                        "prompt": prompt, "negative_prompt": negative,
+                        "init_images": [base64.b64encode(raw).decode()],
+                        "denoising_strength": 0.65, "steps": steps,
+                        "width": width, "height": height, "batch_size": max(1, count),
+                    }, headers=upstream.json_headers(key))
+                else:
+                    url = base + "/sdapi/v1/txt2img"
+                    resp = await client.post(url, json={
+                        "prompt": prompt, "negative_prompt": negative,
+                        "width": width, "height": height, "steps": steps,
+                        "batch_size": max(1, count),
+                    }, headers=upstream.json_headers(key))
                 if resp.status_code >= 300:
                     raise RuntimeError(f"HTTP {resp.status_code}: {(resp.text or '')[:200]}")
                 for b64 in (resp.json().get("images") or [])[:4]:
                     if b64:
                         images.append("data:image/png;base64," + str(b64))
-                note = f"SD WebUI · {url}"
+                note = f"SD WebUI · {url}" + ("（图生图）" if reference else "")
             else:  # custom
                 row = await custom_tools.by_name(tool) if tool else None
                 if not row:
@@ -560,7 +642,10 @@ async def _generate_one(prompt: str, *, negative: str = "", size: str = "",
                 if not int(row.get("enabled") or 0):
                     raise RuntimeError(f"自定义工具 {row.get('name')} 已停用")
                 args = {"prompt": prompt, "negative": negative, "size": size,
-                        "width": width, "height": height, "steps": steps, "model": model}
+                        "width": width, "height": height, "steps": steps, "model": model,
+                        "count": max(1, count)}
+                if reference:
+                    args["reference_image"] = reference
                 result = await custom_tools.call(row, args)
                 if not result.get("ok"):
                     raise RuntimeError(str(result.get("error") or "自定义工具调用失败")[:200])
