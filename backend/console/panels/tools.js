@@ -47,7 +47,7 @@ async function loadToolsAdmin() {
     if (hit) fillToolForm(hit);
   }
   if (typeof loadToolCalls === "function") {
-    try { await loadToolCalls(); } catch (e) { /* 调用记录读不到不影响主表 */ }
+    try { await loadToolCalls(); } catch (e) { /* 调用日志读不到不影响主表 */ }
   }
   if (typeof loadMcpServers === "function") {
     try { await loadMcpServers(); } catch (e) { /* MCP 表读不到不影响工具主表 */ }

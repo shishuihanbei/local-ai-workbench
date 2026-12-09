@@ -61,6 +61,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   box-shadow: 0 2px 12px rgba(24, 39, 75, .06);
 }
 .brand { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+.brand-text { min-width: 0; }
+/* 顶栏面包屑：管理分组 › 页面名称；副标题仍保留在下面一行 */
+.brand .crumb {
+  display: flex; align-items: center; gap: 5px;
+  margin: 2px 0 0; font-size: 11.5px; color: var(--text-2); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.crumb #crumbGroup { color: var(--muted); }
+.crumb #crumbName { color: var(--brand-ink); font-weight: 650; }
+.crumb-sep { color: var(--line-strong); }
 .mark {
   width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
   background: linear-gradient(135deg, #5b7cff, #7b5bff); color: #fff;
@@ -1863,29 +1873,60 @@ body.guide-open { overflow: hidden; }
   width: 100%; max-width: 1450px; margin: 0 auto; padding: 0 20px 20px;
 }
 .tabs {
-  position: sticky; top: 80px; z-index: 7;
+  position: sticky; top: 96px; z-index: 7;
   display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: flex-start;
-  width: auto; max-width: none; height: auto; max-height: calc(100vh - 100px);
+  width: auto; max-width: none; height: auto; max-height: calc(100vh - 116px);
   margin: 22px 0 0; padding: 8px 9px 12px; gap: 1px;
   overflow-x: hidden; overflow-y: auto; scrollbar-width: thin;
   border: 1px solid var(--line); border-radius: 14px;
   background: var(--topbar); box-shadow: var(--shadow);
 }
+/* 搜索框吸顶：侧栏滚动到下方分组时搜索框仍然可用，滚过的页签不会从它上面露出来 */
+.nav-sticky {
+  position: sticky; top: -8px; z-index: 3; flex: none;
+  margin: -8px -9px 4px; padding: 8px 9px 6px;
+  background: var(--topbar); border-radius: 14px 14px 0 0;
+}
 .nav-search {
-  position: relative; display: flex; align-items: center; gap: 6px;
-  margin: 2px 2px 9px; padding: 0 8px; height: 32px;
+  position: relative;
+  display: flex; align-items: center; gap: 6px;
+  margin: 0; padding: 0 8px; height: 32px;
   border: 1px solid var(--line); border-radius: 9px; background: var(--panel-soft);
 }
 .nav-search svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.8; }
 .nav-search input { width: 100%; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 12px; }
 .nav-search input::placeholder { color: var(--muted); }
 .nav-search kbd { flex: none; padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font: 9px/1.4 ui-monospace, monospace; background: var(--card); }
+.nav-groups { display: flex; flex-direction: column; }
 .nav-group { display: flex; flex-direction: column; gap: 1px; }
-.nav-group + .nav-group { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line-soft); }
-.nav-group-title {
-  padding: 3px 9px 4px; color: var(--muted); font-size: 10.5px; font-weight: 700;
-  letter-spacing: .07em;
+.nav-group + .nav-group { margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--line-soft); }
+/* 分组标题就是折叠开关：整行可点，右侧箭头指示展开 / 收起 */
+.nav-group-head {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 4px 8px 5px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--muted); font: inherit; font-size: 10.5px; font-weight: 700;
+  letter-spacing: .06em; text-align: left; cursor: pointer;
 }
+.nav-group-head:hover { color: var(--text); background: var(--overlay); }
+.nav-group-head:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.nav-group-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-group-count {
+  flex: none; min-width: 16px; padding: 0 5px; border-radius: 999px;
+  background: var(--overlay); color: var(--muted);
+  font-size: 9.5px; font-weight: 600; letter-spacing: 0; text-align: center;
+}
+.nav-group-caret {
+  flex: none; width: 8px; height: 8px; margin-right: 3px;
+  border-right: 1.4px solid currentColor; border-bottom: 1.4px solid currentColor;
+  transform: rotate(45deg); transition: transform .16s ease; opacity: .85;
+}
+.nav-group.collapsed .nav-group-caret { transform: rotate(-45deg); }
+.nav-group-body { display: flex; flex-direction: column; gap: 1px; }
+.nav-group.collapsed .nav-group-body { display: none; }
+/* 搜索时临时展开全部，只看命中项，不打断用户已保存的折叠偏好 */
+.nav-groups.nav-filtering .nav-group.collapsed .nav-group-body { display: flex; }
+.nav-groups.nav-filtering .nav-group.collapsed .nav-group-caret { opacity: .35; }
+.nav-source { display: none !important; }
 .tab {
   display: flex; align-items: center; width: 100%; min-height: 30px;
   padding: 6px 9px; border: 0; border-bottom: 0; border-radius: 8px;
@@ -1949,6 +1990,10 @@ body.guide-open { overflow: hidden; }
   .nav-mobile-head b { font-size: 13px; }
   .nav-mobile-head .iconbtn { width: 28px; height: 28px; font-size: 19px; line-height: 1; }
   .nav-group + .nav-group { margin-top: 12px; padding-top: 12px; }
+  /* 抽屉里不做折叠：一律展开，避免「点开导航却只看到组标题」 */
+  .nav-group-body { display: flex !important; }
+  .nav-group-caret { display: none; }
+  .nav-group-head { cursor: default; pointer-events: none; padding-left: 6px; }
   .tab { min-height: 38px; font-size: 13px; }
   .backup-hero { padding: 14px 15px; }
   .backup-hero h1, .backup-hero .backup-hero-text h1 { font-size: 18px; }

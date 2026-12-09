@@ -842,7 +842,7 @@ print(resp.choices[0].message.content)`;
       const scope = m.kind === "api" ? "远程 API · 不下载" : (m.kind === "local" ? "本地已下载" : "算力池");
       return `<span title="${esc(m.label)} · ${esc(m.owned_by)} · ${esc(scope)}">${esc(m.id)}</span>`;
     }).join("")
-    : `<span class="empty">暂无可用模型：本地模型要先下载，第三方模型要先在「供应商」启用。</span>`;
+    : `<span class="empty">暂无可用模型：本地模型要先下载，第三方模型要先在「模型供应商」启用。</span>`;
 }
 
 async function loadApi() {

@@ -1,6 +1,7 @@
 /* 控制台外壳：深色模式切换 + Ctrl+K 命令面板。 */
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { esc, uiToast, $ } from "./shared/dom.js";
+import { NAV_GROUPS, TAB_LABEL, GROUP_OF, TAB_META, navGroupLabel, tabMatches } from "./nav-map.js";
 
 const THEME_KEY = "wb_console_theme";
 
@@ -32,14 +33,58 @@ function toggleTheme() {
 /* ---------------------------------------------------------------- 命令面板 */
 const CMD_STATE = { items: [], index: 0, filtered: [] };
 
+/* 最近访问：只存页签 ID，最多 5 个（IA 2.0 要求） */
+const RECENT_KEY = "wb_console_recent_tabs";
+const RECENT_MAX = 5;
+
+function recentTabs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter((x) => typeof x === "string" && TAB_LABEL[x]) : [];
+  } catch (e) { return []; }
+}
+
+function rememberRecentTab(name) {
+  if (!name || !TAB_LABEL[name]) return;
+  const list = recentTabs().filter((x) => x !== name);
+  list.unshift(name);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX))); } catch (e) {}
+}
+window.rememberRecentTab = rememberRecentTab;
+window.recentTabs = recentTabs;
+
+function tabVisible(tab) {
+  const btn = document.querySelector(`#tabs .tab[data-tab="${tab}"]`);
+  return !!btn && !btn.hidden;
+}
+
 function paletteCommands() {
-  const nav = [...document.querySelectorAll("#tabs .tab")].map((t) => ({
-    group: "跳转页面",
-    label: (t.textContent || "").trim(),
-    hint: "页签",
-    icon: "›",
-    run: () => switchTab(t.dataset.tab),
-  })).filter((x) => x.label);
+  const nav = [];
+  const recent = recentTabs();
+  recent.forEach((tab) => {
+    if (!tabVisible(tab)) return;
+    nav.push({
+      group: "最近访问",
+      label: TAB_LABEL[tab],
+      hint: navGroupLabel(tab),
+      icon: "↺",
+      tab,
+      run: () => switchTab(tab),
+    });
+  });
+  NAV_GROUPS.forEach((group) => {
+    group.tabs.forEach((tab) => {
+      if (!TAB_LABEL[tab] || !tabVisible(tab)) return;
+      nav.push({
+        group: group.label,
+        label: TAB_LABEL[tab],
+        hint: group.label,
+        icon: "›",
+        tab,
+        run: () => switchTab(tab),
+      });
+    });
+  });
   const actions = [];
   const push = (label, hint, icon, run, id) => {
     const el = id ? $(id) : null;
@@ -65,7 +110,9 @@ function renderPalette() {
   const q = ($("cmdInput").value || "").trim().toLowerCase();
   const all = paletteCommands();
   const list = q
-    ? all.filter((c) => (c.label + " " + (c.hint || "")).toLowerCase().includes(q))
+    ? all.filter((c) => (c.tab
+      ? tabMatches(c.tab, q)
+      : (c.label + " " + (c.hint || "")).toLowerCase().includes(q)))
     : all;
   CMD_STATE.filtered = list;
   if (CMD_STATE.index >= list.length) CMD_STATE.index = 0;

@@ -71,7 +71,7 @@ function renderHeader(info, status) {
     btn.title = `发现新版本 ${info.latest.tag}，点一下立即更新`;
   } else if (info && info.skipped && info.latest) {
     text.textContent = `已跳过 ${info.latest.tag}`;
-    btn.title = `已跳过这个版本；要去部署页点「取消跳过」或「仍要更新」才会装`;
+    btn.title = `已跳过这个版本；要去引擎与引擎与部署页点「取消跳过」或「仍要更新」才会装`;
   } else if (info) {
     text.textContent = "已是最新";
     btn.title = "已经是最新版本，点一下重新检查";
@@ -493,7 +493,7 @@ function headerUpdateClick() {
     return;
   }
   if (S.update && S.update.skipped && S.update.latest) {
-    uiToast(`已跳过 ${S.update.latest.tag}；去部署页点「仍要更新」可取消跳过`, "warn");
+    uiToast(`已跳过 ${S.update.latest.tag}；去引擎与引擎与部署页点「仍要更新」可取消跳过`, "warn");
     return;
   }
   if (btn) btn.disabled = true;
@@ -506,7 +506,7 @@ function headerUpdateClick() {
     if (S.update && S.update.has_update) {
       applyUpdate();
     } else if (S.update && S.update.skipped && S.update.latest) {
-      uiToast(`已跳过 ${S.update.latest.tag}；去部署页点「仍要更新」可取消跳过`, "warn");
+      uiToast(`已跳过 ${S.update.latest.tag}；去引擎与引擎与部署页点「仍要更新」可取消跳过`, "warn");
     } else {
       uiToast("当前已经是最新版本", "good");
     }

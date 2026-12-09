@@ -130,7 +130,7 @@ function wobRender() {
   $("obWizardModels").innerHTML = group
     ? `<div class="obw-chips">${group.options.map(wobModelChip).join("")}</div>
        <p class="obw-sub">${esc(group.label || "")}${group.why ? `：${esc(group.why)}` : ""}</p>`
-    : `<p class="obw-sub">没有读到模型推荐，可到「部署」页手动处理。</p>`;
+    : `<p class="obw-sub">没有读到模型推荐，可到「引擎与部署」页手动处理。</p>`;
 
   $("obWizardModelDetail").innerHTML = m.tag ? `
     <div class="obw-cols">

@@ -77,7 +77,7 @@ function renderDeployAdvice(hw, platforms) {
       ? (ollamaReady
           ? `<button class="btn small" data-opull="${esc(f.target)}">拉取 ${esc(f.target)}</button>`
           : `<button class="btn small" disabled title="先在下方 Ollama 平台卡点“一键部署”">先部署 Ollama</button>`)
-      : `<button class="btn small ghost" data-advice-models>去模型页</button>`;
+      : `<button class="btn small ghost" data-advice-models>去模型仓库页</button>`;
     const alternates = (f.alternates || []).filter((x) => x.target && x.fit !== "bad");
     return `<div class="advice-model fit-${esc(fitCls)}">
       <div class="advice-model-head"><b>${esc(f.label)}</b><span class="badge ${esc(fitCls)}">${esc(fitLabel)}</span></div>
@@ -341,7 +341,7 @@ function statusBadge(m) {
   }
   if (m.engine === "Ollama") {
     if (m.ollama_pulled) {
-      return `<span class="badge good">已拉取</span>${m.available === false ? `<div class="sub warn-text">本地部署已关闭，去聊天前先在顶栏「部署」开启</div>` : ""}`;
+      return `<span class="badge good">已拉取</span>${m.available === false ? `<div class="sub warn-text">本地部署已关闭，去聊天前先在侧栏「引擎与部署」开启</div>` : ""}`;
     }
     if (st.running) return `<span class="badge ok">拉取中 ${st.pct || 0}%</span>`;
     if (st.resumable || m.ollama_partial) return `<span class="badge warn">已中断 ${st.pct || 0}%</span>`;
@@ -649,7 +649,7 @@ function renderModelRows() {
         if (m.engine_repo) {
           const tip = m.engine_ready
             ? `用 ${m.engine_recommend || "独立引擎"} 下载整仓库到模型目录`
-            : `先在「部署」页安装 ${m.engine_recommend || "独立引擎"}，装好后才能下载`;
+            : `先在「引擎与部署」页安装 ${m.engine_recommend || "独立引擎"}，装好后才能下载`;
           const label = running
             ? tr("下载中…")
             : tr(m.downloaded ? "重新下载" : (failed ? "重试下载" : (m.partial ? "继续下载" : "下载")));
@@ -667,7 +667,7 @@ function renderModelRows() {
             : `<button class="btn small" disabled>下载中…</button>`);
         } else if (!m.downloaded) act.push(`<button class="btn small" data-dl="${esc(m.key)}">${failed ? "重试下载" : (m.partial ? "继续下载" : "下载")}</button>`);
         if (m.downloaded && !m.loaded && m.engine === "llama.cpp" && m.engine_ready === false) {
-          act.push(`<button class="btn small" disabled title="本机未安装 llama.cpp；到「部署」页安装后才能加载这个本地 GGUF">需装 llama.cpp</button>`);
+          act.push(`<button class="btn small" disabled title="本机未安装 llama.cpp；到「引擎与部署」页安装后才能加载这个本地 GGUF">需装 llama.cpp</button>`);
         } else if (m.downloaded && !m.loaded) {
           act.push(`<button class="btn small" data-load="${esc(m.key)}" title="${m.available === false ? "加载模型会重新开启本地部署" : ""}">${m.available === false ? "加载并开启" : "加载"}</button>`);
         }
@@ -1042,7 +1042,7 @@ function renderModels(data) {
 function ollamaPlatform() {
   const info = (S.models && S.models.ollama) || null;
   if (info) return info;
-  // 老接口没有这个字段时退回部署页数据
+  // 老接口没有这个字段时退回引擎与部署页数据
   const list = ((S.deployData && S.deployData.platforms) || S.platforms || []);
   return list.find((x) => x.key === "ollama") || null;
 }
@@ -1069,7 +1069,7 @@ function renderOllamaPull() {
   if (note && p) {
     const base = p.running
       ? `Ollama 服务在跑，模型目录 ${p.models_path || ""}`
-      : (p.installed ? "Ollama 已安装但服务没在跑：先在「部署」页点“启动”，再来拉模型" : "");
+      : (p.installed ? "Ollama 已安装但服务没在跑：先在「引擎与部署」页点“启动”，再来拉模型" : "");
     const partText = (!st.running && partial.bytes && !orphan.bytes) ? ` · ${partial.msg}` : "";
     note.textContent = base + partText;
     note.title = base + partText;
@@ -1078,7 +1078,7 @@ function renderOllamaPull() {
   if (!box.hidden && st.running) pollOllamaWatch();
 }
 
-/* 轻量轮询：只在拉取进行中才真的转起来，避免模型页每 3 秒都多打一个请求 */
+/* 轻量轮询：只在拉取进行中才真的转起来，避免模型仓库页每 3 秒都多打一个请求 */
 async function syncModelCatalogForPull() {
   try {
     const data = await api("/api/models");
@@ -1367,7 +1367,7 @@ function renderAutostart(st) {
 async function loadAutostart() {
   try {
     renderAutostart(await api("/api/system/autostart"));
-  } catch (e) { /* 接口异常不影响部署页其他内容 */ }
+  } catch (e) { /* 接口异常不影响引擎与部署页其他内容 */ }
 }
 
 async function toggleAutostart(on) {
@@ -1428,7 +1428,7 @@ function renderShortcuts(st) {
 async function loadShortcuts() {
   try {
     renderShortcuts(await api("/api/system/shortcuts"));
-  } catch (e) { /* 接口异常不影响部署页其他内容 */ }
+  } catch (e) { /* 接口异常不影响引擎与部署页其他内容 */ }
 }
 
 function renderShortcutMode(st, supported) {
@@ -1565,7 +1565,7 @@ async function refreshLight() {
   if (document.hidden) return;
   try {
     if (S.tab === "models") {
-      // 有下载/拉取任务时 2 秒一次，闲时 30 秒一次：模型页只是看着，不必每 10 秒重建整页。
+      // 有下载/拉取任务时 2 秒一次，闲时 30 秒一次：模型仓库页只是看着，不必每 10 秒重建整页。
       const running = (S.tasks || []).length > 0;
       const gap = running ? 2000 : 30000;
       if (Date.now() - (S.lastModelsAt || 0) < gap) return;

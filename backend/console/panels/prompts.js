@@ -160,7 +160,7 @@ function promptBadgesFor(item) {
   const badges = [];
   if (!item.enabled) badges.push(`<span class="badge off">已停用</span>`);
   if (item.overridden && !item.external) badges.push(`<span class="badge warn">已覆盖默认</span>`);
-  if (item.external_type === "agent") badges.push(`<span class="badge">智能体页维护</span>`);
+  if (item.external_type === "agent") badges.push(`<span class="badge">智能体管理页维护</span>`);
   if (item.kind === "plugin" && item.switch_key) {
     badges.push(`<span class="badge ${item.switch_enabled ? "ok" : "off"}">${esc(item.switch_enabled ? "功能已开启" : "功能已关闭")}</span>`);
   }

@@ -88,7 +88,7 @@ function gpuBlock(gpu) {
   const total = f.mem_total && f.mem_total.v;
   const pct = used && total ? (used / total) * 100 : 0;
   const dxgiNote = dxgi.budget && dxgi.budget.v === null
-    ? `<em class="hint">${esc(dxgi.budget.error || "这张显卡或驱动不提供 WDDM 2.0 显存预算（老卡常见），不是工作台故障；模型页按估算值显示")}</em>` : "";
+    ? `<em class="hint">${esc(dxgi.budget.error || "这张显卡或驱动不提供 WDDM 2.0 显存预算（老卡常见），不是工作台故障；模型仓库页按估算值显示")}</em>` : "";
   return `<section class="perf-card">
     <div class="perf-card-head">
       <h3><span>显卡</span><span>${gpu.index}</span><span>·</span><span>${esc(gpu.name || "未命名")}</span></h3>

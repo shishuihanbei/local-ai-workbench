@@ -4,6 +4,8 @@
  */
 import { token } from "./shared/api.js";
 import { $ } from "./shared/dom.js";
+/* 导航的唯一权威（分组、页签名、别名）都在 nav-map.js，本文件只负责渲染与交互 */
+import { NAV_GROUPS, TAB_LABEL, TAB_ALIASES, TAB_META, GROUP_OF, tabMatches, navSelfCheck } from "./nav-map.js";
 
 /* 管理控制台（后端自带）：硬件探测、平台部署、模型清单与建议 */
 const REMEMBER_USER_KEY = "wb_console_username";
@@ -171,16 +173,136 @@ function updateNavGroups() {
   if (empty) empty.hidden = groups.some((group) => !group.hidden);
 }
 
+/* ------------------------------------------------ 侧边栏渲染（分组 / 折叠 / 搜索） */
+/* 三种状态互不干扰：
+ * 1) 折叠——用户在桌面端手动收起某个分组，记进 localStorage；
+ * 2) 搜索——有查询词时临时展开全部分组，只留命中项；
+ * 3) 抽屉——窄屏用 body.nav-open，折叠状态在这时一律不生效。
+ */
+const NAV_COLLAPSE_KEY = "wb_console_nav_collapsed";
+
+function navCollapsedSet() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NAV_COLLAPSE_KEY) || "[]");
+    return new Set(Array.isArray(raw) ? raw.filter((x) => typeof x === "string") : []);
+  } catch (e) { return new Set(); }
+}
+
+function saveNavCollapsed(set) {
+  try { localStorage.setItem(NAV_COLLAPSE_KEY, JSON.stringify([...set])); } catch (e) {}
+}
+
+function navIsMobile() {
+  try { return window.matchMedia("(max-width: 980px)").matches; } catch (e) { return false; }
+}
+
+function applyNavCollapse() {
+  const collapsed = navCollapsedSet();
+  document.querySelectorAll("#navGroups .nav-group").forEach((group) => {
+    const on = !navIsMobile() && collapsed.has(group.dataset.group);
+    group.classList.toggle("collapsed", on);
+    const head = group.querySelector(".nav-group-head");
+    if (head) head.setAttribute("aria-expanded", on ? "false" : "true");
+  });
+}
+
+function toggleNavGroup(key) {
+  if (!key) return;
+  const set = navCollapsedSet();
+  if (set.has(key)) set.delete(key);
+  else set.add(key);
+  saveNavCollapsed(set);
+  applyNavCollapse();
+}
+
+/* 切页时把所在分组展开，避免「点到了但看不见」 */
+function expandNavGroupOf(tab) {
+  const key = GROUP_OF[tab];
+  if (!key) return;
+  const set = navCollapsedSet();
+  if (!set.has(key)) return;
+  set.delete(key);
+  saveNavCollapsed(set);
+  applyNavCollapse();
+}
+
+/* 把 navSource 里的 39 个按钮按 nav-map 摆进六组；显示名、提示、别名都从这里注入 */
+function renderNav() {
+  const host = $("navGroups");
+  const source = $("navSource");
+  if (!host || !source) return;
+  const buttons = new Map();
+  source.querySelectorAll(".tab").forEach((btn) => { buttons.set(btn.dataset.tab, btn); });
+  host.textContent = "";
+  NAV_GROUPS.forEach((group) => {
+    const section = document.createElement("div");
+    section.className = "nav-group";
+    section.dataset.group = group.key;
+
+    const head = document.createElement("button");
+    head.type = "button";
+    head.className = "nav-group-head";
+    head.dataset.groupToggle = group.key;
+    head.setAttribute("aria-expanded", "true");
+    if (group.hint) head.title = `${group.label}：${group.hint}`;
+    const title = document.createElement("span");
+    title.className = "nav-group-title";
+    title.textContent = group.label;
+    const count = document.createElement("span");
+    count.className = "nav-group-count";
+    count.textContent = String(group.tabs.length);
+    const caret = document.createElement("span");
+    caret.className = "nav-group-caret";
+    caret.setAttribute("aria-hidden", "true");
+    head.appendChild(title);
+    head.appendChild(count);
+    head.appendChild(caret);
+
+    const body = document.createElement("div");
+    body.className = "nav-group-body";
+    group.tabs.forEach((tab) => {
+      const btn = buttons.get(tab);
+      if (!btn) return;
+      const meta = TAB_META[tab] || {};
+      btn.textContent = TAB_LABEL[tab] || tab;
+      btn.title = meta.hint || TAB_LABEL[tab] || tab;
+      btn.dataset.group = group.key;
+      btn.dataset.alias = (TAB_ALIASES[tab] || []).join(" ");
+      if (!btn.getAttribute("type")) btn.setAttribute("type", "button");
+      body.appendChild(btn);
+    });
+
+    section.appendChild(head);
+    section.appendChild(body);
+    host.appendChild(section);
+  });
+  source.hidden = true;
+  applyNavCollapse();
+  const check = navSelfCheck();
+  if (check.problems.length) console.warn("[nav] 导航自检异常", check.problems);
+}
+
 function filterNav() {
   const input = $("navSearch");
   if (!input) return;
   const query = String(input.value || "").trim().toLowerCase();
   document.querySelectorAll("#tabs .tab").forEach((btn) => {
-    const haystack = `${btn.textContent} ${btn.title || ""}`.toLowerCase();
-    btn.classList.toggle("nav-away", !!query && !haystack.includes(query));
+    const hit = tabMatches(btn.dataset.tab, query);
+    btn.classList.toggle("nav-away", !!query && !hit);
   });
+  const host = $("navGroups");
+  if (host) host.classList.toggle("nav-filtering", !!query);
   updateNavGroups();
 }
+
+/* 折叠按钮的点击要在其它模块之前拦下，避免落到「未知按钮」分支 */
+document.addEventListener("click", (ev) => {
+  const head = ev.target.closest("[data-group-toggle]");
+  if (!head) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  toggleNavGroup(head.dataset.groupToggle);
+}, true);
 
 function closeNav() {
   document.body.classList.remove("nav-open");
@@ -215,7 +337,10 @@ function firstAllowedTab() {
   const btn = [...document.querySelectorAll("#tabs .tab")].find((b) => !b.hidden);
   return btn ? btn.dataset.tab : "";
 }
-/* ---- ESM 兼容桥：其它模块仍按老名字调用这些状态与函数 ---- */
-Object.assign(window, { S, MODEL_CATEGORY_ORDER, TAB_MODULES, signedIn, showLogin, showMain, applyBranding, renderWatermark, applyAdminPermissions, updateNavGroups, filterNav, closeNav, openNav, tabAllowed, firstAllowedTab, rememberedConsoleUser, saveConsoleUser });
+/* 模块加载即渲染导航（模块脚本在 DOM 解析完才执行，这里按钮一定已就绪） */
+renderNav();
 
-export { S, MODEL_CATEGORY_ORDER, TAB_MODULES, signedIn, showLogin, showMain, applyBranding, renderWatermark, applyAdminPermissions, updateNavGroups, filterNav, closeNav, openNav, tabAllowed, firstAllowedTab, rememberedConsoleUser, saveConsoleUser };
+/* ---- ESM 兼容桥：其它模块仍按老名字调用这些状态与函数 ---- */
+Object.assign(window, { S, MODEL_CATEGORY_ORDER, TAB_MODULES, signedIn, showLogin, showMain, applyBranding, renderWatermark, applyAdminPermissions, updateNavGroups, filterNav, closeNav, openNav, tabAllowed, firstAllowedTab, rememberedConsoleUser, saveConsoleUser, renderNav, toggleNavGroup, applyNavCollapse, expandNavGroupOf, navIsMobile, navCollapsedSet });
+
+export { S, MODEL_CATEGORY_ORDER, TAB_MODULES, signedIn, showLogin, showMain, applyBranding, renderWatermark, applyAdminPermissions, updateNavGroups, filterNav, closeNav, openNav, tabAllowed, firstAllowedTab, rememberedConsoleUser, saveConsoleUser, renderNav, toggleNavGroup, applyNavCollapse, expandNavGroupOf, navIsMobile, navCollapsedSet };

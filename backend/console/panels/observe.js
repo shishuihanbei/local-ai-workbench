@@ -1,4 +1,4 @@
-/* 控制台 · 概览、调用记录、供应商、路由 | 原 console.js 第 2682–2956 行 */
+/* 控制台 · 概览、调用日志、供应商、路由 | 原 console.js 第 2682–2956 行 */
 /* ---------------------------------------------------------------- 概览 */
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api, token } from "../shared/api.js";
@@ -81,7 +81,7 @@ async function loadDashboard() {
     : `<tr><td colspan="8" style="color:var(--muted)">这段时间没有数据</td></tr>`;
 }
 
-/* ---------------------------------------------------------------- 调用记录 */
+/* ---------------------------------------------------------------- 调用日志 */
 async function loadRequests() {
   const q = new URLSearchParams({ page: S.reqPage, size: 20 });
   if ($("fq").value.trim()) q.set("q", $("fq").value.trim());
@@ -937,7 +937,7 @@ function renderSmartCandidates(items) {
   const box = $("smartCandidates");
   if (!box) return;
   if (!items.length) {
-    box.innerHTML = `<div class="empty">还没有可用模型。先到「模型」或「供应商」页接入至少一个模型。</div>`;
+    box.innerHTML = `<div class="empty">还没有可用模型。先到「模型仓库」或「模型供应商」页接入至少一个模型。</div>`;
     return;
   }
   box.innerHTML = items.map((c) => `
