@@ -1,7 +1,7 @@
 /* 控制台 · 扩展市场：精选目录、自定义源、安装/更新/卸载 */
 /* 安装只把包落到「待审批」，权限仍在技能管理页 / 智能体管理页授予。 */
 import { api } from "../shared/api.js";
-import { $, esc, uiToast } from "../shared/dom.js";
+import { $, confirmInline, esc, uiToast } from "../shared/dom.js";
 
 const TYPE_LABEL = { skill: "技能", agent: "智能体模板" };
 const KIND_LABEL = { inline: "内联", github: "GitHub", url: "直链" };
@@ -183,7 +183,8 @@ async function installMarketItem(slug, type) {
 }
 
 async function removeMarketItem(slug, type) {
-  if (!confirm(`卸载 ${slug}？本地包记录会一起删掉。`)) return;
+  const ok = await confirmInline(`卸载 ${slug}？本地包记录会一起删掉。`, "卸载");
+  if (!ok) return;
   await api(`/api/admin/marketplace/installed/${encodeURIComponent(slug)}?type=${encodeURIComponent(type)}`,
     { method: "DELETE" });
   await loadMarketplacePage();
@@ -275,11 +276,14 @@ document.addEventListener("click", (ev) => {
   }
 
   const del = t.closest("[data-market-reg-del]");
-  if (del && confirm("删除这个源？已安装的扩展不受影响。")) {
-    api(`/api/admin/marketplace/registries/${del.dataset.marketRegDel}`, { method: "DELETE" })
-      .then(() => loadMarketplacePage())
-      .then(() => uiToast("源已删除"))
-      .catch((e) => uiToast(e.message, "bad"));
+  if (del) {
+    confirmInline("删除这个源？已安装的扩展不受影响。", "删除源").then((ok) => {
+      if (!ok) return;
+      api(`/api/admin/marketplace/registries/${del.dataset.marketRegDel}`, { method: "DELETE" })
+        .then(() => loadMarketplacePage())
+        .then(() => uiToast("源已删除"))
+        .catch((e) => uiToast(e.message, "bad"));
+    });
   }
 
   const approve = t.closest("[data-market-approve]");

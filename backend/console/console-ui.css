@@ -16,7 +16,7 @@
   --ui-line-soft: #e7ebf2;
   --ui-text: #18202d;
   --ui-text-2: #4c586c;
-  --ui-muted: #748096;
+  --ui-muted: #5d6a80;
   --ui-brand: #4f6ef7;
   --ui-brand-strong: #3855dc;
   --ui-brand-soft: #edf1ff;
@@ -122,7 +122,7 @@ html[data-theme="light"] {
   --ui-line-soft: #e7ebf2;
   --ui-text: #18202d;
   --ui-text-2: #4c586c;
-  --ui-muted: #748096;
+  --ui-muted: #5d6a80;
   --ui-brand: #4f6ef7;
   --ui-brand-strong: #3855dc;
   --ui-brand-soft: #edf1ff;
@@ -364,6 +364,12 @@ p { color: var(--ui-text-2); }
 .btn:hover { background: var(--ui-surface-3); border-color: var(--ui-line); color: var(--ui-text); }
 .btn.primary { background: var(--ui-brand); border-color: var(--ui-brand); color: #fff; box-shadow: none; }
 .btn.primary:hover { background: var(--ui-brand-strong); border-color: var(--ui-brand-strong); color: #fff; }
+/* 深色主题：亮蓝底 + 白字只有 3.2:1，改成浅底深字，对比度 6.3:1，观感不变 */
+html[data-theme="dark"] .btn.primary { color: #0d1117; }
+html[data-theme="dark"] .btn.primary:hover { color: #0d1117; }
+html[data-theme="dark"] .btn.primary.loading::after { color: #0d1117; }
+/* 浅色主题：资源监控页区间按钮的选中文字原来是 brand 蓝（3.7:1），改用 brand-strong（5.9:1） */
+.perf-toolbar .btn.active { border-color: var(--ui-brand-strong); color: var(--ui-brand-strong); }
 .btn.danger { background: var(--ui-bad); border-color: var(--ui-bad); color: #fff; }
 .btn.danger:hover { background: color-mix(in srgb, var(--ui-bad) 82%, #000); border-color: transparent; }
 .btn.ghost { background: transparent; }
