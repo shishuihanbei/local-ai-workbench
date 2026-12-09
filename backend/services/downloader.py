@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 import httpx
 
-from ..config import load_config, save_config
+from ..config import DATA_DIR, load_config, save_config
 
 SEG_MIN = 8 * 1024 * 1024       # 小于 8MB 不值得切段
 MAX_SEGMENTS = 8
@@ -46,6 +46,77 @@ def root() -> Path:
     (path / "tasks").mkdir(parents=True, exist_ok=True)
     (path / "parts").mkdir(parents=True, exist_ok=True)
     return path
+
+
+# --------------------------------------------------------------------------- 写入路径安全
+BAD_FILENAME_CHARS = set('<>:"/\\|?*')
+WINDOWS_RESERVED = {
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+}
+
+
+def _allowed_roots() -> list[Path]:
+    """下载只允许落到模型目录、平台目录和应用数据目录（含用户自定义 models_dir）。"""
+    cfg = load_config()
+    roots: list[Path] = []
+    for raw in (cfg.get("models_dir"), cfg.get("platforms_dir"), cfg.get("data_dir"), DATA_DIR):
+        if raw:
+            roots.append(Path(str(raw)).resolve(strict=False))
+    return roots
+
+
+def safe_filename(name: str) -> str:
+    """文件名必须是单段、跨平台合法，不能借路径分隔符逃逸目录。"""
+    raw = str(name or "")
+    if not raw.strip():
+        raise ValueError("文件名不能为空")
+    if raw != raw.strip():
+        raise ValueError("文件名首尾不能有空白")
+    if len(raw) > 240:
+        raise ValueError("文件名过长")
+    if raw in (".", ".."):
+        raise ValueError("文件名不合法")
+    if any(ord(c) < 32 for c in raw):
+        raise ValueError("文件名包含控制字符")
+    if any(c in BAD_FILENAME_CHARS for c in raw):
+        raise ValueError("文件名包含路径分隔符或非法字符")
+    if raw.rstrip(" .") != raw:
+        raise ValueError("文件名不能以空格或点结尾")
+    if raw.split(".", 1)[0].upper() in WINDOWS_RESERVED:
+        raise ValueError("文件名是 Windows 保留设备名")
+    return raw
+
+
+def safe_dest(dest: str | Path) -> Path:
+    """校验目标文件：单段合法文件名，且解析后必须位于允许的根目录内。"""
+    text = str(dest or "").strip()
+    if not text:
+        raise ValueError("必须指定保存路径")
+    if any(part == ".." for part in re.split(r"[\\/]+", text)):
+        raise ValueError("保存路径不能包含 ..")
+    if re.match(r"^[A-Za-z]:[^\\/]", text) or text.startswith(("\\\\", "//")):
+        raise ValueError("不允许使用盘符相对路径或网络共享路径")
+    cfg = load_config()
+    base = Path(str(cfg.get("models_dir") or DATA_DIR)).resolve(strict=False)
+    p = Path(text)
+    if not p.is_absolute():
+        p = base / p
+    resolved = p.resolve(strict=False)
+    safe_filename(resolved.name)
+    roots = _allowed_roots()
+    if not any(_is_under(resolved, r) for r in roots):
+        raise ValueError("保存路径不在允许的目录内")
+    return resolved
+
+
+def _is_under(child: Path, root: Path) -> bool:
+    try:
+        child.relative_to(root)
+        return True
+    except ValueError:
+        return False
 
 
 def _settings() -> dict[str, Any]:
@@ -616,6 +687,15 @@ async def _finalize(task: dict[str, Any]) -> None:
 
 # --------------------------------------------------------------------------- 对外操作
 def _runner(task: dict[str, Any]) -> None:
+    # 所有入口（新建、继续、重启恢复）都从这里起协程，统一再校验一次目标路径
+    try:
+        task["dest"] = str(safe_dest(task.get("dest") or ""))
+    except ValueError as exc:
+        task["state"] = "error"
+        task["error"] = f"保存路径不安全：{exc}"
+        task["finished_at"] = time.time()
+        _save(task)
+        return
     runner = _state["runners"].get(task["id"])
     if runner and not runner.done():
         return
@@ -625,7 +705,8 @@ def _runner(task: dict[str, Any]) -> None:
 def create(source: dict[str, Any], dest: str, name: str = "", sha256: str = "") -> dict[str, Any]:
     if not dest:
         raise ValueError("必须指定保存路径")
-    task = _new_task(source, Path(dest), name or Path(dest).name, sha256)
+    safe = safe_dest(dest)
+    task = _new_task(source, safe, name or safe.name, sha256)
     _state["tasks"][task["id"]] = task
     _save(task)
     _runner(task)
@@ -652,6 +733,7 @@ def resume(task_id: str) -> dict[str, Any]:
         raise KeyError(task_id)
     if task["state"] in ("done", "canceled"):
         return task
+    task["dest"] = str(safe_dest(task.get("dest") or ""))
     task["state"] = "queued"
     _save(task)
     # 上一次的 runner 可能还在收尾，先摘掉再起新的，避免新旧两条协程抢同一批分段文件

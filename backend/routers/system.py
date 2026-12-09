@@ -73,6 +73,49 @@ SETTING_KEYS = [
     "watermark_enabled", "watermark_text",
 ]
 
+# 敏感设置：GET 永远不返回明文，PUT 必须由对应模块的管理员角色操作。
+SENSITIVE_SETTING_KEYS = {"upstream_key", "tunnel_token"}
+SECRET_MASK = "****"
+
+# 设置字段与权限模块的对应关系：PUT 时逐字段校验，避免任一管理员角色改全局安全配置。
+SETTING_PERMISSIONS: dict[str, str] = {
+    "upstream_base": "providers", "upstream_key": "providers", "upstream_port": "providers",
+    "system_prompt": "agents", "tts_voice": "front",
+    "session_hours": "users", "allow_register": "users",
+    "models_dir": "deploy", "llama_dir": "deploy", "llama_bin": "deploy",
+    "ctx": "deploy", "threads": "deploy", "gpu_layers": "deploy", "github_proxy": "deploy",
+    "tunnel_target": "network", "tunnel_provider": "network", "tunnel_token": "network",
+    "tunnel_domain": "network",
+    "kb_enabled": "kb", "kb_top_k": "kb",
+    "library_enabled": "library", "library_max_chars": "library", "library_max_docs": "library",
+    "stream_idle_guard": "agents", "stream_idle_seconds": "agents",
+    "agent_mode_enabled": "agents", "agent_max_turns": "agents",
+    "agent_tool_kb": "agents", "agent_tool_library": "agents",
+    "agent_tool_web": "agents", "agent_tool_attachments": "agents",
+    "agent_semi_enabled": "agents",
+    "code_sandbox_enabled": "agents", "code_sandbox_timeout": "agents",
+    "code_sandbox_memory_mb": "agents", "code_sandbox_admin_only": "agents",
+    "frontend_url": "front",
+    "org_name": "org", "org_short_name": "org", "org_domain": "org", "org_industry": "org",
+    "org_size": "org", "org_contact_name": "org", "org_contact_email": "org",
+    "watermark_enabled": "org", "watermark_text": "org",
+}
+
+
+def _setting_permission(key: str) -> str:
+    return SETTING_PERMISSIONS.get(key, "deploy")
+
+
+def _is_masked_secret(value: object) -> bool:
+    """前端回传的脱敏占位符不能当成真实密钥写入。"""
+    text = str(value or "").strip()
+    compact = text.replace(" ", "")
+    return bool(compact) and (set(compact) <= {"*", "•", "·"} or text == "已配置")
+
+
+def _can_write_setting(user: dict, key: str) -> bool:
+    return _setting_permission(key) in set(user.get("admin_permissions") or [])
+
 
 class SettingsBody(BaseModel):
     pass
@@ -195,6 +238,11 @@ async def logs(file: str = Query("llama"), tail: int = 200, plain: int = 0,
 async def get_settings(request: Request, user: dict = Depends(admin_user)):
     cfg = load_config()
     data = {k: cfg.get(k) for k in SETTING_KEYS}
+    # 密钥类配置只暴露“是否已配置”，绝不返回明文
+    for key in SENSITIVE_SETTING_KEYS:
+        raw = str(cfg.get(key) or "").strip()
+        data[key] = SECRET_MASK if raw else ""
+        data[key + "_set"] = bool(raw)
     origin = netinfo.origin(request)
     configured = str(cfg.get("frontend_url") or "").strip()
     auto = bool(cfg.get("serve_frontend", False) and origin)
@@ -230,9 +278,24 @@ async def local_access(request: Request, user: dict = Depends(current_user)):
 @router.put("/settings")
 async def put_settings(body: dict, user: dict = Depends(admin_user)):
     cfg = load_config()
+    # 先做整批授权检查，避免部分字段已经写入后才报 403
+    denied = []
+    for k, v in (body or {}).items():
+        if k not in SETTING_KEYS:
+            continue
+        if k in SENSITIVE_SETTING_KEYS and (v is None or not str(v).strip() or _is_masked_secret(v)):
+            # 空值/脱敏占位符代表“不修改”，防止回传页面时误清空密钥
+            continue
+        if not _can_write_setting(user, k):
+            denied.append(k)
+    if denied:
+        raise error(403, "当前管理员角色不能修改这些设置：" + "、".join(denied), FORBIDDEN)
+
     changed = []
     for k, v in (body or {}).items():
         if k not in SETTING_KEYS:
+            continue
+        if k in SENSITIVE_SETTING_KEYS and (v is None or not str(v).strip() or _is_masked_secret(v)):
             continue
         if k == "frontend_url" and v:
             v = str(v).strip()
@@ -249,6 +312,7 @@ async def put_settings(body: dict, user: dict = Depends(admin_user)):
         cfg[k] = v
         changed.append(k)
     save_config(cfg)
+    # 审计只记字段名，不记值，避免密钥进入日志
     await audit(user, "settings.update", detail=",".join(changed))
     return {"ok": True, "changed": changed}
 

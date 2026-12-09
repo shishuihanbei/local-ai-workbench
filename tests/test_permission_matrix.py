@@ -1,0 +1,117 @@
+"""Phase 0：管理接口权限默认拒绝回归测试。"""
+from __future__ import annotations
+
+import pytest
+
+from tests.conftest import auth
+
+
+def _create_role(client, token, name, permissions):
+    r = client.post("/api/users/roles", headers=auth(token),
+                    json={"name": name, "permissions": permissions})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def _create_user(client, token, username, role, admin_role_id=None):
+    body = {"username": username, "password": "Phase0-pass-2026", "role": role}
+    if admin_role_id is not None:
+        body["admin_role_id"] = admin_role_id
+    r = client.post("/api/users", headers=auth(token), json=body)
+    assert r.status_code == 200, r.text
+    login = client.post("/api/auth/login",
+                        json={"username": username, "password": "Phase0-pass-2026"})
+    assert login.status_code == 200, login.text
+    client.cookies.clear()
+    return login.json()["access_token"]
+
+
+@pytest.fixture(scope="module")
+def overview_admin(client, admin_token):
+    rid = _create_role(client, admin_token, "Phase0 仅概览", ["overview"])
+    return _create_user(client, admin_token, "phase0-overview", "admin", rid)
+
+
+@pytest.fixture(scope="module")
+def empty_admin(client, admin_token):
+    # 角色必须至少勾一项；这里故意不给 overview
+    rid = _create_role(client, admin_token, "Phase0 无概览", ["front"])
+    return _create_user(client, admin_token, "phase0-empty", "admin", rid)
+
+
+@pytest.fixture(scope="module")
+def normal_user(client, admin_token):
+    return _create_user(client, admin_token, "phase0-user", "user")
+
+
+def test_permission_for_path_has_no_overview_fallback():
+    from backend.security import permission_for_path
+
+    assert permission_for_path("/api/admin/overview") == "overview"
+    assert permission_for_path("/api/admin/mcp") == "mcp"
+    assert permission_for_path("/api/admin/mcp/7/tools") == "mcp"
+    assert permission_for_path("/api/admin/downloads") == "models"
+    assert permission_for_path("/api/admin/presets") == "prompts"
+    assert permission_for_path("/api/admin/not-registered") is None
+    assert permission_for_path("/api/system/not-registered") is None
+
+
+def test_overview_only_admin_is_denied_everywhere_else(client, overview_admin):
+    ok = client.get("/api/admin/overview", headers=auth(overview_admin))
+    assert ok.status_code == 200, ok.text
+
+    denied = [
+        "/api/admin/mcp",
+        "/api/admin/tools",
+        "/api/admin/presets",
+        "/api/admin/skills",
+        "/api/admin/agent-skills",
+        "/api/admin/agent-templates",
+        "/api/admin/marketplace",
+        "/api/admin/downloads",
+        "/api/admin/media/manifests",
+        "/api/admin/smart-routing",
+        "/api/admin/providers",
+        "/api/admin/audit",
+    ]
+    for path in denied:
+        r = client.get(path, headers=auth(overview_admin))
+        assert r.status_code == 403, f"{path}: {r.status_code} {r.text}"
+
+
+def test_overview_only_admin_keeps_overview_level_apis(client, overview_admin):
+    for path in ("/api/admin/telemetry/now", "/api/admin/gpu/policy"):
+        r = client.get(path, headers=auth(overview_admin))
+        assert r.status_code == 200, f"{path}: {r.status_code} {r.text}"
+
+
+def test_empty_admin_and_normal_user_are_denied(client, empty_admin, normal_user):
+    r = client.get("/api/admin/overview", headers=auth(empty_admin))
+    assert r.status_code == 403, r.text
+    r = client.get("/api/admin/mcp", headers=auth(empty_admin))
+    assert r.status_code == 403, r.text
+    r = client.get("/api/admin/overview", headers=auth(normal_user))
+    assert r.status_code == 403, r.text
+    r = client.get("/api/admin/overview")
+    assert r.status_code in (401, 403), r.text
+
+
+def test_super_admin_representative_endpoints_still_work(client, admin_token):
+    for path in (
+        "/api/admin/mcp",
+        "/api/admin/tools",
+        "/api/admin/presets",
+        "/api/admin/agent-skills",
+        "/api/admin/agent-templates",
+        "/api/admin/downloads",
+        "/api/admin/media/manifests",
+        "/api/admin/telemetry/now",
+        "/api/admin/gpu/policy",
+    ):
+        r = client.get(path, headers=auth(admin_token))
+        assert r.status_code == 200, f"{path}: {r.status_code} {r.text}"
+
+
+def test_public_health_not_affected(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200

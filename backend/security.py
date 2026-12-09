@@ -211,6 +211,7 @@ PERMISSION_MODULES: dict[str, str] = {
     "prompts": "提示词中心",
     "front": "前台功能",
     "agents": "智能体",
+    "mcp": "MCP 扩展",
     "partners": "伙伴",
     "squads": "小队",
     "announcements": "公告",
@@ -228,6 +229,7 @@ PERMISSION_GROUPS: dict[str, str] = {
     "deploy": "模型与资源", "cluster": "模型与资源", "websearch": "模型与资源",
     "parsing": "模型与资源", "network": "模型与资源",
     "users": "用户与协作", "org": "用户与协作", "agents": "用户与协作",
+    "mcp": "用户与协作",
     "partners": "用户与协作", "squads": "用户与协作", "announcements": "用户与协作",
     "tickets": "用户与协作", "conv_shares": "用户与协作",
     "auth": "系统与安全", "backup": "系统与安全", "audit": "系统与安全",
@@ -240,22 +242,39 @@ PERMISSION_GROUP_ORDER = ("概览", "模型与资源", "用户与协作", "系�
 # 顺序很重要：先匹配更长的具体前缀。
 ADMIN_PATH_PERMISSIONS: list[tuple[str, str]] = [
     ("/api/admin/overview", "overview"),
+    ("/api/admin/dashboard", "overview"),
+    ("/api/admin/assist", "overview"),
+    ("/api/admin/cache", "overview"),
+    ("/api/admin/feedback", "overview"),
+    ("/api/admin/telemetry", "overview"),
+    ("/api/admin/gpu/policy", "overview"),
+    # 诊断包里有日志与配置，导出比"看体检结果"更敏感：单独要求审计权限
+    ("/api/admin/diagnose/bundle", "audit"),
+    ("/api/admin/diagnose", "overview"),
     ("/api/admin/org", "org"),
     ("/api/admin/moderation", "moderation"),
+    # 工具与媒体归 agents；MCP 是独立模块，agents 作为旧角色的兼容别名
+    ("/api/admin/mcp", "mcp"),
+    ("/api/admin/tools", "agents"),
+    ("/api/admin/media/manifests", "agents"),
+    ("/api/admin/image", "agents"),
+    ("/api/admin/agent-templates", "agents"),
     ("/api/admin/agents", "agents"),
+    ("/api/admin/agent-skills", "skills"),
     ("/api/admin/partners", "partners"),
     ("/api/admin/squads", "squads"),
     ("/api/admin/announcements", "announcements"),
     ("/api/admin/tickets", "tickets"),
     ("/api/admin/shares", "conv_shares"),
     ("/api/admin/requests", "requests"),
+    ("/api/admin/trace", "requests"),
     ("/api/admin/providers", "providers"),
     ("/api/admin/routes", "routes"),
+    ("/api/admin/smart-routing", "routes"),
     ("/api/admin/auth-providers", "auth"),
     ("/api/admin/audit", "audit"),
-    # 诊断包里有日志与配置，导出比"看体检结果"更敏感：单独要求审计权限
-    ("/api/admin/diagnose/bundle", "audit"),
     ("/api/admin/skills", "skills"),
+    ("/api/admin/presets", "prompts"),
     ("/api/admin/prompts", "prompts"),
     ("/api/admin/front-features", "front"),
     ("/api/admin/front-icons", "front"),
@@ -263,14 +282,19 @@ ADMIN_PATH_PERMISSIONS: list[tuple[str, str]] = [
     ("/api/admin/memory", "memory"),
     ("/api/admin/database", "database"),
     ("/api/admin/plugins", "plugins"),
+    ("/api/admin/marketplace", "plugins"),
+    ("/api/admin/downloads", "models"),
     ("/api/admin/roles", "users"),
     ("/api/admin/groups", "users"),
     ("/api/admin/users", "users"),
-    ("/api/admin/cache", "overview"),
+    ("/api/admin/uploads", "parsing"),
     ("/api/users", "users"),
     ("/api/library", "library"),
     ("/api/kb", "kb"),
     ("/api/models", "models"),
+    ("/api/engines", "deploy"),
+    ("/api/onboarding", "deploy"),
+    ("/api/media", "agents"),
     ("/api/system/backup", "backup"),
     ("/api/system/backups", "backup"),
     ("/api/system/restore", "backup"),
@@ -279,29 +303,40 @@ ADMIN_PATH_PERMISSIONS: list[tuple[str, str]] = [
     ("/api/system/shares", "share"),
     ("/api/system/open-migration-folder", "backup"),
     ("/api/system/open-share-folder", "share"),
+    ("/api/system/audit", "audit"),
+    ("/api/system/websearch", "websearch"),
     ("/api/system/local-deploy", "deploy"),
     ("/api/system/local-platforms", "deploy"),
     ("/api/system/install-", "deploy"),
+    ("/api/system/install-llama", "deploy"),
     ("/api/system/install-status", "deploy"),
+    ("/api/system/install-progress", "deploy"),
     ("/api/system/hardware", "deploy"),
     ("/api/system/network-check", "deploy"),
-    ("/api/system/websearch", "websearch"),
-    ("/api/admin/uploads", "parsing"),
-    ("/api/system", "deploy"),
+    ("/api/system/engine-home", "deploy"),
+    ("/api/system/file-retention", "deploy"),
+    ("/api/system/autostart", "deploy"),
+    ("/api/system/logs", "deploy"),
+    ("/api/system/restart-hint", "deploy"),
+    ("/api/system/shortcuts", "deploy"),
+    ("/api/system/storage", "deploy"),
+    ("/api/system/update", "deploy"),
+    ("/api/system/settings", "deploy"),
     ("/api/tunnel", "network"),
     ("/api/api-keys", "api"),
-    ("/api/admin", "overview"),
 ]
 
 # 这些接口被多个页面共用，且只涉及低风险开关；任何管理员角色都可访问。
+# 注意：/api/system/settings 的字段级授权在 system.py 内部完成。
 SAFE_ADMIN_PATHS = {"/api/system/settings"}
 
 
-def permission_for_path(path: str) -> str:
+def permission_for_path(path: str) -> str | None:
     for prefix, module in ADMIN_PATH_PERMISSIONS:
         if path == prefix or path.startswith(prefix + "/"):
             return module
-    return "overview"
+    # 未登记的管理接口一律拒绝，不再用 overview 兜底
+    return None
 
 
 def permission_paths(module: str) -> list[str]:
@@ -338,6 +373,14 @@ def _module_group(key: str) -> str:
     return PERMISSION_GROUPS.get(key, "其他")
 
 
+def _with_legacy_aliases(permissions: list[str]) -> list[str]:
+    """旧角色只勾了 agents 时，继续保留其 MCP 管理能力（新增 mcp 模块不破兼容）。"""
+    values = list(permissions)
+    if "agents" in values and "mcp" not in values:
+        values.append("mcp")
+    return values
+
+
 def validate_permissions() -> None:
     """导入时自检：路径表里的模块必须存在于目录，目录里的模块不能没人管路径。"""
     unknown = sorted({m for _, m in ADMIN_PATH_PERMISSIONS if m not in PERMISSION_MODULES})
@@ -364,7 +407,8 @@ async def admin_permissions(user: dict[str, Any]) -> list[str]:
     if role["is_super"]:
         return sorted(PERMISSION_MODULES)
     try:
-        return [p for p in json.loads(role["permissions"] or "[]") if p in PERMISSION_MODULES]
+        return _with_legacy_aliases([p for p in json.loads(role["permissions"] or "[]")
+                                     if p in PERMISSION_MODULES])
     except Exception:
         return []
 
@@ -386,12 +430,17 @@ async def admin_user(request: Request,
         permissions = sorted(PERMISSION_MODULES)
     else:
         try:
-            permissions = [p for p in json.loads(role["permissions"] or "[]")
-                           if p in PERMISSION_MODULES]
+            permissions = _with_legacy_aliases([
+                p for p in json.loads(role["permissions"] or "[]")
+                if p in PERMISSION_MODULES])
         except Exception:
             permissions = []
     module = permission_for_path(request.url.path)
-    if request.url.path.rstrip("/") not in SAFE_ADMIN_PATHS and module not in permissions:
+    path = request.url.path.rstrip("/")
+    if module is None:
+        # 未登记的管理接口默认拒绝：权限表漏登记不能再变成"人人可进"
+        raise HTTPException(status_code=403, detail="该管理接口未登记权限，已默认拒绝")
+    if path not in SAFE_ADMIN_PATHS and module not in permissions:
         raise HTTPException(
             status_code=403,
             detail=f"当前管理员角色「{role['name']}」没有「{PERMISSION_MODULES.get(module, module)}」权限")
