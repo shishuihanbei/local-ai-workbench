@@ -6,13 +6,14 @@
 <title>管理控制台 · 本地 AI 工作台</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/console/console.css?v=__ASSET_VERSION__">
+<link rel="stylesheet" href="/console/console-ui.css?v=__ASSET_VERSION__">
 <script>
-  // 先套主题再渲染，避免深色模式先白闪一下
+  // 先套主题再渲染，避免主题切换时白闪；首次访问默认深色
   (function () {
     try {
-      if (localStorage.getItem("wb_console_theme") === "dark") {
-        document.documentElement.setAttribute("data-theme", "dark");
-      }
+      var saved = localStorage.getItem("wb_console_theme");
+      var theme = saved === "light" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", theme);
     } catch (e) {}
   })();
 </script>
@@ -135,6 +136,79 @@
         <div class="hero-tags"><span>调用趋势</span><span>成本与延迟</span><span>模型排行</span></div>
       </div>
       <div class="backup-hero-mark"><strong>24h</strong><span>自动汇总</span></div>
+    </section>
+
+    <section class="home-control" aria-label="AI 工作控制中心">
+      <div class="home-status" id="homeStatus">
+        <span class="hs-label">系统状态</span>
+        <span class="hs-chip"><i></i>正在读取控制台状态…</span>
+      </div>
+      <div class="home-quick" id="homeQuick" aria-label="快捷操作">
+        <button class="home-action" type="button" data-home-tab="tools" data-home-section="创作中心">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 14h8"/></svg>图片 / 视频生成
+        </button>
+        <button class="home-action" type="button" data-home-tab="models">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>模型管理
+        </button>
+        <button class="home-action" type="button" data-home-tab="downloads">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg>下载管理
+        </button>
+        <button class="home-action" type="button" data-home-tab="perf">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9M9 19V5M14 19v-7M19 19v-4"/></svg>硬件监控
+        </button>
+        <button class="home-action" type="button" data-home-tab="deploy">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15l6-12 6 12M8 11h8M12 3v12M7 21h10"/></svg>引擎与部署
+        </button>
+        <button class="home-action" type="button" data-home-tab="diagnose">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16h.01"/></svg>系统诊断
+        </button>
+      </div>
+
+      <div class="home-grid">
+        <section class="panel home-card" id="homeHardwarePanel">
+          <div class="home-card-head">
+            <h2>硬件资源</h2>
+            <button type="button" data-home-tab="perf">查看监控 →</button>
+          </div>
+          <div class="home-metrics" id="homeHardware">
+            <div class="home-metric"><div class="hm-k">CPU</div><div class="hm-v">—</div><div class="hm-s">正在读取</div></div>
+            <div class="home-metric"><div class="hm-k">GPU</div><div class="hm-v">—</div><div class="hm-s">正在读取</div></div>
+            <div class="home-metric"><div class="hm-k">显存</div><div class="hm-v">—</div><div class="hm-s">正在读取</div></div>
+            <div class="home-metric"><div class="hm-k">内存</div><div class="hm-v">—</div><div class="hm-s">正在读取</div></div>
+            <div class="home-metric"><div class="hm-k">磁盘</div><div class="hm-v">—</div><div class="hm-s">正在读取</div></div>
+            <div class="home-metric"><div class="hm-k">网络</div><div class="hm-v">—</div><div class="hm-s">正在读取</div></div>
+          </div>
+        </section>
+
+        <section class="panel home-card" id="homeWorkPanel">
+          <div class="home-card-head">
+            <h2>AI 工作状态</h2>
+            <button type="button" data-home-tab="tools">任务中心 →</button>
+          </div>
+          <div class="home-work" id="homeWork">
+            <div class="home-empty">正在读取模型和任务状态…</div>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel home-recent" id="homeRecentPanel">
+        <div class="panel-head">
+          <h2>最近任务</h2>
+          <span class="hint" id="homeRecentHint">媒体任务与下载任务</span>
+          <div class="row-actions">
+            <button class="btn small" type="button" id="homeRefresh">刷新状态</button>
+            <button class="btn small ghost" type="button" data-home-tab="requests">查看调用日志</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr><th>任务</th><th>类型</th><th>状态</th><th>进度</th><th>时间 / 耗时</th><th>入口</th></tr></thead>
+            <tbody id="homeRecentRows">
+              <tr><td colspan="6" style="color:var(--muted)">正在读取最近任务…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </section>
 
     <section class="cards" id="statCards"></section>
@@ -2338,7 +2412,7 @@ ollama pull qwen2.5:7b
         </div>
       </div>
       <div class="table-wrap">
-        <table class="tbl">
+        <table class="tbl tools-tbl">
           <thead><tr><th>工具名</th><th>用途</th><th>请求</th><th>超时</th><th>可见账号</th><th>来源</th><th>状态</th><th class="right">操作</th></tr></thead>
           <tbody id="toolRows"></tbody>
         </table>

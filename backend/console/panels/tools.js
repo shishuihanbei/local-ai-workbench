@@ -9,6 +9,7 @@ let TOOL_IS_BUILTIN = false;
 
 const DEFAULT_TOOL_SCHEMA = '{"type":"object","properties":{},"required":[]}';
 let TOOL_TEMPLATES = [];
+const RUN_BUSY = { image: false, video: false, tool: false };
 
 function roleLabel(roles) {
   if (!roles) return "所有账号";
@@ -1203,12 +1204,17 @@ async function runImageProbe() {
 }
 
 async function runImage() {
+  if (RUN_BUSY.image) return;
   const prompt = poolVal("img", "Prompt");
   if (!prompt) throw new Error("先写画面描述");
   const compat = $("imgCompat");
   if (compat && compat.dataset.block === "1") {
     throw new Error("这台机器按当前清晰度跑不动，先往下调一档，或者关掉本机引擎改用云端");
   }
+  const runBtn = $("generateImage");
+  RUN_BUSY.image = true;
+  if (runBtn) { runBtn.disabled = true; runBtn.dataset.label = runBtn.textContent; runBtn.textContent = "提交中…"; }
+  try {
   const box = $("imagePreview");
   box.innerHTML = '<span class="hint">提交任务…</span>';
   const image = imgItemFromForm();
@@ -1219,7 +1225,11 @@ async function runImage() {
   body.count = Number(($("imgCount") || {}).value || 1);
   if (IMG_REF) body.reference = IMG_REF;
   const job = await api("/api/media/image/test", { method: "POST", body: JSON.stringify(body) });
-  watchJob(job.id, box, "image");
+  await watchJob(job.id, box, "image");
+  } finally {
+    RUN_BUSY.image = false;
+    if (runBtn) { runBtn.disabled = false; runBtn.textContent = runBtn.dataset.label || "生成图片"; }
+  }
 }
 
 /* ---------- 新手表单：比例 × 清晰度 → 尺寸，张数，参考图 ---------- */
@@ -1516,6 +1526,7 @@ function watchJob(jobId, box, kind) {
 function watchVideoJob(jobId, box) { watchJob(jobId, box, "video"); }
 
 async function runVideoTest() {
+  if (RUN_BUSY.video) return;
   const prompt = poolVal("vid", "Prompt");
   if (!prompt) throw new Error("先写画面描述");
   const box = $("videoPreview");
@@ -1523,6 +1534,10 @@ async function runVideoTest() {
   if (compat && compat.dataset.ok === "0") {
     throw new Error("这台机器跑不动当前设置，先按上面的建议调小分辨率/时长，或换云端服务");
   }
+  const runBtn = $("testVideo");
+  RUN_BUSY.video = true;
+  if (runBtn) { runBtn.disabled = true; runBtn.dataset.label = runBtn.textContent; runBtn.textContent = "提交中…"; }
+  try {
   box.innerHTML = '<div class="hint">提交任务…</div>';
   const v = videoItemFromForm();
   delete v.api_key_clear;
@@ -1545,7 +1560,11 @@ async function runVideoTest() {
     service_id: v.id,
   };
   const job = await api("/api/media/video/test", { method: "POST", body: JSON.stringify(body) });
-  watchVideoJob(job.id, box);
+  await watchVideoJob(job.id, box);
+  } finally {
+    RUN_BUSY.video = false;
+    if (runBtn) { runBtn.disabled = false; runBtn.textContent = runBtn.dataset.label || "生成视频"; }
+  }
 }
 
 /* ---------------- 媒体工具（FFmpeg） ---------------- */

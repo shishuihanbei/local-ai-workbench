@@ -1204,6 +1204,185 @@ function setPageCrumb(name) {
   document.title = brand ? `${label} · 管理控制台 · ${brand}` : `${label} · 管理控制台`;
 }
 
+/* 页面标题统一为稳定的页面名，说明区域只保留当前页的关键信息 */
+const PAGE_TITLE_OVERRIDE = {
+  overview: "AI 工作控制台",
+};
+const PAGE_HINT_OVERRIDE = {
+  overview: "系统状态、硬件资源、模型与任务、最近任务和常用入口，集中在一屏。",
+  tools: "工具、MCP、创作、素材与调用记录，按二级页签切换；所有原有功能仍在。",
+};
+
+function ensurePageHeader(name, pane) {
+  let hero = pane.querySelector(".backup-hero, .page-hero, .prompt-hero, .front-hero");
+  if (!hero) {
+    hero = document.createElement("section");
+    hero.className = "ui-page-head";
+    pane.insertBefore(hero, pane.firstElementChild || null);
+  }
+  hero.classList.add("ui-page-head-ready");
+  let h1 = hero.querySelector("h1");
+  if (!h1) {
+    h1 = document.createElement("h1");
+    hero.appendChild(h1);
+  }
+  h1.textContent = PAGE_TITLE_OVERRIDE[name] || TAB_LABEL[name] || (TITLES[name] ? TITLES[name][1] : name);
+  let p = hero.querySelector("p");
+  if (!p) {
+    p = document.createElement("p");
+    hero.appendChild(p);
+  }
+  p.textContent = PAGE_HINT_OVERRIDE[name] || (TITLES[name] ? TITLES[name][0] : "");
+}
+
+function sectionHeading(section) {
+  const h2 = section.querySelector(".panel-head h2, h2");
+  return h2 ? h2.textContent.replace(/\s+/g, " ").trim() : "";
+}
+
+function removeUiNode(pane, className) {
+  pane.querySelectorAll("." + className).forEach((el) => el.remove());
+}
+
+/* 长页面：顶部生成跳转条，只滚动定位，不隐藏任何业务区块 */
+function ensureSectionNav(name, pane) {
+  if (name === "overview" || name === "tools" || name === "database") return;
+  const sections = [...pane.children].filter((el) => {
+    if (!el.matches("section.panel")) return false;
+    if (el.classList.contains("usage-guide")) return false;
+    return !!sectionHeading(el);
+  });
+  if (sections.length < 4) return;
+  if (pane.querySelector(".section-jump")) return;
+  const nav = document.createElement("nav");
+  nav.className = "section-jump";
+  nav.setAttribute("aria-label", "页内区块");
+  sections.forEach((section, index) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = sectionHeading(section).slice(0, 18);
+    btn.dataset.sectionIndex = String(index);
+    if (index === 0) btn.classList.add("active");
+    btn.addEventListener("click", () => {
+      nav.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      section.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    nav.appendChild(btn);
+  });
+  const hero = pane.querySelector(".backup-hero, .page-hero, .prompt-hero, .front-hero, .ui-page-head");
+  if (hero && hero.nextSibling) pane.insertBefore(nav, hero.nextSibling);
+  else pane.insertBefore(nav, pane.firstElementChild || null);
+}
+
+/* 工具页：按现有区块做二级页签，避免 13 个长区块挤在一起 */
+function toolsGroupOf(heading) {
+  if (/MCP|探测结果/i.test(heading)) return "mcp";
+  if (/创作中心|生图接口|创作清单|视频生成|媒体工具/i.test(heading)) return "create";
+  if (/素材库/i.test(heading)) return "library";
+  if (/最近调用/i.test(heading)) return "calls";
+  return "tools";
+}
+
+function ensureToolsSubtabs(name, pane) {
+  if (name !== "tools") return;
+  if (pane.querySelector(".ui-subtabs")) return;
+  const sections = [...pane.children].filter((el) => el.matches("section.panel") && sectionHeading(el));
+  if (sections.length < 4) return;
+  const groups = [
+    ["tools", "工具管理"],
+    ["mcp", "MCP"],
+    ["create", "创作与生成"],
+    ["library", "素材库"],
+    ["calls", "调用记录"],
+  ];
+  const byGroup = new Map(groups.map(([key]) => [key, []]));
+  sections.forEach((section) => {
+    const group = toolsGroupOf(sectionHeading(section));
+    section.dataset.uiGroup = group;
+    if (!byGroup.has(group)) byGroup.set(group, []);
+    byGroup.get(group).push(section);
+  });
+  const nav = document.createElement("nav");
+  nav.className = "ui-subtabs";
+  nav.setAttribute("aria-label", "工具页面分区");
+  let current = S.toolsUiGroup && byGroup.has(S.toolsUiGroup) ? S.toolsUiGroup : "tools";
+  if (!byGroup.get(current).length) current = "tools";
+  groups.forEach(([key, label]) => {
+    const list = byGroup.get(key) || [];
+    if (!list.length) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.uiGroup = key;
+    btn.innerHTML = `${esc(label)}<span>${list.length}</span>`;
+    btn.addEventListener("click", () => {
+      S.toolsUiGroup = key;
+      nav.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.uiGroup === key));
+      sections.forEach((section) => { section.hidden = section.dataset.uiGroup !== key; });
+    });
+    if (key === current) btn.classList.add("active");
+    nav.appendChild(btn);
+  });
+  sections.forEach((section) => { section.hidden = section.dataset.uiGroup !== current; });
+  const hero = pane.querySelector(".backup-hero, .page-hero, .prompt-hero, .front-hero, .ui-page-head");
+  if (hero && hero.nextSibling) pane.insertBefore(nav, hero.nextSibling);
+  else pane.insertBefore(nav, pane.firstElementChild || null);
+}
+
+function applyPagePresentation(name) {
+  const pane = $("pane-" + name);
+  if (!pane) return;
+  ensurePageHeader(name, pane);
+  ensureSectionNav(name, pane);
+  ensureToolsSubtabs(name, pane);
+}
+
+/* 页面加载 / 错误状态：只做视觉反馈，不改变原有接口调用与数据流 */
+function pageNoticeHost(pane) {
+  if (!pane) return null;
+  let node = pane.querySelector(".page-loading");
+  if (!node) {
+    node = document.createElement("div");
+    node.className = "page-loading";
+    node.innerHTML = `<span>正在加载页面数据…</span>`;
+    const hero = pane.querySelector(".backup-hero, .page-hero, .prompt-hero, .front-hero, .ui-page-head");
+    pane.insertBefore(node, hero ? hero.nextSibling : pane.firstElementChild || null);
+  }
+  return node;
+}
+
+function showPageLoading(name, visible) {
+  const pane = $("pane-" + name);
+  if (!pane) return;
+  if (visible) {
+    pageNoticeHost(pane);
+    return;
+  }
+  pane.querySelectorAll(".page-loading").forEach((el) => el.remove());
+}
+
+function clearPageError(name) {
+  const pane = $("pane-" + name);
+  if (pane) pane.querySelectorAll(".page-notice.error").forEach((el) => el.remove());
+}
+
+function showPageError(name, err) {
+  const pane = $("pane-" + name);
+  if (!pane) return;
+  clearPageError(name);
+  const box = document.createElement("div");
+  box.className = "page-notice error";
+  const message = err && err.message ? err.message : String(err || "未知错误");
+  box.innerHTML = `<b>页面加载失败</b><span>${esc(message)}</span><button class="btn small" type="button">重试</button>`;
+  box.querySelector("button").addEventListener("click", () => {
+    const btn = box.querySelector("button");
+    if (btn) { btn.disabled = true; btn.textContent = "重试中…"; }
+    window.refreshCurrent();
+  });
+  const hero = pane.querySelector(".backup-hero, .page-hero, .prompt-hero, .front-hero, .ui-page-head");
+  pane.insertBefore(box, hero ? hero.nextSibling : pane.firstElementChild || null);
+}
+
 async function switchTab(name) {
   if (!signedIn()) { showLogin(); return; }
   if (!TITLES[name]) name = "overview";
@@ -1239,6 +1418,7 @@ async function switchTab(name) {
   const t = TITLES[name] || ["", ""];
   $("subtitle").textContent = t[0];
   setPageCrumb(name);
+  applyPagePresentation(name);
   const navToggle = $("navToggle");
   if (navToggle) navToggle.title = `当前页面：${t[1]} · 打开页面导航`;
   ensureGuideDetails(name);
@@ -1253,6 +1433,9 @@ async function switchTab(name) {
 
 async function refreshCurrent() {
   if (!signedIn()) { showLogin(); return { ok: false, error: "未登录" }; }
+  const activeTab = S.tab;
+  clearPageError(activeTab);
+  showPageLoading(activeTab, true);
   try {
     if (S.tab === "overview") await loadOverview();
     else if (S.tab === "requests") { await loadRequests(); await loadFeedback(); }
@@ -1297,7 +1480,10 @@ async function refreshCurrent() {
     return { ok: true };
   } catch (e) {
     console.warn(e);
+    showPageError(activeTab, e);
     return { ok: false, error: e && e.message ? e.message : String(e) };
+  } finally {
+    showPageLoading(activeTab, false);
   }
 }
 

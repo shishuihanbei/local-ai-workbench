@@ -1,8 +1,8 @@
 /* 控制台 · 下载任务：多源下载、分段并发、断点续传、限速 */
 import { api } from "../shared/api.js";
-import { $, esc, uiToast } from "../shared/dom.js";
+import { $, confirmInline, esc, uiToast } from "../shared/dom.js";
 
-const S = { data: null, timer: null, busy: false, kind: "https" };
+const S = { data: null, timer: null, busy: false, creating: false, kind: "https" };
 
 const STATE_LABEL = {
   queued: "排队中", probing: "探测中", running: "下载中", paused: "已暂停",
@@ -147,16 +147,27 @@ function sourceBody() {
 }
 
 async function createTask() {
+  if (S.creating) return;
   const body = sourceBody();
   if (body.source.kind === "https" && !body.source.url) throw new Error("请填写下载地址");
   if (body.source.kind !== "https" && !body.source.repo) throw new Error("请填写仓库名");
-  await api("/api/admin/downloads", { method: "POST", body });
-  uiToast("已加入下载队列");
-  await loadDownloads(true);
+  S.creating = true;
+  const btn = $("dlCreate");
+  if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = "提交中…"; }
+  try {
+    await api("/api/admin/downloads", { method: "POST", body });
+    uiToast("已加入下载队列");
+    await loadDownloads(true);
+  } finally {
+    S.creating = false;
+    if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label || "开始下载"; }
+  }
 }
 
 async function act(action, id) {
   if (action === "remove") {
+    const ok = await confirmInline("删除这条下载任务记录？已下载的文件不会自动删除。", "删除记录");
+    if (!ok) return;
     await api(`/api/admin/downloads/${id}`, { method: "DELETE" });
   } else {
     await api(`/api/admin/downloads/${id}/${action}`, { method: "POST" });

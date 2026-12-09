@@ -226,6 +226,23 @@ function expandNavGroupOf(tab) {
   applyNavCollapse();
 }
 
+/* 导航图标：按六个分组给统一线性图标，不额外引入图标库 */
+const NAV_GROUP_ICONS = {
+  monitor: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 4.5 12 3-6H21"/></svg>`,
+  model: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v2M14 3v2M10 19v2M14 19v2M3 10h2M3 14h2M19 10h2M19 14h2"/></svg>`,
+  capability: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3z"/></svg>`,
+  people: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19c.6-4 3-6 6-6s5.4 2 6 6"/><path d="M16 6.5c1.7.2 3 1.6 3 3.5M18 14c2 .7 3 2.2 3 5"/></svg>`,
+  portal: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5S9.6 5.8 12 3.5z"/></svg>`,
+  ops: `<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>`,
+};
+
+function navIconNode(key) {
+  const span = document.createElement("span");
+  span.className = "nav-ico";
+  span.innerHTML = NAV_GROUP_ICONS[key] || NAV_GROUP_ICONS.ops;
+  return span;
+}
+
 /* 把 navSource 里的 39 个按钮按 nav-map 摆进六组；显示名、提示、别名都从这里注入 */
 function renderNav() {
   const host = $("navGroups");
@@ -247,7 +264,11 @@ function renderNav() {
     if (group.hint) head.title = `${group.label}：${group.hint}`;
     const title = document.createElement("span");
     title.className = "nav-group-title";
-    title.textContent = group.label;
+    const icon = document.createElement("span");
+    icon.className = "nav-group-icon";
+    icon.innerHTML = NAV_GROUP_ICONS[group.key] || NAV_GROUP_ICONS.ops;
+    title.appendChild(icon);
+    title.appendChild(document.createTextNode(group.label));
     const count = document.createElement("span");
     count.className = "nav-group-count";
     count.textContent = String(group.tabs.length);
@@ -264,7 +285,12 @@ function renderNav() {
       const btn = buttons.get(tab);
       if (!btn) return;
       const meta = TAB_META[tab] || {};
-      btn.textContent = TAB_LABEL[tab] || tab;
+      btn.textContent = "";
+      btn.appendChild(navIconNode(group.key));
+      const label = document.createElement("span");
+      label.className = "nav-label";
+      label.textContent = TAB_LABEL[tab] || tab;
+      btn.appendChild(label);
       btn.title = meta.hint || TAB_LABEL[tab] || tab;
       btn.dataset.group = group.key;
       btn.dataset.alias = (TAB_ALIASES[tab] || []).join(" ");

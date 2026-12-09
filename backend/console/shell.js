@@ -9,15 +9,20 @@ const ICON_SUN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const ICON_MOON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.5 14.2a8.5 8.5 0 0 1-10.7-10.7 8.6 8.6 0 1 0 10.7 10.7Z"/></svg>`;
 
 function currentTheme() {
-  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  const explicit = document.documentElement.getAttribute("data-theme");
+  if (explicit === "light") return "light";
+  if (explicit === "dark") return "dark";
+  try { return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark"; } catch (e) { return "dark"; }
 }
 
 function applyTheme(theme, remember = true) {
-  if (theme === "dark") document.documentElement.setAttribute("data-theme", "dark");
-  else document.documentElement.removeAttribute("data-theme");
+  document.documentElement.setAttribute("data-theme", theme === "light" ? "light" : "dark");
   const btn = $("themeBtn");
   const icon = $("themeIcon");
-  if (btn) btn.title = theme === "dark" ? "当前深色，点击切回浅色" : "当前浅色，点击切到深色";
+  if (btn) {
+    btn.title = theme === "dark" ? "当前深色，点击切回浅色" : "当前浅色，点击切到深色";
+    btn.setAttribute("aria-label", theme === "dark" ? "切换浅色模式" : "切换深色模式");
+  }
   if (icon) icon.outerHTML = (theme === "dark" ? ICON_SUN : ICON_MOON).replace("<svg ", '<svg id="themeIcon" ');
   if (remember) {
     try { localStorage.setItem(THEME_KEY, theme); } catch (e) {}
