@@ -69,7 +69,7 @@ def test_sandbox_write_stays_in_temp_dir():
     cfg = {"code_sandbox_enabled": True}
     out = code_sandbox.run("open('a.txt','w').write('hi')\nprint(open('a.txt').read())", cfg)
     assert out["ok"] is True and out["stdout"].strip() == "hi"
-    out = code_sandbox.run("open(r'C:/Windows/win.ini','w')", cfg)
+    out = code_sandbox.run("open(r'../outside.txt','w')", cfg)
     assert out["ok"] is False and "临时工作目录" in out["stderr"]
 
 
