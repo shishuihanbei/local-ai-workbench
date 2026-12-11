@@ -8,6 +8,7 @@ import json
 import os
 import secrets
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import Cookie, Depends, HTTPException, Request
@@ -219,6 +220,7 @@ PERMISSION_MODULES: dict[str, str] = {
     "conv_shares": "对话分享",
     "plugins": "插件扩展",
 }
+ALL_PERMISSIONS: list[str] = sorted(PERMISSION_MODULES)
 
 # 权限分组只影响控制台里的勾选顺序，不参与鉴权。
 PERMISSION_GROUPS: dict[str, str] = {
@@ -372,14 +374,6 @@ def _module_group(key: str) -> str:
     return PERMISSION_GROUPS.get(key, "其他")
 
 
-def _with_legacy_aliases(permissions: list[str]) -> list[str]:
-    """旧角色只勾了 agents 时，继续保留其 MCP 管理能力（新增 mcp 模块不破兼容）。"""
-    values = list(permissions)
-    if "agents" in values and "mcp" not in values:
-        values.append("mcp")
-    return values
-
-
 def validate_permissions() -> None:
     """导入时自检：路径表里的模块必须存在于目录，目录里的模块不能没人管路径。"""
     unknown = sorted({m for _, m in ADMIN_PATH_PERMISSIONS if m not in PERMISSION_MODULES})
@@ -393,58 +387,100 @@ def validate_permissions() -> None:
 validate_permissions()
 
 
-async def admin_permissions(user: dict[str, Any]) -> list[str]:
-    """当前管理员可访问的模块；未绑定角色的管理员视为全权限。"""
-    if user.get("role") != "admin":
-        return []
-    role_id = user.get("admin_role_id")
-    if not role_id:
-        return sorted(PERMISSION_MODULES)
-    role = await fetch_one("SELECT permissions,is_super FROM admin_roles WHERE id=?", (role_id,))
+def _with_legacy_aliases(permissions: list[str]) -> list[str]:
+    """旧角色只勾了 agents 时，继续保留其 MCP 管理能力（新增 mcp 模块不破兼容）。"""
+    values = list(permissions)
+    if "agents" in values and "mcp" not in values:
+        values.append("mcp")
+    return values
+
+
+def effective_role_permissions(role: dict[str, Any] | None) -> list[str]:
+    """把一条 admin_roles 记录解析成实际可用的模块集合。
+
+    系统超级角色只看 is_super；普通角色解析 permissions JSON，并把 agents
+    旧别名展开成 mcp。任何损坏的 JSON 都 fail-closed 返回空权限。
+    """
     if not role:
         return []
-    if role["is_super"]:
-        return sorted(PERMISSION_MODULES)
+    if role.get("is_super"):
+        return list(ALL_PERMISSIONS)
     try:
-        return _with_legacy_aliases([p for p in json.loads(role["permissions"] or "[]")
-                                     if p in PERMISSION_MODULES])
+        parsed = json.loads(role.get("permissions") or "[]")
+        if not isinstance(parsed, list):
+            return []
+        values = [p for p in parsed if isinstance(p, str) and p in PERMISSION_MODULES]
+        return sorted(set(_with_legacy_aliases(values)))
     except Exception:
         return []
 
 
-async def admin_user(request: Request,
-                     user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    if user["role"] != "admin":
-        raise HTTPException(status_code=403, detail="需要管理员权限")
+@dataclass
+class AdminRoleContext:
+    """一次管理员请求的统一角色解析结果。"""
+
+    role_id: int | None = None
+    role_name: str = ""
+    permissions: list[str] = None  # type: ignore[assignment]
+    is_super: bool = False
+    error: str = ""
+
+    def __post_init__(self) -> None:
+        if self.permissions is None:
+            self.permissions = []
+
+
+async def resolve_admin_role_context(user: dict[str, Any]) -> AdminRoleContext:
+    """解析管理员角色；所有鉴权入口必须共用这套规则。
+
+    空角色、无效角色 ID、损坏的角色数据都默认拒绝，不再把空角色当成
+    超级管理员。系统超级角色只由 ``is_super=1`` 授予全部模块。
+    """
+    if user.get("role") != "admin":
+        return AdminRoleContext(error="not_admin")
     role_id = user.get("admin_role_id")
     if not role_id:
-        # 未绑定自定义角色的管理员是超级管理员，保持旧版行为
-        user["admin_permissions"] = sorted(PERMISSION_MODULES)
-        return user
+        return AdminRoleContext(error="role_missing")
     role = await fetch_one(
         "SELECT id,name,permissions,is_super FROM admin_roles WHERE id=?", (role_id,))
     if not role:
-        raise HTTPException(status_code=403, detail="管理员角色不存在，请联系超级管理员")
-    if role["is_super"]:
-        permissions = sorted(PERMISSION_MODULES)
-    else:
-        try:
-            permissions = _with_legacy_aliases([
-                p for p in json.loads(role["permissions"] or "[]")
-                if p in PERMISSION_MODULES])
-        except Exception:
-            permissions = []
+        return AdminRoleContext(role_id=int(role_id), error="role_not_found")
+    permissions = effective_role_permissions(role)
+    return AdminRoleContext(
+        role_id=int(role["id"]),
+        role_name=str(role.get("name") or ""),
+        permissions=permissions,
+        is_super=bool(role.get("is_super")),
+    )
+
+
+async def admin_permissions(user: dict[str, Any]) -> list[str]:
+    """当前管理员可访问的模块；空角色和无效角色都默认拒绝。"""
+    ctx = await resolve_admin_role_context(user)
+    return ctx.permissions
+
+
+async def admin_user(request: Request,
+                     user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    ctx = await resolve_admin_role_context(user)
+    if ctx.error == "not_admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if ctx.error == "role_missing":
+        raise HTTPException(status_code=403, detail="管理员角色未绑定，已默认拒绝；请联系系统超级管理员修复")
+    if ctx.error == "role_not_found":
+        raise HTTPException(status_code=403, detail="管理员角色不存在，请联系系统超级管理员")
     module = permission_for_path(request.url.path)
     path = request.url.path.rstrip("/")
     if module is None:
         # 未登记的管理接口默认拒绝：权限表漏登记不能再变成"人人可进"
         raise HTTPException(status_code=403, detail="该管理接口未登记权限，已默认拒绝")
-    if path not in SAFE_ADMIN_PATHS and module not in permissions:
+    if path not in SAFE_ADMIN_PATHS and module not in ctx.permissions:
         raise HTTPException(
             status_code=403,
-            detail=f"当前管理员角色「{role['name']}」没有「{PERMISSION_MODULES.get(module, module)}」权限")
-    user["admin_permissions"] = permissions
-    user["admin_role_name"] = role["name"]
+            detail=f"当前管理员角色「{ctx.role_name}」没有「{PERMISSION_MODULES.get(module, module)}」权限")
+    user["admin_permissions"] = ctx.permissions
+    user["admin_role_name"] = ctx.role_name or "未绑定（无管理权限）"
+    user["admin_role_is_super"] = ctx.is_super
     return user
 
 

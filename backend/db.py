@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import time
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Iterable
 
 import aiosqlite
 
 from .config import DB_PATH
+from .errors import APIError, WRITE_CONFLICT
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -768,6 +772,39 @@ async def connect() -> aiosqlite.Connection:
     await db.execute("PRAGMA busy_timeout=5000")
     await db.execute("PRAGMA foreign_keys=ON")
     return db
+
+
+def _locked_error(exc: BaseException) -> bool:
+    return isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower()
+
+
+@asynccontextmanager
+async def write_transaction():
+    """独立连接的写事务：BEGIN IMMEDIATE，异常回滚，锁冲突返回 409。
+
+    管理员/角色写操作必须走这里，不能再用多次 execute() 拼一个非原子流程。
+    """
+    db = await connect()
+    try:
+        try:
+            await db.execute("BEGIN IMMEDIATE")
+        except Exception as exc:
+            if _locked_error(exc):
+                raise APIError(409, "数据库繁忙，请稍后重试", WRITE_CONFLICT)
+            raise
+        try:
+            yield db
+            await db.commit()
+        except Exception as exc:
+            try:
+                await db.rollback()
+            except Exception:
+                pass
+            if _locked_error(exc):
+                raise APIError(409, "数据库繁忙，请稍后重试", WRITE_CONFLICT)
+            raise
+    finally:
+        await db.close()
 
 
 # 常驻共享连接：多协程访问时复用同一条 aiosqlite 连接，由异步锁串行化，
@@ -1747,6 +1784,144 @@ async def _migration_043_media_manifests(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+def _backup_database_for_migration_044() -> Path:
+    """迁移 44 前用 SQLite backup API 做一致性备份；失败即中止。"""
+    if not Path(DB_PATH).exists():
+        raise RuntimeError("数据库文件不存在，拒绝执行管理员角色迁移")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target = Path(DB_PATH).with_name(f"{Path(DB_PATH).name}.bak-admin-role-{stamp}")
+    n = 1
+    while target.exists():
+        target = Path(DB_PATH).with_name(f"{Path(DB_PATH).name}.bak-admin-role-{stamp}-{n}")
+        n += 1
+    src = sqlite3.connect(DB_PATH, timeout=10)
+    dst = sqlite3.connect(target)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    check = sqlite3.connect(target)
+    try:
+        rows = check.execute("PRAGMA quick_check").fetchall()
+        if not rows or any(str(r[0]).lower() != "ok" for r in rows):
+            raise RuntimeError(f"管理员角色迁移备份校验失败：{target}")
+    finally:
+        check.close()
+    return target
+
+
+async def ensure_system_super_role(db: aiosqlite.Connection) -> int:
+    """创建或复用 is_super=1 的系统超级角色，返回 canonical 角色 ID。
+
+    已存在一个或多个系统角色时全部保留，不自动降级；名称冲突时追加后缀，
+    绝不覆盖普通角色。函数不自行提交事务，由调用方控制原子性。
+    """
+    cur = await db.execute("SELECT id FROM admin_roles WHERE is_super=1 ORDER BY id")
+    existing = await cur.fetchall()
+    if existing:
+        return int(existing[0]["id"])
+    base = "系统超级管理员"
+    name = base
+    n = 2
+    while True:
+        row = await (await db.execute(
+            "SELECT id FROM admin_roles WHERE name=?", (name,))).fetchone()
+        if not row:
+            break
+        name = f"{base}-{n}"
+        n += 1
+    cur = await db.execute(
+        "INSERT INTO admin_roles(name,permissions,is_super,created_at) VALUES(?,?,1,?)",
+        (name, "[]", time.time()))
+    return int(cur.lastrowid)
+
+
+async def _migration_044_admin_role_hardening(db: aiosqlite.Connection) -> None:
+    """系统超级角色、历史空角色绑定和审计备份（强事务、幂等）。"""
+    backup_path = await asyncio.to_thread(_backup_database_for_migration_044)
+    batch_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 1000000000}"
+    await db.execute("BEGIN IMMEDIATE")
+    try:
+        await db.execute(
+            "CREATE TABLE IF NOT EXISTS admin_role_migrations("
+            "event_key TEXT PRIMARY KEY,"
+            "batch_id TEXT NOT NULL,"
+            "user_id INTEGER NOT NULL,"
+            "username TEXT NOT NULL,"
+            "old_admin_role_id INTEGER,"
+            "new_admin_role_id INTEGER,"
+            "action TEXT NOT NULL,"
+            "note TEXT NOT NULL DEFAULT '',"
+            "migrated_at REAL NOT NULL)")
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_admin_role_migrations_batch "
+            "ON admin_role_migrations(batch_id,user_id)")
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_admin_role_migrations_user "
+            "ON admin_role_migrations(user_id,migrated_at)")
+
+        super_id = await ensure_system_super_role(db)
+
+        admin_cur = await db.execute(
+            "SELECT id,username,admin_role_id,disabled FROM users "
+            "WHERE role='admin' AND (admin_role_id IS NULL OR admin_role_id=0) ORDER BY id")
+        legacy_rows = await admin_cur.fetchall()
+        migrated = 0
+        for row in legacy_rows:
+            old_id = row["admin_role_id"]
+            await db.execute("UPDATE users SET admin_role_id=? WHERE id=?", (super_id, row["id"]))
+            await db.execute(
+                "INSERT OR IGNORE INTO admin_role_migrations("
+                "event_key,batch_id,user_id,username,old_admin_role_id,new_admin_role_id,"
+                "action,note,migrated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                (f"legacy_bind:{row['id']}:{old_id}:{super_id}", batch_id, int(row["id"]),
+                 row["username"], old_id, super_id, "legacy_bind",
+                 "历史空角色管理员绑定系统超级角色；已禁用状态保持不变", time.time()))
+            migrated += 1
+
+        invalid_cur = await db.execute(
+            "SELECT u.id,u.username,u.admin_role_id FROM users u "
+            "LEFT JOIN admin_roles r ON r.id=u.admin_role_id "
+            "WHERE u.role='admin' AND u.admin_role_id IS NOT NULL "
+            "AND u.admin_role_id<>0 AND r.id IS NULL ORDER BY u.id")
+        invalid_rows = await invalid_cur.fetchall()
+        for row in invalid_rows:
+            await db.execute(
+                "INSERT OR IGNORE INTO admin_role_migrations("
+                "event_key,batch_id,user_id,username,old_admin_role_id,new_admin_role_id,"
+                "action,note,migrated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                (f"invalid_role:{row['id']}:{row['admin_role_id']}", batch_id, int(row["id"]),
+                 row["username"], row["admin_role_id"], None, "invalid_role",
+                 "角色 ID 指向不存在的角色；保持拒绝语义，需人工修复", time.time()))
+
+        enabled_super = await (await db.execute(
+            "SELECT COUNT(*) c FROM users u JOIN admin_roles r ON r.id=u.admin_role_id "
+            "WHERE u.role='admin' AND u.disabled=0 AND r.is_super=1")).fetchone()
+        enabled_super_count = int(enabled_super["c"] if enabled_super else 0)
+        audit_detail = json.dumps({
+            "batch_id": batch_id,
+            "backup": str(backup_path),
+            "system_role_id": super_id,
+            "migrated": migrated,
+            "invalid_roles": [int(r["id"]) for r in invalid_rows],
+            "enabled_super": enabled_super_count,
+        }, ensure_ascii=False)
+        await db.execute(
+            "INSERT INTO audit_logs(ts,user_id,username,action,target,detail,status,ip,trace_id) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (time.time(), None, "system", "admin_role.migrate", batch_id, audit_detail,
+             "warning" if invalid_rows or not enabled_super_count else "ok", "", ""))
+
+        await db.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version,name,applied_at) VALUES(?,?,?)",
+            (44, "admin_role_hardening", time.time()))
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -1791,6 +1966,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (41, "marketplace", _migration_041_marketplace),
     (42, "mcp_tools", _migration_042_mcp_tools),
     (43, "media_manifests", _migration_043_media_manifests),
+    (44, "admin_role_hardening", _migration_044_admin_role_hardening),
 ]
 
 
@@ -1808,7 +1984,7 @@ async def apply_migrations(db: aiosqlite.Connection) -> list[int]:
             continue
         await fn(db)
         await db.execute(
-            "INSERT INTO schema_migrations(version,name,applied_at) VALUES(?,?,?)",
+            "INSERT OR IGNORE INTO schema_migrations(version,name,applied_at) VALUES(?,?,?)",
             (version, name, time.time()),
         )
         await db.commit()

@@ -11,16 +11,18 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
 from ..errors import (
-    error, ADMIN_ROLE_FOR_USER_DENIED, ADMIN_ROLE_IN_USE, ADMIN_ROLE_NAME_REQUIRED,
-    ADMIN_ROLE_NAME_TAKEN, ADMIN_ROLE_NOT_FOUND, DEFAULT_ROLE_INVALID, DEPARTMENT_CYCLE,
-    DEPARTMENT_NOT_FOUND, LAST_ADMIN_REQUIRED, PASSWORD_UNACCEPTABLE, PERMISSION_INVALID,
-    PERMISSION_REQUIRED, SELF_OPERATION_DENIED, USERNAME_TAKEN, USER_GROUP_NAME_TAKEN,
-    USER_GROUP_NOT_FOUND, USER_NOT_FOUND, USER_ROLE_INVALID,
+    error, ADMIN_ROLE_FOR_USER_DENIED, ADMIN_ROLE_GRANT_DENIED, ADMIN_ROLE_IN_USE,
+    ADMIN_ROLE_NAME_REQUIRED, ADMIN_ROLE_NAME_TAKEN, ADMIN_ROLE_NOT_FOUND, ADMIN_ROLE_REQUIRED,
+    DEFAULT_ROLE_INVALID, DEPARTMENT_CYCLE, DEPARTMENT_NOT_FOUND, LAST_ADMIN_REQUIRED,
+    LAST_SUPER_ADMIN_REQUIRED, PASSWORD_UNACCEPTABLE, PERMISSION_INVALID, PERMISSION_REQUIRED,
+    SELF_OPERATION_DENIED, SUPER_ADMIN_ACCOUNT_PROTECTED, SUPER_ADMIN_ROLE_ASSIGN_DENIED,
+    SYSTEM_ROLE_IMMUTABLE, USERNAME_TAKEN, USER_GROUP_NAME_TAKEN, USER_GROUP_NOT_FOUND,
+    USER_NOT_FOUND, USER_ROLE_INVALID,
 )
-from ..db import audit, execute, fetch_all, fetch_one
-from ..security import (PERMISSION_MODULES, admin_user, client_ip, hash_password,
-                        password_problem, permission_catalog, permission_groups,
-                        revoke_user_sessions, verify_password)
+from ..db import audit, execute, fetch_all, fetch_one, write_transaction
+from ..security import (PERMISSION_MODULES, admin_user, client_ip, effective_role_permissions,
+                        hash_password, password_problem, permission_catalog, permission_groups,
+                        revoke_user_sessions)
 from ..services import access, auth_identity
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -70,6 +72,7 @@ class ImportBody(BaseModel):
     text: str
     default_group_id: int | None = None
     default_role: str = "user"
+    default_admin_role_id: int | None = None
     default_daily_token_limit: int = Field(default=0, ge=0)
     default_monthly_token_limit: int = Field(default=0, ge=0)
 
@@ -113,12 +116,72 @@ async def _check_group(group_id: int | None) -> int | None:
     return group_id
 
 
-async def _check_role(role_id: int | None) -> int | None:
-    if role_id is None:
+async def _role_row(role_id: int | None, db=None) -> dict | None:
+    """读取角色完整记录；0/None 视为未绑定。"""
+    if role_id is None or int(role_id) == 0:
         return None
-    if not await fetch_one("SELECT id FROM admin_roles WHERE id=?", (role_id,)):
+    sql = "SELECT id,name,permissions,is_super FROM admin_roles WHERE id=?"
+    if db is not None:
+        cur = await db.execute(sql, (int(role_id),))
+        row = await cur.fetchone()
+        return dict(row) if row else None
+    return await fetch_one(sql, (int(role_id),))
+
+
+def _operator_permissions(admin: dict) -> set[str]:
+    return set(admin.get("admin_permissions") or [])
+
+
+def _operator_is_super(admin: dict) -> bool:
+    return bool(admin.get("admin_role_is_super"))
+
+
+def _assert_role_assignable(admin: dict, role: dict | None) -> None:
+    """普通管理员分配角色时，权限必须是自身权限子集；系统角色仅超级可分配。"""
+    if not role:
         raise error(400, "管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
-    return role_id
+    if role.get("is_super"):
+        if not _operator_is_super(admin):
+            raise error(403, "只有系统超级管理员能分配系统超级角色", SUPER_ADMIN_ROLE_ASSIGN_DENIED)
+        return
+    if _operator_is_super(admin):
+        return
+    target = set(effective_role_permissions(role))
+    if not target.issubset(_operator_permissions(admin)):
+        raise error(403, "授予的角色权限不能超过你自己的权限", ADMIN_ROLE_GRANT_DENIED)
+
+
+def _assert_role_editable(admin: dict, role: dict) -> None:
+    """系统角色通过 HTTP 完全不可变；普通管理员不能编辑权限更高的角色。"""
+    if role.get("is_super"):
+        raise error(403, "系统超级角色只能通过本机 CLI 维护", SYSTEM_ROLE_IMMUTABLE)
+    if _operator_is_super(admin):
+        return
+    target = set(effective_role_permissions(role))
+    if not target.issubset(_operator_permissions(admin)):
+        raise error(403, "不能修改权限高于自己的管理员角色", ADMIN_ROLE_GRANT_DENIED)
+
+
+def _assert_account_rank(admin: dict, target: dict, target_role: dict | None) -> None:
+    """普通管理员不能操作系统超级账号或权限高于自己的管理员账号。"""
+    if target.get("role") != "admin":
+        return
+    if _operator_is_super(admin):
+        return
+    if not target.get("admin_role_id") or not target_role:
+        raise error(403, "不能操作未绑定有效角色的管理员账号，请联系系统超级管理员",
+                    SUPER_ADMIN_ACCOUNT_PROTECTED)
+    if target_role.get("is_super"):
+        raise error(403, "不能操作系统超级管理员账号", SUPER_ADMIN_ACCOUNT_PROTECTED)
+    if not set(effective_role_permissions(target_role)).issubset(_operator_permissions(admin)):
+        raise error(403, "不能操作权限高于自己的管理员账号", SUPER_ADMIN_ACCOUNT_PROTECTED)
+
+
+async def _enabled_super_count(db) -> int:
+    row = await (await db.execute(
+        "SELECT COUNT(*) c FROM users u JOIN admin_roles r ON r.id=u.admin_role_id "
+        "WHERE u.role='admin' AND u.disabled=0 AND r.is_super=1")).fetchone()
+    return int(row["c"] if row else 0)
 
 
 async def _check_parent(parent_id: int | None, gid: int | None = None) -> int | None:
@@ -181,7 +244,7 @@ async def list_users(admin: dict = Depends(admin_user)):
         item["today_tokens"] = int(u.get("today_tokens") or 0)
         item["month_tokens"] = int(u.get("month_tokens") or 0)
         if not item.get("admin_role_name") and row.get("role") == "admin":
-            item["admin_role_name"] = "超级管理员"
+            item["admin_role_name"] = "未绑定（无管理权限）"
         items.append(item)
     return {"items": items}
 
@@ -196,13 +259,21 @@ async def create_user(body: UserBody, request: Request, admin: dict = Depends(ad
     if await fetch_one("SELECT id FROM users WHERE username=?", (body.username.strip(),)):
         raise error(400, "用户名已存在", USERNAME_TAKEN)
     group_id = await _check_group(body.group_id)
-    role_id = await _check_role(body.admin_role_id) if body.role == "admin" else None
-    uid = await execute(
-        "INSERT INTO users(username,password_hash,role,allowed_models,group_id,admin_role_id,"
-        "daily_token_limit,monthly_token_limit,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-        (body.username.strip(), hash_password(body.password), body.role,
-         access.normalize(body.allowed_models), group_id, role_id,
-         body.daily_token_limit, body.monthly_token_limit, time.time()))
+    role_id = None
+    if body.role == "admin":
+        if not body.admin_role_id:
+            raise error(400, "管理员必须绑定有效角色", ADMIN_ROLE_REQUIRED)
+        role_row = await _role_row(body.admin_role_id)
+        _assert_role_assignable(admin, role_row)
+        role_id = int(body.admin_role_id)
+    async with write_transaction() as db:
+        cur = await db.execute(
+            "INSERT INTO users(username,password_hash,role,allowed_models,group_id,admin_role_id,"
+            "daily_token_limit,monthly_token_limit,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            (body.username.strip(), hash_password(body.password), body.role,
+             access.normalize(body.allowed_models), group_id, role_id,
+             body.daily_token_limit, body.monthly_token_limit, time.time()))
+        uid = int(cur.lastrowid)
     await auth_identity.link_identity(uid, "username", body.username, body.username)
     await audit(admin, "user.create", body.username,
                 f"role={body.role} group={group_id or '-'} admin_role={role_id or '-'}", ip=client_ip(request))
@@ -211,51 +282,93 @@ async def create_user(body: UserBody, request: Request, admin: dict = Depends(ad
 
 @router.patch("/{user_id}")
 async def patch_user(user_id: int, body: PatchBody, request: Request, admin: dict = Depends(admin_user)):
-    row = await fetch_one("SELECT * FROM users WHERE id=?", (user_id,))
-    if not row:
-        raise error(404, "用户不存在", USER_NOT_FOUND)
     fields = body.model_dump(exclude_unset=True)
-    target_role = fields.get("role", row["role"])
-    if target_role not in ("admin", "user"):
-        raise error(400, "角色非法", USER_ROLE_INVALID)
-    if row["role"] == "admin" and target_role != "admin":
-        admins = await fetch_one("SELECT COUNT(*) c FROM users WHERE role='admin' AND disabled=0")
-        if admins["c"] <= 1:
-            raise error(400, "至少要保留一个管理员", LAST_ADMIN_REQUIRED)
-    if target_role == "user" and fields.get("admin_role_id") is not None:
-        raise error(400, "普通用户不能绑定管理员角色", ADMIN_ROLE_FOR_USER_DENIED)
-
-    group_id = row.get("group_id")
-    if "group_id" in fields:
-        group_id = await _check_group(fields["group_id"])
-    admin_role_id = row.get("admin_role_id")
-    if "admin_role_id" in fields:
-        admin_role_id = await _check_role(fields["admin_role_id"]) if target_role == "admin" else None
-    elif target_role != "admin":
-        admin_role_id = None
-
-    await execute("UPDATE users SET role=?,group_id=?,admin_role_id=? WHERE id=?",
-                  (target_role, group_id, admin_role_id, user_id))
-    if body.disabled is not None:
-        if user_id == admin["id"] and body.disabled:
-            raise error(400, "不能禁用自己", SELF_OPERATION_DENIED)
-        await execute("UPDATE users SET disabled=? WHERE id=?", (1 if body.disabled else 0, user_id))
-        if body.disabled:
-            await execute("UPDATE api_keys SET revoked=1 WHERE user_id=?", (user_id,))
-            await revoke_user_sessions(user_id)
     if body.new_password:
         problem = password_problem(body.new_password)
         if problem:
             raise error(400, problem, PASSWORD_UNACCEPTABLE)
-        await execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(body.new_password), user_id))
+    revoke_sessions = False
+    async with write_transaction() as db:
+        row = await (await db.execute("SELECT * FROM users WHERE id=?", (user_id,))).fetchone()
+        if not row:
+            raise error(404, "用户不存在", USER_NOT_FOUND)
+        row = dict(row)
+        target_role = fields.get("role", row["role"])
+        if target_role not in ("admin", "user"):
+            raise error(400, "角色非法", USER_ROLE_INVALID)
+
+        old_role = await _role_row(row.get("admin_role_id"), db)
+        _assert_account_rank(admin, row, old_role)
+
+        if target_role == "user":
+            if "admin_role_id" in fields and fields["admin_role_id"] is not None:
+                raise error(400, "普通用户不能绑定管理员角色", ADMIN_ROLE_FOR_USER_DENIED)
+            new_role_id, new_role = None, None
+        else:
+            if "admin_role_id" in fields:
+                if not fields["admin_role_id"]:
+                    raise error(400, "管理员必须绑定有效角色", ADMIN_ROLE_REQUIRED)
+                new_role_id = int(fields["admin_role_id"])
+                new_role = await _role_row(new_role_id, db)
+            else:
+                if not row.get("admin_role_id"):
+                    raise error(400, "管理员必须绑定有效角色", ADMIN_ROLE_REQUIRED)
+                new_role_id = int(row["admin_role_id"])
+                new_role = old_role
+            if not new_role:
+                raise error(400, "管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
+            _assert_role_assignable(admin, new_role)
+
+        old_is_super = bool(old_role and old_role.get("is_super"))
+        new_is_super = bool(new_role and new_role.get("is_super"))
+        if row["role"] == "admin" and target_role != "admin":
+            admins = await (await db.execute(
+                "SELECT COUNT(*) c FROM users WHERE role='admin' AND disabled=0")).fetchone()
+            if int(admins["c"] if admins else 0) <= 1:
+                raise error(400, "至少要保留一个管理员", LAST_ADMIN_REQUIRED)
+        if old_is_super and not new_is_super and not row.get("disabled"):
+            if await _enabled_super_count(db) <= 1:
+                raise error(400, "至少要保留一个启用的系统超级管理员", LAST_SUPER_ADMIN_REQUIRED)
+
+        if "disabled" in fields and fields["disabled"]:
+            if user_id == admin["id"]:
+                raise error(400, "不能禁用自己", SELF_OPERATION_DENIED)
+            if old_is_super and await _enabled_super_count(db) <= 1:
+                raise error(400, "至少要保留一个启用的系统超级管理员", LAST_SUPER_ADMIN_REQUIRED)
+
+        group_id = row.get("group_id")
+        if "group_id" in fields:
+            group_id = fields["group_id"]
+            if group_id is not None:
+                g = await (await db.execute(
+                    "SELECT id FROM user_groups WHERE id=?", (group_id,))).fetchone()
+                if not g:
+                    raise error(400, "用户组不存在", USER_GROUP_NOT_FOUND)
+
+        await db.execute(
+            "UPDATE users SET role=?,group_id=?,admin_role_id=? WHERE id=?",
+            (target_role, group_id, new_role_id, user_id))
+        if "disabled" in fields:
+            await db.execute("UPDATE users SET disabled=? WHERE id=?",
+                             (1 if fields["disabled"] else 0, user_id))
+            if fields["disabled"]:
+                await db.execute("UPDATE api_keys SET revoked=1 WHERE user_id=?", (user_id,))
+                revoke_sessions = True
+        if body.new_password:
+            await db.execute("UPDATE users SET password_hash=? WHERE id=?",
+                             (hash_password(body.new_password), user_id))
+            revoke_sessions = True
+        if "allowed_models" in fields:
+            await db.execute("UPDATE users SET allowed_models=? WHERE id=?",
+                             (access.normalize(fields["allowed_models"]), user_id))
+        if "daily_token_limit" in fields:
+            await db.execute("UPDATE users SET daily_token_limit=? WHERE id=?",
+                             (fields["daily_token_limit"], user_id))
+        if "monthly_token_limit" in fields:
+            await db.execute("UPDATE users SET monthly_token_limit=? WHERE id=?",
+                             (fields["monthly_token_limit"], user_id))
+    if revoke_sessions:
         await revoke_user_sessions(user_id)
-    if body.allowed_models is not None:
-        await execute("UPDATE users SET allowed_models=? WHERE id=?",
-                      (access.normalize(body.allowed_models), user_id))
-    if body.daily_token_limit is not None:
-        await execute("UPDATE users SET daily_token_limit=? WHERE id=?", (body.daily_token_limit, user_id))
-    if body.monthly_token_limit is not None:
-        await execute("UPDATE users SET monthly_token_limit=? WHERE id=?", (body.monthly_token_limit, user_id))
     await audit(admin, "user.update", row["username"],
                 str(fields)[:200], ip=client_ip(request))
     return {"ok": True}
@@ -265,17 +378,26 @@ async def patch_user(user_id: int, body: PatchBody, request: Request, admin: dic
 async def delete_user(user_id: int, request: Request, admin: dict = Depends(admin_user)):
     if user_id == admin["id"]:
         raise error(400, "不能删除自己", SELF_OPERATION_DENIED)
-    row = await fetch_one("SELECT username,role FROM users WHERE id=?", (user_id,))
-    if not row:
-        raise error(404, "用户不存在", USER_NOT_FOUND)
-    if row["role"] == "admin":
-        admins = await fetch_one("SELECT COUNT(*) c FROM users WHERE role='admin' AND id<>?", (user_id,))
-        if admins["c"] == 0:
-            raise error(400, "至少要保留一个管理员", LAST_ADMIN_REQUIRED)
-    await execute("UPDATE api_keys SET revoked=1 WHERE user_id=?", (user_id,))
+    async with write_transaction() as db:
+        row = await (await db.execute(
+            "SELECT username,role,admin_role_id,disabled FROM users WHERE id=?", (user_id,))).fetchone()
+        if not row:
+            raise error(404, "用户不存在", USER_NOT_FOUND)
+        row = dict(row)
+        target_role = await _role_row(row.get("admin_role_id"), db)
+        _assert_account_rank(admin, row, target_role)
+        if row["role"] == "admin":
+            if target_role and target_role.get("is_super") and not row.get("disabled"):
+                if await _enabled_super_count(db) <= 1:
+                    raise error(400, "至少要保留一个启用的系统超级管理员", LAST_SUPER_ADMIN_REQUIRED)
+            admins = await (await db.execute(
+                "SELECT COUNT(*) c FROM users WHERE role='admin' AND id<>?", (user_id,))).fetchone()
+            if int(admins["c"] if admins else 0) == 0:
+                raise error(400, "至少要保留一个管理员", LAST_ADMIN_REQUIRED)
+        await db.execute("UPDATE api_keys SET revoked=1 WHERE user_id=?", (user_id,))
+        await db.execute("UPDATE user_groups SET leader_id=NULL WHERE leader_id=?", (user_id,))
+        await db.execute("DELETE FROM users WHERE id=?", (user_id,))
     await revoke_user_sessions(user_id)
-    await execute("UPDATE user_groups SET leader_id=NULL WHERE leader_id=?", (user_id,))
-    await execute("DELETE FROM users WHERE id=?", (user_id,))
     await audit(admin, "user.delete", row["username"], ip=client_ip(request))
     return {"ok": True}
 
@@ -355,48 +477,67 @@ async def create_role(body: RoleBody, request: Request, admin: dict = Depends(ad
     perms = _clean_permissions(body.permissions)
     if not perms:
         raise error(400, "至少勾选一项权限", PERMISSION_REQUIRED)
-    if await fetch_one("SELECT id FROM admin_roles WHERE name=?", (name,)):
-        raise error(400, "同名管理员角色已存在", ADMIN_ROLE_NAME_TAKEN)
-    rid = await execute(
-        "INSERT INTO admin_roles(name,permissions,is_super,created_at) VALUES(?,?,0,?)",
-        (name, json.dumps(perms, ensure_ascii=False), time.time()))
+    if not _operator_is_super(admin) and not set(perms).issubset(_operator_permissions(admin)):
+        raise error(403, "新角色的权限不能超过你自己的权限", ADMIN_ROLE_GRANT_DENIED)
+    async with write_transaction() as db:
+        if await (await db.execute(
+                "SELECT id FROM admin_roles WHERE name=?", (name,))).fetchone():
+            raise error(400, "同名管理员角色已存在", ADMIN_ROLE_NAME_TAKEN)
+        cur = await db.execute(
+            "INSERT INTO admin_roles(name,permissions,is_super,created_at) VALUES(?,?,0,?)",
+            (name, json.dumps(perms, ensure_ascii=False), time.time()))
+        rid = int(cur.lastrowid)
     await audit(admin, "admin_role.create", name, ",".join(perms), ip=client_ip(request))
     return {"ok": True, "id": rid}
 
 
 @router.patch("/roles/{rid}")
 async def patch_role(rid: int, body: RolePatch, request: Request, admin: dict = Depends(admin_user)):
-    row = await fetch_one("SELECT * FROM admin_roles WHERE id=?", (rid,))
-    if not row:
-        raise error(404, "管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
-    name = row["name"]
     data = body.model_dump(exclude_unset=True)
-    if "name" in data:
-        name = " ".join((data["name"] or "").split())
-        if not name:
-            raise error(400, "角色名称不能为空", ADMIN_ROLE_NAME_REQUIRED)
-        if await fetch_one("SELECT id FROM admin_roles WHERE name=? AND id<>?", (name, rid)):
-            raise error(400, "同名管理员角色已存在", ADMIN_ROLE_NAME_TAKEN)
-        await execute("UPDATE admin_roles SET name=? WHERE id=?", (name, rid))
-    if "permissions" in data:
-        perms = _clean_permissions(data["permissions"] or [])
-        if not perms:
-            raise error(400, "至少勾选一项权限", PERMISSION_REQUIRED)
-        await execute("UPDATE admin_roles SET permissions=? WHERE id=?",
-                      (json.dumps(perms, ensure_ascii=False), rid))
+    async with write_transaction() as db:
+        row = await (await db.execute("SELECT * FROM admin_roles WHERE id=?", (rid,))).fetchone()
+        if not row:
+            raise error(404, "管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
+        row = dict(row)
+        _assert_role_editable(admin, row)
+        name = row["name"]
+        if "name" in data:
+            name = " ".join((data["name"] or "").split())
+            if not name:
+                raise error(400, "角色名称不能为空", ADMIN_ROLE_NAME_REQUIRED)
+            if await (await db.execute(
+                    "SELECT id FROM admin_roles WHERE name=? AND id<>?", (name, rid))).fetchone():
+                raise error(400, "同名管理员角色已存在", ADMIN_ROLE_NAME_TAKEN)
+        if "permissions" in data:
+            perms = _clean_permissions(data["permissions"] or [])
+            if not perms:
+                raise error(400, "至少勾选一项权限", PERMISSION_REQUIRED)
+            if not _operator_is_super(admin) and not set(perms).issubset(_operator_permissions(admin)):
+                raise error(403, "角色权限不能超过你自己的权限", ADMIN_ROLE_GRANT_DENIED)
+        else:
+            perms = None
+        if "name" in data:
+            await db.execute("UPDATE admin_roles SET name=? WHERE id=?", (name, rid))
+        if perms is not None:
+            await db.execute("UPDATE admin_roles SET permissions=? WHERE id=?",
+                             (json.dumps(perms, ensure_ascii=False), rid))
     await audit(admin, "admin_role.update", name, str(data)[:200], ip=client_ip(request))
     return {"ok": True}
 
 
 @router.delete("/roles/{rid}")
 async def delete_role(rid: int, request: Request, admin: dict = Depends(admin_user)):
-    row = await fetch_one("SELECT name FROM admin_roles WHERE id=?", (rid,))
-    if not row:
-        raise error(404, "管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
-    members = await fetch_one("SELECT COUNT(*) c FROM users WHERE admin_role_id=?", (rid,))
-    if (members or {}).get("c", 0):
-        raise error(400, "还有管理员绑定该角色，请先在用户页移除", ADMIN_ROLE_IN_USE)
-    await execute("DELETE FROM admin_roles WHERE id=?", (rid,))
+    async with write_transaction() as db:
+        row = await (await db.execute("SELECT * FROM admin_roles WHERE id=?", (rid,))).fetchone()
+        if not row:
+            raise error(404, "管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
+        row = dict(row)
+        _assert_role_editable(admin, row)
+        members = await (await db.execute(
+            "SELECT COUNT(*) c FROM users WHERE admin_role_id=?", (rid,))).fetchone()
+        if int(members["c"] if members else 0):
+            raise error(400, "还有管理员绑定该角色，请先在用户页移除", ADMIN_ROLE_IN_USE)
+        await db.execute("DELETE FROM admin_roles WHERE id=?", (rid,))
     await audit(admin, "admin_role.delete", row["name"], ip=client_ip(request))
     return {"ok": True}
 
@@ -430,6 +571,12 @@ async def import_users(body: ImportBody, request: Request, admin: dict = Depends
     default_group = await _check_group(body.default_group_id)
     if body.default_role not in ("admin", "user"):
         raise error(400, "默认角色只能是 admin 或 user", DEFAULT_ROLE_INVALID)
+    default_admin_role = None
+    if body.default_admin_role_id:
+        default_admin_role = await _role_row(body.default_admin_role_id)
+        if not default_admin_role:
+            raise error(400, "默认管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
+        _assert_role_assignable(admin, default_admin_role)
     text = (body.text or "").replace("\r\n", "\n").replace("\r", "\n")
     rows = list(csv.reader(io.StringIO(text)))
     header_indexes: dict[str, int] = {}
@@ -464,13 +611,21 @@ async def import_users(body: ImportBody, request: Request, admin: dict = Depends
             if role not in ("admin", "user"):
                 raise ValueError("角色只能是 admin 或 user")
             admin_role_id = None
-            if admin_role_name:
-                if role != "admin":
-                    raise ValueError("普通用户不能绑定管理员角色")
-                r = await fetch_one("SELECT id FROM admin_roles WHERE name=?", (admin_role_name,))
+            if role == "admin":
+                if admin_role_name:
+                    r = await fetch_one(
+                        "SELECT id,name,permissions,is_super FROM admin_roles WHERE name=?",
+                        (admin_role_name,))
+                elif default_admin_role:
+                    r = default_admin_role
+                else:
+                    raise ValueError("管理员必须绑定有效角色")
                 if not r:
-                    raise ValueError(f"管理员角色不存在：{admin_role_name}")
+                    raise ValueError(f"管理员角色不存在：{admin_role_name or body.default_admin_role_id}")
+                _assert_role_assignable(admin, r)
                 admin_role_id = r["id"]
+            elif admin_role_name:
+                raise ValueError("普通用户不能绑定管理员角色")
             group_id = default_group
             if group_name:
                 g = await fetch_one("SELECT id FROM user_groups WHERE name=?", (group_name,))
@@ -537,6 +692,13 @@ async def sessions(admin: dict = Depends(admin_user)):
 
 @router.delete("/sessions/{sid}")
 async def kill_session(sid: int, request: Request, admin: dict = Depends(admin_user)):
+    row = await fetch_one(
+        "SELECT s.id,u.id user_id,u.username,u.role,u.admin_role_id,u.disabled "
+        "FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=?", (sid,))
+    if not row:
+        raise error(404, "会话不存在", USER_NOT_FOUND)
+    target_role = await _role_row(row.get("admin_role_id"))
+    _assert_account_rank(admin, row, target_role)
     await revoke_user_sessions_by_id(sid)
     await audit(admin, "session.revoke", str(sid), ip=client_ip(request))
     return {"ok": True}

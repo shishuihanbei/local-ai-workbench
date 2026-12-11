@@ -870,6 +870,7 @@
         <div class="form-grid">
           <select id="importGroup"><option value="">默认不分组</option></select>
           <select id="importRole"><option value="user">默认普通用户</option><option value="admin">默认管理员</option></select>
+          <select id="importAdminRole"><option value="">管理员默认角色（可选）</option></select>
           <input id="importDaily" type="number" min="0" placeholder="默认每日配额，0 = 不限">
           <input id="importMonthly" type="number" min="0" placeholder="默认每月配额，0 = 不限">
         </div>
@@ -900,7 +901,7 @@
           <option value="user">普通用户</option>
           <option value="admin">管理员</option>
         </select>
-        <select id="euAdminRole"><option value="">超级管理员（全部权限）</option></select>
+        <select id="euAdminRole"><option value="">请选择管理员角色</option></select>
         <select id="euGroup"><option value="">不分组</option></select>
         <label class="checkline"><input id="euDisabled" type="checkbox"> 禁用该账号</label>
         <input id="euDaily" type="number" min="0" placeholder="每日 Token 上限，0 = 不限">
@@ -947,7 +948,7 @@
     <section class="panel" id="rolePanel">
       <div class="panel-head">
         <h2>管理员角色</h2>
-        <span class="hint">只对角色为“管理员”的账号生效；未绑定的管理员仍是超级管理员</span>
+        <span class="hint">系统超级角色只能通过本机 CLI 维护；空角色默认拒绝管理权限</span>
       </div>
       <div class="filters">
         <button class="btn primary small" id="newRoleBtn">新建角色</button>
