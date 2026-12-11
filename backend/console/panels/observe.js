@@ -11,7 +11,255 @@ function reqStatusText(status) {
   return status || "—";
 }
 
+/* ---------------------------------------------------------------- 首页控制中心 */
+const HOME_STATE_TEXT = {
+  queued: "排队中", pending: "等待中", running: "执行中", paused: "已暂停",
+  probing: "探测中", verifying: "校验中", done: "已完成", success: "已完成",
+  error: "失败", failed: "失败", canceled: "已取消", cancelled: "已取消",
+  ok: "正常", stopped: "已停止",
+};
+
+function homeNum(v, digits = 1) {
+  if (v === null || v === undefined || v === "" || Number.isNaN(Number(v))) return null;
+  return Number(v).toFixed(digits);
+}
+
+function homeLeaf(obj, key) {
+  const leaf = obj && obj[key];
+  if (leaf && typeof leaf === "object" && "v" in leaf) return leaf.v;
+  return leaf;
+}
+
+function homePct(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
+}
+
+function homeBytesMB(mb) {
+  const n = Number(mb);
+  if (!Number.isFinite(n)) return "—";
+  return n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`;
+}
+
+function homeState(status) {
+  return HOME_STATE_TEXT[String(status || "").toLowerCase()] || status || "—";
+}
+
+function homeMediaKind(kind) {
+  return { image: "图片", video: "视频", audio: "音频", file: "文件" }[String(kind || "").toLowerCase()] || kind || "媒体";
+}
+
+function homeTaskRow({ title, type, status, progress, time, tab }) {
+  const pct = progress === null || progress === undefined ? null : homePct(progress);
+  const tone = /失败|error|failed/i.test(status) ? "bad"
+    : /完成|done|success|正常|ok/i.test(status) ? "good"
+      : /执行|运行|running|排队|等待|探测|校验|queued|pending/i.test(status) ? "ok" : "";
+  return `<tr>
+    <td><div class="name" title="${esc(title)}">${esc(title || "未命名任务")}</div></td>
+    <td>${esc(type)}</td>
+    <td><span class="badge ${tone}">${esc(status)}</span></td>
+    <td>${pct === null ? '<span class="sub">—</span>' : `<div class="progress"><i style="width:${pct}%"></i></div><div class="sub">${pct}%</div>`}</td>
+    <td class="mono">${esc(time || "—")}</td>
+    <td>${tab ? `<button class="btn small ghost" type="button" data-home-tab="${esc(tab)}">查看</button>` : '<span class="sub">—</span>'}</td>
+  </tr>`;
+}
+
+function homeAttention(dashboard) {
+  if (!dashboard || !Array.isArray(dashboard.attention)) return null;
+  const warn = dashboard.attention.filter((a) => a && a.level === "warn").length;
+  return { total: dashboard.attention.length, warn, info: dashboard.attention.length - warn };
+}
+
+function renderHomeStatus({ info, telemetry, deploy, jobs, downloads, dashboard, access, failed }) {
+  const box = $("homeStatus");
+  if (!box) return;
+  const chips = [];
+  const add = (label, value, tone = "") => chips.push(`<span class="hs-chip ${tone}"><i></i>${esc(label)} <b>${esc(value)}</b></span>`);
+  const infoOk = !!info;
+  const engine = deploy && deploy.server || {};
+  const platforms = (deploy && deploy.platforms) || [];
+  const runningEngine = !!engine.running || platforms.some((p) => p && p.healthy);
+  const stats = jobs && jobs.stats || {};
+  const dlTasks = downloads && downloads.tasks || [];
+  const queue = Number(stats.pending || 0) + Number(stats.running || 0)
+    + dlTasks.filter((t) => ["queued", "probing", "running", "paused", "verifying"].includes(String(t.state || ""))).length;
+  const att = homeAttention(dashboard);
+  add("控制台", infoOk ? "在线" : "未获取", infoOk ? "good" : "warn");
+  add("运行环境", info && info.app ? String(info.app.platform || "本机") : "未获取", info ? "good" : "warn");
+  add("模型服务", runningEngine ? "运行中" : (platforms.some((p) => p && p.installed) ? "已安装未运行" : (deploy ? "未检测到" : "未获取")),
+    runningEngine ? "good" : (deploy ? "warn" : ""));
+  add("任务队列", queue ? String(queue) : "0", queue ? "warn" : "good");
+  add("异常提醒", att === null ? "未获取" : (att.warn ? String(att.warn) : "无"), att === null ? "warn" : (att.warn ? "bad" : "good"));
+  const local = access && typeof access.local === "boolean" ? (access.local ? "本地访问" : "远程访问") : (info && info.app ? "本机" : "未获取");
+  add("访问方式", local, "good");
+  if (failed) add("数据接口", `${failed} 项失败`, "warn");
+  box.innerHTML = `<span class="hs-label">系统状态</span>${chips.join("")}<button class="btn small ghost hs-refresh" type="button" data-home-refresh>刷新</button>`;
+  const refresh = box.querySelector("[data-home-refresh]");
+  if (refresh) refresh.addEventListener("click", () => refreshHomeControl());
+}
+
+function renderHomeHardware(telemetry) {
+  const box = $("homeHardware");
+  if (!box) return;
+  const snap = telemetry && (telemetry.snap || telemetry);
+  const cpu = (snap && snap.cpu) || {};
+  const mem = (snap && snap.mem) || {};
+  const io = (snap && snap.io) || {};
+  const disk = (snap && snap.disk) || {};
+  const gpus = (snap && snap.gpus) || [];
+  const gpu = gpus[0] || null;
+  const fields = gpu && gpu.fields || {};
+  const cpuPct = homeLeaf(cpu, "usage");
+  const memPct = homeLeaf(mem, "percent");
+  const diskUsed = homeLeaf(disk, "used");
+  const diskTotal = homeLeaf(disk, "total");
+  const diskPct = diskUsed && diskTotal ? (Number(diskUsed) / Number(diskTotal)) * 100 : null;
+  const gpuPct = homeLeaf(fields, "util");
+  const vramUsed = homeLeaf(fields, "mem_used");
+  const vramTotal = homeLeaf(fields, "mem_total");
+  const rx = homeLeaf(io, "net_rx");
+  const tx = homeLeaf(io, "net_tx");
+  const metric = (label, value, sub = "", pct = null, tone = "") => `<div class="home-metric">
+    <div class="hm-k">${esc(label)}</div>
+    <div class="hm-v">${esc(value || "未获取")}</div>
+    <div class="hm-s">${esc(sub || "")}</div>
+    ${pct === null ? "" : `<div class="ui-mini-bar"><i class="${esc(tone)}" style="width:${homePct(pct)}%"></i></div>`}
+  </div>`;
+  box.innerHTML = [
+    metric("CPU", cpuPct === null ? "未获取" : `${homeNum(cpuPct)} %`, cpuPct === null ? "遥测未返回" : "整机占用", cpuPct),
+    metric("GPU", !gpu ? "未检测到" : (gpuPct === null ? "未获取" : `${homeNum(gpuPct)} %`), gpu ? esc(gpu.name || "显卡") : "没有显卡数据", gpuPct, "good"),
+    metric("显存", vramUsed === null || vramTotal === null ? "未获取" : `${homeBytesMB(vramUsed)} / ${homeBytesMB(vramTotal)}`, vramUsed === null ? "设备或驱动未提供" : "已用 / 总量", vramUsed && vramTotal ? (vramUsed / vramTotal) * 100 : null, "good"),
+    metric("内存", memPct === null ? "未获取" : `${homeNum(memPct)} %`, memPct === null ? "遥测未返回" : "整机占用", memPct),
+    metric("磁盘", diskPct === null ? "未获取" : `${homeNum(diskPct)} %`, diskPct === null ? "容量未返回" : `${homeBytesMB((Number(diskUsed) || 0) * 1024)} 已用`, diskPct),
+    metric("网络", rx === null && tx === null ? "未获取" : `↓ ${homeNum(rx, 2) ?? "—"} MB/s`, tx === null ? "" : `↑ ${homeNum(tx, 2) ?? "—"} MB/s`),
+  ].join("");
+}
+
+function renderHomeWork({ deploy, jobs, downloads, dashboard }) {
+  const box = $("homeWork");
+  if (!box) return;
+  const engine = deploy && deploy.server || {};
+  const platforms = (deploy && deploy.platforms) || [];
+  const running = platforms.filter((p) => p && p.healthy);
+  const stats = jobs && jobs.stats || {};
+  const items = (jobs && jobs.items) || [];
+  const dlTasks = (downloads && downloads.tasks) || [];
+  const dlRunning = dlTasks.filter((t) => ["running", "probing", "verifying", "queued", "paused"].includes(String(t.state || "")));
+  const serviceRunning = !!engine.running || running.length > 0;
+  const model = (deploy && deploy.model) || engine.model || engine.model_name || engine.current_model
+    || (running[0] && running[0].model) || "";
+  const att = homeAttention(dashboard);
+  const rows = [
+    ["模型服务", serviceRunning ? `运行中 · ${engine.port ? "端口 " + engine.port : (running[0] && running[0].name ? running[0].name : "本地引擎")}` : (platforms.length ? "未运行" : "未获取"), serviceRunning ? "good" : "warn"],
+    ["当前模型", model || "未加载", model ? "" : "warn"],
+    ["生成任务", `${Number(stats.running || 0)} 执行 · ${Number(stats.pending || 0)} 等待`, (Number(stats.running || 0) + Number(stats.pending || 0)) ? "warn" : "good"],
+    ["下载队列", `${dlRunning.length} 个进行中 · ${dlTasks.length} 个任务`, dlRunning.length ? "warn" : "good"],
+    ["异常提醒", att === null ? "未获取" : (att.warn ? `${att.warn} 项` : "无"), att === null ? "warn" : (att.warn ? "bad" : "good")],
+  ];
+  const recent = items.slice(0, 3).map((it) => {
+    const pct = homePct(it.progress);
+    return `<div class="home-task">
+      <div class="ht-main"><div class="ht-title" title="${esc(it.prompt || it.id || "")}">${esc(homeMediaKind(it.kind))} · ${esc((it.prompt || it.id || "任务"))}</div>
+      <div class="ht-meta">${esc(homeState(it.status))} · ${esc(it.provider || it.model || "本地任务")}</div>
+      <div class="ht-progress ui-mini-bar"><i style="width:${pct}%"></i></div></div>
+      <span class="badge ${/失败|error|failed/i.test(it.status) ? "bad" : /完成|done|success/i.test(it.status) ? "good" : "ok"}">${esc(homeState(it.status))}</span>
+    </div>`;
+  }).join("");
+  box.innerHTML = `${rows.map(([k, v, tone]) => `<div class="home-work-row"><span class="hw-k">${esc(k)}</span><span class="hw-v">${esc(v)}</span></div>`).join("")}
+    ${recent ? `<div class="home-task-list">${recent}</div>` : `<div class="home-empty">当前没有正在执行的媒体任务</div>`}`;
+}
+
+function renderHomeRecent({ jobs, downloads }) {
+  const rows = $("homeRecentRows");
+  if (!rows) return;
+  const items = (jobs && jobs.items) || [];
+  const dlTasks = (downloads && downloads.tasks) || [];
+  const media = items.map((it) => ({
+    title: it.prompt || it.id || "媒体任务",
+    type: homeMediaKind(it.kind),
+    status: homeState(it.status),
+    progress: it.progress,
+    time: it.elapsed_ms ? `耗时 ${fmtMs(it.elapsed_ms)}` : (it.stage || "—"),
+    tab: "tools",
+    order: Number(it.id) || 0,
+  }));
+  const dl = dlTasks.map((t) => ({
+    title: t.filename || t.url || "下载任务",
+    type: "下载",
+    status: homeState(t.state),
+    progress: t.progress,
+    time: t.created ? fmtTime(t.created) : "—",
+    tab: "downloads",
+    order: Number(t.id) || 0,
+  }));
+  const all = media.concat(dl).sort((a, b) => (b.order - a.order)).slice(0, 6);
+  const hint = $("homeRecentHint");
+  if (hint) hint.textContent = `媒体任务 ${items.length} 个 · 下载任务 ${dlTasks.length} 个`;
+  rows.innerHTML = all.length ? all.map(homeTaskRow).join("")
+    : `<tr><td colspan="6" style="color:var(--ui-muted)">暂无媒体或下载任务；生成作品或新建下载后会出现在这里。</td></tr>`;
+}
+
+async function loadHomeControl() {
+  const host = $("homeStatus");
+  if (!host || !$("homeHardware") || !$("homeWork") || !$("homeRecentRows")) {
+    await loadDashboard();
+    return;
+  }
+  const safe = (p) => p.catch((e) => ({ __error: e }));
+  const [infoR, telemetryR, deployR, jobsR, downloadsR, dashboardR, accessR] = await Promise.all([
+    api("/api/system/info"),
+    api("/api/admin/telemetry/now"),
+    api("/api/system/local-deploy"),
+    api("/api/media/jobs?limit=12"),
+    api("/api/admin/downloads"),
+    api("/api/admin/dashboard?days=7"),
+    api("/api/system/local-access"),
+  ].map(safe));
+  const info = !infoR.__error ? infoR : null;
+  const telemetry = !telemetryR.__error ? telemetryR : null;
+  const deploy = !deployR.__error ? deployR : null;
+  const jobs = !jobsR.__error ? jobsR : null;
+  const downloads = !downloadsR.__error ? downloadsR : null;
+  const dashboard = !dashboardR.__error ? dashboardR : null;
+  const access = !accessR.__error ? accessR : null;
+  const failed = [info, telemetry, deploy, jobs, downloads, dashboard, access].filter((v) => !v).length;
+  renderHomeStatus({ info, telemetry, deploy, jobs, downloads, dashboard, access, failed });
+  renderHomeHardware(telemetry);
+  renderHomeWork({ deploy, jobs, downloads, dashboard });
+  renderHomeRecent({ jobs, downloads });
+  if (dashboard) renderDashboard(dashboard);
+}
+
+let homeControlBound = false;
+function bindHomeControl() {
+  if (homeControlBound) return;
+  homeControlBound = true;
+  document.addEventListener("click", (ev) => {
+    const target = ev.target && ev.target.closest ? ev.target.closest("[data-home-tab], [data-home-refresh], #homeRefresh") : null;
+    if (!target) return;
+    if (target.id === "homeRefresh" || target.hasAttribute("data-home-refresh")) {
+      refreshHomeControl();
+      return;
+    }
+    const tab = target.dataset.homeTab;
+    if (!tab) return;
+    const section = target.dataset.homeSection;
+    if (tab === "tools" && section) S.toolsUiGroup = "create";
+    window.switchTab(tab);
+  });
+}
+
+function refreshHomeControl() {
+  const btn = $("homeRefresh");
+  if (btn) { btn.disabled = true; btn.textContent = "刷新中…"; }
+  loadHomeControl().catch((e) => uiToast("首页刷新失败：" + (e && e.message ? e.message : e))).finally(() => {
+    if (btn) { btn.disabled = false; btn.textContent = "刷新状态"; }
+  });
+}
+
 async function loadOverview() {
+  bindHomeControl();
+  const homePromise = loadHomeControl();
   const d = await api("/api/admin/overview?days=1");
   const perCall = d.count ? Math.round(d.tokens / d.count) : 0;
   const cards = [
@@ -45,16 +293,14 @@ async function loadOverview() {
       <td>${esc(m.model || "—")}</td><td>${fmtInt(m.c)}</td><td>${fmtInt(m.tk)}</td>
       <td>${fmtCost(m.cost)}</td><td>${fmtMs(m.ttft)}</td></tr>`).join("")
     : `<tr><td colspan="5" style="color:var(--muted)">暂无数据</td></tr>`;
-  if (typeof loadDashboard === "function") {
-    try { await loadDashboard(); } catch (e) { /* 看板失败不影响 24 小时概览 */ }
-  }
+  /* 首页控制中心会在自己的加载流程里渲染看板；这里只等待它结束，避免重复请求 */
+  await homePromise.catch(() => {});
 }
 
 /* 运行看板：今天在用吗 / 哪里在出错，一屏说完 */
-async function loadDashboard() {
+function renderDashboard(d) {
   if (!$("dashCards")) return;
   const days = Number(($("dashDays") || {}).value) || 7;
-  const d = await api(`/api/admin/dashboard?days=${days}`);
   const today = d.today || {}, win = d.window || {}, kb = d.kb || {}, tasks = d.tasks || {};
   const cards = [
     ["今日对话", fmtInt(today.conversations), `${fmtInt(today.users)} 位用户 · ${fmtInt(today.tokens)} token`],
@@ -79,6 +325,14 @@ async function loadDashboard() {
       <td class="right">${fmtInt(r.tool_fail)}</td>
       <td class="right">${fmtInt(r.files)}</td></tr>`).join("")
     : `<tr><td colspan="8" style="color:var(--muted)">这段时间没有数据</td></tr>`;
+}
+
+async function loadDashboard() {
+  if (!$("dashCards")) return;
+  const days = Number(($("dashDays") || {}).value) || 7;
+  const d = await api(`/api/admin/dashboard?days=${days}`);
+  renderDashboard(d);
+  return d;
 }
 
 /* ---------------------------------------------------------------- 调用日志 */
