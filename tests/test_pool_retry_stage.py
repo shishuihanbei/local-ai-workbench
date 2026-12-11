@@ -74,8 +74,18 @@ def _make_server(mode: str, text: str = ""):
             extra = 0 if mode == "good" else 4096
             self.send_header("Content-Length", str(len(payload) + extra))
             self.end_headers()
-            self.wfile.write(payload)
-            self.wfile.flush()
+            if mode == "drop_content":
+                # 分两段发，给客户端留出处理正文的时间，再模拟断流。
+                # 否则 close 可能和正文包赛跑，CI 偶发只收到 role 包。
+                self.wfile.write(_role_chunk())
+                self.wfile.flush()
+                time.sleep(0.05)
+                self.wfile.write(_content_chunk(text))
+                self.wfile.flush()
+                time.sleep(0.15)
+            else:
+                self.wfile.write(payload)
+                self.wfile.flush()
             self.close_connection = True
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
