@@ -45,8 +45,13 @@ def test_sse_visible_output_gate():
         'data: {"choices":[{"delta":{"tool_calls":[{"id":"t1"}]}}]}')
 
 
-def _make_server(mode: str, text: str = ""):
-    """mode=drop_role：role 包后断流；drop_content：内容后断流；good：正常结束。"""
+def _make_server(mode: str, text: str = "", content_seen=None):
+    """mode=drop_role：role 包后断流；drop_content：内容后断流；good：正常结束。
+
+    drop_content 模式发送 role 和正文后，等待客户端确认正文已消费，再关闭
+    连接。chat 流不转发上游 role，而是先发 meta，因此 _read_stream 对 chat
+    的 meta 也视为响应起点。
+    """
 
     class Handler(BaseHTTPRequestHandler):
         hits = 0
@@ -75,14 +80,12 @@ def _make_server(mode: str, text: str = ""):
             self.send_header("Content-Length", str(len(payload) + extra))
             self.end_headers()
             if mode == "drop_content":
-                # 分两段发，给客户端留出处理正文的时间，再模拟断流。
-                # 否则 close 可能和正文包赛跑，CI 偶发只收到 role 包。
-                self.wfile.write(_role_chunk())
+                assert content_seen is not None
+                self.wfile.write(payload)
                 self.wfile.flush()
-                time.sleep(0.05)
-                self.wfile.write(_content_chunk(text))
-                self.wfile.flush()
-                time.sleep(0.15)
+                if not content_seen.wait(5.0):
+                    self.close_connection = True
+                    return
             else:
                 self.wfile.write(payload)
                 self.wfile.flush()
@@ -111,12 +114,27 @@ def _pool(client, headers, name: str, nodes: list[dict]) -> dict:
     return r.json()["pool"]
 
 
-def _chat_stream(client, token: str, model: str) -> str:
+def _read_stream(response, marker=None, role_seen=None, content_seen=None) -> str:
+    """逐行读流，并在读到 role / 正文时置位，供测试服务端继续发送或断开。"""
+    lines = []
+    for line in response.iter_lines():
+        lines.append(line)
+        if role_seen is not None and not role_seen.is_set():
+            if ('"role"' in line and "assistant" in line) \
+                    or '"type": "meta"' in line or '"type":"meta"' in line:
+                role_seen.set()
+        if content_seen is not None and marker and marker in line:
+            content_seen.set()
+    return "\n".join(lines)
+
+
+def _chat_stream(client, token: str, model: str, marker=None,
+                 role_seen=None, content_seen=None) -> str:
     with client.stream("POST", "/api/chat/stream",
                        headers={"Authorization": f"Bearer {token}"},
                        json={"model": model, "message": "测试断流"}) as response:
         assert response.status_code == 200, response.text
-        return "\n".join(response.iter_lines())
+        return _read_stream(response, marker, role_seen, content_seen)
 
 
 def _cleanup(client, headers, pool: dict, nodes: list[dict]):
@@ -155,7 +173,10 @@ def test_pool_retries_when_only_role_chunk_arrived(client, admin_token):
 
 
 def test_pool_does_not_retry_after_content_arrived(client, admin_token):
-    drop, drop_thread, drop_handler = _make_server("drop_content", "已经吐出的半句")
+    role_seen = threading.Event()
+    content_seen = threading.Event()
+    drop, drop_thread, drop_handler = _make_server(
+        "drop_content", "已经吐出的半句", content_seen=content_seen)
     good, good_thread, good_handler = _make_server("good", "备用副本不该出现")
     headers = {"Authorization": "Bearer " + admin_token}
     nodes = [
@@ -164,8 +185,12 @@ def test_pool_does_not_retry_after_content_arrived(client, admin_token):
     ]
     pool = _pool(client, headers, "pytest-pool-no-retry-after-output", nodes)
     try:
-        body = _chat_stream(client, admin_token, pool["name"])
+        body = _chat_stream(
+            client, admin_token, pool["name"], marker="已经吐出的半句",
+            role_seen=role_seen, content_seen=content_seen)
         assert "已经吐出的半句" in body, body
+        assert role_seen.is_set(), "客户端未完成 role 握手"
+        assert content_seen.is_set(), "客户端未完成正文握手"
         assert "备用副本不该出现" not in body, body
         assert '"type": "error"' in body or '"type":"error"' in body
         assert good_handler.hits == 0, "已经输出内容后不应换节点"
@@ -175,13 +200,14 @@ def test_pool_does_not_retry_after_content_arrived(client, admin_token):
         good.shutdown(); good_thread.join(timeout=2)
 
 
-def _api_stream(client, key: str, model: str) -> str:
+def _api_stream(client, key: str, model: str, marker=None,
+                role_seen=None, content_seen=None) -> str:
     with client.stream("POST", "/v1/chat/completions",
                        headers={"Authorization": "Bearer " + key},
                        json={"model": model, "messages": [{"role": "user", "content": "测试"}],
                              "stream": True}) as response:
         assert response.status_code == 200, response.text
-        return "\n".join(response.iter_lines())
+        return _read_stream(response, marker, role_seen, content_seen)
 
 
 def test_openai_api_retries_before_output_and_stops_after(client, admin_token):
@@ -204,7 +230,10 @@ def test_openai_api_retries_before_output_and_stops_after(client, admin_token):
         drop.shutdown(); drop_thread.join(timeout=2)
         good.shutdown(); good_thread.join(timeout=2)
 
-    drop2, drop2_thread, drop2_handler = _make_server("drop_content", "API已经吐出的半句")
+    role_seen = threading.Event()
+    content_seen = threading.Event()
+    drop2, drop2_thread, drop2_handler = _make_server(
+        "drop_content", "API已经吐出的半句", content_seen=content_seen)
     good2, good2_thread, good2_handler = _make_server("good", "API不该出现")
     nodes2 = [
         _node(client, headers, "pytest-api-drop-content", drop2.server_address[1]),
@@ -212,8 +241,12 @@ def test_openai_api_retries_before_output_and_stops_after(client, admin_token):
     ]
     pool2 = _pool(client, headers, "pytest-api-no-retry-after-output", nodes2)
     try:
-        body2 = _api_stream(client, key, pool2["name"])
+        body2 = _api_stream(
+            client, key, pool2["name"], marker="API已经吐出的半句",
+            role_seen=role_seen, content_seen=content_seen)
         assert "API已经吐出的半句" in body2, body2
+        assert role_seen.is_set(), "客户端未完成 role 握手"
+        assert content_seen.is_set(), "客户端未完成正文握手"
         assert "API不该出现" not in body2, body2
         assert good2_handler.hits == 0, "已经输出内容后不应换节点"
     finally:
