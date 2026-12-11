@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -142,6 +143,61 @@ def test_capabilities_reports_status_per_field():
     gpu = caps["gpus"][0]
     assert gpu["fields"]["util"]["status"] == "unsupported"
     assert gpu["fields"]["temp"]["status"] == "ok"
+
+
+_MB = 1024 * 1024
+
+
+class _FakeProc:
+    def __init__(self, mem, full=None, full_error: bool = False):
+        self._mem = mem
+        self._full = full
+        self._full_error = full_error
+
+    def cpu_times(self):
+        return (0.0, 0.0)
+
+    def memory_info(self):
+        return self._mem
+
+    def memory_full_info(self):
+        if self._full_error:
+            raise OSError("memory_full_info unavailable")
+        return self._full
+
+
+def _run_self_usage(monkeypatch, proc):
+    monkeypatch.setattr(T.psutil, "Process", lambda pid: proc)
+    monkeypatch.setattr(T.psutil, "cpu_count", lambda: 1)
+    T._SELF.update(t=0.0, cpu=0.0, ema=None, mem=None)
+    return T.self_usage()
+
+
+def test_self_usage_prefers_private_memory(monkeypatch):
+    # private 存在时直接采用；即使 memory_full_info 不可用也不应影响结果
+    proc = _FakeProc(SimpleNamespace(rss=20 * _MB, private=12 * _MB), full_error=True)
+    out = _run_self_usage(monkeypatch, proc)
+    assert out["private_mb"] == 12.0
+    assert out["mem_status"] == T.OK
+
+
+def test_self_usage_falls_back_to_uss(monkeypatch):
+    # Linux 的 memory_info() 没有 private，回退到 memory_full_info().uss
+    mem = SimpleNamespace(rss=20 * _MB)
+    proc = _FakeProc(mem, full=SimpleNamespace(uss=8 * _MB))
+    out = _run_self_usage(monkeypatch, proc)
+    assert out["private_mb"] == 8.0
+    assert out["mem_status"] == T.OK
+
+
+def test_self_usage_unknown_private_is_not_zero(monkeypatch):
+    # private 与 USS 都拿不到时返回 None，不能用 0 伪装成真实读数
+    mem = SimpleNamespace(rss=20 * _MB)
+    proc = _FakeProc(mem, full_error=True)
+    out = _run_self_usage(monkeypatch, proc)
+    assert out["private_mb"] is None
+    assert out["mem_status"] == T.UNSUPPORTED
+
 
 def test_self_usage_shape():
     first = T.self_usage()

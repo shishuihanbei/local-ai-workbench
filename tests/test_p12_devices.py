@@ -36,6 +36,20 @@ def _profile(gpus: list[dict] | None = None) -> dict:
     return {"gpus": gpus or [], "ram_free_gb": 8.0, "ram_total_gb": 16.0}
 
 
+@pytest.fixture
+def windows_dxgi(monkeypatch):
+    """让依赖 DXGI 的测试在 Linux CI 上也走 Windows 组装分支。
+
+    生产代码只在 Windows 上调用 DXGI 探针；这些测试验证的是探针返回后的
+    设备组装、去重和注册表补齐，不应依赖 runner 的操作系统。fixture 只把
+    `IS_WINDOWS` 临时置真，不改动生产判断逻辑，也不影响未请求它的测试。
+    """
+    monkeypatch.setattr(dev_mod, "IS_WINDOWS", True)
+    dev_mod.invalidate()
+    yield
+    dev_mod.invalidate()
+
+
 def _device(kind: str, local: int, non_local: int = 0, used: int = 0,
             vendor: str = "nvidia", did: str = "gpu0",
             confidence: str = "measured") -> dict:
@@ -101,7 +115,7 @@ def test_device_kind_uses_evidence(vendor, dedicated, shared, expected):
     assert dev_mod.device_kind("x", vendor, dedicated, shared) == expected
 
 
-def test_identical_cards_are_two_devices_by_luid(monkeypatch):
+def test_identical_cards_are_two_devices_by_luid(monkeypatch, windows_dxgi):
     adapters = [
         _adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:0000A872", 0, local_budget=836, non_local=15596),
         _adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:00014154", 1, local_budget=836, non_local=15596),
@@ -124,7 +138,7 @@ def test_identical_cards_are_two_devices_by_luid(monkeypatch):
     assert first["non_local_budget_mb"] == 15596
 
 
-def test_software_renderer_is_filtered(monkeypatch):
+def test_software_renderer_is_filtered(monkeypatch, windows_dxgi):
     adapters = [
         _adapter("Microsoft Basic Render Driver", 5140, 0, 8158, "00000000:00000001", 0, software=True),
         _adapter("NVIDIA GeForce RTX 4060", 4318, 8188, 16364, "00000000:00000002", 1),
@@ -139,7 +153,7 @@ def test_software_renderer_is_filtered(monkeypatch):
     assert names == ["NVIDIA GeForce RTX 4060"]
 
 
-def test_probe_failure_falls_back_to_estimate(monkeypatch):
+def test_probe_failure_falls_back_to_estimate(monkeypatch, windows_dxgi):
     monkeypatch.setattr(dev_mod, "run_dxgi_probe",
                         lambda *a, **k: {"telemetry": "unavailable", "adapters": [], "error": "probe missing"})
     dev_mod.invalidate()
@@ -361,7 +375,7 @@ def test_unknown_vendor_integrated_by_shared_memory():
     assert dev_mod.device_kind("Mystery APU", "", 0, 8000) == "integrated"
 
 
-def test_registry_fills_devices_missing_from_dxgi(monkeypatch):
+def test_registry_fills_devices_missing_from_dxgi(monkeypatch, windows_dxgi):
     adapters = [_adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:0000A872", 0)]
     prof = _profile([{"name": "Intel(R) UHD Graphics 730", "vram_mb": 0,
                       "integrated": True, "used_mb": 0}])
@@ -379,7 +393,7 @@ def test_registry_fills_devices_missing_from_dxgi(monkeypatch):
     assert any("注册表" in w for w in out["warnings"])
 
 
-def test_duplicate_adapter_same_device_id_deduped(monkeypatch):
+def test_duplicate_adapter_same_device_id_deduped(monkeypatch, windows_dxgi):
     first = _adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:0000A872", 0)
     first["device_id"] = 1234
     second = dict(first)
@@ -394,7 +408,7 @@ def test_duplicate_adapter_same_device_id_deduped(monkeypatch):
     assert out["devices"][0]["memory"]["local_budget_mb"] == 984
 
 
-def test_registry_short_name_dedupes_against_dxgi(monkeypatch):
+def test_registry_short_name_dedupes_against_dxgi(monkeypatch, windows_dxgi):
     adapters = [_adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:0000A872", 0)]
     prof = _profile([{"name": "GeForce GTX 650", "vram_mb": 1024,
                       "integrated": False, "used_mb": 0}])
@@ -408,7 +422,7 @@ def test_registry_short_name_dedupes_against_dxgi(monkeypatch):
     assert out["devices"][0]["memory"]["source"] == "dxgi"
 
 
-def test_two_cards_different_device_id_kept(monkeypatch):
+def test_two_cards_different_device_id_kept(monkeypatch, windows_dxgi):
     a = _adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:0000A872", 0)
     a["device_id"] = 111
     b = _adapter("NVIDIA GeForce GTX 650", 4318, 984, 16364, "00000000:00014154", 1)

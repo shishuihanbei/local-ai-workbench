@@ -355,6 +355,44 @@ def test_console_login_and_save_branding(browser, e2e_server):
         ctx.close()
 
 
+def test_console_does_not_request_admin_before_login(browser, e2e_server):
+    ctx, page, errors = _new_page(browser)
+    base = e2e_server["base"]
+    admin_requests: list[str] = []
+    page.on("request", lambda req: admin_requests.append(req.url) if "/api/admin/" in req.url else None)
+    try:
+        page.goto(base + "/console/", wait_until="domcontentloaded")
+        page.wait_for_selector("#loginForm", state="visible", timeout=20000)
+        assert not any("/api/admin/" in url for url in admin_requests), (
+            f"登录前不应请求管理 API，实际：{admin_requests}"
+        )
+
+        page.fill("#u", ADMIN)
+        page.fill("#p", PASSWORD)
+        page.click("#loginBtn")
+        page.wait_for_selector("#loginWrap", state="hidden", timeout=20000)
+        page.click("[data-tab='tools']")
+
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if any("/api/admin/tools/templates" in url for url in admin_requests):
+                break
+            page.wait_for_timeout(200)
+        else:
+            raise AssertionError(f"登录后工具页没有加载模板：{admin_requests}")
+
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if page.locator("#toolTemplate option").count() > 1:
+                break
+            page.wait_for_timeout(200)
+        else:
+            raise AssertionError("登录后工具模板下拉没有可选项")
+        assert errors == [], f"控制台有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
 def test_shared_conversation_page(browser, e2e_server):
     base, headers = e2e_server["base"], e2e_server["api"]
     conv = httpx.post(base + "/api/chat/conversations", headers=headers,
