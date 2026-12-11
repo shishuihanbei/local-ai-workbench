@@ -144,6 +144,13 @@ ADMIN_ROLE_NAME_REQUIRED = "admin_role_name_required"
 ADMIN_ROLE_IN_USE = "admin_role_in_use"
 PERMISSION_REQUIRED = "permission_required"
 DEFAULT_ROLE_INVALID = "default_role_invalid"
+ADMIN_ROLE_REQUIRED = "admin_role_required"
+ADMIN_ROLE_GRANT_DENIED = "admin_role_grant_denied"
+SYSTEM_ROLE_IMMUTABLE = "system_role_immutable"
+SUPER_ADMIN_ROLE_ASSIGN_DENIED = "super_admin_role_assign_denied"
+SUPER_ADMIN_ACCOUNT_PROTECTED = "super_admin_account_protected"
+LAST_SUPER_ADMIN_REQUIRED = "last_super_admin_required"
+WRITE_CONFLICT = "write_conflict"
 
 # 通用状态码（与 DEFAULT_CODE_BY_STATUS 对齐，供路由显式引用）
 UNAUTHORIZED = "unauthorized"
@@ -455,6 +462,13 @@ CODE_LABELS: dict[str, str] = {
     "admin_role_in_use": "还有管理员绑定该角色",
     "permission_required": "至少要勾选一项权限",
     "default_role_invalid": "默认角色只能是 admin 或 user",
+    "admin_role_required": "管理员必须绑定有效角色",
+    "admin_role_grant_denied": "授予的角色权限不能超过你自己的权限",
+    "system_role_immutable": "系统超级角色只能通过本机 CLI 维护",
+    "super_admin_role_assign_denied": "只有系统超级管理员能分配系统超级角色",
+    "super_admin_account_protected": "不能操作权限高于自己的管理员账号",
+    "last_super_admin_required": "至少要保留一个启用的系统超级管理员",
+    "write_conflict": "数据库繁忙，请稍后重试",
     "log_not_found": "未知日志文件",
     "config_invalid": "设置项不合法",
     "backup_package_failed": "备份包生成或打开失败",
@@ -632,6 +646,9 @@ BUSINESS_CODES = (
     PERMISSION_INVALID, USER_ROLE_INVALID, LAST_ADMIN_REQUIRED,
     ADMIN_ROLE_FOR_USER_DENIED, SELF_OPERATION_DENIED, USER_GROUP_NAME_TAKEN,
     ADMIN_ROLE_NAME_TAKEN, ADMIN_ROLE_NAME_REQUIRED, ADMIN_ROLE_IN_USE, PERMISSION_REQUIRED, DEFAULT_ROLE_INVALID,
+    ADMIN_ROLE_REQUIRED, ADMIN_ROLE_GRANT_DENIED, SYSTEM_ROLE_IMMUTABLE,
+    SUPER_ADMIN_ROLE_ASSIGN_DENIED, SUPER_ADMIN_ACCOUNT_PROTECTED,
+    LAST_SUPER_ADMIN_REQUIRED, WRITE_CONFLICT,
     LOG_NOT_FOUND, CONFIG_INVALID, BACKUP_PACKAGE_FAILED, BACKUP_NOT_FOUND,
     BACKUP_FILE_INVALID, BACKUP_TOO_LARGE, AUTOSTART_FAILED, SHORTCUT_FAILED,
     PLATFORM_UNKNOWN, WEBSEARCH_PARAM_INVALID, WEBSEARCH_DISABLED, WEBSEARCH_FAILED,

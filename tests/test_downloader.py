@@ -10,7 +10,26 @@ from pathlib import Path
 
 import pytest
 
+from backend.config import load_config, save_config
 from backend.services import downloader
+
+
+@pytest.fixture(autouse=True)
+def _tmp_path_as_models_dir(tmp_path: Path):
+    """下载器现在只允许写入 models/platforms/data；让本文件的临时目录成为 models_dir。"""
+    cfg = load_config()
+    old = cfg.get("models_dir")
+    cfg["models_dir"] = str(tmp_path)
+    save_config(cfg)
+    try:
+        yield
+    finally:
+        cfg = load_config()
+        if old is None:
+            cfg.pop("models_dir", None)
+        else:
+            cfg["models_dir"] = old
+        save_config(cfg)
 
 
 class _Server:

@@ -10,6 +10,8 @@ let TOOL_IS_BUILTIN = false;
 const DEFAULT_TOOL_SCHEMA = '{"type":"object","properties":{},"required":[]}';
 let TOOL_TEMPLATES = [];
 const RUN_BUSY = { image: false, video: false, tool: false };
+let TOOL_TEMPLATES_LOADED = false;
+let TOOL_TEMPLATES_LOADING = null;
 
 function roleLabel(roles) {
   if (!roles) return "所有账号";
@@ -71,6 +73,8 @@ async function loadToolsAdmin() {
   if (typeof loadMediaCenter === "function") {
     try { await loadMediaCenter(); } catch (e) { /* 创作中心状态读不到不影响主表 */ }
   }
+  // 模板是管理员接口，只能在登录后的工具页初始化时拉；模块加载阶段不请求。
+  try { await loadToolTemplates(); } catch (e) { /* 模板读不到不影响新建工具 */ }
 }
 
 /* ---------- 创作中心：总开关 + 视频兼容矩阵 ---------- */
@@ -389,14 +393,28 @@ async function checkVideoCompat() {
 async function loadToolTemplates() {
   const sel = $("toolTemplate");
   if (!sel) return;
-  if (!TOOL_TEMPLATES.length) {
+  if (TOOL_TEMPLATES_LOADED) {
+    sel.innerHTML = '<option value="">从内置模板填入…</option>' + TOOL_TEMPLATES
+      .map((t, i) => `<option value="${esc(String(i))}">${esc(t.title || t.name)}</option>`).join("");
+    return;
+  }
+  if (TOOL_TEMPLATES_LOADING) return TOOL_TEMPLATES_LOADING;
+
+  TOOL_TEMPLATES_LOADING = (async () => {
     try {
       const d = await api("/api/admin/tools/templates");
       TOOL_TEMPLATES = d.items || [];
-    } catch (e) { TOOL_TEMPLATES = []; }
-  }
-  sel.innerHTML = '<option value="">从内置模板填入…</option>' + TOOL_TEMPLATES
-    .map((t, i) => `<option value="${esc(String(i))}">${esc(t.title || t.name)}</option>`).join("");
+      TOOL_TEMPLATES_LOADED = true;
+    } catch (e) {
+      // 失败不标记已加载，下次进入工具页时允许重试；不影响工具主表。
+      TOOL_TEMPLATES = [];
+    }
+    sel.innerHTML = '<option value="">从内置模板填入…</option>' + TOOL_TEMPLATES
+      .map((t, i) => `<option value="${esc(String(i))}">${esc(t.title || t.name)}</option>`).join("");
+  })().finally(() => {
+    TOOL_TEMPLATES_LOADING = null;
+  });
+  return TOOL_TEMPLATES_LOADING;
 }
 
 function uniqueToolName(base) {
@@ -618,7 +636,6 @@ if (toolCallsRefreshBtn) toolCallsRefreshBtn.addEventListener("click", () => loa
 const toolTemplateSel = $("toolTemplate");
 if (toolTemplateSel) {
   toolTemplateSel.addEventListener("change", () => applyToolTemplate());
-  loadToolTemplates().catch(() => {});
 }
 const toolNewBtn = $("newTool");
 if (toolNewBtn) toolNewBtn.addEventListener("click", () => { blankToolForm(); $("toolTemplate").value = ""; });

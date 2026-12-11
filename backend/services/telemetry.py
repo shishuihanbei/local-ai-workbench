@@ -709,6 +709,24 @@ _SELF: dict[str, Any] = {"t": 0.0, "cpu": 0.0, "ema": None, "mem": None}
 _SELF_WINDOW = 10.0
 
 
+def _private_bytes(proc: Any, mem: Any) -> int | None:
+    """进程私有内存字节数；拿不到返回 None，绝不用 0 冒充。
+
+    Windows 的 memory_info() 提供 private；Linux 没有这个字段，回退到
+    memory_full_info().uss（Unique Set Size）。部分平台或受限环境可能
+    不提供 USS，此时明确返回 None，由调用方标记为不可用。
+    """
+    private = getattr(mem, "private", None)
+    if private is not None:
+        return int(private)
+    try:
+        full = proc.memory_full_info()
+    except Exception:
+        return None
+    uss = getattr(full, "uss", None)
+    return None if uss is None else int(uss)
+
+
 def self_usage() -> dict[str, Any]:
     """控制服务进程自身的 CPU / 内存。
 
@@ -734,14 +752,15 @@ def self_usage() -> dict[str, Any]:
         pct = round(ema, 2)
     _SELF = {"t": now, "cpu": cpu, "ema": ema, "mem": mem}
     threads = psutil.cpu_count() or 1
+    private = _private_bytes(proc, mem)
     return {
         "pid": os.getpid(),
         "cpu": pct,
         "cpu_of_total": None if pct is None else round(pct / threads, 3),
         "rss_mb": round(mem.rss / 1048576, 1),
-        "private_mb": round(getattr(mem, "private", 0) / 1048576, 1),
+        "private_mb": None if private is None else round(private / 1048576, 1),
         "cpu_status": OK if pct is not None else UNAVAILABLE,
-        "mem_status": OK,
+        "mem_status": OK if private is not None else UNSUPPORTED,
         "threads": threads,
         "ticks": _state.get("ticks", 0),
         "interval": _interval(),

@@ -66,11 +66,11 @@ async def list_keys(user: dict, all_users: bool = False) -> list[dict[str, Any]]
     return [_public(r) for r in rows]
 
 
-async def revoke(user: dict, key_id: int) -> bool:
+async def revoke(user: dict, key_id: int, all_users: bool = True) -> bool:
     row = await fetch_one("SELECT id,user_id FROM api_keys WHERE id=?", (key_id,))
     if not row:
         return False
-    if user.get("role") != "admin" and row["user_id"] != user["id"]:
+    if row["user_id"] != user["id"] and not (all_users and user.get("role") == "admin"):
         return False
     await execute("UPDATE api_keys SET revoked=1 WHERE id=?", (key_id,))
     return True

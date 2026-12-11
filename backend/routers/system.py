@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 import platform
+import re
 import shutil
 import socket
 import sys
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import psutil
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
@@ -24,7 +25,8 @@ from starlette.concurrency import run_in_threadpool
 from ..config import BASE_DIR, DATA_DIR, LOG_DIR, load_config, model_file_path, model_row_path, save_config
 from ..db import audit, fetch_all, fetch_one
 from .. import ollama_tags
-from ..security import admin_user, any_user_or_none, current_user, user_from_any_token
+from ..security import (PERMISSION_MODULES, admin_permissions, admin_user, any_user_or_none,
+                        current_user, permission_for_path, user_from_any_token)
 from ..services import (autostart, backup, deploy_advice, gpu_memory, hardware, inference_devices,
                         installer, llama, netinfo, platform_deploy, platform_models,
                         platform_store, platforms, retention, shortcuts, storage, websearch)
@@ -54,6 +56,12 @@ async def _admin_from_request(request: Request, token: str | None = None) -> dic
         raise error(401, "未登录或令牌已失效", UNAUTHORIZED)
     if user["role"] != "admin":
         raise error(403, "需要管理员权限", FORBIDDEN)
+    permissions = await admin_permissions(user)
+    module = permission_for_path(request.url.path)
+    if module is None or module not in permissions:
+        label = PERMISSION_MODULES.get(module or "", module or "未知")
+        raise error(403, f"当前管理员角色没有「{label}」权限", FORBIDDEN)
+    user["admin_permissions"] = permissions
     return user
 START_TS = time.time()
 
@@ -72,6 +80,93 @@ SETTING_KEYS = [
     "org_contact_name", "org_contact_email",
     "watermark_enabled", "watermark_text",
 ]
+
+# 敏感设置：GET 永远不返回明文，PUT 必须由对应模块的管理员角色操作。
+SENSITIVE_SETTING_KEYS = {"upstream_key", "tunnel_token"}
+SECRET_MASK = "****"
+
+# 设置字段与权限模块的对应关系：PUT 时逐字段校验，避免任一管理员角色改全局安全配置。
+SETTING_PERMISSIONS: dict[str, str] = {
+    "upstream_base": "providers", "upstream_key": "providers", "upstream_port": "providers",
+    "system_prompt": "agents", "tts_voice": "front",
+    "session_hours": "users", "allow_register": "users",
+    "models_dir": "deploy", "llama_dir": "deploy", "llama_bin": "deploy",
+    "ctx": "deploy", "threads": "deploy", "gpu_layers": "deploy", "github_proxy": "deploy",
+    "tunnel_target": "network", "tunnel_provider": "network", "tunnel_token": "network",
+    "tunnel_domain": "network",
+    "kb_enabled": "kb", "kb_top_k": "kb",
+    "library_enabled": "library", "library_max_chars": "library", "library_max_docs": "library",
+    "stream_idle_guard": "agents", "stream_idle_seconds": "agents",
+    "agent_mode_enabled": "agents", "agent_max_turns": "agents",
+    "agent_tool_kb": "agents", "agent_tool_library": "agents",
+    "agent_tool_web": "agents", "agent_tool_attachments": "agents",
+    "agent_semi_enabled": "agents",
+    "code_sandbox_enabled": "agents", "code_sandbox_timeout": "agents",
+    "code_sandbox_memory_mb": "agents", "code_sandbox_admin_only": "agents",
+    "frontend_url": "front",
+    "org_name": "org", "org_short_name": "org", "org_domain": "org", "org_industry": "org",
+    "org_size": "org", "org_contact_name": "org", "org_contact_email": "org",
+    "watermark_enabled": "org", "watermark_text": "org",
+}
+
+
+def _setting_permission(key: str) -> str | None:
+    # 没有显式登记的字段默认拒绝，避免以后新增设置悄悄落到 deploy 权限
+    return SETTING_PERMISSIONS.get(key)
+
+
+def _is_masked_secret(value: object) -> bool:
+    """前端回传的脱敏占位符不能当成真实密钥写入。"""
+    text = str(value or "").strip()
+    compact = text.replace(" ", "")
+    return bool(compact) and (set(compact) <= {"*", "•", "·"} or text == "已配置")
+
+
+def _can_write_setting(user: dict, key: str) -> bool:
+    return _setting_permission(key) in set(user.get("admin_permissions") or [])
+
+
+URL_SETTING_KEYS = {"upstream_base", "github_proxy", "frontend_url"}
+
+
+def _redact_url_userinfo(value: object) -> str:
+    """把 URL 里的 user:password@ 隐藏掉；普通地址保持原样。"""
+    text = str(value or "")
+    # 没有 scheme 的代理地址（如 user:pass@host）也要遮住 userinfo。
+    # 先做这一步：urlsplit 会把 "user:pass@host" 误判成 scheme="user"，拿不到 netloc。
+    # 用贪婪匹配取 authority 里最后一个 @：口令里没转义的 @ 也不能把后半段漏出来。
+    match = re.match(r"(//)?[^/?#\s]+@", text)
+    if match:
+        return (match.group(1) or "") + "***@" + text[match.end():]
+    try:
+        parts = urlsplit(text)
+        if parts.scheme and parts.netloc and "@" in parts.netloc:
+            host = parts.netloc.rsplit("@", 1)[1]
+            return urlunsplit((parts.scheme, "***@" + host, parts.path, parts.query, parts.fragment))
+    except ValueError:
+        pass
+    return text
+
+
+def _is_unchanged_placeholder(key: str, value: object) -> bool:
+    """脱敏占位符只表示“保持原值”，不能写回配置。"""
+    if key in SENSITIVE_SETTING_KEYS:
+        return value is None or not str(value).strip() or _is_masked_secret(value)
+    if key in URL_SETTING_KEYS and "***@" in str(value or ""):
+        return True
+    return False
+
+
+def _settings_payload(cfg: dict) -> dict:
+    """设置读取的唯一出口：敏感字段只给是否配置，URL 里的账号密码也脱敏。"""
+    data = {k: cfg.get(k) for k in SETTING_KEYS}
+    for key in URL_SETTING_KEYS:
+        data[key] = _redact_url_userinfo(cfg.get(key))
+    for key in SENSITIVE_SETTING_KEYS:
+        raw = str(cfg.get(key) or "").strip()
+        data[key] = SECRET_MASK if raw else ""
+        data[key + "_set"] = bool(raw)
+    return data
 
 
 class SettingsBody(BaseModel):
@@ -133,6 +228,8 @@ async def info(user: dict = Depends(current_user)):
     cpu_percent = psutil.cpu_percent(interval=0.3)
     status = await llama.server.status()
     from ..services.tunnel import tunnel
+    tunnel_status = tunnel.status()
+    tunnel_status["frontend_url"] = _redact_url_userinfo(tunnel_status.get("frontend_url"))
     return {
         "app": {
             "version": "0.7.88",
@@ -155,8 +252,8 @@ async def info(user: dict = Depends(current_user)):
             "boot_time": psutil.boot_time(),
         },
         "model": status,
-        "tunnel": tunnel.status(),
-        "config": {k: cfg.get(k) for k in SETTING_KEYS},
+        "tunnel": tunnel_status,
+        "config": _settings_payload(cfg),
     }
 
 
@@ -194,7 +291,7 @@ async def logs(file: str = Query("llama"), tail: int = 200, plain: int = 0,
 @router.get("/settings")
 async def get_settings(request: Request, user: dict = Depends(admin_user)):
     cfg = load_config()
-    data = {k: cfg.get(k) for k in SETTING_KEYS}
+    data = _settings_payload(cfg)
     origin = netinfo.origin(request)
     configured = str(cfg.get("frontend_url") or "").strip()
     auto = bool(cfg.get("serve_frontend", False) and origin)
@@ -208,7 +305,7 @@ async def get_settings(request: Request, user: dict = Depends(admin_user)):
             base = origin
         data["frontend_url"] = f"{base}/"
     data["frontend_url_auto"] = auto
-    data["frontend_url_configured"] = configured
+    data["frontend_url_configured"] = _redact_url_userinfo(configured)
     data["request_origin"] = origin
     data["client_ip"] = netinfo.client_ip(request)
     return data
@@ -230,9 +327,24 @@ async def local_access(request: Request, user: dict = Depends(current_user)):
 @router.put("/settings")
 async def put_settings(body: dict, user: dict = Depends(admin_user)):
     cfg = load_config()
+    # 先做整批授权检查，避免部分字段已经写入后才报 403
+    denied = []
+    for k, v in (body or {}).items():
+        if k not in SETTING_KEYS:
+            continue
+        if _is_unchanged_placeholder(k, v):
+            # 空值/脱敏占位符代表“不修改”，防止回传页面时误清空密钥
+            continue
+        if not _can_write_setting(user, k):
+            denied.append(k)
+    if denied:
+        raise error(403, "当前管理员角色不能修改这些设置：" + "、".join(denied), FORBIDDEN)
+
     changed = []
     for k, v in (body or {}).items():
         if k not in SETTING_KEYS:
+            continue
+        if _is_unchanged_placeholder(k, v):
             continue
         if k == "frontend_url" and v:
             v = str(v).strip()
@@ -249,6 +361,7 @@ async def put_settings(body: dict, user: dict = Depends(admin_user)):
         cfg[k] = v
         changed.append(k)
     save_config(cfg)
+    # 审计只记字段名，不记值，避免密钥进入日志
     await audit(user, "settings.update", detail=",".join(changed))
     return {"ok": True, "changed": changed}
 

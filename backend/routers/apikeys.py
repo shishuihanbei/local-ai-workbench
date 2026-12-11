@@ -7,11 +7,11 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from ..errors import (
-    APIKEY_INVALID, APIKEY_NOT_FOUND, error,
+    APIKEY_INVALID, APIKEY_NOT_FOUND, FORBIDDEN, error,
 )
 from ..config import load_config
 from ..db import audit
-from ..security import current_user
+from ..security import admin_permissions, current_user
 from ..services import access, apikeys, netinfo
 from ..services.tunnel import tunnel
 
@@ -77,8 +77,16 @@ async def api_context(request: Request, user: dict = Depends(current_user)):
     }
 
 
+async def _can_manage_all_keys(user: dict) -> bool:
+    if user.get("role") != "admin":
+        return False
+    return "api" in await admin_permissions(user)
+
+
 @router.get("/api-keys")
 async def list_api_keys(all: bool = False, user: dict = Depends(current_user)):
+    if all and user.get("role") == "admin" and not await _can_manage_all_keys(user):
+        raise error(403, "当前管理员角色没有 API 密钥管理权限", FORBIDDEN)
     return {"items": await apikeys.list_keys(user, all_users=all),
             "is_admin": user.get("role") == "admin"}
 
@@ -96,7 +104,7 @@ async def create_api_key(body: KeyBody, user: dict = Depends(current_user)):
 
 @router.delete("/api-keys/{key_id}")
 async def revoke_api_key(key_id: int, user: dict = Depends(current_user)):
-    ok = await apikeys.revoke(user, key_id)
+    ok = await apikeys.revoke(user, key_id, all_users=await _can_manage_all_keys(user))
     if not ok:
         raise error(404, "密钥不存在或无权操作", APIKEY_NOT_FOUND)
     await audit(user, "api_key.revoke", target=str(key_id))
