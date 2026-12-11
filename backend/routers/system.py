@@ -110,8 +110,9 @@ SETTING_PERMISSIONS: dict[str, str] = {
 }
 
 
-def _setting_permission(key: str) -> str:
-    return SETTING_PERMISSIONS.get(key, "deploy")
+def _setting_permission(key: str) -> str | None:
+    # 没有显式登记的字段默认拒绝，避免以后新增设置悄悄落到 deploy 权限
+    return SETTING_PERMISSIONS.get(key)
 
 
 def _is_masked_secret(value: object) -> bool:
@@ -133,7 +134,8 @@ def _redact_url_userinfo(value: object) -> str:
     text = str(value or "")
     # 没有 scheme 的代理地址（如 user:pass@host）也要遮住 userinfo。
     # 先做这一步：urlsplit 会把 "user:pass@host" 误判成 scheme="user"，拿不到 netloc。
-    match = re.match(r"(//)?[^/@\s]+@", text)
+    # 用贪婪匹配取 authority 里最后一个 @：口令里没转义的 @ 也不能把后半段漏出来。
+    match = re.match(r"(//)?[^/?#\s]+@", text)
     if match:
         return (match.group(1) or "") + "***@" + text[match.end():]
     try:

@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from ..config import load_config
+from ..config import default_models_dir, load_config
 from ..db import audit
 from ..security import admin_user
 from ..services import downloader
@@ -46,7 +46,7 @@ async def list_downloads(user: dict = Depends(admin_user)):
 
 def _default_dir() -> Path:
     cfg = load_config()
-    return Path(cfg.get("models_dir") or cfg.get("data_dir") or ".")
+    return Path(cfg.get("models_dir") or default_models_dir())
 
 
 @router.post("")

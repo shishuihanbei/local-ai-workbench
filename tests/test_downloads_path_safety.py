@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.config import DATA_DIR, load_config
+from backend.config import BASE_DIR, DATA_DIR, load_config
 from backend.services import downloader
 from tests.conftest import auth
 
@@ -48,6 +48,13 @@ def test_path_traversal_absolute_and_drive_escape_are_rejected(client, admin_tok
     for dest in cases:
         r = _create(client, admin_token, dest_dir=dest)
         assert r.status_code == 400, f"{dest}: {r.status_code} {r.text}"
+
+
+def test_relative_models_dir_is_resolved_from_program_root(monkeypatch):
+    """models_dir 写成相对路径时不能按 CWD 解析，也不能二次拼成 models/models。"""
+    monkeypatch.setattr(downloader, "load_config", lambda: {"models_dir": "models"})
+    resolved = downloader.safe_dest("models/phase0-relative.gguf")
+    assert resolved == (BASE_DIR / "models" / "phase0-relative.gguf").resolve()
 
 
 def test_new_task_cannot_write_app_data_or_platform_binaries(client, admin_token):

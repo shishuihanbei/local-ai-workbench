@@ -307,7 +307,6 @@ ADMIN_PATH_PERMISSIONS: list[tuple[str, str]] = [
     ("/api/system/websearch", "websearch"),
     ("/api/system/local-deploy", "deploy"),
     ("/api/system/local-platforms", "deploy"),
-    ("/api/system/install-", "deploy"),
     ("/api/system/install-llama", "deploy"),
     ("/api/system/install-status", "deploy"),
     ("/api/system/install-progress", "deploy"),

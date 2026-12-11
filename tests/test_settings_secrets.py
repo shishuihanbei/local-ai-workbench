@@ -124,6 +124,30 @@ def test_settings_redact_scheme_less_url_credentials(client, admin_token):
     client.put("/api/system/settings", headers=auth(admin_token), json={"github_proxy": "auto"})
 
 
+def test_settings_redact_password_with_unescaped_at(client, admin_token):
+    """口令里没转义的 @ 不能让后半段跟着主机名一起露出来。"""
+    proxy = "phase0-user:pa@ss@proxy.example"
+    r = client.put("/api/system/settings", headers=auth(admin_token), json={"github_proxy": proxy})
+    assert r.status_code == 200, r.text
+    r = client.get("/api/system/settings", headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    assert "pa@ss" not in r.text
+    assert "ss@proxy" not in r.text
+    assert r.json()["github_proxy"] == "***@proxy.example"
+    r = client.put("/api/system/settings", headers=auth(admin_token),
+                   json={"github_proxy": "***@proxy.example"})
+    assert r.status_code == 200, r.text
+    assert load_config()["github_proxy"] == proxy
+    client.put("/api/system/settings", headers=auth(admin_token), json={"github_proxy": "auto"})
+
+
+def test_every_setting_has_explicit_write_permission():
+    """新增设置必须显式登记权限，不能落到默认模块上。"""
+    from backend.routers.system import SETTING_KEYS, SETTING_PERMISSIONS
+
+    assert set(SETTING_KEYS) == set(SETTING_PERMISSIONS)
+
+
 def test_sensitive_put_requires_owning_module(client, roles):
     r = client.put("/api/system/settings", headers=auth(roles["overview"]),
                    json={"upstream_key": "sk-overview-denied"})

@@ -1,8 +1,12 @@
 """Phase 0：管理接口权限默认拒绝回归测试。"""
 from __future__ import annotations
 
+import asyncio
+import uuid
+
 import pytest
 
+from backend.db import execute, fetch_one
 from tests.conftest import auth
 
 
@@ -44,6 +48,12 @@ def normal_user(client, admin_token):
     return _create_user(client, admin_token, "phase0-user", "user")
 
 
+@pytest.fixture(scope="module")
+def shares_admin(client, admin_token):
+    rid = _create_role(client, admin_token, "Phase0 分享管理", ["conv_shares"])
+    return _create_user(client, admin_token, "phase0-shares", "admin", rid)
+
+
 def test_permission_for_path_has_no_overview_fallback():
     from backend.security import permission_for_path
 
@@ -52,6 +62,11 @@ def test_permission_for_path_has_no_overview_fallback():
     assert permission_for_path("/api/admin/mcp/7/tools") == "mcp"
     assert permission_for_path("/api/admin/downloads") == "models"
     assert permission_for_path("/api/admin/presets") == "prompts"
+    # install 系列必须逐个登记：不能再靠 "install-" 前缀把未来新增路由自动放给 deploy
+    assert permission_for_path("/api/system/install-llama") == "deploy"
+    assert permission_for_path("/api/system/install-status") == "deploy"
+    assert permission_for_path("/api/system/install-progress") == "deploy"
+    assert permission_for_path("/api/system/install-unknown") is None
     assert permission_for_path("/api/admin/not-registered") is None
     assert permission_for_path("/api/system/not-registered") is None
 
@@ -143,3 +158,28 @@ def test_super_admin_representative_endpoints_still_work(client, admin_token):
 def test_public_health_not_affected(client):
     r = client.get("/api/health")
     assert r.status_code == 200
+
+
+def test_share_delete_user_route_requires_conv_shares_for_non_owner(
+        client, admin_token, overview_admin, shares_admin):
+    owner_token = _create_user(client, admin_token, "phase0-share-owner", "user")
+    owner_id = asyncio.run(fetch_one(
+        "SELECT id FROM users WHERE username=?", ("phase0-share-owner",)))["id"]
+
+    def _share(title):
+        return asyncio.run(execute(
+            "INSERT INTO conversation_shares(conversation_id,owner_id,owner_name,title,token,"
+            "snapshot,created_at) VALUES(?,?,?,?,?,?,?)",
+            (1, owner_id, "phase0-share-owner", title,
+             "phase0-" + uuid.uuid4().hex, "[]", 0)))
+
+    share_id = _share("overview 管理员不该删掉")
+    r = client.delete(f"/api/shares/{share_id}", headers=auth(overview_admin))
+    assert r.status_code == 403, r.text
+
+    r = client.delete(f"/api/shares/{share_id}", headers=auth(shares_admin))
+    assert r.status_code == 200, r.text
+
+    own_id = _share("自己的分享")
+    r = client.delete(f"/api/shares/{own_id}", headers=auth(owner_token))
+    assert r.status_code == 200, r.text
