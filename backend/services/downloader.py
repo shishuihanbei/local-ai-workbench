@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 import httpx
 
-from ..config import BASE_DIR, DATA_DIR, load_config, save_config
+from ..config import BASE_DIR, DATA_DIR, MEDIA_DIR, default_models_dir, load_config, save_config
 
 SEG_MIN = 8 * 1024 * 1024       # 小于 8MB 不值得切段
 MAX_SEGMENTS = 8
@@ -58,12 +58,20 @@ WINDOWS_RESERVED = {
 
 
 def _allowed_roots() -> list[Path]:
-    """下载只允许落到模型目录、平台目录和应用数据目录（含用户自定义 models_dir）。"""
+    """下载只允许落到模型目录，以及 ComfyUI 的模型目录。
+
+    不能把整个 platforms_dir 或 DATA_DIR 当根：前者含可执行文件，后者含
+    config.json、secret.key 和数据库。统一下载接口是 models 权限，不能借它
+    改写应用配置或替换部署二进制。
+    """
     cfg = load_config()
-    roots: list[Path] = []
-    for raw in (cfg.get("models_dir"), cfg.get("platforms_dir"), cfg.get("data_dir"), DATA_DIR):
-        if raw:
-            roots.append(Path(str(raw)).resolve(strict=False))
+    models = Path(str(cfg.get("models_dir") or default_models_dir())).resolve(strict=False)
+    roots = [models]
+    raw_platforms = str(cfg.get("platforms_dir") or "").strip()
+    if raw_platforms:
+        roots.append((Path(raw_platforms) / "comfyui" / "models" / "checkpoints").resolve(strict=False))
+    else:
+        roots.append((MEDIA_DIR / "checkpoints").resolve(strict=False))
     return roots
 
 
@@ -100,10 +108,15 @@ def safe_dest(dest: str | Path, allow_legacy: bool = False) -> Path:
         raise ValueError("必须指定保存路径")
     if any(part == ".." for part in re.split(r"[\\/]+", text)):
         raise ValueError("保存路径不能包含 ..")
-    if re.match(r"^[A-Za-z]:[^\\/]", text) or text.startswith(("\\\\", "//")):
-        raise ValueError("不允许使用盘符相对路径或网络共享路径")
+    if text.startswith(("\\\\", "//")):
+        raise ValueError("不允许使用网络共享路径")
+    if re.match(r"^[A-Za-z]:", text):
+        # Windows 下合法的绝对盘符路径（如自定义 models_dir）仍走根目录校验；
+        # 盘符相对路径一律拒绝。POSIX 上任何 Windows 盘符写法都不是本地绝对路径。
+        if os.name != "nt" or not Path(text).is_absolute():
+            raise ValueError("不允许使用盘符路径")
     cfg = load_config()
-    base = (Path(str(cfg.get("models_dir") or DATA_DIR)) if not allow_legacy
+    base = (Path(str(cfg.get("models_dir") or default_models_dir())) if not allow_legacy
             else Path(BASE_DIR)).resolve(strict=False)
     p = Path(text)
     if not p.is_absolute():

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import platform
+import re
 import shutil
 import socket
 import sys
@@ -130,6 +131,11 @@ URL_SETTING_KEYS = {"upstream_base", "github_proxy", "frontend_url"}
 def _redact_url_userinfo(value: object) -> str:
     """把 URL 里的 user:password@ 隐藏掉；普通地址保持原样。"""
     text = str(value or "")
+    # 没有 scheme 的代理地址（如 user:pass@host）也要遮住 userinfo。
+    # 先做这一步：urlsplit 会把 "user:pass@host" 误判成 scheme="user"，拿不到 netloc。
+    match = re.match(r"(//)?[^/@\s]+@", text)
+    if match:
+        return (match.group(1) or "") + "***@" + text[match.end():]
     try:
         parts = urlsplit(text)
         if parts.scheme and parts.netloc and "@" in parts.netloc:
@@ -220,6 +226,8 @@ async def info(user: dict = Depends(current_user)):
     cpu_percent = psutil.cpu_percent(interval=0.3)
     status = await llama.server.status()
     from ..services.tunnel import tunnel
+    tunnel_status = tunnel.status()
+    tunnel_status["frontend_url"] = _redact_url_userinfo(tunnel_status.get("frontend_url"))
     return {
         "app": {
             "version": "0.7.88",
@@ -242,7 +250,7 @@ async def info(user: dict = Depends(current_user)):
             "boot_time": psutil.boot_time(),
         },
         "model": status,
-        "tunnel": tunnel.status(),
+        "tunnel": tunnel_status,
         "config": _settings_payload(cfg),
     }
 

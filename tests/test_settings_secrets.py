@@ -62,8 +62,10 @@ def test_get_settings_never_returns_plaintext(client, admin_token, roles):
 
 
 def test_system_info_masks_secrets_for_any_logged_in_user(client, admin_token, roles):
+    front = "http://phase0-front:phase0-front-pass@front.example/"
     r = client.put("/api/system/settings", headers=auth(admin_token), json={
         "upstream_key": UPSTREAM_SECRET, "tunnel_token": TUNNEL_SECRET,
+        "frontend_url": front,
     })
     assert r.status_code == 200, r.text
     r = client.post("/api/users", headers=auth(admin_token), json={
@@ -83,8 +85,11 @@ def test_system_info_masks_secrets_for_any_logged_in_user(client, admin_token, r
     assert body["config"]["tunnel_token"] == "****"
     assert body["config"]["upstream_key_set"] is True
     assert body["config"]["tunnel_token_set"] is True
+    assert body["config"]["frontend_url"] == "http://***@front.example/"
+    assert body["tunnel"]["frontend_url"] == "http://***@front.example/"
     assert UPSTREAM_SECRET not in r.text
     assert TUNNEL_SECRET not in r.text
+    assert "phase0-front-pass" not in r.text
 
 
 def test_settings_redact_url_credentials_and_do_not_save_placeholder(client, admin_token):
@@ -98,6 +103,22 @@ def test_settings_redact_url_credentials_and_do_not_save_placeholder(client, adm
     # 前端把脱敏占位符回传时不能覆盖真实地址
     r = client.put("/api/system/settings", headers=auth(admin_token),
                    json={"github_proxy": r.json()["github_proxy"]})
+    assert r.status_code == 200, r.text
+    assert load_config()["github_proxy"] == proxy
+    client.put("/api/system/settings", headers=auth(admin_token), json={"github_proxy": "auto"})
+
+
+def test_settings_redact_scheme_less_url_credentials(client, admin_token):
+    proxy = "phase0-user-noscheme:phase0-pass-noscheme@proxy.example"
+    r = client.put("/api/system/settings", headers=auth(admin_token), json={"github_proxy": proxy})
+    assert r.status_code == 200, r.text
+    r = client.get("/api/system/settings", headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    assert "phase0-pass-noscheme" not in r.text
+    assert r.json()["github_proxy"] == "***@proxy.example"
+    # 回传占位符仍然不能覆盖真实值
+    r = client.put("/api/system/settings", headers=auth(admin_token),
+                   json={"github_proxy": "***@proxy.example"})
     assert r.status_code == 200, r.text
     assert load_config()["github_proxy"] == proxy
     client.put("/api/system/settings", headers=auth(admin_token), json={"github_proxy": "auto"})

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.config import load_config
+from backend.config import DATA_DIR, load_config
 from backend.services import downloader
 from tests.conftest import auth
 
@@ -48,6 +48,23 @@ def test_path_traversal_absolute_and_drive_escape_are_rejected(client, admin_tok
     for dest in cases:
         r = _create(client, admin_token, dest_dir=dest)
         assert r.status_code == 400, f"{dest}: {r.status_code} {r.text}"
+
+
+def test_new_task_cannot_write_app_data_or_platform_binaries(client, admin_token):
+    cfg = load_config()
+    data_dir = str(DATA_DIR)
+    platforms = str(cfg["platforms_dir"])
+    for dest_dir, filename in (
+        (data_dir, "config.json"),
+        (data_dir, "secret.key"),
+        (platforms, "llama-server.exe"),
+    ):
+        r = _create(client, admin_token, dest_dir=dest_dir, filename=filename)
+        assert r.status_code == 400, f"{dest_dir}/{filename}: {r.status_code} {r.text}"
+    # ComfyUI 的 checkpoint 是下载器唯一允许写入 platforms_dir 的区域
+    checkpoint = str(Path(platforms) / "comfyui" / "models" / "checkpoints")
+    r = _create(client, admin_token, dest_dir=checkpoint)
+    assert r.status_code == 200, r.text
 
 
 def test_symlink_escape_is_rejected(client, admin_token):
