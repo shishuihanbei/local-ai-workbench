@@ -111,6 +111,39 @@ def test_restart_recovery_marks_outside_task_as_error(client, admin_token):
     assert not outside.exists()
 
 
+def test_legacy_task_outside_models_dir_can_still_resume(client, admin_token):
+    """升级前落盘的任务没有 path_policy，曾允许自定义目录，不能因安全加固全部报废。"""
+    r = _create(client, admin_token)
+    assert r.status_code == 200, r.text
+    task_id = r.json()["id"]
+    task = downloader._state["tasks"][task_id]
+    outside = Path(tempfile.mkdtemp(prefix="phase0-legacy-")) / "legacy.gguf"
+    task.pop("path_policy", None)
+    task["dest"] = str(outside)
+    task["state"] = "paused"
+    downloader._save(task)
+
+    r = client.post(f"/api/admin/downloads/{task_id}/resume", headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    assert Path(r.json()["dest"]) == outside.resolve()
+    assert not outside.exists()
+
+
+def test_legacy_task_cannot_use_traversal_to_escape(client, admin_token):
+    r = _create(client, admin_token)
+    task_id = r.json()["id"]
+    task = downloader._state["tasks"][task_id]
+    outside = Path(tempfile.mkdtemp(prefix="phase0-legacy-escape-"))
+    task.pop("path_policy", None)
+    task["dest"] = str(outside / ".." / "escape.gguf")
+    task["state"] = "paused"
+    downloader._save(task)
+
+    r = client.post(f"/api/admin/downloads/{task_id}/resume", headers=auth(admin_token))
+    assert r.status_code == 400, r.text
+    assert not (outside.parent / "escape.gguf").exists()
+
+
 def test_downloads_permission_still_requires_models(client, admin_token):
     rid = client.post("/api/users/roles", headers=auth(admin_token),
                       json={"name": "phase0-dl-overview", "permissions": ["overview"]}).json()["id"]

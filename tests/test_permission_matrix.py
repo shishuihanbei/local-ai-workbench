@@ -56,6 +56,34 @@ def test_permission_for_path_has_no_overview_fallback():
     assert permission_for_path("/api/system/not-registered") is None
 
 
+@pytest.fixture(scope="module")
+def backup_admin(client, admin_token):
+    rid = _create_role(client, admin_token, "Phase0 备份", ["backup"])
+    return _create_user(client, admin_token, "phase0-backup", "admin", rid)
+
+
+def test_direct_sensitive_download_endpoints_require_matching_module(
+        client, overview_admin, backup_admin, tmp_path, monkeypatch):
+    from backend.routers import system as system_router
+
+    for method, path in (
+        ("GET", "/api/system/backup"),
+        ("GET", "/api/system/migration"),
+        ("GET", "/api/system/share"),
+        ("POST", "/api/system/open-migration-folder"),
+        ("POST", "/api/system/open-share-folder"),
+    ):
+        r = client.request(method, path, headers=auth(overview_admin))
+        assert r.status_code == 403, f"{method} {path}: {r.status_code} {r.text}"
+
+    package = tmp_path / "phase0-backup.zip"
+    package.write_bytes(b"PK\x03\x04phase0")
+    monkeypatch.setattr(system_router.backup, "create_backup", lambda: package)
+    r = client.get("/api/system/backup", headers=auth(backup_admin))
+    assert r.status_code == 200, r.text
+    assert r.headers.get("content-type", "").startswith("application/zip")
+
+
 def test_overview_only_admin_is_denied_everywhere_else(client, overview_admin):
     ok = client.get("/api/admin/overview", headers=auth(overview_admin))
     assert ok.status_code == 200, ok.text

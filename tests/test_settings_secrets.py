@@ -61,6 +61,48 @@ def test_get_settings_never_returns_plaintext(client, admin_token, roles):
         assert TUNNEL_SECRET not in r.text
 
 
+def test_system_info_masks_secrets_for_any_logged_in_user(client, admin_token, roles):
+    r = client.put("/api/system/settings", headers=auth(admin_token), json={
+        "upstream_key": UPSTREAM_SECRET, "tunnel_token": TUNNEL_SECRET,
+    })
+    assert r.status_code == 200, r.text
+    r = client.post("/api/users", headers=auth(admin_token), json={
+        "username": "phase0-info-user", "password": "Phase0-pass-2026", "role": "user",
+    })
+    assert r.status_code == 200, r.text
+    login = client.post("/api/auth/login", json={
+        "username": "phase0-info-user", "password": "Phase0-pass-2026"})
+    assert login.status_code == 200, login.text
+    token = login.json()["access_token"]
+    client.cookies.clear()
+
+    r = client.get("/api/system/info", headers=auth(token))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["config"]["upstream_key"] == "****"
+    assert body["config"]["tunnel_token"] == "****"
+    assert body["config"]["upstream_key_set"] is True
+    assert body["config"]["tunnel_token_set"] is True
+    assert UPSTREAM_SECRET not in r.text
+    assert TUNNEL_SECRET not in r.text
+
+
+def test_settings_redact_url_credentials_and_do_not_save_placeholder(client, admin_token):
+    proxy = "https://phase0-user:phase0-pass@proxy.example/"
+    r = client.put("/api/system/settings", headers=auth(admin_token), json={"github_proxy": proxy})
+    assert r.status_code == 200, r.text
+    r = client.get("/api/system/settings", headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    assert "phase0-pass" not in r.text
+    assert "***@proxy.example" in r.json()["github_proxy"]
+    # 前端把脱敏占位符回传时不能覆盖真实地址
+    r = client.put("/api/system/settings", headers=auth(admin_token),
+                   json={"github_proxy": r.json()["github_proxy"]})
+    assert r.status_code == 200, r.text
+    assert load_config()["github_proxy"] == proxy
+    client.put("/api/system/settings", headers=auth(admin_token), json={"github_proxy": "auto"})
+
+
 def test_sensitive_put_requires_owning_module(client, roles):
     r = client.put("/api/system/settings", headers=auth(roles["overview"]),
                    json={"upstream_key": "sk-overview-denied"})

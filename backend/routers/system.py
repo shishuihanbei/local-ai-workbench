@@ -7,7 +7,7 @@ import shutil
 import socket
 import sys
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import psutil
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
@@ -24,7 +24,8 @@ from starlette.concurrency import run_in_threadpool
 from ..config import BASE_DIR, DATA_DIR, LOG_DIR, load_config, model_file_path, model_row_path, save_config
 from ..db import audit, fetch_all, fetch_one
 from .. import ollama_tags
-from ..security import admin_user, any_user_or_none, current_user, user_from_any_token
+from ..security import (PERMISSION_MODULES, admin_permissions, admin_user, any_user_or_none,
+                        current_user, permission_for_path, user_from_any_token)
 from ..services import (autostart, backup, deploy_advice, gpu_memory, hardware, inference_devices,
                         installer, llama, netinfo, platform_deploy, platform_models,
                         platform_store, platforms, retention, shortcuts, storage, websearch)
@@ -54,6 +55,12 @@ async def _admin_from_request(request: Request, token: str | None = None) -> dic
         raise error(401, "未登录或令牌已失效", UNAUTHORIZED)
     if user["role"] != "admin":
         raise error(403, "需要管理员权限", FORBIDDEN)
+    permissions = await admin_permissions(user)
+    module = permission_for_path(request.url.path)
+    if module is None or module not in permissions:
+        label = PERMISSION_MODULES.get(module or "", module or "未知")
+        raise error(403, f"当前管理员角色没有「{label}」权限", FORBIDDEN)
+    user["admin_permissions"] = permissions
     return user
 START_TS = time.time()
 
@@ -115,6 +122,43 @@ def _is_masked_secret(value: object) -> bool:
 
 def _can_write_setting(user: dict, key: str) -> bool:
     return _setting_permission(key) in set(user.get("admin_permissions") or [])
+
+
+URL_SETTING_KEYS = {"upstream_base", "github_proxy", "frontend_url"}
+
+
+def _redact_url_userinfo(value: object) -> str:
+    """把 URL 里的 user:password@ 隐藏掉；普通地址保持原样。"""
+    text = str(value or "")
+    try:
+        parts = urlsplit(text)
+        if parts.scheme and parts.netloc and "@" in parts.netloc:
+            host = parts.netloc.rsplit("@", 1)[1]
+            return urlunsplit((parts.scheme, "***@" + host, parts.path, parts.query, parts.fragment))
+    except ValueError:
+        pass
+    return text
+
+
+def _is_unchanged_placeholder(key: str, value: object) -> bool:
+    """脱敏占位符只表示“保持原值”，不能写回配置。"""
+    if key in SENSITIVE_SETTING_KEYS:
+        return value is None or not str(value).strip() or _is_masked_secret(value)
+    if key in URL_SETTING_KEYS and "***@" in str(value or ""):
+        return True
+    return False
+
+
+def _settings_payload(cfg: dict) -> dict:
+    """设置读取的唯一出口：敏感字段只给是否配置，URL 里的账号密码也脱敏。"""
+    data = {k: cfg.get(k) for k in SETTING_KEYS}
+    for key in URL_SETTING_KEYS:
+        data[key] = _redact_url_userinfo(cfg.get(key))
+    for key in SENSITIVE_SETTING_KEYS:
+        raw = str(cfg.get(key) or "").strip()
+        data[key] = SECRET_MASK if raw else ""
+        data[key + "_set"] = bool(raw)
+    return data
 
 
 class SettingsBody(BaseModel):
@@ -199,7 +243,7 @@ async def info(user: dict = Depends(current_user)):
         },
         "model": status,
         "tunnel": tunnel.status(),
-        "config": {k: cfg.get(k) for k in SETTING_KEYS},
+        "config": _settings_payload(cfg),
     }
 
 
@@ -237,12 +281,7 @@ async def logs(file: str = Query("llama"), tail: int = 200, plain: int = 0,
 @router.get("/settings")
 async def get_settings(request: Request, user: dict = Depends(admin_user)):
     cfg = load_config()
-    data = {k: cfg.get(k) for k in SETTING_KEYS}
-    # 密钥类配置只暴露“是否已配置”，绝不返回明文
-    for key in SENSITIVE_SETTING_KEYS:
-        raw = str(cfg.get(key) or "").strip()
-        data[key] = SECRET_MASK if raw else ""
-        data[key + "_set"] = bool(raw)
+    data = _settings_payload(cfg)
     origin = netinfo.origin(request)
     configured = str(cfg.get("frontend_url") or "").strip()
     auto = bool(cfg.get("serve_frontend", False) and origin)
@@ -256,7 +295,7 @@ async def get_settings(request: Request, user: dict = Depends(admin_user)):
             base = origin
         data["frontend_url"] = f"{base}/"
     data["frontend_url_auto"] = auto
-    data["frontend_url_configured"] = configured
+    data["frontend_url_configured"] = _redact_url_userinfo(configured)
     data["request_origin"] = origin
     data["client_ip"] = netinfo.client_ip(request)
     return data
@@ -283,7 +322,7 @@ async def put_settings(body: dict, user: dict = Depends(admin_user)):
     for k, v in (body or {}).items():
         if k not in SETTING_KEYS:
             continue
-        if k in SENSITIVE_SETTING_KEYS and (v is None or not str(v).strip() or _is_masked_secret(v)):
+        if _is_unchanged_placeholder(k, v):
             # 空值/脱敏占位符代表“不修改”，防止回传页面时误清空密钥
             continue
         if not _can_write_setting(user, k):
@@ -295,7 +334,7 @@ async def put_settings(body: dict, user: dict = Depends(admin_user)):
     for k, v in (body or {}).items():
         if k not in SETTING_KEYS:
             continue
-        if k in SENSITIVE_SETTING_KEYS and (v is None or not str(v).strip() or _is_masked_secret(v)):
+        if _is_unchanged_placeholder(k, v):
             continue
         if k == "frontend_url" and v:
             v = str(v).strip()

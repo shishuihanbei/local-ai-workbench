@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 import httpx
 
-from ..config import DATA_DIR, load_config, save_config
+from ..config import BASE_DIR, DATA_DIR, load_config, save_config
 
 SEG_MIN = 8 * 1024 * 1024       # 小于 8MB 不值得切段
 MAX_SEGMENTS = 8
@@ -89,8 +89,12 @@ def safe_filename(name: str) -> str:
     return raw
 
 
-def safe_dest(dest: str | Path) -> Path:
-    """校验目标文件：单段合法文件名，且解析后必须位于允许的根目录内。"""
+def safe_dest(dest: str | Path, allow_legacy: bool = False) -> Path:
+    """校验目标文件：单段合法文件名，且解析后必须位于允许的根目录内。
+
+    allow_legacy 只用于升级前已经落盘、没有 path_policy=strict 的任务：
+    这些任务曾允许用户选择任意本地目录。新任务和用户新填的目录仍然严格限制。
+    """
     text = str(dest or "").strip()
     if not text:
         raise ValueError("必须指定保存路径")
@@ -99,15 +103,17 @@ def safe_dest(dest: str | Path) -> Path:
     if re.match(r"^[A-Za-z]:[^\\/]", text) or text.startswith(("\\\\", "//")):
         raise ValueError("不允许使用盘符相对路径或网络共享路径")
     cfg = load_config()
-    base = Path(str(cfg.get("models_dir") or DATA_DIR)).resolve(strict=False)
+    base = (Path(str(cfg.get("models_dir") or DATA_DIR)) if not allow_legacy
+            else Path(BASE_DIR)).resolve(strict=False)
     p = Path(text)
     if not p.is_absolute():
         p = base / p
     resolved = p.resolve(strict=False)
     safe_filename(resolved.name)
-    roots = _allowed_roots()
-    if not any(_is_under(resolved, r) for r in roots):
-        raise ValueError("保存路径不在允许的目录内")
+    if not allow_legacy:
+        roots = _allowed_roots()
+        if not any(_is_under(resolved, r) for r in roots):
+            raise ValueError("保存路径不在允许的目录内")
     return resolved
 
 
@@ -192,6 +198,7 @@ def _new_task(source: dict[str, Any], dest: Path, name: str, sha256: str = "") -
         "provider": source.get("kind") or "https",
         "url": "",
         "dest": str(dest),
+        "path_policy": "strict",
         "total": 0,
         "done": 0,
         "state": "queued",     # queued probing running paused verifying done error canceled
@@ -689,7 +696,10 @@ async def _finalize(task: dict[str, Any]) -> None:
 def _runner(task: dict[str, Any]) -> None:
     # 所有入口（新建、继续、重启恢复）都从这里起协程，统一再校验一次目标路径
     try:
-        task["dest"] = str(safe_dest(task.get("dest") or ""))
+        task["dest"] = str(safe_dest(
+            task.get("dest") or "",
+            allow_legacy=task.get("path_policy") != "strict",
+        ))
     except ValueError as exc:
         task["state"] = "error"
         task["error"] = f"保存路径不安全：{exc}"
@@ -733,7 +743,10 @@ def resume(task_id: str) -> dict[str, Any]:
         raise KeyError(task_id)
     if task["state"] in ("done", "canceled"):
         return task
-    task["dest"] = str(safe_dest(task.get("dest") or ""))
+    task["dest"] = str(safe_dest(
+        task.get("dest") or "",
+        allow_legacy=task.get("path_policy") != "strict",
+    ))
     task["state"] = "queued"
     _save(task)
     # 上一次的 runner 可能还在收尾，先摘掉再起新的，避免新旧两条协程抢同一批分段文件
