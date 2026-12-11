@@ -12,7 +12,7 @@ from ..errors import (
     FIELD_REQUIRED, FIELD_TOO_LONG, VISIBILITY_INVALID, NOTICE_LEVEL_INVALID, TICKET_STATUS_INVALID, TICKET_PRIORITY_INVALID, AGENT_NAME_TAKEN, AGENT_NOT_FOUND, SQUAD_NAME_TAKEN, SQUAD_OWNER_NOT_FOUND, SQUAD_NOT_FOUND, MEMBER_NOT_FOUND, MEMBER_ROLE_INVALID, SQUAD_OWNER_PROTECTED, NOTICE_NOT_FOUND, TICKET_NOT_FOUND, TICKET_ASSIGNEE_NOT_FOUND, SHARE_NOT_FOUND, SQUAD_FORBIDDEN, SHARE_NOT_OWNED, DIALOG_NOT_SHARED, SHARE_INVALID, SHARE_NOT_ACCESSIBLE, error,
 )
 from ..db import audit, execute, fetch_all, fetch_one
-from ..security import (SESSION_COOKIE, admin_user, current_user, session_user,
+from ..security import (SESSION_COOKIE, admin_permissions, admin_user, current_user, session_user,
                         user_from_any_token)
 from ..services import collab
 
@@ -691,8 +691,11 @@ async def delete_my_share(share_id: int, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT owner_id,title FROM conversation_shares WHERE id=?", (share_id,))
     if not row:
         raise error(404, "分享不存在", SHARE_NOT_FOUND)
-    if row["owner_id"] != user["id"] and user.get("role") != "admin":
-        raise error(403, "只能撤销自己的分享", SHARE_NOT_OWNED)
+    if row["owner_id"] != user["id"]:
+        # 管理员替别人撤销分享也必须有 conv_shares 模块权限，不能走用户接口绕开
+        permissions = await admin_permissions(user) if user.get("role") == "admin" else []
+        if "conv_shares" not in permissions:
+            raise error(403, "只能撤销自己的分享", SHARE_NOT_OWNED)
     await execute("DELETE FROM conversation_shares WHERE id=?", (share_id,))
     return {"ok": True}
 

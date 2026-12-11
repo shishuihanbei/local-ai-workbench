@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from ..config import load_config
+from ..config import default_models_dir, load_config
 from ..db import audit
 from ..security import admin_user
 from ..services import downloader
@@ -46,7 +46,7 @@ async def list_downloads(user: dict = Depends(admin_user)):
 
 def _default_dir() -> Path:
     cfg = load_config()
-    return Path(cfg.get("models_dir") or cfg.get("data_dir") or ".")
+    return Path(cfg.get("models_dir") or default_models_dir())
 
 
 @router.post("")
@@ -57,9 +57,16 @@ async def create(body: CreateBody, user: dict = Depends(admin_user)):
     filename = body.filename or _name_from(source)
     if not filename:
         raise HTTPException(status_code=400, detail="无法确定文件名，请填写 filename")
+    try:
+        filename = downloader.safe_filename(filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     dest_dir = Path(body.dest_dir) if body.dest_dir else _default_dir()
     dest = dest_dir / filename
-    task = downloader.create(source, str(dest), filename, body.sha256)
+    try:
+        task = downloader.create(source, str(dest), filename, body.sha256)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     await audit(user, "downloads.create", target=task["id"], detail=filename)
     return task
 
@@ -101,6 +108,8 @@ def _op(task_id: str, fn, user: dict, action: str):
         task = fn(task_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="任务不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return task
 
 

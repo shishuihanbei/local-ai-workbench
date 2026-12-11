@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 import httpx
 
-from ..config import load_config, save_config
+from ..config import BASE_DIR, DATA_DIR, MEDIA_DIR, default_models_dir, default_platforms_dir, load_config, save_config
 
 SEG_MIN = 8 * 1024 * 1024       # 小于 8MB 不值得切段
 MAX_SEGMENTS = 8
@@ -46,6 +46,103 @@ def root() -> Path:
     (path / "tasks").mkdir(parents=True, exist_ok=True)
     (path / "parts").mkdir(parents=True, exist_ok=True)
     return path
+
+
+# --------------------------------------------------------------------------- 写入路径安全
+BAD_FILENAME_CHARS = set('<>:"/\\|?*')
+WINDOWS_RESERVED = {
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+}
+
+
+def _path_from_config(value: object, fallback: Path) -> Path:
+    """配置里的相对目录按程序根解析，避免受进程当前工作目录影响。"""
+    raw = str(value or "").strip()
+    p = Path(raw) if raw else Path(fallback)
+    if not p.is_absolute():
+        p = BASE_DIR / p
+    return p.resolve(strict=False)
+
+
+def _allowed_roots() -> list[Path]:
+    """下载只允许落到模型目录，以及 ComfyUI 的模型目录。
+
+    不能把整个 platforms_dir 或 DATA_DIR 当根：前者含可执行文件，后者含
+    config.json、secret.key 和数据库。统一下载接口是 models 权限，不能借它
+    改写应用配置或替换部署二进制。
+    """
+    cfg = load_config()
+    roots = [_path_from_config(cfg.get("models_dir"), default_models_dir())]
+    raw_platforms = str(cfg.get("platforms_dir") or "").strip()
+    if raw_platforms:
+        roots.append((_path_from_config(raw_platforms, default_platforms_dir())
+                      / "comfyui" / "models" / "checkpoints").resolve(strict=False))
+    else:
+        roots.append((MEDIA_DIR / "checkpoints").resolve(strict=False))
+    return roots
+
+
+def safe_filename(name: str) -> str:
+    """文件名必须是单段、跨平台合法，不能借路径分隔符逃逸目录。"""
+    raw = str(name or "")
+    if not raw.strip():
+        raise ValueError("文件名不能为空")
+    if raw != raw.strip():
+        raise ValueError("文件名首尾不能有空白")
+    if len(raw) > 240:
+        raise ValueError("文件名过长")
+    if raw in (".", ".."):
+        raise ValueError("文件名不合法")
+    if any(ord(c) < 32 for c in raw):
+        raise ValueError("文件名包含控制字符")
+    if any(c in BAD_FILENAME_CHARS for c in raw):
+        raise ValueError("文件名包含路径分隔符或非法字符")
+    if raw.rstrip(" .") != raw:
+        raise ValueError("文件名不能以空格或点结尾")
+    if raw.split(".", 1)[0].upper() in WINDOWS_RESERVED:
+        raise ValueError("文件名是 Windows 保留设备名")
+    return raw
+
+
+def safe_dest(dest: str | Path, allow_legacy: bool = False) -> Path:
+    """校验目标文件：单段合法文件名，且解析后必须位于允许的根目录内。
+
+    allow_legacy 只用于升级前已经落盘、没有 path_policy=strict 的任务：
+    这些任务曾允许用户选择任意本地目录。新任务和用户新填的目录仍然严格限制。
+    """
+    text = str(dest or "").strip()
+    if not text:
+        raise ValueError("必须指定保存路径")
+    if any(part == ".." for part in re.split(r"[\\/]+", text)):
+        raise ValueError("保存路径不能包含 ..")
+    if text.startswith(("\\\\", "//")):
+        raise ValueError("不允许使用网络共享路径")
+    if re.match(r"^[A-Za-z]:", text):
+        # Windows 下合法的绝对盘符路径（如自定义 models_dir）仍走根目录校验；
+        # 盘符相对路径一律拒绝。POSIX 上任何 Windows 盘符写法都不是本地绝对路径。
+        if os.name != "nt" or not Path(text).is_absolute():
+            raise ValueError("不允许使用盘符路径")
+    base = Path(BASE_DIR)
+    p = Path(text)
+    if not p.is_absolute():
+        p = base / p
+    resolved = p.resolve(strict=False)
+    safe_filename(resolved.name)
+    if not allow_legacy:
+        roots = _allowed_roots()
+        if not any(_is_under(resolved, r) for r in roots):
+            raise ValueError("保存路径不在允许的目录内")
+    return resolved
+
+
+def _is_under(child: Path, root: Path) -> bool:
+    try:
+        child.relative_to(root)
+        return True
+    except ValueError:
+        return False
 
 
 def _settings() -> dict[str, Any]:
@@ -121,6 +218,7 @@ def _new_task(source: dict[str, Any], dest: Path, name: str, sha256: str = "") -
         "provider": source.get("kind") or "https",
         "url": "",
         "dest": str(dest),
+        "path_policy": "strict",
         "total": 0,
         "done": 0,
         "state": "queued",     # queued probing running paused verifying done error canceled
@@ -616,6 +714,18 @@ async def _finalize(task: dict[str, Any]) -> None:
 
 # --------------------------------------------------------------------------- 对外操作
 def _runner(task: dict[str, Any]) -> None:
+    # 所有入口（新建、继续、重启恢复）都从这里起协程，统一再校验一次目标路径
+    try:
+        task["dest"] = str(safe_dest(
+            task.get("dest") or "",
+            allow_legacy=task.get("path_policy") != "strict",
+        ))
+    except ValueError as exc:
+        task["state"] = "error"
+        task["error"] = f"保存路径不安全：{exc}"
+        task["finished_at"] = time.time()
+        _save(task)
+        return
     runner = _state["runners"].get(task["id"])
     if runner and not runner.done():
         return
@@ -625,7 +735,8 @@ def _runner(task: dict[str, Any]) -> None:
 def create(source: dict[str, Any], dest: str, name: str = "", sha256: str = "") -> dict[str, Any]:
     if not dest:
         raise ValueError("必须指定保存路径")
-    task = _new_task(source, Path(dest), name or Path(dest).name, sha256)
+    safe = safe_dest(dest)
+    task = _new_task(source, safe, name or safe.name, sha256)
     _state["tasks"][task["id"]] = task
     _save(task)
     _runner(task)
@@ -652,6 +763,10 @@ def resume(task_id: str) -> dict[str, Any]:
         raise KeyError(task_id)
     if task["state"] in ("done", "canceled"):
         return task
+    task["dest"] = str(safe_dest(
+        task.get("dest") or "",
+        allow_legacy=task.get("path_policy") != "strict",
+    ))
     task["state"] = "queued"
     _save(task)
     # 上一次的 runner 可能还在收尾，先摘掉再起新的，避免新旧两条协程抢同一批分段文件

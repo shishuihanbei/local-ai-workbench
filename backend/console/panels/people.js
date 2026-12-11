@@ -47,7 +47,7 @@ async function loadUsers() {
   };
   $("userRows").innerHTML = S.users.length ? S.users.map((x) => `<tr>
       <td><div class="name">${esc(x.username)}</div><div class="sub mono">#${x.id}</div></td>
-      <td><div>${x.role === "admin" ? `<span class="badge ok">${esc(x.admin_role_name || "超级管理员")}</span>` : `<span class="badge off">普通用户</span>`}</div><div class="sub">${esc(x.group_name || "未分组")}</div></td>
+      <td><div>${x.role === "admin" ? `<span class="badge ok">${esc(x.admin_role_name || "未绑定（无管理权限）")}</span>` : `<span class="badge off">普通用户</span>`}</div><div class="sub">${esc(x.group_name || "未分组")}</div></td>
       <td>${x.disabled ? `<span class="badge bad">已禁用</span>` : `<span class="badge good">正常</span>`}</td>
       <td>${allowedCell(x)}</td>
       <td>${usageCell(x)}</td>
@@ -60,6 +60,7 @@ async function loadUsers() {
   renderGroupRows();
   renderRoleRows();
   renderImportGroupOptions();
+  renderImportAdminRoleOptions();
 }
 
 function renderGroupOptions(selected) {
@@ -72,8 +73,16 @@ function renderGroupOptions(selected) {
 function renderRoleOptions(selected) {
   const sel = $("euAdminRole");
   if (!sel) return;
-  sel.innerHTML = `<option value="">超级管理员（全部权限）</option>` +
-    (S.roles || []).map((r) => `<option value="${r.id}" ${String(selected || "") === String(r.id) ? "selected" : ""}>${esc(r.name)}（${r.permissions.length} 项）</option>`).join("");
+  sel.innerHTML = `<option value="">请选择管理员角色</option>` +
+    (S.roles || []).map((r) => `<option value="${r.id}" ${String(selected || "") === String(r.id) ? "selected" : ""}>${esc(r.name)}${r.is_super ? "（系统超级）" : `（${r.permissions.length} 项）`}</option>`).join("");
+}
+
+function renderImportAdminRoleOptions() {
+  const sel = $("importAdminRole");
+  if (!sel) return;
+  const current = sel.value;
+  sel.innerHTML = `<option value="">管理员默认角色（可选）</option>` +
+    (S.roles || []).map((r) => `<option value="${r.id}" ${current === String(r.id) ? "selected" : ""}>${esc(r.name)}${r.is_super ? "（系统超级）" : ""}</option>`).join("");
 }
 
 function renderGroupRows() {
@@ -165,12 +174,12 @@ function renderRoleRows() {
   $("roleRows").innerHTML = (S.roles || []).length ? S.roles.map((r) => `<tr>
       <td><div class="name">${esc(r.name)}</div><div class="sub mono">#${r.id}</div></td>
       <td>${fmtInt(r.members)}</td>
-      <td>${r.is_super ? `<span class="badge ok">全部权限</span>` : `<div class="role-perms">${r.permissions.map((p) => `<span class="badge">${esc(labels[p] || p)}</span>`).join("") || `<span class="sub">未配置</span>`}</div>`}</td>
-      <td class="right"><div class="row-actions">
+      <td>${r.is_super ? `<span class="badge ok">系统超级角色 · 全部权限</span>` : `<div class="role-perms">${r.permissions.map((p) => `<span class="badge">${esc(labels[p] || p)}</span>`).join("") || `<span class="sub">未配置</span>`}</div>`}</td>
+      <td class="right">${r.is_super ? `<span class="sub">仅本机 CLI 可维护</span>` : `<div class="row-actions">
         <button class="btn small" data-redit="${r.id}">编辑</button>
         <button class="btn small" data-rdel="${r.id}">删除</button>
-      </div></td></tr>`).join("")
-    : `<tr><td colspan="4" style="color:var(--muted)">还没有自定义管理员角色；未绑定角色的管理员默认拥有全部权限</td></tr>`;
+      </div>`}</td></tr>`).join("")
+    : `<tr><td colspan="4" style="color:var(--muted)">还没有自定义管理员角色；空角色默认拒绝管理权限</td></tr>`;
 }
 
 function renderRolePermPicker(selected) {
@@ -185,6 +194,7 @@ function renderRolePermPicker(selected) {
 }
 
 function openRoleEditor(role) {
+  if (role && role.is_super) throw new Error("系统超级角色只能通过本机 CLI 维护");
   S.editingRole = role || null;
   $("roleEditor").hidden = false;
   $("erName").value = role ? role.name : "";
@@ -193,6 +203,7 @@ function openRoleEditor(role) {
 }
 
 async function saveRole() {
+  if (S.editingRole && S.editingRole.is_super) throw new Error("系统超级角色只能通过本机 CLI 维护");
   const name = $("erName").value.trim();
   const permissions = Array.from(document.querySelectorAll("#erPerms input[type=checkbox]:checked")).map((x) => x.value);
   if (!name) throw new Error("请填写角色名称");
@@ -580,6 +591,7 @@ async function saveUser() {
   if (!id && password.length < 8) throw new Error("密码至少 8 位");
   if (id && password && password.length < 8) throw new Error("密码至少 8 位");
   if (!allowed.length) throw new Error("请至少分配一个模型，或勾选“全部模型”");
+  if (role === "admin" && !roleValue) throw new Error("管理员必须选择有效角色");
   const common = {
     role,
     group_id: groupValue ? Number(groupValue) : null,
@@ -893,7 +905,7 @@ async function revokeApiKey(id) {
 }
 
 /* ---- ESM 兼容桥：迁移期把其它脚本还要按老名字调用的符号挂回 window ---- */
-Object.assign(window, { BRAND_COLOR_RE, BRAND_PREVIEW_IDS, addModerationWord, authCollect, authFillDefaults, brandColorValue, bulkModerationWords, clearModerationHits, createApiKey, deleteModerationWord, loadApi, loadAuthProviders, loadModerationPage, loadOrgPage, loadUsers, openGroupEditor, openRoleEditor, openUserEditor, removeBrandLogo, renderImportGroupOptions, revokeApiKey, saveGroup, saveModeration, saveOrg, saveRole, saveUser, syncAdminRoleSelect, toggleModerationWord, updateBrandPreviewFromForm, uploadBrandLogo });
+Object.assign(window, { BRAND_COLOR_RE, BRAND_PREVIEW_IDS, addModerationWord, authCollect, authFillDefaults, brandColorValue, bulkModerationWords, clearModerationHits, createApiKey, deleteModerationWord, loadApi, loadAuthProviders, loadModerationPage, loadOrgPage, loadUsers, openGroupEditor, openRoleEditor, openUserEditor, removeBrandLogo, renderImportAdminRoleOptions, renderImportGroupOptions, revokeApiKey, saveGroup, saveModeration, saveOrg, saveRole, saveUser, syncAdminRoleSelect, toggleModerationWord, updateBrandPreviewFromForm, uploadBrandLogo });
 Object.defineProperty(window, "AUTH_ITEMS", { get: () => AUTH_ITEMS, set: (v) => { AUTH_ITEMS = v; }, configurable: true });
 
-export { AUTH_ITEMS, BRAND_COLOR_RE, BRAND_PREVIEW_IDS, MOD_ACTION_LABELS, addModerationWord, allowedCell, apiScopeBadge, apiUrlCard, authCard, authCollect, authFieldBlock, authFieldHTML, authFillDefaults, authGuideHTML, brandColorValue, brandFormData, buildModelOptions, bulkModerationWords, clearModerationHits, createApiKey, deleteModerationWord, groupDescendantIds, groupOptionLabel, loadApi, loadAuthProviders, loadModerationPage, loadOrgPage, loadUsers, openGroupEditor, openRoleEditor, openUserEditor, previewLegal, removeBrandLogo, renderApiDocs, renderApiKeys, renderApiUrls, renderBrandLogo, renderBrandPreview, renderGroupEditorOptions, renderGroupOptions, renderGroupRows, renderImportGroupOptions, renderModelPicker, renderModerationHits, renderModerationWords, renderRoleOptions, renderRolePermPicker, renderRoleRows, revokeApiKey, saveGroup, saveModeration, saveOrg, saveRole, saveUser, syncAdminRoleSelect, toggleModerationWord, updateBrandPreviewFromForm, uploadBrandLogo };
+export { AUTH_ITEMS, BRAND_COLOR_RE, BRAND_PREVIEW_IDS, MOD_ACTION_LABELS, addModerationWord, allowedCell, apiScopeBadge, apiUrlCard, authCard, authCollect, authFieldBlock, authFieldHTML, authFillDefaults, authGuideHTML, brandColorValue, brandFormData, buildModelOptions, bulkModerationWords, clearModerationHits, createApiKey, deleteModerationWord, groupDescendantIds, groupOptionLabel, loadApi, loadAuthProviders, loadModerationPage, loadOrgPage, loadUsers, openGroupEditor, openRoleEditor, openUserEditor, previewLegal, removeBrandLogo, renderApiDocs, renderApiKeys, renderApiUrls, renderBrandLogo, renderBrandPreview, renderGroupEditorOptions, renderGroupOptions, renderGroupRows, renderImportAdminRoleOptions, renderImportGroupOptions, renderModelPicker, renderModerationHits, renderModerationWords, renderRoleOptions, renderRolePermPicker, renderRoleRows, revokeApiKey, saveGroup, saveModeration, saveOrg, saveRole, saveUser, syncAdminRoleSelect, toggleModerationWord, updateBrandPreviewFromForm, uploadBrandLogo };

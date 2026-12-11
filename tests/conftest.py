@@ -35,6 +35,23 @@ def _isolated_environment():
         asyncio.run(close_shared())
     except Exception:
         pass
+    # 测试结束后可能有用例遗留的 aiosqlite 连接线程：它是非守护线程，
+    # 会让 pytest 输出结果后仍无法退出（CI 会表现为 Run tests 一直挂住）。
+    # 这里只清理测试进程内的遗留连接，不影响生产代码的事务或连接生命周期。
+    try:
+        import gc
+        import threading
+
+        import aiosqlite
+
+        for conn in list(gc.get_objects()):
+            if (isinstance(conn, aiosqlite.Connection)
+                    and conn.is_alive()
+                    and conn is not threading.current_thread()):
+                conn._stop_running()
+                conn.join(timeout=1)
+    except Exception:
+        pass
     shutil.rmtree(expected, ignore_errors=True)
 
 

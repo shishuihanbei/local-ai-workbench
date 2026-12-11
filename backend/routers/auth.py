@@ -18,11 +18,13 @@ from ..errors import (
     RATE_LIMITED, REGISTER_CLOSED, SYSTEM_NOT_INITIALIZED, USERNAME_TAKEN, error,
 )
 
-from ..db import audit, execute, fetch_all, fetch_one
-from ..security import (CSRF_COOKIE, SESSION_COOKIE, admin_permissions, admin_user, check_csrf,
+from ..db import (audit, ensure_system_super_role, execute, fetch_all, fetch_one,
+                  write_transaction)
+from ..security import (CSRF_COOKIE, SESSION_COOKIE, admin_user, check_csrf,
                         clear_login_fail, client_ip, create_access_token, create_session,
                         current_user, hash_password, login_blocked, new_csrf, note_login_fail,
-                        password_problem, revoke_session, revoke_user_sessions, verify_password)
+                        password_problem, resolve_admin_role_context, revoke_session,
+                        revoke_user_sessions, verify_password)
 from ..config import load_config
 from ..services import branding
 from ..services import access, auth_identity, auth_oauth, auth_providers, netinfo, otp
@@ -384,9 +386,15 @@ async def setup(body: SetupBody, request: Request, response: Response):
     problem = password_problem(body.password)
     if problem:
         raise error(400, problem, PASSWORD_UNACCEPTABLE)
-    uid = await execute(
-        "INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,?,?)",
-        (body.username.strip(), hash_password(body.password), "admin", time.time()))
+    uid = None
+    super_id = None
+    async with write_transaction() as db:
+        cur = await db.execute(
+            "INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,?,?)",
+            (body.username.strip(), hash_password(body.password), "admin", time.time()))
+        uid = int(cur.lastrowid)
+        super_id = await ensure_system_super_role(db)
+        await db.execute("UPDATE users SET admin_role_id=? WHERE id=?", (super_id, uid))
     await auth_identity.link_identity(uid, "username", body.username, body.username)
     token, sid = await create_session(uid, client_ip(request), request.headers.get("user-agent", ""))
     csrf = new_csrf()
@@ -395,7 +403,8 @@ async def setup(body: SetupBody, request: Request, response: Response):
     response.set_cookie(CSRF_COOKIE, csrf, httponly=False, samesite="lax", path="/")
     await audit({"id": uid, "username": body.username}, "auth.setup", detail="创建管理员", ip=client_ip(request))
     token_jwt, expires_in = create_access_token(uid, sid, body.username, "admin")
-    return {"ok": True, "user": {"id": uid, "username": body.username, "role": "admin"},
+    return {"ok": True, "user": {"id": uid, "username": body.username, "role": "admin",
+                                 "admin_role_id": super_id},
             "csrf": csrf, "access_token": token_jwt, "expires_in": expires_in}
 
 
@@ -481,8 +490,11 @@ async def logout(request: Request, response: Response, user: dict = Depends(curr
 @router.get("/me")
 async def me(user: dict = Depends(current_user)):
     row = await fetch_one("SELECT created_at,last_login_at,last_login_ip FROM users WHERE id=?", (user["id"],))
-    perms = await admin_permissions(user)
-    return {"user": {**user, **(row or {}), "admin_permissions": perms}}
+    ctx = await resolve_admin_role_context(user)
+    return {"user": {**user, **(row or {}), "admin_permissions": ctx.permissions,
+                     "admin_is_super": ctx.is_super,
+                     "admin_role_name": (ctx.role_name or "未绑定（无管理权限）")
+                     if user.get("role") == "admin" else ""}}
 
 
 @router.post("/password")

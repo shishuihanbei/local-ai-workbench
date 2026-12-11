@@ -104,6 +104,11 @@ def main() -> int:
         conn.execute("UPDATE users SET password_hash=? WHERE id=?",
                      (hash_password(password), target["id"]))
         conn.execute("UPDATE sessions SET revoked=1 WHERE user_id=?", (target["id"],))
+        conn.execute(
+            "INSERT INTO audit_logs(ts,user_id,username,action,target,detail,status,ip,trace_id) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (time.time(), None, "system-cli", "admin.password_reset_cli", target["username"],
+             f"backup={backup}", "ok", "", ""))
         conn.commit()
     finally:
         conn.close()

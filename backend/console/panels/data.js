@@ -253,6 +253,7 @@ document.addEventListener("click", async (ev) => {
         text: $("userImportText").value,
         default_group_id: $("importGroup").value ? Number($("importGroup").value) : null,
         default_role: $("importRole").value,
+        default_admin_role_id: $("importAdminRole") && $("importAdminRole").value ? Number($("importAdminRole").value) : null,
         default_daily_token_limit: Number($("importDaily").value || 0),
         default_monthly_token_limit: Number($("importMonthly").value || 0),
       };
@@ -291,10 +292,12 @@ document.addEventListener("click", async (ev) => {
     else if (t.id === "saveRoleBtn") await saveRole();
     else if (t.dataset.redit) {
       const r = (S.roles || []).find((x) => String(x.id) === String(t.dataset.redit));
+      if (r && r.is_super) throw new Error("系统超级角色只能通过本机 CLI 维护");
       if (r) openRoleEditor(r);
     }
     else if (t.dataset.rdel) {
       const r = (S.roles || []).find((x) => String(x.id) === String(t.dataset.rdel));
+      if (r && r.is_super) throw new Error("系统超级角色只能通过本机 CLI 维护");
       if (!(await confirmInline(`删除管理员角色 ${r ? r.name : ""}？`, "确认删除"))) return;
       await api("/api/users/roles/" + t.dataset.rdel, { method: "DELETE" });
       await loadUsers();
