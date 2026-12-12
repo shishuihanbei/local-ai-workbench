@@ -5,7 +5,7 @@
 import { token } from "./shared/api.js";
 import { $ } from "./shared/dom.js";
 /* 导航的唯一权威（分组、页签名、别名）都在 nav-map.js，本文件只负责渲染与交互 */
-import { NAV_GROUPS, TAB_LABEL, TAB_ALIASES, TAB_META, GROUP_OF, tabMatches, navSelfCheck } from "./nav-map.js";
+import { NAV_GROUPS, TAB_LABEL, TAB_ALIASES, TAB_META, GROUP_OF, WORKSPACE_HOME, tabMatches, navSelfCheck } from "./nav-map.js";
 
 /* 管理控制台（后端自带）：硬件探测、平台部署、模型清单与建议 */
 const REMEMBER_USER_KEY = "wb_console_username";
@@ -226,11 +226,13 @@ function expandNavGroupOf(tab) {
   applyNavCollapse();
 }
 
-/* 导航图标：按六个分组给统一线性图标，不额外引入图标库 */
+/* 导航图标：按八个业务工作区给统一线性图标，不额外引入图标库 */
 const NAV_GROUP_ICONS = {
-  monitor: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 4.5 12 3-6H21"/></svg>`,
-  model: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v2M14 3v2M10 19v2M14 19v2M3 10h2M3 14h2M19 10h2M19 14h2"/></svg>`,
+  run: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 4.5 12 3-6H21"/></svg>`,
+  models: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v2M14 3v2M10 19v2M14 19v2M3 10h2M3 14h2M19 10h2M19 14h2"/></svg>`,
+  routing: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8.2 6h4.3a3 3 0 0 1 3 3v6M10 18h-2.8a3 3 0 0 1-3-3V9"/><path d="M15.5 13.5l2.5 2.5 2.5-2.5"/></svg>`,
   capability: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3z"/></svg>`,
+  knowledge: `<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-6"/><path d="M5 12v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-6"/></svg>`,
   people: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19c.6-4 3-6 6-6s5.4 2 6 6"/><path d="M16 6.5c1.7.2 3 1.6 3 3.5M18 14c2 .7 3 2.2 3 5"/></svg>`,
   portal: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5S9.6 5.8 12 3.5z"/></svg>`,
   ops: `<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>`,
@@ -243,7 +245,7 @@ function navIconNode(key) {
   return span;
 }
 
-/* 把 navSource 里的 39 个按钮按 nav-map 摆进六组；显示名、提示、别名都从这里注入 */
+/* 把 navSource 里的 39 个按钮按 nav-map 摆进八个业务工作区；显示名、提示、别名都从这里注入 */
 function renderNav() {
   const host = $("navGroups");
   const source = $("navSource");
@@ -261,7 +263,8 @@ function renderNav() {
     head.className = "nav-group-head";
     head.dataset.groupToggle = group.key;
     head.setAttribute("aria-expanded", "true");
-    if (group.hint) head.title = `${group.label}：${group.hint}`;
+    head.title = group.summary ? `${group.label}：${group.summary}` : (group.hint ? `${group.label}：${group.hint}` : group.label);
+    head.setAttribute("aria-label", `${group.label}，${group.tabs.length} 个页面`);
     const title = document.createElement("span");
     title.className = "nav-group-title";
     const icon = document.createElement("span");
@@ -291,8 +294,9 @@ function renderNav() {
       label.className = "nav-label";
       label.textContent = TAB_LABEL[tab] || tab;
       btn.appendChild(label);
-      btn.title = meta.hint || TAB_LABEL[tab] || tab;
+      btn.title = (WORKSPACE_HOME[group.key] === tab ? "工作区首页 · " : "") + (meta.hint || TAB_LABEL[tab] || tab);
       btn.dataset.group = group.key;
+      btn.dataset.workspaceHome = String(WORKSPACE_HOME[group.key] === tab);
       btn.dataset.alias = (TAB_ALIASES[tab] || []).join(" ");
       if (!btn.getAttribute("type")) btn.setAttribute("type", "button");
       body.appendChild(btn);

@@ -223,23 +223,26 @@ PERMISSION_MODULES: dict[str, str] = {
 ALL_PERMISSIONS: list[str] = sorted(PERMISSION_MODULES)
 
 # 权限分组只影响控制台里的勾选顺序，不参与鉴权。
+# IA 3.0 后与导航工作区对齐，避免角色授权页与实际页面归属漂移。
 PERMISSION_GROUPS: dict[str, str] = {
-    "overview": "概览",
-    "providers": "模型与资源", "routes": "模型与资源", "api": "模型与资源",
-    "models": "模型与资源", "kb": "模型与资源", "library": "模型与资源",
-    "memory": "模型与资源", "skills": "模型与资源", "prompts": "模型与资源",
-    "deploy": "模型与资源", "cluster": "模型与资源", "websearch": "模型与资源",
-    "parsing": "模型与资源", "network": "模型与资源",
-    "users": "用户与协作", "org": "用户与协作", "agents": "用户与协作",
-    "mcp": "用户与协作",
-    "partners": "用户与协作", "squads": "用户与协作", "announcements": "用户与协作",
-    "tickets": "用户与协作", "conv_shares": "用户与协作",
-    "auth": "系统与安全", "backup": "系统与安全", "audit": "系统与安全",
-    "database": "系统与安全", "share": "系统与安全", "front": "系统与安全",
-    "moderation": "系统与安全", "requests": "系统与安全",
-    "plugins": "系统与安全",
+    "overview": "运行与诊断", "requests": "运行与诊断",
+    "models": "模型中心", "deploy": "模型中心", "cluster": "模型中心",
+    "providers": "模型接入与路由", "routes": "模型接入与路由",
+    "agents": "AI 能力中心", "skills": "AI 能力中心", "prompts": "AI 能力中心",
+    "mcp": "AI 能力中心", "plugins": "AI 能力中心",
+    "kb": "知识与内容资产", "library": "知识与内容资产",
+    "memory": "知识与内容资产", "parsing": "知识与内容资产",
+    "users": "用户与协作", "partners": "用户与协作", "squads": "用户与协作",
+    "announcements": "用户与协作", "tickets": "用户与协作", "conv_shares": "用户与协作",
+    "org": "门户、安全与接入", "front": "门户、安全与接入",
+    "moderation": "门户、安全与接入", "auth": "门户、安全与接入",
+    "api": "门户、安全与接入", "network": "门户、安全与接入",
+    "websearch": "门户、安全与接入",
+    "backup": "系统运维", "audit": "系统运维",
+    "database": "系统运维", "share": "系统运维",
 }
-PERMISSION_GROUP_ORDER = ("概览", "模型与资源", "用户与协作", "系统与安全", "其他")
+PERMISSION_GROUP_ORDER = ("运行与诊断", "模型中心", "模型接入与路由", "AI 能力中心",
+                          "知识与内容资产", "用户与协作", "门户、安全与接入", "系统运维", "其他")
 
 # 顺序很重要：先匹配更长的具体前缀。
 ADMIN_PATH_PERMISSIONS: list[tuple[str, str]] = [

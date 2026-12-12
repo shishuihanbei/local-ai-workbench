@@ -180,6 +180,7 @@
       <button class="side-nav-item" id="newTaskBtn" type="button" title="新建工作任务"><svg><use href="#i-task"/></svg><span>新工作任务</span></button>
       <button class="side-nav-item" id="newChatBtn" type="button" title="开始新对话"><svg><use href="#i-chat"/></svg><span>新对话</span></button>
       <button class="side-nav-item" id="workbenchBtn" type="button" data-front="workbench"><svg><use href="#i-grid"/></svg><span>工作台</span><b class="side-badge" id="workbenchBadge" hidden>0</b></button>
+      <button class="side-nav-item" id="consoleEntry" type="button" hidden title="进入后台管理控制台"><svg><use href="#i-shield"/></svg><span>管理控制台</span></button>
       <button class="side-nav-item side-more" id="allFeaturesBtn" type="button" aria-haspopup="dialog" aria-controls="featureCenter"><svg><use href="#i-more"/></svg><span>更多</span><svg class="nav-chev" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
     </div>
 
@@ -269,9 +270,10 @@
         <div class="welcome-mark" id="welcomeMark"><svg><use href="#i-spark"/></svg></div>
         <div class="welcome-workbench" id="welcomeWorkbench" hidden></div>
         <h2 id="welcomeTitle">有什么我能帮你的吗？</h2>
-        <div class="chat-mode-switch" id="chatModeSwitch" role="tablist" aria-label="对话模式">
+        <div class="chat-mode-switch" id="chatModeSwitch" role="tablist" aria-label="工作模式">
           <button type="button" class="active" data-chat-mode="chat" role="tab" aria-selected="true">对话</button>
           <button type="button" data-chat-mode="work" role="tab" aria-selected="false">工作</button>
+          <button type="button" data-chat-mode="code" role="tab" aria-selected="false" aria-disabled="true" disabled title="代码工作模式规划中：P1 未开放，不会执行代码、文件写入或 Shell">代码<span class="mode-soon">规划中</span></button>
         </div>
         <p id="welcomeSub" hidden></p>
         <div class="welcome-caps" id="welcomeCaps" hidden></div>

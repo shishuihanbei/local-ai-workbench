@@ -244,12 +244,14 @@ p { color: var(--ui-text-2); }
   .nav-search:focus-within { border-color: var(--ui-brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-brand) 12%, transparent); }
   .nav-search input { font-size: 12px; }
 }
-.nav-group + .nav-group { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--ui-line-soft); }
+.nav-group + .nav-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--ui-line-soft); }
 .nav-group-head {
   min-height: 24px; padding: 4px 7px;
   color: var(--ui-muted); font-size: 10.5px; font-weight: 650; letter-spacing: .04em;
 }
 .nav-group-head:hover { color: var(--ui-text); background: var(--ui-surface-2); }
+.nav-group.active .nav-group-head { color: var(--ui-brand-strong); }
+.nav-group.active .nav-group-icon { color: var(--ui-brand); }
 .nav-group-count {
   min-width: 17px; height: 17px; padding: 0 5px;
   background: var(--ui-surface-3); color: var(--ui-muted); font-size: 9.5px;
@@ -280,6 +282,24 @@ p { color: var(--ui-text-2); }
   font-weight: 600;
 }
 .tab.active .nav-ico { color: var(--ui-brand); }
+
+/* 工作区首页导览：一条横向入口带，信息密度高、不额外占一屏 */
+.workspace-strip {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 0 0 12px; padding: 9px 11px;
+  border: 1px solid var(--ui-line-soft); border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-2);
+}
+.ws-copy { display: flex; flex-direction: column; gap: 2px; min-width: 190px; max-width: 330px; }
+.ws-copy b { color: var(--ui-text); font-size: 12px; font-weight: 650; }
+.ws-copy span { color: var(--ui-muted); font-size: 11px; line-height: 1.35; }
+.ws-chips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+.ws-chip {
+  height: 27px; padding: 0 9px; border: 1px solid var(--ui-line); border-radius: 999px;
+  background: var(--ui-surface); color: var(--ui-text-2); font-size: 11.5px; cursor: pointer;
+}
+.ws-chip:hover { border-color: var(--ui-brand); color: var(--ui-brand-strong); }
+.ws-chip.active { background: var(--ui-brand-soft); border-color: var(--ui-brand); color: var(--ui-brand-strong); font-weight: 600; }
 .tab .nav-ico svg { stroke-width: 1.7; }
 .nav-away { display: none !important; }
 
@@ -746,6 +766,10 @@ label > span, .form-label, .field > span { color: var(--ui-text-2); font-size: 1
   .home-status .hs-refresh { margin-left: 0; }
   .home-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .section-jump, .ui-subtabs { margin-bottom: 10px; }
+  .workspace-strip { align-items: flex-start; flex-direction: column; gap: 7px; padding: 9px; }
+  .ws-copy { max-width: none; }
+  .ws-chips { width: 100%; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+  .ws-chip { flex: none; }
   .table-wrap { max-height: 58vh; }
   .card .v { font-size: 19px; }
   #pane-tools .form-grid { grid-template-columns: 1fr; }

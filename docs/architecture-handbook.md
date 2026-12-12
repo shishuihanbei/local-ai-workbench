@@ -5,7 +5,7 @@
 > 2. 按既有流程改代码、跑测试、发版本；
 > 3. 按第 10–11 章做重构，而不破坏现网。
 >
-> 文档基准：`main` 分支 `v0.13.0.7`（2026-12-04），测试 **981 passed / 2 skipped**（另有浏览器交互冒烟，`WORKBENCH_E2E=1` 时单独跑），API 版本 `0.13.0.6`。凡是数字（端点数、表数、行数）都是实测值，改动后请同步更新本文；附录 A–D 是逐项清单，正文只给量级。
+> 文档基准：`main` 分支 `v0.21.12.0`（2026-12-12）；控制台为 **39 个页签 / 8 个业务工作区**。本文档本轮未重跑全量测试，测试结果以 CI 与 `docs/backend-frontend-regression-report.md` 为准；凡接口数、表数、行数等实测值改动后请同步更新本文。
 
 ---
 
@@ -309,11 +309,11 @@ data/cache/
 
 | 文件 | 行数 | 职责 |
 |---|---|---|
-| index.html | 2780 | 31 个 tab 的页面骨架，底部按顺序加载 13 个脚本 |
-| core.js | 247 | 全局状态 `S`、`api / esc / toast / confirm`、登录与外壳、品牌水印、导航与权限 |
+| index.html | 2780 | 39 个页签的静态兜底骨架；运行时由 `nav-map.js` 重排为 8 个工作区 |
+| core.js | 247 | 全局状态 `S`、请求与 DOM 小工具、登录与外壳、品牌水印、导航渲染与权限 |
 | models.js | 724 | 硬件、平台安装、模型清单与引擎、开机自启、桌面快捷方式 |
 | session.js | 370 | `loadAll` / `switchTab`、全局事件入口、登录提交 |
-| tabs.js | 1208 | 管理页签框架（M0–M2）、页标题 `TITLES` 与使用说明 `PAGE_TUTORIALS` |
+| tabs.js | 1208 | 页签路由、页标题 `TITLES`、工作区首页导览与使用说明 `PAGE_TUTORIALS` |
 | panels/observe.js | 257 | 概览、调用记录、供应商、路由 |
 | panels/people.js | 821 | 用户与模型权限、登录方式、API Key |
 | panels/content.js | 1215 | 本地前端与穿透、知识库、网站分享 |
@@ -327,7 +327,18 @@ data/cache/
 
 拆分规则（0.8.3.0+）：只按行区间切片，不改一行代码，因此行为与单文件时期完全等价；所有文件共享同一个全局词法作用域，函数声明可跨文件互相调用，但 `const/let` 的初始化顺序按加载顺序，新增文件不要插到 `core.js` 之前。
 
-31 个 tab：概览、调用记录、用户、合作伙伴、小队、公告、工单、会话分享、模型、供应商、路由、技能、提示词、智能体、知识库、资料库、记忆、机构、前台功能、内容安全、登录方式、API、网络、联网检索、附件解析、部署、算力池、备份、审计、数据库、网站分享。
+**IA 3.0（39 个页签 / 8 个工作区）**：侧栏不再按 31/39 个平铺页签，而是按业务流程归并为八个工作区，每个工作区指定一个首页；页签 ID、旧中文名、搜索别名、URL hash 与权限映射全部保留。八个工作区及成员：
+
+1. 运行与诊断（4）：overview、requests、diagnose、perf；首页 overview。
+2. 模型中心（4）：models、downloads、deploy、cluster；首页 models。
+3. 模型接入与路由（3）：providers、routes、smart；首页 providers。
+4. AI 能力中心（7）：agents、skills、tools、presets、prompts、market、plugins；首页 agents。
+5. 知识与内容资产（4）：kb、library、memory、parsing；首页 kb。
+6. 用户与协作（6）：users、partners、squads、announcements、tickets、conv-shares；首页 users。
+7. 门户、安全与接入（7）：org、front、moderation、auth、api、network、websearch；首页 org。
+8. 系统运维（4）：backup、audit、database、share；首页 backup。
+
+导航的唯一权威是 `backend/console/nav-map.js`：`NAV_GROUPS` 定义工作区，`TAB_META` 定义显示名、旧名和别名，`navSelfCheck()` 在启动时校验“39 个页签不重不漏、首页属于本工作区”。`core.js` 只负责渲染与交互，`tabs.js` 只负责切换与工作区首页导览；不要再在别的文件里维护第二份中文名。
 
 **事件模型**：`document.addEventListener("click")` 单入口分发，靠 `el.id` 或 `el.closest("[data-xxx]")` 判断；每个 tab 切换时整体重渲染对应 DOM。0.8.3.0+ 起单文件巨石已按页签拆成 13 个文件（见 T1）：改某个页只动 `panels/` 下对应那一个文件。
 
