@@ -2,7 +2,7 @@
 
 - 日期：2026-12-12
 - 当前分支：`feat/backend-frontend-integration-20261212`
-- 当前状态：本地改动完成，未提交、未推送、未创建 PR、未部署
+- 当前状态：已提交 `77c6d6d`、已推送分支、已创建 PR `https://github.com/shishuihanbei/local-ai-workbench/pull/6`；未合并、未部署
 
 ## 1. 阻塞验收的问题
 
@@ -32,11 +32,11 @@
 - 影响：不涉及本轮 UI 改动，但未来发布需要单独验证。
 - 建议：在测试库执行迁移前后对比、回滚演练和表数量检查；不要在生产库直接试迁移。
 
-### 1.5 PR 未创建
+### 1.5 PR 已创建，等待验收
 
-- 现状：没有 commit、没有 push、没有 PR。
-- 原因：`gh` 未安装，Git 全局身份为空，尚未确定提交身份和远端认证方式。
-- 建议：确认提交作者身份后，提交当前分支、推送并创建 PR；PR 描述引用本报告、矩阵、回归与回滚文档。
+- 现状：提交 `77c6d6d`，PR `https://github.com/shishuihanbei/local-ai-workbench/pull/6`，未合并。
+- 说明：`gh` 未安装，PR 通过 GitHub 连接器创建；Git 仓库本地身份为 `shishuihanbei <255824885+shishuihanbei@users.noreply.github.com>`。
+- 建议：在 PR 中完成人工验收后再决定合并；不直接推送 main。
 
 ## 2. 产品与代码层面的待办
 

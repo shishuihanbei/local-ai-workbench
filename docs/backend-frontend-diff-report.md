@@ -3,7 +3,7 @@
 - 对比基线：`main @ e86b8257bd36e45b26378a4afc0962f4aee6ca82`
 - 对比对象：当前工作区 `feat/backend-frontend-integration-20261212`
 - 日期：2026-12-12
-- 说明：当前改动尚未提交，`git diff` 为工作区对 main 的差异；新增文件单独列出。
+- 说明：本次差异已形成提交 `77c6d6d`，并推送到 PR `https://github.com/shishuihanbei/local-ai-workbench/pull/6`；表格统计为代码与文档主提交对 main 的差异。
 
 ## 1. 汇总
 
@@ -61,6 +61,6 @@
 
 ## 5. 审查提示
 
-- 差异以工作区实况为准；提交后应以 commit diff 重新生成最终版本。
+- 差异以提交 `77c6d6d` 后的分支实况为准；后续文档同步提交不改变代码差异。
 - `docs/architecture-handbook.md` 仍有历史测试数、旧文件行数等过期内容，未在本轮全量重写。
 - `docs/.admin-permission-paths.tmp.json` 是调查用临时数据，不应作为正式交付；最终以矩阵文档和 `backend/security.py` 为准。
