@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="后台控制台设计稿">
+<defs><style>.t{font-family:Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif}.b{font-weight:700}.sb{font-weight:600}</style></defs>
+<rect width="1440" height="900" fill="#F5F7FB"/>
+<rect x="0" y="0" width="250" height="900" rx="0" fill="#141F33"/>
+<path d="M250 0L250 900" stroke="#243247" stroke-width="1" fill="none"/>
+<rect x="18" y="18" width="34" height="34" rx="9" fill="#5266DA"/>
+<text class="t" x="62" y="35" font-size="13" fill="#202B3D" font-weight="700">WORKBENCH</text>
+<text class="t" x="62" y="50" font-size="11" fill="#657184" letter-spacing="0.3">ADMIN CONSOLE</text>
+<g stroke="#59677C" stroke-width="1.4" fill="none"><rect x="26" y="89" width="4.0" height="4.0" rx="1"/><rect x="32.0" y="89" width="4.0" height="4.0" rx="1"/><rect x="26" y="95.0" width="4.0" height="4.0" rx="1"/><rect x="32.0" y="95.0" width="4.0" height="4.0" rx="1"/></g>
+<text class="t" x="46" y="100" font-size="12" fill="#59677C">运行与诊断</text>
+<rect x="12" y="125" width="226" height="32" rx="7" fill="#242D4A"/>
+<rect x="12" y="125" width="3" height="32" rx="2" fill="#5266DA"/>
+<g stroke="#A7B1FF" stroke-width="1.3" fill="none"><path d="M32 134l5 3v5l-5 3-5-3v-5z"/><path d="M30 138h4v3h-4z"/></g>
+<text class="t" x="46" y="144" font-size="12" fill="#A7B1FF" font-weight="600">模型中心</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><path d="M30 177v4M34 177v4"/><path d="M29 181h6v2a3 3 0 0 1-6 0zM32 186v3"/></g>
+<text class="t" x="46" y="188" font-size="12" fill="#59677C">模型接入与路由</text>
+<g stroke="#59677C" stroke-width="1.4" fill="none"><path d="M32 221l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M37 230l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/></g>
+<text class="t" x="46" y="232" font-size="12" fill="#59677C">AI 能力中心</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><path d="M28 267h4a2 2 0 0 1 2 2v7H26a2 2 0 0 0-2 2z"/><path d="M36 267h-4a2 2 0 0 0-2 2v7h4a2 2 0 0 1 2 2z"/></g>
+<text class="t" x="46" y="276" font-size="12" fill="#59677C">知识与内容资产</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><circle cx="31" cy="313" r="2.6"/><path d="M26 320c0-3.2 10-3.2 10 0"/><circle cx="36" cy="314" r="2.1"/><path d="M34 320c0-2 4-2 4 0"/></g>
+<text class="t" x="46" y="320" font-size="12" fill="#59677C">用户与协作</text>
+<path d="M32 353l5 2v4c0 3-2.5 5-5 6-2.5-1-5-3-5-6v-4z" stroke="#59677C" stroke-width="1.4" fill="none"/><path d="M30 359l2 2 3-3" stroke="#59677C" stroke-width="1.4" fill="none"/>
+<text class="t" x="46" y="364" font-size="12" fill="#59677C">门户、安全与接入</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><circle cx="32" cy="403" r="3"/><path d="M32 398v2M32 406v2M27 403h2M35 403h2"/></g>
+<text class="t" x="46" y="408" font-size="12" fill="#59677C">系统运维</text>
+<path d="M18 800L232 800" stroke="#243247" stroke-width="1" fill="none"/>
+<rect x="12" y="812" width="226" height="62" rx="12" fill="#1B2433"/>
+<circle cx="36" cy="843" r="14" fill="#2A3547"/>
+<text class="t" x="36" y="847" font-size="11" fill="#4F5FD1" font-weight="700" text-anchor="middle">A</text>
+<text class="t" x="58" y="838" font-size="12" fill="#E8EDF6">管理员</text>
+<text class="t" x="58" y="855" font-size="11" fill="#8794A8">admin · 完全访问</text>
+<rect x="250" y="0" width="1190" height="82" rx="0" fill="#FFFFFF"/>
+<path d="M250 82L1440 82" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="282" y="36" font-size="12" fill="#657184">控制台　/　模型中心</text>
+<rect x="1092" y="24" width="290" height="34" rx="9" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<g stroke="#657184" stroke-width="1.4" fill="none"><circle cx="1111" cy="38" r="3.2"/><path d="M1113.4 40.4l3 3"/></g>
+<text class="t" x="1128" y="46" font-size="11" fill="#657184">搜索页面、功能或数据</text>
+<text class="t" x="282" y="124" font-size="24" fill="#202B3D" font-weight="700">下载任务</text>
+<text class="t" x="282" y="148" font-size="11" fill="#657184">任务列表、真实进度、暂停/取消与失败重试。</text>
+<rect x="1300" y="96" width="112" height="34" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1356.0" y="117.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">刷新</text>
+<rect x="282" y="168" width="1126" height="38" rx="9" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="342.0" y="191" font-size="12" fill="#59677C" text-anchor="middle">模型仓库</text>
+<rect x="400" y="174" width="100" height="26" rx="6" fill="#EEF1FF"/>
+<text class="t" x="450.0" y="191" font-size="12" fill="#4F5FD1" font-weight="600" text-anchor="middle">下载任务</text>
+<text class="t" x="544.0" y="191" font-size="12" fill="#59677C" text-anchor="middle">部署</text>
+<text class="t" x="624.0" y="191" font-size="12" fill="#59677C" text-anchor="middle">集群</text>
+<text class="t" x="1388" y="192" font-size="11" fill="#657184" text-anchor="end">39 个页签沿用旧 ID</text>
+<rect x="282" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="296" y="242" font-size="11" fill="#657184">下载中</text>
+<text class="t" x="296" y="274" font-size="26" fill="#202B3D" font-weight="700">2</text>
+<text class="t" x="296" y="292" font-size="11" fill="#657184">总速度 18 MB/s</text>
+<rect x="568" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="582" y="242" font-size="11" fill="#657184">等待</text>
+<text class="t" x="582" y="274" font-size="26" fill="#202B3D" font-weight="700">2</text>
+<text class="t" x="582" y="292" font-size="11" fill="#657184">队列上限 5</text>
+<rect x="854" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="868" y="242" font-size="11" fill="#657184">今日完成</text>
+<text class="t" x="868" y="274" font-size="26" fill="#202B3D" font-weight="700">6</text>
+<text class="t" x="868" y="292" font-size="11" fill="#657184">共 24.8 GB</text>
+<rect x="1140" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1154" y="242" font-size="11" fill="#657184">失败</text>
+<text class="t" x="1154" y="274" font-size="26" fill="#B84149" font-weight="700">1</text>
+<text class="t" x="1154" y="292" font-size="11" fill="#657184">可重试</text>
+<rect x="282" y="324" width="744" height="500" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="302" y="352" font-size="12" fill="#202B3D" font-weight="600">下载任务</text>
+<rect x="302" y="366" width="704" height="30" rx="6" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="314" y="386" font-size="11" fill="#657184">任务</text>
+<text class="t" x="470" y="386" font-size="11" fill="#657184">大小</text>
+<text class="t" x="560" y="386" font-size="11" fill="#657184">状态</text>
+<text class="t" x="650" y="386" font-size="11" fill="#657184">速度</text>
+<text class="t" x="740" y="386" font-size="11" fill="#657184">进度</text>
+<text class="t" x="920" y="386" font-size="11" fill="#657184">操作</text>
+<text class="t" x="314" y="420" font-size="11" fill="#202B3D" font-weight="600">Llama 3.1 8B</text>
+<text class="t" x="314" y="438" font-size="11" fill="#657184">本地文件</text>
+<text class="t" x="470" y="424" font-size="11" fill="#59677C">6.0 GB</text>
+<rect x="560" y="410" width="64" height="20" rx="10.0" fill="#EAF7F0"/>
+<text class="t" x="592.0" y="424.0" font-size="11" fill="#1D7755" font-weight="600" text-anchor="middle">下载中</text>
+<text class="t" x="650" y="422" font-size="11" fill="#59677C">8.4 MB/s</text>
+<rect x="740" y="414" width="140" height="5" rx="2" fill="#E5EAF1"/>
+<rect x="740" y="414" width="86.8" height="5" rx="2" fill="#8C5D1A"/>
+<text class="t" x="892" y="422" font-size="11" fill="#657184">62%</text>
+<text class="t" x="946" y="422" font-size="11" fill="#4F5FD1" font-weight="600">暂停</text>
+<path d="M302 454L1006 454" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="490" font-size="11" fill="#202B3D" font-weight="600">Qwen2.5 32B</text>
+<text class="t" x="314" y="508" font-size="11" fill="#657184">本地文件</text>
+<text class="t" x="470" y="494" font-size="11" fill="#59677C">18.4 GB</text>
+<rect x="560" y="480" width="64" height="20" rx="10.0" fill="#EAF7F0"/>
+<text class="t" x="592.0" y="494.0" font-size="11" fill="#1D7755" font-weight="600" text-anchor="middle">下载中</text>
+<text class="t" x="650" y="492" font-size="11" fill="#59677C">9.6 MB/s</text>
+<rect x="740" y="484" width="140" height="5" rx="2" fill="#E5EAF1"/>
+<rect x="740" y="484" width="57.4" height="5" rx="2" fill="#8C5D1A"/>
+<text class="t" x="892" y="492" font-size="11" fill="#657184">41%</text>
+<text class="t" x="946" y="492" font-size="11" fill="#4F5FD1" font-weight="600">暂停</text>
+<path d="M302 524L1006 524" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="560" font-size="11" fill="#202B3D" font-weight="600">嵌入模型</text>
+<text class="t" x="314" y="578" font-size="11" fill="#657184">本地文件</text>
+<text class="t" x="470" y="564" font-size="11" fill="#59677C">420 MB</text>
+<rect x="560" y="550" width="64" height="20" rx="10.0" fill="#F8FAFD"/>
+<text class="t" x="592.0" y="564.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">等待</text>
+<text class="t" x="650" y="562" font-size="11" fill="#59677C">—</text>
+<rect x="740" y="554" width="140" height="5" rx="2" fill="#E5EAF1"/>
+<text class="t" x="892" y="562" font-size="11" fill="#657184">0%</text>
+<text class="t" x="946" y="562" font-size="11" fill="#4F5FD1" font-weight="600">开始</text>
+<path d="M302 594L1006 594" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="630" font-size="11" fill="#202B3D" font-weight="600">语音模型</text>
+<text class="t" x="314" y="648" font-size="11" fill="#657184">本地文件</text>
+<text class="t" x="470" y="634" font-size="11" fill="#59677C">1.2 GB</text>
+<rect x="560" y="620" width="64" height="20" rx="10.0" fill="#F8FAFD"/>
+<text class="t" x="592.0" y="634.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">等待</text>
+<text class="t" x="650" y="632" font-size="11" fill="#59677C">—</text>
+<rect x="740" y="624" width="140" height="5" rx="2" fill="#E5EAF1"/>
+<text class="t" x="892" y="632" font-size="11" fill="#657184">0%</text>
+<text class="t" x="946" y="632" font-size="11" fill="#4F5FD1" font-weight="600">开始</text>
+<path d="M302 664L1006 664" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="700" font-size="11" fill="#202B3D" font-weight="600">视觉模型</text>
+<text class="t" x="314" y="718" font-size="11" fill="#657184">本地文件</text>
+<text class="t" x="470" y="704" font-size="11" fill="#59677C">4.8 GB</text>
+<rect x="560" y="690" width="64" height="20" rx="10.0" fill="#FBEDEE"/>
+<text class="t" x="592.0" y="704.0" font-size="11" fill="#B84149" font-weight="600" text-anchor="middle">失败</text>
+<text class="t" x="650" y="702" font-size="11" fill="#59677C">—</text>
+<rect x="740" y="694" width="140" height="5" rx="2" fill="#E5EAF1"/>
+<text class="t" x="892" y="702" font-size="11" fill="#657184">0%</text>
+<text class="t" x="946" y="702" font-size="11" fill="#4F5FD1" font-weight="600">重试</text>
+<path d="M302 734L1006 734" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="302" y="790" font-size="11" fill="#657184">进度由后端任务状态驱动；暂停/取消需服务端确认。</text>
+<text class="t" x="1006" y="790" font-size="11" fill="#657184" text-anchor="end">共 5 个任务</text>
+<rect x="1046" y="324" width="362" height="500" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1066" y="352" font-size="12" fill="#202B3D" font-weight="600">任务详情</text>
+<rect x="1290" y="340" width="94" height="22" rx="11.0" fill="#FFF5E5"/>
+<text class="t" x="1337.0" y="355.0" font-size="11" fill="#8C5D1A" font-weight="600" text-anchor="middle">下载中</text>
+<text class="t" x="1066" y="386" font-size="15" fill="#202B3D" font-weight="700">Llama 3.1 8B</text>
+<text class="t" x="1066" y="408" font-size="11" fill="#657184">6.0 GB · 分段 8 · 重试 2</text>
+<text class="t" x="1066" y="440" font-size="11" fill="#202B3D" font-weight="600">当前阶段</text>
+<text class="t" x="1066" y="462" font-size="11" fill="#59677C">第 6/8 段下载中</text>
+<rect x="1066" y="478" width="322" height="8" rx="4" fill="#E5EAF1"/>
+<rect x="1066" y="478" width="198" height="8" rx="4" fill="#8C5D1A"/>
+<text class="t" x="1066" y="502" font-size="11" fill="#657184">62% · 8.4 MB/s</text>
+<path d="M1066 522L1388 522" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="1066" y="548" font-size="11" fill="#59677C">预计剩余 4 分 20 秒</text>
+<text class="t" x="1066" y="570" font-size="11" fill="#657184">来源：ModelScope · 许可 Apache-2.0</text>
+<text class="t" x="1066" y="592" font-size="11" fill="#657184">校验：下载完成后 SHA256 比对</text>
+<text class="t" x="1066" y="624" font-size="11" fill="#59677C">断点续传可用；取消会保留临时文件。</text>
+<rect x="1066" y="662" width="120" height="32" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1126.0" y="682.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">暂停</text>
+<rect x="1196" y="662" width="120" height="32" rx="8" fill="#B84149"/>
+<text class="t" x="1256.0" y="682.0" font-size="11" fill="#FFFFFF" font-weight="600" text-anchor="middle">取消</text>
+<text class="t" x="1066" y="734" font-size="11" fill="#B84149">危险操作：取消会停止任务并清理临时文件。</text>
+<text class="t" x="1066" y="754" font-size="11" fill="#657184">默认焦点取消，二次确认后执行。</text>
+</svg>

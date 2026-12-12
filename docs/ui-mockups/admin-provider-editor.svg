@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="后台控制台设计稿">
+<defs><style>.t{font-family:Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif}.b{font-weight:700}.sb{font-weight:600}</style></defs>
+<rect width="1440" height="900" fill="#F5F7FB"/>
+<rect x="0" y="0" width="250" height="900" rx="0" fill="#141F33"/>
+<path d="M250 0L250 900" stroke="#243247" stroke-width="1" fill="none"/>
+<rect x="18" y="18" width="34" height="34" rx="9" fill="#5266DA"/>
+<text class="t" x="62" y="35" font-size="13" fill="#202B3D" font-weight="700">WORKBENCH</text>
+<text class="t" x="62" y="50" font-size="11" fill="#657184" letter-spacing="0.3">ADMIN CONSOLE</text>
+<g stroke="#59677C" stroke-width="1.4" fill="none"><rect x="26" y="89" width="4.0" height="4.0" rx="1"/><rect x="32.0" y="89" width="4.0" height="4.0" rx="1"/><rect x="26" y="95.0" width="4.0" height="4.0" rx="1"/><rect x="32.0" y="95.0" width="4.0" height="4.0" rx="1"/></g>
+<text class="t" x="46" y="100" font-size="12" fill="#59677C">运行与诊断</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><path d="M32 134l5 3v5l-5 3-5-3v-5z"/><path d="M30 138h4v3h-4z"/></g>
+<text class="t" x="46" y="144" font-size="12" fill="#59677C">模型中心</text>
+<rect x="12" y="169" width="226" height="32" rx="7" fill="#242D4A"/>
+<rect x="12" y="169" width="3" height="32" rx="2" fill="#5266DA"/>
+<g stroke="#A7B1FF" stroke-width="1.3" fill="none"><path d="M30 177v4M34 177v4"/><path d="M29 181h6v2a3 3 0 0 1-6 0zM32 186v3"/></g>
+<text class="t" x="46" y="188" font-size="12" fill="#A7B1FF" font-weight="600">模型接入与路由</text>
+<g stroke="#59677C" stroke-width="1.4" fill="none"><path d="M32 221l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M37 230l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/></g>
+<text class="t" x="46" y="232" font-size="12" fill="#59677C">AI 能力中心</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><path d="M28 267h4a2 2 0 0 1 2 2v7H26a2 2 0 0 0-2 2z"/><path d="M36 267h-4a2 2 0 0 0-2 2v7h4a2 2 0 0 1 2 2z"/></g>
+<text class="t" x="46" y="276" font-size="12" fill="#59677C">知识与内容资产</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><circle cx="31" cy="313" r="2.6"/><path d="M26 320c0-3.2 10-3.2 10 0"/><circle cx="36" cy="314" r="2.1"/><path d="M34 320c0-2 4-2 4 0"/></g>
+<text class="t" x="46" y="320" font-size="12" fill="#59677C">用户与协作</text>
+<path d="M32 353l5 2v4c0 3-2.5 5-5 6-2.5-1-5-3-5-6v-4z" stroke="#59677C" stroke-width="1.4" fill="none"/><path d="M30 359l2 2 3-3" stroke="#59677C" stroke-width="1.4" fill="none"/>
+<text class="t" x="46" y="364" font-size="12" fill="#59677C">门户、安全与接入</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><circle cx="32" cy="403" r="3"/><path d="M32 398v2M32 406v2M27 403h2M35 403h2"/></g>
+<text class="t" x="46" y="408" font-size="12" fill="#59677C">系统运维</text>
+<path d="M18 800L232 800" stroke="#243247" stroke-width="1" fill="none"/>
+<rect x="12" y="812" width="226" height="62" rx="12" fill="#1B2433"/>
+<circle cx="36" cy="843" r="14" fill="#2A3547"/>
+<text class="t" x="36" y="847" font-size="11" fill="#4F5FD1" font-weight="700" text-anchor="middle">A</text>
+<text class="t" x="58" y="838" font-size="12" fill="#E8EDF6">管理员</text>
+<text class="t" x="58" y="855" font-size="11" fill="#8794A8">admin · 完全访问</text>
+<rect x="250" y="0" width="1190" height="82" rx="0" fill="#FFFFFF"/>
+<path d="M250 82L1440 82" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="282" y="36" font-size="12" fill="#657184">控制台　/　模型接入与路由</text>
+<rect x="1092" y="24" width="290" height="34" rx="9" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<g stroke="#657184" stroke-width="1.4" fill="none"><circle cx="1111" cy="38" r="3.2"/><path d="M1113.4 40.4l3 3"/></g>
+<text class="t" x="1128" y="46" font-size="11" fill="#657184">搜索页面、功能或数据</text>
+<text class="t" x="282" y="124" font-size="24" fill="#202B3D" font-weight="700">编辑供应商</text>
+<text class="t" x="282" y="148" font-size="11" fill="#657184">表单、密钥、测试、影响预览与审计提示。</text>
+<rect x="1300" y="96" width="112" height="34" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1356.0" y="117.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">刷新</text>
+<text class="t" x="282" y="194" font-size="11" fill="#657184" font-weight="600">供应商配置</text>
+<rect x="282" y="246" width="720" height="596" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="302" y="274" font-size="12" fill="#202B3D" font-weight="600">基础信息</text>
+<text class="t" x="302" y="302" font-size="11" fill="#657184">名称</text>
+<rect x="302" y="310" width="330" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="314" y="332" font-size="12" fill="#202B3D">OpenAI 兼容</text>
+<text class="t" x="650" y="302" font-size="11" fill="#657184">类型</text>
+<rect x="650" y="310" width="330" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="662" y="332" font-size="12" fill="#202B3D">HTTPS ▾</text>
+<text class="t" x="302" y="374" font-size="11" fill="#657184">Base URL</text>
+<rect x="302" y="382" width="678" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="314" y="404" font-size="12" fill="#202B3D">https://api.example.com/v1</text>
+<text class="t" x="302" y="446" font-size="11" fill="#657184">默认模型</text>
+<rect x="302" y="454" width="330" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="314" y="476" font-size="12" fill="#202B3D">gpt-4o-mini</text>
+<text class="t" x="650" y="446" font-size="11" fill="#657184">超时（秒）</text>
+<rect x="650" y="454" width="330" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="662" y="476" font-size="12" fill="#202B3D">30</text>
+<text class="t" x="302" y="526" font-size="11" fill="#657184" font-weight="600">鉴权</text>
+<text class="t" x="302" y="532" font-size="11" fill="#657184">API Key</text>
+<rect x="302" y="540" width="520" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="314" y="562" font-size="12" fill="#657184">••••••••••••（已保存，仅可替换）</text>
+<rect x="838" y="540" width="142" height="36" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="909.0" y="562.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">替换密钥</text>
+<text class="t" x="302" y="600" font-size="11" fill="#B84149">密钥不回显；替换后旧 Key 立即失效。</text>
+<text class="t" x="302" y="642" font-size="11" fill="#657184" font-weight="600">高级</text>
+<rect x="302" y="656" width="678" height="54" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="316" y="680" font-size="11" fill="#59677C">允许自签名证书</text>
+<rect x="900" y="666" width="34" height="18" rx="9" fill="#E5EAF1"/>
+<circle cx="917" cy="675" r="7" fill="#F8FAFD"/>
+<text class="t" x="316" y="700" font-size="11" fill="#657184">仅在本地内网使用；保存时记录审计。</text>
+<path d="M302 734L982 734" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="302" y="758" font-size="11" fill="#657184">未保存修改会在离开页面前提示。</text>
+<rect x="706" y="782" width="128" height="34" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="770.0" y="803.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">取消</text>
+<rect x="854" y="782" width="128" height="34" rx="8" fill="#5266DA"/>
+<text class="t" x="918.0" y="803.0" font-size="11" fill="#FFFFFF" font-weight="600" text-anchor="middle">保存</text>
+<rect x="1026" y="246" width="382" height="260" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1046" y="274" font-size="12" fill="#202B3D" font-weight="600">连接测试</text>
+<text class="t" x="1046" y="296" font-size="11" fill="#657184">最近测试：未测试</text>
+<rect x="1046" y="318" width="342" height="70" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1060" y="342" font-size="11" fill="#59677C">GET /v1/models</text>
+<text class="t" x="1060" y="362" font-size="11" fill="#657184">预期 200 · 4 个模型</text>
+<rect x="1046" y="406" width="140" height="32" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1116.0" y="426.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">测试连接</text>
+<text class="t" x="1198" y="426" font-size="11" fill="#657184">不会伪造成功</text>
+<rect x="1026" y="526" width="382" height="200" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1046" y="554" font-size="12" fill="#202B3D" font-weight="600">影响预览</text>
+<text class="t" x="1046" y="576" font-size="11" fill="#657184">依赖模型 4 个 · 路由 2 条</text>
+<text class="t" x="1046" y="600" font-size="11" fill="#59677C">保存后立即影响新请求；</text>
+<text class="t" x="1046" y="618" font-size="11" fill="#59677C">进行中的请求使用旧配置。</text>
+<text class="t" x="1046" y="650" font-size="11" fill="#8C5D1A">风险：替换 Key 会使旧 Key 失效。</text>
+<text class="t" x="1046" y="682" font-size="11" fill="#657184">审计：记录操作者、供应商、测试结果。</text>
+<rect x="1026" y="746" width="382" height="56" rx="10" fill="#FFF5E5" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1042" y="770" font-size="11" fill="#8C5D1A">测试失败时保存仍可进行，但状态会标记为“未验证”。</text>
+</svg>

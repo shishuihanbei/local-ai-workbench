@@ -1,113 +1,89 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="用户对话工作区深色设计稿">
-  <defs>
-    <style>
-      .t { font-family: Inter, "PingFang SC", "Microsoft YaHei", Arial, sans-serif; }
-      .b { font-weight: 700; }
-      .sb { font-weight: 600; }
-    </style>
-  </defs>
-  <rect width="1440" height="900" fill="#0E1420"/>
-  <rect width="270" height="900" fill="#171F2D"/>
-  <path d="M270 0v900M270 66h1170" stroke="#2A3547"/>
-
-  <rect x="22" y="20" width="38" height="38" rx="12" fill="#5266DA"/>
-  <path d="M33 39h16m-8-8v16" stroke="#FFFFFF" stroke-width="2"/>
-  <text x="72" y="39" class="t b" font-size="15" fill="#E8EDF6">WORKBENCH</text>
-  <text x="72" y="54" class="t" font-size="11" letter-spacing="0.4" fill="#8794A8">PERSONAL AI SPACE</text>
-
-  <rect x="18" y="88" width="234" height="46" rx="11" fill="#2B3853"/>
-  <path d="M32 111h14m-7-7v14" stroke="#FFFFFF" stroke-width="1.8"/>
-  <text x="54" y="116" class="t sb" font-size="13" fill="#F2F6FF">新建对话</text>
-
-  <text x="28" y="169" class="t" font-size="11" fill="#8794A8">工作空间</text>
-  <rect x="16" y="184" width="238" height="38" rx="9" fill="#242D4A"/>
-  <rect x="16" y="184" width="3" height="38" rx="2" fill="#5266DA"/>
-  <g stroke="#4F5FD1" stroke-width="1.6" fill="none">
-    <path d="M30 194h12a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4h-4l-4 4v-4h-4a4 4 0 0 1-4-4v-5a4 4 0 0 1 4-4z"/>
-  </g>
-  <text x="54" y="208" class="t sb" font-size="13" fill="#A7B1FF">对话</text>
-
-  <g stroke="#59677C" stroke-width="1.6" fill="none">
-    <path d="M30 244h6v6h-6zM38 244h6v6h-6zM30 254h6v6h-6zM38 254h6v6h-6z"/>
-  </g>
-  <text x="54" y="251" class="t" font-size="13" fill="#B7C2D3">工作台</text>
-
-  <g fill="#B7C2D3">
-    <circle cx="30" cy="284" r="1.8"/><circle cx="38" cy="284" r="1.8"/><circle cx="46" cy="284" r="1.8"/>
-  </g>
-  <text x="54" y="290" class="t" font-size="13" fill="#B7C2D3">更多</text>
-  <path d="M242 286l4 4-4 4" stroke="#657184" stroke-width="1.4" fill="none"/>
-
-  <text x="28" y="342" class="t" font-size="11" fill="#8794A8">最近对话</text>
-  <g class="t" font-size="12" fill="#B7C2D3">
-    <text x="36" y="374">产品方案梳理</text>
-    <text x="36" y="408">Python 数据分析</text>
-    <text x="36" y="442">周报与项目进展</text>
-  </g>
-
-  <rect x="16" y="820" width="238" height="60" rx="12" fill="#1B2433"/>
-  <circle cx="42" cy="850" r="15" fill="#E5EAF1"/>
-  <text x="42" y="855" class="t sb" font-size="11" text-anchor="middle" fill="#B7C2D3">A</text>
-  <text x="67" y="847" class="t" font-size="12" fill="#E8EDF6">我的工作区</text>
-  <text x="67" y="864" class="t" font-size="11" fill="#8794A8">账户与偏好设置</text>
-
-  <text x="310" y="40" class="t" font-size="12" fill="#8794A8">工作空间　/　</text>
-  <text x="407" y="40" class="t b" font-size="12" fill="#E8EDF6">对话</text>
-  <g stroke="#59677C" stroke-width="1.5" fill="none">
-    <circle cx="1340" cy="33" r="6.5"/><path d="M1345 38l4 4"/>
-  </g>
-  <circle cx="1400" cy="33" r="15" fill="#242D4A"/>
-  <text x="1400" y="37" class="t sb" font-size="11" text-anchor="middle" fill="#A7B1FF">A</text>
-
-  <text x="422" y="210" class="t b" font-size="30" fill="#E8EDF6">今天想一起完成什么？</text>
-  <text x="422" y="239" class="t" font-size="13" fill="#B7C2D3">从一个问题开始，也可以把复杂任务交给工作台。</text>
-
-  <rect x="390" y="276" width="820" height="250" rx="20" fill="#171F2D" stroke="#2A3547"/>
-  <text x="422" y="316" class="t sb" font-size="12" fill="#E8EDF6">快速开始</text>
-
-  <g fill="#1B2433" stroke="#2A3547">
-    <rect x="422" y="340" width="240" height="88" rx="12"/>
-    <rect x="680" y="340" width="240" height="88" rx="12"/>
-    <rect x="938" y="340" width="240" height="88" rx="12"/>
-  </g>
-
-  <g stroke="#4F5FD1" stroke-width="1.5" fill="none">
-    <path d="M441 358l10-6 5 12-11 5-4-11z"/>
-    <path d="M441 370v6h6"/>
-    <path d="M699 358v13M699 358l9 4-9 4M714 358v13"/>
-    <path d="M957 357h11v14h-11zM960 354h11v14h-11z"/>
-  </g>
-  <g class="t">
-    <text x="440" y="400" font-size="13" font-weight="700" fill="#E8EDF6">写作与整理</text>
-    <text x="440" y="419" font-size="11" fill="#8794A8">起草、总结、润色</text>
-    <text x="698" y="400" font-size="13" font-weight="700" fill="#E8EDF6">分析与研究</text>
-    <text x="698" y="419" font-size="11" fill="#8794A8">资料、数据、洞察</text>
-    <text x="956" y="400" font-size="13" font-weight="700" fill="#E8EDF6">文件与知识</text>
-    <text x="956" y="419" font-size="11" fill="#8794A8">阅读、检索、提取</text>
-  </g>
-
-  <text x="422" y="481" class="t" font-size="11" fill="#8794A8">最近使用　研究助理 · 代码解释 · 会议纪要</text>
-
-  <text x="390" y="664" class="t" font-size="11" fill="#8794A8"><tspan font-weight="600" fill="#B7C2D3">当前：</tspan>Qwen 2.5 7B · 通用助手 开 · 资料库 0 · 联网 关</text>
-
-  <rect x="390" y="690" width="820" height="126" rx="18" fill="#171F2D" stroke="#2A3547"/>
-  <text x="422" y="725" class="t" font-size="13" fill="#8794A8">向 AI 发送消息…</text>
-  <path d="M422 748h756" stroke="#2A3547"/>
-
-  <g stroke="#59677C" stroke-width="1.4" fill="none">
-    <path d="M423 785l7-7a5 5 0 0 1 7 7l-8 8a3 3 0 0 1-4-4l8-8a2 2 0 0 1 3 3l-7 7"/>
-    <path d="M538 778l7-4 7 4v8l-7 4-7-4z"/>
-    <path d="M659 774l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>
-  </g>
-  <g class="t" font-size="11" fill="#B7C2D3">
-    <text x="442" y="787">附件</text>
-    <text x="560" y="787">Qwen 2.5 7B</text>
-    <text x="681" y="787">能力 2</text>
-  </g>
-
-  <rect x="1152" y="760" width="50" height="40" rx="10" fill="#5266DA"/>
-  <path d="M1170 786l7-8 7 8m-7-8v15" stroke="#FFFFFF" stroke-width="1.8" fill="none"/>
-
-  <text x="390" y="846" class="t" font-size="11" fill="#8794A8">支持拖入文件，也可以直接粘贴</text>
-  <text x="1210" y="846" class="t" font-size="11" text-anchor="end" fill="#8794A8">Shift + Enter 换行 · Enter 发送</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="用户对话工作区设计稿">
+<defs><style>.t{font-family:Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif}.b{font-weight:700}.sb{font-weight:600}</style></defs>
+<rect width="1440" height="900" fill="#0E1420"/>
+<rect x="0" y="0" width="270" height="900" rx="0" fill="#141C2A"/>
+<path d="M270 0L270 900" stroke="#2A3547" stroke-width="1" fill="none"/>
+<rect x="22" y="20" width="38" height="38" rx="12" fill="#A7B1FF"/>
+<text class="t" x="72" y="39" font-size="15" fill="#E8EDF6" font-weight="700">WORKBENCH</text>
+<text class="t" x="72" y="55" font-size="11" fill="#8794A8" letter-spacing="0.4">PERSONAL AI SPACE</text>
+<rect x="18" y="88" width="234" height="44" rx="8" fill="#1D2737" stroke="#2A3547" stroke-width="1"/>
+<text class="t" x="135.0" y="114.0" font-size="13" fill="#E8EDF6" font-weight="600" text-anchor="middle">＋  新建对话</text>
+<text class="t" x="28" y="168" font-size="11" fill="#8794A8">工作空间</text>
+<rect x="14" y="178" width="242" height="36" rx="9" fill="#242D4A"/>
+<rect x="14" y="178" width="3" height="36" rx="2" fill="#A7B1FF"/>
+<g stroke="#A7B1FF" stroke-width="1.5" fill="none"><path d="M28 192h10.0a2 2 0 0 1 2 2v4.0a2 2 0 0 1 -2 2h-4.0l-3.0 3.0v-3.0h-3.0a2 2 0 0 1 -2 -2v-4.0a2 2 0 0 1 2 -2z"/><path d="M31.0 195.0h6.0M31.0 198.0h4.0"/></g>
+<text class="t" x="52" y="198" font-size="13" fill="#A7B1FF" font-weight="600">对话</text>
+<g stroke="#B7C2D3" stroke-width="1.4" fill="none"><rect x="28" y="232" width="4.0" height="4.0" rx="1"/><rect x="34.0" y="232" width="4.0" height="4.0" rx="1"/><rect x="28" y="238.0" width="4.0" height="4.0" rx="1"/><rect x="34.0" y="238.0" width="4.0" height="4.0" rx="1"/></g>
+<text class="t" x="52" y="240" font-size="13" fill="#B7C2D3">工作台</text>
+<g fill="#B7C2D3"><circle cx="30" cy="280" r="1.7"/><circle cx="34" cy="280" r="1.7"/><circle cx="38" cy="280" r="1.7"/></g>
+<text class="t" x="52" y="282" font-size="13" fill="#B7C2D3">更多</text>
+<text class="t" x="28" y="340" font-size="11" fill="#8794A8">最近对话</text>
+<text class="t" x="34" y="372" font-size="12" fill="#B7C2D3">产品方案梳理</text>
+<g fill="#8794A8"><circle cx="240" cy="370" r="1.7"/><circle cx="244" cy="370" r="1.7"/><circle cx="248" cy="370" r="1.7"/></g>
+<text class="t" x="252" y="372" font-size="11" fill="#8794A8" text-anchor="end"></text>
+<text class="t" x="34" y="410" font-size="12" fill="#B7C2D3">Python 数据分析</text>
+<text class="t" x="252" y="410" font-size="11" fill="#8794A8" text-anchor="end"></text>
+<text class="t" x="34" y="448" font-size="12" fill="#B7C2D3">周报与项目进展</text>
+<text class="t" x="252" y="448" font-size="11" fill="#8794A8" text-anchor="end"></text>
+<text class="t" x="34" y="486" font-size="12" fill="#B7C2D3">接口文档校对</text>
+<text class="t" x="252" y="486" font-size="11" fill="#8794A8" text-anchor="end"></text>
+<text class="t" x="34" y="524" font-size="12" fill="#B7C2D3">旅行计划</text>
+<text class="t" x="252" y="524" font-size="11" fill="#8794A8" text-anchor="end"></text>
+<rect x="16" y="816" width="238" height="62" rx="12" fill="#171F2D" stroke="#2A3547" stroke-width="1"/>
+<circle cx="42" cy="846" r="15" fill="#242D4A"/>
+<text class="t" x="42" y="850" font-size="11" fill="#A7B1FF" font-weight="700" text-anchor="middle">A</text>
+<text class="t" x="66" y="842" font-size="12" fill="#E8EDF6">我的工作区</text>
+<text class="t" x="66" y="859" font-size="11" fill="#8794A8">账户与偏好设置</text>
+<rect x="270" y="0" width="1170" height="66" rx="0" fill="#171F2D"/>
+<path d="M270 66L1440 66" stroke="#2A3547" stroke-width="1" fill="none"/>
+<text class="t" x="308" y="40" font-size="12" fill="#8794A8">工作空间　/　</text>
+<text class="t" x="397" y="40" font-size="12" fill="#E8EDF6" font-weight="700">设计评审准备</text>
+<g stroke="#8794A8" stroke-width="1.4" fill="none"><circle cx="1339" cy="32" r="3.2"/><path d="M1341.4 34.4l3 3"/></g>
+<circle cx="1400" cy="33" r="15" fill="#242D4A"/>
+<text class="t" x="1400" y="37" font-size="11" fill="#A7B1FF" font-weight="700" text-anchor="middle">A</text>
+<text class="t" x="308" y="94" font-size="17" fill="#E8EDF6" font-weight="700">设计评审准备</text>
+<rect x="420" y="79" width="80" height="22" rx="11.0" fill="#242D4A"/>
+<text class="t" x="460.0" y="94.0" font-size="11" fill="#A7B1FF" font-weight="600" text-anchor="middle">本地模型</text>
+<text class="t" x="512" y="95" font-size="11" fill="#8794A8">Qwen2.5 14B · 深度思考 开</text>
+<rect x="1220" y="78" width="170" height="30" rx="8" fill="#171F2D" stroke="#2A3547" stroke-width="1"/>
+<text class="t" x="1305" y="97" font-size="11" fill="#B7C2D3" text-anchor="middle">分享对话</text>
+<rect x="780" y="132" width="610" height="72" rx="14" fill="#242D4A"/>
+<text class="t" x="802" y="158" font-size="12" fill="#E8EDF6">把后台 39 个页签收敛成 8 个工作区，</text>
+<text class="t" x="802" y="180" font-size="12" fill="#E8EDF6">不要删除任何旧功能，也不要用假按钮。</text>
+<circle cx="328" cy="146" r="13" fill="#242D4A"/>
+<text class="t" x="328" y="150" font-size="11" fill="#A7B1FF" font-weight="700" text-anchor="middle">AI</text>
+<text class="t" x="352" y="144" font-size="12" fill="#E8EDF6" font-weight="600">助手</text>
+<text class="t" x="388" y="144" font-size="11" fill="#8794A8">10:38</text>
+<text class="t" x="352" y="174" font-size="12" fill="#B7C2D3">可以，但先分清“路由”和“展示”。旧 hash 仍是唯一路由，</text>
+<text class="t" x="352" y="196" font-size="12" fill="#B7C2D3">8 工作区只是导航层；39 个页签都要保留 ID 和权限映射。</text>
+<rect x="352" y="216" width="990" height="106" rx="10" fill="#1D2737" stroke="#2A3547" stroke-width="1"/>
+<text class="t" x="368" y="240" font-size="11" fill="#8794A8" font-weight="600">映射示例</text>
+<text class="t" x="368" y="264" font-size="11" fill="#B7C2D3">perf / diagnose → overview　　downloads → models</text>
+<text class="t" x="368" y="286" font-size="11" fill="#B7C2D3">presets → prompts　　tools → agents + mcp</text>
+<text class="t" x="368" y="308" font-size="11" fill="#B7C2D3">smart → routes　　conv-shares → conv_shares</text>
+<text class="t" x="352" y="354" font-size="11" fill="#8794A8">复制　引用　重新生成</text>
+<rect x="910" y="410" width="480" height="48" rx="14" fill="#242D4A"/>
+<text class="t" x="930" y="440" font-size="12" fill="#E8EDF6">那危险操作的确认也要一起收敛。</text>
+<circle cx="328" cy="430" r="13" fill="#242D4A"/>
+<text class="t" x="328" y="434" font-size="11" fill="#A7B1FF" font-weight="700" text-anchor="middle">AI</text>
+<text class="t" x="352" y="428" font-size="12" fill="#E8EDF6" font-weight="600">助手</text>
+<text class="t" x="352" y="458" font-size="12" fill="#B7C2D3">对。对象名、影响范围、可恢复性、默认焦点取消、</text>
+<text class="t" x="352" y="480" font-size="12" fill="#B7C2D3">服务端二次校验和审计，一个都不能省。</text>
+<text class="t" x="352" y="516" font-size="11" fill="#8794A8">正在生成后续建议…</text>
+<rect x="352" y="530" width="160" height="4" rx="2" fill="#2A3547"/>
+<rect x="352" y="530" width="72" height="4" rx="2" fill="#8998FF"/>
+<rect x="308" y="730" width="1090" height="140" rx="14" fill="#171F2D" stroke="#2A3547" stroke-width="1"/>
+<text class="t" x="324" y="756" font-size="12" fill="#8794A8">正在生成回答，可继续输入排队消息</text>
+<rect x="322" y="766" width="1062" height="40" rx="10" fill="#1D2737" stroke="#2A3547" stroke-width="1"/>
+<text class="t" x="336" y="790" font-size="12" fill="#B7C2D3">已生成部分内容，可随时停止</text>
+<rect x="322" y="814" width="1062" height="3" rx="2" fill="#2A3547"/>
+<rect x="322" y="814" width="658.4399999999999" height="3" rx="2" fill="#8998FF"/>
+<path d="M334 850l-5 5a3 3 0 0 0 4 4l4-4a2 2 0 0 0-3-3l-4 4" stroke="#B7C2D3" stroke-width="1.4" fill="none"/>
+<rect x="350" y="840" width="76" height="20" rx="7" fill="#1D2737" stroke="#2A3547" stroke-width="1"/>
+<text class="t" x="360" y="854" font-size="11" fill="#B7C2D3">模型 ▾</text>
+<g stroke="#B7C2D3" stroke-width="1.4" fill="none"><path d="M438 848l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M443 857l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/></g>
+<text class="t" x="448" y="854" font-size="11" fill="#B7C2D3">能力</text>
+<rect x="1360" y="836" width="28" height="28" rx="8" fill="#A7B1FF"/>
+<rect x="1370" y="847" width="5.5" height="5.5" rx="1" fill="#0E1420"/><text class="t" x="322" y="720" font-size="11" fill="#8794A8">Enter 发送 · Shift+Enter 换行 · 当前为深色主题</text>
+<text class="t" x="1292" y="720" font-size="11" fill="#8794A8" text-anchor="end">上下文 24% · 7.7K/32K</text>
 </svg>
