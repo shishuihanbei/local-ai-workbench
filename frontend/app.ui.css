@@ -249,7 +249,7 @@ html[data-theme="dark"] {
 .welcome-workbench { margin: 0 auto 13px; }
 .chat-mode-switch {
   display: flex;
-  width: min(318px, 82%);
+  width: min(430px, 92%);
   margin: 26px auto 0;
   padding: 3px;
   border-radius: 999px;
@@ -259,7 +259,7 @@ html[data-theme="dark"] {
   flex: 1;
   height: 36px;
   min-height: 36px;
-  padding: 0 18px;
+  padding: 0 16px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -276,6 +276,23 @@ html[data-theme="dark"] {
   color: var(--ui-ink);
   font-weight: 600;
   box-shadow: 0 1px 4px rgba(20, 24, 35, .12), 0 0 0 .5px rgba(20, 24, 35, .04);
+}
+.chat-mode-switch button.mode-locked,
+.chat-mode-switch button[aria-disabled="true"] {
+  flex: .92;
+  color: color-mix(in srgb, var(--ui-muted) 78%, transparent);
+  cursor: not-allowed;
+}
+.chat-mode-switch button .mode-soon {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--ui-muted) 28%, transparent);
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 16px;
+  vertical-align: 1px;
 }
 .welcome h2 {
   margin: 0;

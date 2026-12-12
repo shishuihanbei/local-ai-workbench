@@ -2,7 +2,7 @@
 import { api, errorMessage, token } from "./shared/api.js";
 import { $, confirmInline, esc, uiToast } from "./shared/dom.js";
 import { translate as tr } from "./shared/i18n.js";
-import { navGroupLabel, TAB_LABEL } from "./nav-map.js";
+import { GROUP_OF, NAV_GROUPS, WORKSPACE_HOME, navGroupLabel, navGroupSummary, TAB_LABEL } from "./nav-map.js";
 
 /* ================================================================ 管理页签（M0–M2） */
 S.tab = "overview";
@@ -1197,7 +1197,10 @@ function fmtMs(n) { n = Number(n || 0); return n ? (n >= 1000 ? (n / 1000).toFix
 function setPageCrumb(name) {
   const groupEl = $("crumbGroup");
   const nameEl = $("crumbName");
-  if (groupEl) groupEl.textContent = navGroupLabel(name) || "管理控制台";
+  if (groupEl) {
+    groupEl.textContent = navGroupLabel(name) || "管理控制台";
+    groupEl.title = navGroupSummary(name) || "";
+  }
   if (nameEl) nameEl.textContent = TAB_LABEL[name] || (TITLES[name] ? TITLES[name][1] : "");
   const brand = S.branding && S.branding.org_name ? S.branding.org_name : "";
   const label = TAB_LABEL[name] || (TITLES[name] ? TITLES[name][1] : "管理控制台");
@@ -1270,7 +1273,7 @@ function ensureSectionNav(name, pane) {
     });
     nav.appendChild(btn);
   });
-  const hero = pane.querySelector(".backup-hero, .page-hero, .prompt-hero, .front-hero, .ui-page-head");
+  const hero = pane.querySelector(".workspace-strip, .backup-hero, .page-hero, .prompt-hero, .front-hero, .ui-page-head");
   if (hero && hero.nextSibling) pane.insertBefore(nav, hero.nextSibling);
   else pane.insertBefore(nav, pane.firstElementChild || null);
 }
@@ -1324,15 +1327,59 @@ function ensureToolsSubtabs(name, pane) {
     nav.appendChild(btn);
   });
   sections.forEach((section) => { section.hidden = section.dataset.uiGroup !== current; });
-  const hero = pane.querySelector(".backup-hero, .page-hero, .prompt-hero, .front-hero, .ui-page-head");
+  const hero = pane.querySelector(".workspace-strip, .backup-hero, .page-hero, .prompt-hero, .front-hero, .ui-page-head");
   if (hero && hero.nextSibling) pane.insertBefore(nav, hero.nextSibling);
   else pane.insertBefore(nav, pane.firstElementChild || null);
+}
+
+/* 工作区首页：把同一工作区的兄弟页面做成一条紧凑导览，避免只靠左侧长列表找入口。
+ * 只加在“工作区首页”上，不改变任何页面的数据与接口；旧 hash 仍按原页签切换。 */
+function ensureWorkspaceStrip(name, pane) {
+  const group = NAV_GROUPS.find((g) => g.key === GROUP_OF[name]);
+  if (!group || WORKSPACE_HOME[group.key] !== name) {
+    pane.querySelectorAll(".workspace-strip").forEach((el) => el.remove());
+    return;
+  }
+  let strip = pane.querySelector(".workspace-strip");
+  if (!strip) {
+    strip = document.createElement("nav");
+    strip.className = "workspace-strip";
+    strip.setAttribute("aria-label", `${group.label}工作区导航`);
+    const hero = pane.querySelector(".backup-hero, .page-hero, .prompt-hero, .front-hero, .ui-page-head");
+    pane.insertBefore(strip, hero ? hero.nextSibling : pane.firstElementChild || null);
+  }
+  strip.textContent = "";
+  const intro = document.createElement("div");
+  intro.className = "ws-copy";
+  const title = document.createElement("b");
+  title.textContent = `${group.label} · ${group.tabs.length} 个页面`;
+  const desc = document.createElement("span");
+  desc.textContent = group.summary || group.hint || "";
+  intro.appendChild(title);
+  intro.appendChild(desc);
+  strip.appendChild(intro);
+  const chips = document.createElement("div");
+  chips.className = "ws-chips";
+  group.tabs.forEach((tab) => {
+    if (typeof window.tabAllowed === "function" && !window.tabAllowed(tab)) return;
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "ws-chip" + (tab === name ? " active" : "");
+    chip.textContent = TAB_LABEL[tab] || tab;
+    chip.title = tab === name ? "当前工作区首页" : `切换到${TAB_LABEL[tab] || tab}`;
+    if (tab === name) chip.setAttribute("aria-current", "page");
+    chip.addEventListener("click", () => window.switchTab(tab));
+    chips.appendChild(chip);
+  });
+  strip.appendChild(chips);
+  strip.hidden = false;
 }
 
 function applyPagePresentation(name) {
   const pane = $("pane-" + name);
   if (!pane) return;
   ensurePageHeader(name, pane);
+  ensureWorkspaceStrip(name, pane);
   ensureSectionNav(name, pane);
   ensureToolsSubtabs(name, pane);
 }
@@ -1396,7 +1443,15 @@ async function switchTab(name) {
   rememberTab(name);
   if (window.rememberRecentTab) window.rememberRecentTab(name);
   if (S.tunnelTimer) { clearInterval(S.tunnelTimer); S.tunnelTimer = null; }
-  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((b) => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
+  document.querySelectorAll("#navGroups .nav-group").forEach((group) => {
+    group.classList.toggle("active", !!GROUP_OF[name] && group.dataset.group === GROUP_OF[name]);
+  });
   if (window.expandNavGroupOf) window.expandNavGroupOf(name);
   const activeTab = document.querySelector(`.tab[data-tab="${name}"]`);
   const tabBar = activeTab && activeTab.closest(".tabs");

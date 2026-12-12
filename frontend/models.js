@@ -415,7 +415,12 @@
     const mode = $("#chatModeSwitch");
     if (mode) {
       mode.querySelectorAll("[data-chat-mode]").forEach((btn) => {
-        const on = (btn.dataset.chatMode === "work") === !!tpl;
+        if (btn.dataset.chatMode === "code") {
+          btn.classList.remove("active");
+          btn.setAttribute("aria-selected", "false");
+          return;
+        }
+        const on = btn.dataset.chatMode === (tpl ? "work" : "chat");
         btn.classList.toggle("active", on);
         btn.setAttribute("aria-selected", String(on));
       });

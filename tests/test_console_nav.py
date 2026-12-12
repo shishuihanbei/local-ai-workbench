@@ -1,7 +1,7 @@
-"""导航信息架构（IA 2.0）一致性测试。
+"""导航信息架构（IA 3.0）一致性测试。
 
-只读静态文件，不启动服务：核对 39 个页签 ID、六组分组、显示名、旧名别名、
-权限映射表与 TITLES 是否彼此对得上，防止以后改导航时把页签或别名漏掉。
+只读静态文件，不启动服务：核对 39 个页签 ID、八个业务工作区、工作区首页、
+显示名、旧名别名、权限映射表与 TITLES 是否彼此对得上。
 """
 import re
 from pathlib import Path
@@ -18,8 +18,9 @@ EXPECTED_TABS = {
     "parsing", "backup", "audit", "database", "share",
 }
 
-EXPECTED_GROUP_SIZES = [4, 7, 10, 6, 7, 5]
-EXPECTED_GROUP_LABELS = ["运行监控", "模型与算力", "AI 能力与资产", "用户与协作", "门户与访问", "系统运维与数据"]
+EXPECTED_GROUP_SIZES = [4, 4, 3, 7, 4, 6, 7, 4]
+EXPECTED_GROUP_LABELS = ["运行与诊断", "模型中心", "模型接入与路由", "AI 能力中心", "知识与内容资产", "用户与协作", "门户、安全与接入", "系统运维"]
+EXPECTED_HOMES = ["overview", "models", "providers", "agents", "kb", "users", "org", "backup"]
 
 # 旧中文名必须继续可用（侧栏搜索与 Ctrl+K 都认）
 OLD_NAMES = {
@@ -57,15 +58,19 @@ def test_index_html_keeps_39_tab_ids():
 def test_nav_map_groups_and_count():
     src = _read("nav-map.js")
     blocks = re.findall(r'tabs: \[([^\]]*)\]', src)
-    assert len(blocks) == 6, "导航应为六组"
+    assert len(blocks) == 8, "导航应为八个业务工作区"
     groups = [[t.strip().strip('"') for t in b.split(",") if t.strip()] for b in blocks]
-    assert [len(g) for g in groups] == EXPECTED_GROUP_SIZES, f"分组数量应为 4+7+10+6+7+5，实际 {[len(g) for g in groups]}"
+    assert [len(g) for g in groups] == EXPECTED_GROUP_SIZES, f"工作区数量应为 4+4+3+7+4+6+7+4，实际 {[len(g) for g in groups]}"
     union = set().union(*[set(g) for g in groups])
     assert union == EXPECTED_TABS, f"分组覆盖与页签清单不一致：{union ^ EXPECTED_TABS}"
     total = sum(len(g) for g in groups)
     assert total == 39 == len(union), "分组内不得重复页签"
     for label in EXPECTED_GROUP_LABELS:
-        assert f'label: "{label}"' in src, f"缺少分组名：{label}"
+        assert f'label: "{label}"' in src, f"缺少工作区名：{label}"
+    homes = re.findall(r'home: "([\w-]+)"', src)
+    assert homes == EXPECTED_HOMES, f"工作区首页应为 {EXPECTED_HOMES}，实际 {homes}"
+    for home in homes:
+        assert f'"{home}"' in src, "工作区首页必须是该工作区成员"
 
 
 def test_every_tab_has_label_and_old_alias():

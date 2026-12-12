@@ -13,7 +13,7 @@ def test_permission_catalog_includes_plugins():
 
     assert PERMISSION_MODULES.get("plugins") == "插件扩展"
     entry = next(x for x in permission_catalog() if x["key"] == "plugins")
-    assert entry["group"] == "系统与安全"
+    assert entry["group"] == "AI 能力中心"
     assert set(permission_paths("plugins")) == {"/api/admin/plugins", "/api/admin/marketplace"}
 
 
