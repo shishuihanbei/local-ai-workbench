@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="后台控制台设计稿">
+<defs><style>.t{font-family:Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif}.b{font-weight:700}.sb{font-weight:600}</style></defs>
+<rect width="1440" height="900" fill="#F5F7FB"/>
+<rect x="0" y="0" width="250" height="900" rx="0" fill="#141F33"/>
+<path d="M250 0L250 900" stroke="#243247" stroke-width="1" fill="none"/>
+<rect x="18" y="18" width="34" height="34" rx="9" fill="#5266DA"/>
+<text class="t" x="62" y="35" font-size="13" fill="#202B3D" font-weight="700">WORKBENCH</text>
+<text class="t" x="62" y="50" font-size="11" fill="#657184" letter-spacing="0.3">ADMIN CONSOLE</text>
+<g stroke="#59677C" stroke-width="1.4" fill="none"><rect x="26" y="89" width="4.0" height="4.0" rx="1"/><rect x="32.0" y="89" width="4.0" height="4.0" rx="1"/><rect x="26" y="95.0" width="4.0" height="4.0" rx="1"/><rect x="32.0" y="95.0" width="4.0" height="4.0" rx="1"/></g>
+<text class="t" x="46" y="100" font-size="12" fill="#59677C">运行与诊断</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><path d="M32 134l5 3v5l-5 3-5-3v-5z"/><path d="M30 138h4v3h-4z"/></g>
+<text class="t" x="46" y="144" font-size="12" fill="#59677C">模型中心</text>
+<rect x="12" y="169" width="226" height="32" rx="7" fill="#242D4A"/>
+<rect x="12" y="169" width="3" height="32" rx="2" fill="#5266DA"/>
+<g stroke="#A7B1FF" stroke-width="1.3" fill="none"><path d="M30 177v4M34 177v4"/><path d="M29 181h6v2a3 3 0 0 1-6 0zM32 186v3"/></g>
+<text class="t" x="46" y="188" font-size="12" fill="#A7B1FF" font-weight="600">模型接入与路由</text>
+<g stroke="#59677C" stroke-width="1.4" fill="none"><path d="M32 221l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M37 230l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/></g>
+<text class="t" x="46" y="232" font-size="12" fill="#59677C">AI 能力中心</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><path d="M28 267h4a2 2 0 0 1 2 2v7H26a2 2 0 0 0-2 2z"/><path d="M36 267h-4a2 2 0 0 0-2 2v7h4a2 2 0 0 1 2 2z"/></g>
+<text class="t" x="46" y="276" font-size="12" fill="#59677C">知识与内容资产</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><circle cx="31" cy="313" r="2.6"/><path d="M26 320c0-3.2 10-3.2 10 0"/><circle cx="36" cy="314" r="2.1"/><path d="M34 320c0-2 4-2 4 0"/></g>
+<text class="t" x="46" y="320" font-size="12" fill="#59677C">用户与协作</text>
+<path d="M32 353l5 2v4c0 3-2.5 5-5 6-2.5-1-5-3-5-6v-4z" stroke="#59677C" stroke-width="1.4" fill="none"/><path d="M30 359l2 2 3-3" stroke="#59677C" stroke-width="1.4" fill="none"/>
+<text class="t" x="46" y="364" font-size="12" fill="#59677C">门户、安全与接入</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><circle cx="32" cy="403" r="3"/><path d="M32 398v2M32 406v2M27 403h2M35 403h2"/></g>
+<text class="t" x="46" y="408" font-size="12" fill="#59677C">系统运维</text>
+<path d="M18 800L232 800" stroke="#243247" stroke-width="1" fill="none"/>
+<rect x="12" y="812" width="226" height="62" rx="12" fill="#1B2433"/>
+<circle cx="36" cy="843" r="14" fill="#2A3547"/>
+<text class="t" x="36" y="847" font-size="11" fill="#4F5FD1" font-weight="700" text-anchor="middle">A</text>
+<text class="t" x="58" y="838" font-size="12" fill="#E8EDF6">管理员</text>
+<text class="t" x="58" y="855" font-size="11" fill="#8794A8">admin · 完全访问</text>
+<rect x="250" y="0" width="1190" height="82" rx="0" fill="#FFFFFF"/>
+<path d="M250 82L1440 82" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="282" y="36" font-size="12" fill="#657184">控制台　/　模型接入与路由</text>
+<rect x="1092" y="24" width="290" height="34" rx="9" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<g stroke="#657184" stroke-width="1.4" fill="none"><circle cx="1111" cy="38" r="3.2"/><path d="M1113.4 40.4l3 3"/></g>
+<text class="t" x="1128" y="46" font-size="11" fill="#657184">搜索页面、功能或数据</text>
+<text class="t" x="282" y="124" font-size="24" fill="#202B3D" font-weight="700">模型接入与路由</text>
+<text class="t" x="282" y="148" font-size="11" fill="#657184">供应商、路由与智能策略；旧页签 providers / routes / smart 保持独立。</text>
+<rect x="1300" y="96" width="112" height="34" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1356.0" y="117.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">刷新</text>
+<rect x="282" y="168" width="1126" height="38" rx="9" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="292" y="174" width="100" height="26" rx="6" fill="#EEF1FF"/>
+<text class="t" x="342.0" y="191" font-size="12" fill="#4F5FD1" font-weight="600" text-anchor="middle">供应商</text>
+<text class="t" x="445.0" y="191" font-size="12" fill="#59677C" text-anchor="middle">路由</text>
+<text class="t" x="548.0" y="191" font-size="12" fill="#59677C" text-anchor="middle">智能策略</text>
+<text class="t" x="1388" y="192" font-size="11" fill="#657184" text-anchor="end">39 个页签沿用旧 ID</text>
+<rect x="282" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="296" y="242" font-size="11" fill="#657184">供应商</text>
+<text class="t" x="296" y="274" font-size="26" fill="#202B3D" font-weight="700">6</text>
+<text class="t" x="296" y="292" font-size="11" fill="#657184">4 正常 · 2 待测</text>
+<rect x="568" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="582" y="242" font-size="11" fill="#657184">路由规则</text>
+<text class="t" x="582" y="274" font-size="26" fill="#202B3D" font-weight="700">12</text>
+<text class="t" x="582" y="292" font-size="11" fill="#657184">3 条备用</text>
+<rect x="854" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="868" y="242" font-size="11" fill="#657184">今日请求</text>
+<text class="t" x="868" y="274" font-size="26" fill="#202B3D" font-weight="700">8,402</text>
+<text class="t" x="868" y="292" font-size="11" fill="#657184">失败率 0.6%</text>
+<rect x="1140" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1154" y="242" font-size="11" fill="#657184">平均延迟</text>
+<text class="t" x="1154" y="274" font-size="26" fill="#202B3D" font-weight="700">412 ms</text>
+<text class="t" x="1154" y="292" font-size="11" fill="#657184">P95 980 ms</text>
+<rect x="282" y="324" width="724" height="512" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="302" y="352" font-size="12" fill="#202B3D" font-weight="600">供应商与模型</text>
+<text class="t" x="980" y="352" font-size="11" fill="#657184" text-anchor="end">6 个供应商</text>
+<rect x="302" y="366" width="684" height="30" rx="6" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="314" y="386" font-size="11" fill="#657184">供应商</text>
+<text class="t" x="470" y="386" font-size="11" fill="#657184">类型</text>
+<text class="t" x="590" y="386" font-size="11" fill="#657184">模型</text>
+<text class="t" x="730" y="386" font-size="11" fill="#657184">状态</text>
+<text class="t" x="860" y="386" font-size="11" fill="#657184">延迟</text>
+<text class="t" x="314" y="420" font-size="11" fill="#202B3D" font-weight="600">OpenAI 兼容</text>
+<text class="t" x="314" y="438" font-size="11" fill="#657184">api.openai.local</text>
+<rect x="470" y="410" width="58" height="20" rx="10.0" fill="#EAF2FA"/>
+<text class="t" x="499.0" y="424.0" font-size="11" fill="#2F6BA8" font-weight="600" text-anchor="middle">HTTPS</text>
+<text class="t" x="590" y="422" font-size="11" fill="#59677C">4 个</text>
+<circle cx="730" cy="418" r="4" fill="#1D7755"/>
+<text class="t" x="742" y="422" font-size="11" fill="#1D7755">正常</text>
+<text class="t" x="860" y="422" font-size="11" fill="#59677C">322 ms</text>
+<text class="t" x="950" y="422" font-size="11" fill="#4F5FD1" font-weight="600">编辑</text>
+<path d="M302 448L986 448" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="476" font-size="11" fill="#202B3D" font-weight="600">本地 llama.cpp</text>
+<text class="t" x="314" y="494" font-size="11" fill="#657184">api.本地.local</text>
+<rect x="470" y="466" width="58" height="20" rx="10.0" fill="#EEF1FF"/>
+<text class="t" x="499.0" y="480.0" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="middle">本地</text>
+<text class="t" x="590" y="478" font-size="11" fill="#59677C">3 个</text>
+<circle cx="730" cy="474" r="4" fill="#1D7755"/>
+<text class="t" x="742" y="478" font-size="11" fill="#1D7755">运行中</text>
+<text class="t" x="860" y="478" font-size="11" fill="#59677C">188 ms</text>
+<text class="t" x="950" y="478" font-size="11" fill="#4F5FD1" font-weight="600">编辑</text>
+<path d="M302 504L986 504" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="532" font-size="11" fill="#202B3D" font-weight="600">DeepSeek</text>
+<text class="t" x="314" y="550" font-size="11" fill="#657184">api.deepseek.local</text>
+<rect x="470" y="522" width="58" height="20" rx="10.0" fill="#EAF2FA"/>
+<text class="t" x="499.0" y="536.0" font-size="11" fill="#2F6BA8" font-weight="600" text-anchor="middle">HTTPS</text>
+<text class="t" x="590" y="534" font-size="11" fill="#59677C">2 个</text>
+<circle cx="730" cy="530" r="4" fill="#8C5D1A"/>
+<text class="t" x="742" y="534" font-size="11" fill="#8C5D1A">待测</text>
+<text class="t" x="860" y="534" font-size="11" fill="#59677C">—</text>
+<text class="t" x="950" y="534" font-size="11" fill="#4F5FD1" font-weight="600">编辑</text>
+<path d="M302 560L986 560" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="588" font-size="11" fill="#202B3D" font-weight="600">Ollama</text>
+<text class="t" x="314" y="606" font-size="11" fill="#657184">api.ollama.local</text>
+<rect x="470" y="578" width="58" height="20" rx="10.0" fill="#EEF1FF"/>
+<text class="t" x="499.0" y="592.0" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="middle">本地</text>
+<text class="t" x="590" y="590" font-size="11" fill="#59677C">5 个</text>
+<circle cx="730" cy="586" r="4" fill="#1D7755"/>
+<text class="t" x="742" y="590" font-size="11" fill="#1D7755">正常</text>
+<text class="t" x="860" y="590" font-size="11" fill="#59677C">246 ms</text>
+<text class="t" x="950" y="590" font-size="11" fill="#4F5FD1" font-weight="600">编辑</text>
+<path d="M302 616L986 616" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="644" font-size="11" fill="#202B3D" font-weight="600">Azure OpenAI</text>
+<text class="t" x="314" y="662" font-size="11" fill="#657184">api.azure.local</text>
+<rect x="470" y="634" width="58" height="20" rx="10.0" fill="#EAF2FA"/>
+<text class="t" x="499.0" y="648.0" font-size="11" fill="#2F6BA8" font-weight="600" text-anchor="middle">HTTPS</text>
+<text class="t" x="590" y="646" font-size="11" fill="#59677C">2 个</text>
+<circle cx="730" cy="642" r="4" fill="#1D7755"/>
+<text class="t" x="742" y="646" font-size="11" fill="#1D7755">正常</text>
+<text class="t" x="860" y="646" font-size="11" fill="#59677C">356 ms</text>
+<text class="t" x="950" y="646" font-size="11" fill="#4F5FD1" font-weight="600">编辑</text>
+<path d="M302 672L986 672" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="700" font-size="11" fill="#202B3D" font-weight="600">自定义网关</text>
+<text class="t" x="314" y="718" font-size="11" fill="#657184">api.custom-gateway.local</text>
+<rect x="470" y="690" width="58" height="20" rx="10.0" fill="#EAF2FA"/>
+<text class="t" x="499.0" y="704.0" font-size="11" fill="#2F6BA8" font-weight="600" text-anchor="middle">HTTPS</text>
+<text class="t" x="590" y="702" font-size="11" fill="#59677C">1 个</text>
+<circle cx="730" cy="698" r="4" fill="#B84149"/>
+<text class="t" x="742" y="702" font-size="11" fill="#B84149">错误</text>
+<text class="t" x="860" y="702" font-size="11" fill="#59677C">超时</text>
+<text class="t" x="950" y="702" font-size="11" fill="#4F5FD1" font-weight="600">编辑</text>
+<path d="M302 728L986 728" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<rect x="1026" y="324" width="382" height="260" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1046" y="352" font-size="12" fill="#202B3D" font-weight="600">路由预览</text>
+<text class="t" x="1388" y="352" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="end">编辑 →</text>
+<rect x="1046" y="374" width="338" height="44" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="1058" y="384" width="8" height="24" rx="3" fill="#5266DA"/>
+<text class="t" x="1074" y="394" font-size="11" fill="#202B3D" font-weight="600">对话请求</text>
+<text class="t" x="1074" y="409" font-size="11" fill="#657184">1. 主模型</text>
+<text class="t" x="1368" y="400" font-size="11" fill="#657184" text-anchor="end">→</text>
+<rect x="1046" y="428" width="338" height="44" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="1058" y="438" width="8" height="24" rx="3" fill="#6678EE"/>
+<text class="t" x="1074" y="448" font-size="11" fill="#202B3D" font-weight="600">Qwen2.5 14B</text>
+<text class="t" x="1074" y="463" font-size="11" fill="#657184">2. 备用 A</text>
+<text class="t" x="1368" y="454" font-size="11" fill="#657184" text-anchor="end">→</text>
+<rect x="1046" y="482" width="338" height="44" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="1058" y="492" width="8" height="24" rx="3" fill="#8C5D1A"/>
+<text class="t" x="1074" y="502" font-size="11" fill="#202B3D" font-weight="600">DeepSeek R1</text>
+<text class="t" x="1074" y="517" font-size="11" fill="#657184">3. 备用 B</text>
+<text class="t" x="1368" y="508" font-size="11" fill="#657184" text-anchor="end"></text>
+<text class="t" x="1046" y="552" font-size="11" fill="#657184">失败自动切换；连续 3 次失败熔断 60 秒。</text>
+<rect x="1026" y="600" width="382" height="236" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1046" y="628" font-size="12" fill="#202B3D" font-weight="600">最近测试</text>
+<text class="t" x="1046" y="650" font-size="11" fill="#59677C">本地 llama.cpp</text>
+<rect x="1286" y="638" width="84" height="20" rx="10.0" fill="#EAF7F0"/>
+<text class="t" x="1328.0" y="652.0" font-size="11" fill="#1D7755" font-weight="600" text-anchor="middle">通过 188ms</text>
+<text class="t" x="1046" y="680" font-size="11" fill="#59677C">DeepSeek</text>
+<rect x="1286" y="668" width="84" height="20" rx="10.0" fill="#FBEDEE"/>
+<text class="t" x="1328.0" y="682.0" font-size="11" fill="#B84149" font-weight="600" text-anchor="middle">超时</text>
+<path d="M1046 700L1388 700" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="1046" y="728" font-size="11" fill="#657184">测试结果来自服务端探测；</text>
+<text class="t" x="1046" y="746" font-size="11" fill="#657184">超时不会显示为成功。</text>
+<rect x="1046" y="780" width="150" height="32" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1121.0" y="800.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">测试全部</text>
+<text class="t" x="302" y="812" font-size="11" fill="#657184">共 6 个供应商 · 第 1/1 页</text>
+</svg>

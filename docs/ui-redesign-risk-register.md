@@ -1,3 +1,5 @@
+> **状态：L2 参考/历史记录。唯一权威实施规格是 `docs/ui-redesign-final-spec.md`；与本文冲突时以该文件为准。**
+
 # UI 重设计风险登记
 
 - 基线：PR #5 head `9fc4de3...` / main `e86b8257...`

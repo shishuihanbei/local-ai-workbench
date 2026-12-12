@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="后台控制台设计稿">
+<defs><style>.t{font-family:Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif}.b{font-weight:700}.sb{font-weight:600}</style></defs>
+<rect width="1440" height="900" fill="#F5F7FB"/>
+<rect x="0" y="0" width="250" height="900" rx="0" fill="#141F33"/>
+<path d="M250 0L250 900" stroke="#243247" stroke-width="1" fill="none"/>
+<rect x="18" y="18" width="34" height="34" rx="9" fill="#5266DA"/>
+<text class="t" x="62" y="35" font-size="13" fill="#202B3D" font-weight="700">WORKBENCH</text>
+<text class="t" x="62" y="50" font-size="11" fill="#657184" letter-spacing="0.3">ADMIN CONSOLE</text>
+<g stroke="#59677C" stroke-width="1.4" fill="none"><rect x="26" y="89" width="4.0" height="4.0" rx="1"/><rect x="32.0" y="89" width="4.0" height="4.0" rx="1"/><rect x="26" y="95.0" width="4.0" height="4.0" rx="1"/><rect x="32.0" y="95.0" width="4.0" height="4.0" rx="1"/></g>
+<text class="t" x="46" y="100" font-size="12" fill="#59677C">运行与诊断</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><path d="M32 134l5 3v5l-5 3-5-3v-5z"/><path d="M30 138h4v3h-4z"/></g>
+<text class="t" x="46" y="144" font-size="12" fill="#59677C">模型中心</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><path d="M30 177v4M34 177v4"/><path d="M29 181h6v2a3 3 0 0 1-6 0zM32 186v3"/></g>
+<text class="t" x="46" y="188" font-size="12" fill="#59677C">模型接入与路由</text>
+<g stroke="#59677C" stroke-width="1.4" fill="none"><path d="M32 221l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M37 230l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/></g>
+<text class="t" x="46" y="232" font-size="12" fill="#59677C">AI 能力中心</text>
+<rect x="12" y="257" width="226" height="32" rx="7" fill="#242D4A"/>
+<rect x="12" y="257" width="3" height="32" rx="2" fill="#5266DA"/>
+<g stroke="#A7B1FF" stroke-width="1.3" fill="none"><path d="M28 267h4a2 2 0 0 1 2 2v7H26a2 2 0 0 0-2 2z"/><path d="M36 267h-4a2 2 0 0 0-2 2v7h4a2 2 0 0 1 2 2z"/></g>
+<text class="t" x="46" y="276" font-size="12" fill="#A7B1FF" font-weight="600">知识与内容资产</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><circle cx="31" cy="313" r="2.6"/><path d="M26 320c0-3.2 10-3.2 10 0"/><circle cx="36" cy="314" r="2.1"/><path d="M34 320c0-2 4-2 4 0"/></g>
+<text class="t" x="46" y="320" font-size="12" fill="#59677C">用户与协作</text>
+<path d="M32 353l5 2v4c0 3-2.5 5-5 6-2.5-1-5-3-5-6v-4z" stroke="#59677C" stroke-width="1.4" fill="none"/><path d="M30 359l2 2 3-3" stroke="#59677C" stroke-width="1.4" fill="none"/>
+<text class="t" x="46" y="364" font-size="12" fill="#59677C">门户、安全与接入</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><circle cx="32" cy="403" r="3"/><path d="M32 398v2M32 406v2M27 403h2M35 403h2"/></g>
+<text class="t" x="46" y="408" font-size="12" fill="#59677C">系统运维</text>
+<path d="M18 800L232 800" stroke="#243247" stroke-width="1" fill="none"/>
+<rect x="12" y="812" width="226" height="62" rx="12" fill="#1B2433"/>
+<circle cx="36" cy="843" r="14" fill="#2A3547"/>
+<text class="t" x="36" y="847" font-size="11" fill="#4F5FD1" font-weight="700" text-anchor="middle">A</text>
+<text class="t" x="58" y="838" font-size="12" fill="#E8EDF6">管理员</text>
+<text class="t" x="58" y="855" font-size="11" fill="#8794A8">admin · 完全访问</text>
+<rect x="250" y="0" width="1190" height="82" rx="0" fill="#FFFFFF"/>
+<path d="M250 82L1440 82" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="282" y="36" font-size="12" fill="#657184">控制台　/　知识与内容资产</text>
+<rect x="1092" y="24" width="290" height="34" rx="9" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<g stroke="#657184" stroke-width="1.4" fill="none"><circle cx="1111" cy="38" r="3.2"/><path d="M1113.4 40.4l3 3"/></g>
+<text class="t" x="1128" y="46" font-size="11" fill="#657184">搜索页面、功能或数据</text>
+<text class="t" x="282" y="124" font-size="24" fill="#202B3D" font-weight="700">知识与内容资产</text>
+<text class="t" x="282" y="148" font-size="11" fill="#657184">知识库、资料库、记忆与解析；旧 ID kb / library / memory / parsing 保持独立。</text>
+<rect x="1300" y="96" width="112" height="34" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1356.0" y="117.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">刷新</text>
+<rect x="282" y="168" width="1126" height="38" rx="9" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="292" y="174" width="90" height="26" rx="6" fill="#EEF1FF"/>
+<text class="t" x="337.0" y="191" font-size="12" fill="#4F5FD1" font-weight="600" text-anchor="middle">知识库</text>
+<text class="t" x="432.0" y="191" font-size="12" fill="#59677C" text-anchor="middle">资料库</text>
+<text class="t" x="518.0" y="191" font-size="12" fill="#59677C" text-anchor="middle">记忆</text>
+<text class="t" x="598.0" y="191" font-size="12" fill="#59677C" text-anchor="middle">解析</text>
+<text class="t" x="1388" y="192" font-size="11" fill="#657184" text-anchor="end">39 个页签沿用旧 ID</text>
+<rect x="282" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="296" y="242" font-size="11" fill="#657184">知识库</text>
+<text class="t" x="296" y="274" font-size="26" fill="#202B3D" font-weight="700">5</text>
+<text class="t" x="296" y="292" font-size="11" fill="#657184">3 个已索引</text>
+<rect x="568" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="582" y="242" font-size="11" fill="#657184">文档</text>
+<text class="t" x="582" y="274" font-size="26" fill="#202B3D" font-weight="700">1,842</text>
+<text class="t" x="582" y="292" font-size="11" fill="#657184">本周 +126</text>
+<rect x="854" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="868" y="242" font-size="11" fill="#657184">向量条目</text>
+<text class="t" x="868" y="274" font-size="26" fill="#202B3D" font-weight="700">48.2K</text>
+<text class="t" x="868" y="292" font-size="11" fill="#657184">索引 2.4 GB</text>
+<rect x="1140" y="218" width="268" height="84" rx="11" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1154" y="242" font-size="11" fill="#657184">解析失败</text>
+<text class="t" x="1154" y="274" font-size="26" fill="#B84149" font-weight="700">7</text>
+<text class="t" x="1154" y="292" font-size="11" fill="#657184">待处理</text>
+<rect x="282" y="324" width="724" height="516" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="302" y="352" font-size="12" fill="#202B3D" font-weight="600">知识库</text>
+<rect x="302" y="366" width="684" height="30" rx="6" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="314" y="386" font-size="11" fill="#657184">名称</text>
+<text class="t" x="500" y="386" font-size="11" fill="#657184">文档</text>
+<text class="t" x="610" y="386" font-size="11" fill="#657184">索引</text>
+<text class="t" x="720" y="386" font-size="11" fill="#657184">更新时间</text>
+<text class="t" x="860" y="386" font-size="11" fill="#657184">状态</text>
+<text class="t" x="314" y="420" font-size="11" fill="#202B3D" font-weight="600">产品手册</text>
+<text class="t" x="314" y="438" font-size="11" fill="#657184">kb_01</text>
+<text class="t" x="500" y="422" font-size="11" fill="#59677C">624</text>
+<text class="t" x="610" y="422" font-size="11" fill="#59677C">完成</text>
+<text class="t" x="720" y="422" font-size="11" fill="#657184">今天 10:20</text>
+<rect x="860" y="410" width="72" height="20" rx="10.0" fill="#EAF7F0"/>
+<text class="t" x="896.0" y="424.0" font-size="11" fill="#1D7755" font-weight="600" text-anchor="middle">可用</text>
+<path d="M302 450L986 450" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="478" font-size="11" fill="#202B3D" font-weight="600">接口文档</text>
+<text class="t" x="314" y="496" font-size="11" fill="#657184">kb_02</text>
+<text class="t" x="500" y="480" font-size="11" fill="#59677C">318</text>
+<text class="t" x="610" y="480" font-size="11" fill="#59677C">完成</text>
+<text class="t" x="720" y="480" font-size="11" fill="#657184">今天 09:40</text>
+<rect x="860" y="468" width="72" height="20" rx="10.0" fill="#EAF7F0"/>
+<text class="t" x="896.0" y="482.0" font-size="11" fill="#1D7755" font-weight="600" text-anchor="middle">可用</text>
+<path d="M302 508L986 508" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="536" font-size="11" fill="#202B3D" font-weight="600">客服语料</text>
+<text class="t" x="314" y="554" font-size="11" fill="#657184">kb_03</text>
+<text class="t" x="500" y="538" font-size="11" fill="#59677C">512</text>
+<text class="t" x="610" y="538" font-size="11" fill="#59677C">进行中</text>
+<text class="t" x="720" y="538" font-size="11" fill="#657184">今天 10:34</text>
+<rect x="860" y="526" width="72" height="20" rx="10.0" fill="#FFF5E5"/>
+<text class="t" x="896.0" y="540.0" font-size="11" fill="#8C5D1A" font-weight="600" text-anchor="middle">61%</text>
+<path d="M302 566L986 566" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="594" font-size="11" fill="#202B3D" font-weight="600">设计规范</text>
+<text class="t" x="314" y="612" font-size="11" fill="#657184">kb_04</text>
+<text class="t" x="500" y="596" font-size="11" fill="#59677C">188</text>
+<text class="t" x="610" y="596" font-size="11" fill="#59677C">失败</text>
+<text class="t" x="720" y="596" font-size="11" fill="#657184">昨天 18:20</text>
+<rect x="860" y="584" width="72" height="20" rx="10.0" fill="#FBEDEE"/>
+<text class="t" x="896.0" y="598.0" font-size="11" fill="#B84149" font-weight="600" text-anchor="middle">需重试</text>
+<path d="M302 624L986 624" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="652" font-size="11" fill="#202B3D" font-weight="600">个人笔记</text>
+<text class="t" x="314" y="670" font-size="11" fill="#657184">kb_05</text>
+<text class="t" x="500" y="654" font-size="11" fill="#59677C">200</text>
+<text class="t" x="610" y="654" font-size="11" fill="#59677C">未索引</text>
+<text class="t" x="720" y="654" font-size="11" fill="#657184">—</text>
+<rect x="860" y="642" width="72" height="20" rx="10.0" fill="#F8FAFD"/>
+<text class="t" x="896.0" y="656.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">待处理</text>
+<path d="M302 682L986 682" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<rect x="1026" y="324" width="382" height="516" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1046" y="352" font-size="12" fill="#202B3D" font-weight="600">解析管线</text>
+<text class="t" x="1046" y="374" font-size="11" fill="#657184">当前队列 7 个文件</text>
+<circle cx="1054" cy="408" r="4" fill="#1D7755"/>
+<text class="t" x="1068" y="412" font-size="11" fill="#59677C">上传/URL/ZIP</text>
+<text class="t" x="1388" y="412" font-size="11" fill="#1D7755" text-anchor="end">完成</text>
+<rect x="1068" y="424" width="300" height="4" rx="2" fill="#E5EAF1"/>
+<rect x="1068" y="424" width="300.0" height="4" rx="2" fill="#1D7755"/>
+<text class="t" x="1068" y="442" font-size="11" fill="#657184">100%</text>
+<path d="M1068 432L1068 446" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<circle cx="1054" cy="466" r="4" fill="#1D7755"/>
+<text class="t" x="1068" y="470" font-size="11" fill="#59677C">类型识别</text>
+<text class="t" x="1388" y="470" font-size="11" fill="#1D7755" text-anchor="end">完成</text>
+<rect x="1068" y="482" width="300" height="4" rx="2" fill="#E5EAF1"/>
+<rect x="1068" y="482" width="300.0" height="4" rx="2" fill="#1D7755"/>
+<text class="t" x="1068" y="500" font-size="11" fill="#657184">100%</text>
+<path d="M1068 490L1068 504" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<circle cx="1054" cy="524" r="4" fill="#8C5D1A"/>
+<text class="t" x="1068" y="528" font-size="11" fill="#59677C">PDF 解析</text>
+<text class="t" x="1388" y="528" font-size="11" fill="#8C5D1A" text-anchor="end">进行中</text>
+<rect x="1068" y="540" width="300" height="4" rx="2" fill="#E5EAF1"/>
+<rect x="1068" y="540" width="126.0" height="4" rx="2" fill="#8C5D1A"/>
+<text class="t" x="1068" y="558" font-size="11" fill="#657184">42%</text>
+<path d="M1068 548L1068 562" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<circle cx="1054" cy="582" r="4" fill="#657184"/>
+<text class="t" x="1068" y="586" font-size="11" fill="#59677C">切块</text>
+<text class="t" x="1388" y="586" font-size="11" fill="#657184" text-anchor="end">等待</text>
+<rect x="1068" y="598" width="300" height="4" rx="2" fill="#E5EAF1"/>
+<text class="t" x="1068" y="616" font-size="11" fill="#657184">0%</text>
+<path d="M1068 606L1068 620" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<circle cx="1054" cy="640" r="4" fill="#657184"/>
+<text class="t" x="1068" y="644" font-size="11" fill="#59677C">向量化</text>
+<text class="t" x="1388" y="644" font-size="11" fill="#657184" text-anchor="end">等待</text>
+<rect x="1068" y="656" width="300" height="4" rx="2" fill="#E5EAF1"/>
+<text class="t" x="1068" y="674" font-size="11" fill="#657184">0%</text>
+<text class="t" x="1046" y="704" font-size="11" fill="#657184">失败文件保留原因与可重试入口；</text>
+<text class="t" x="1046" y="722" font-size="11" fill="#657184">不会显示为“已完成”。</text>
+<rect x="1046" y="780" width="140" height="32" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1116.0" y="800.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">重建索引</text>
+<text class="t" x="302" y="812" font-size="11" fill="#657184">共 5 个知识库 · 第 1/1 页</text>
+</svg>

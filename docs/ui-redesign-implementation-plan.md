@@ -1,3 +1,5 @@
+> **状态：L2 参考/历史记录。唯一权威实施规格是 `docs/ui-redesign-final-spec.md`；与本文冲突时以该文件为准。**
+
 # UI 重设计实施计划
 
 - 基线：设计审阅分支 `docs/ui-redesign-review-20261212`，基于 PR #5 head `9fc4de3cb14b76477ad891ecd4975bd1026b0c57`

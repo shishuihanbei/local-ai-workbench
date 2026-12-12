@@ -1,0 +1,212 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="后台控制台设计稿">
+<defs><style>.t{font-family:Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif}.b{font-weight:700}.sb{font-weight:600}</style></defs>
+<rect width="1440" height="900" fill="#F5F7FB"/>
+<rect x="0" y="0" width="250" height="900" rx="0" fill="#141F33"/>
+<path d="M250 0L250 900" stroke="#243247" stroke-width="1" fill="none"/>
+<rect x="18" y="18" width="34" height="34" rx="9" fill="#5266DA"/>
+<text class="t" x="62" y="35" font-size="13" fill="#202B3D" font-weight="700">WORKBENCH</text>
+<text class="t" x="62" y="50" font-size="11" fill="#657184" letter-spacing="0.3">ADMIN CONSOLE</text>
+<g stroke="#59677C" stroke-width="1.4" fill="none"><rect x="26" y="89" width="4.0" height="4.0" rx="1"/><rect x="32.0" y="89" width="4.0" height="4.0" rx="1"/><rect x="26" y="95.0" width="4.0" height="4.0" rx="1"/><rect x="32.0" y="95.0" width="4.0" height="4.0" rx="1"/></g>
+<text class="t" x="46" y="100" font-size="12" fill="#59677C">运行与诊断</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><path d="M32 134l5 3v5l-5 3-5-3v-5z"/><path d="M30 138h4v3h-4z"/></g>
+<text class="t" x="46" y="144" font-size="12" fill="#59677C">模型中心</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><path d="M30 177v4M34 177v4"/><path d="M29 181h6v2a3 3 0 0 1-6 0zM32 186v3"/></g>
+<text class="t" x="46" y="188" font-size="12" fill="#59677C">模型接入与路由</text>
+<g stroke="#59677C" stroke-width="1.4" fill="none"><path d="M32 221l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M37 230l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/></g>
+<text class="t" x="46" y="232" font-size="12" fill="#59677C">AI 能力中心</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><path d="M28 267h4a2 2 0 0 1 2 2v7H26a2 2 0 0 0-2 2z"/><path d="M36 267h-4a2 2 0 0 0-2 2v7h4a2 2 0 0 1 2 2z"/></g>
+<text class="t" x="46" y="276" font-size="12" fill="#59677C">知识与内容资产</text>
+<rect x="12" y="301" width="226" height="32" rx="7" fill="#242D4A"/>
+<rect x="12" y="301" width="3" height="32" rx="2" fill="#5266DA"/>
+<g stroke="#A7B1FF" stroke-width="1.3" fill="none"><circle cx="31" cy="313" r="2.6"/><path d="M26 320c0-3.2 10-3.2 10 0"/><circle cx="36" cy="314" r="2.1"/><path d="M34 320c0-2 4-2 4 0"/></g>
+<text class="t" x="46" y="320" font-size="12" fill="#A7B1FF" font-weight="600">用户与协作</text>
+<path d="M32 353l5 2v4c0 3-2.5 5-5 6-2.5-1-5-3-5-6v-4z" stroke="#59677C" stroke-width="1.4" fill="none"/><path d="M30 359l2 2 3-3" stroke="#59677C" stroke-width="1.4" fill="none"/>
+<text class="t" x="46" y="364" font-size="12" fill="#59677C">门户、安全与接入</text>
+<g stroke="#59677C" stroke-width="1.3" fill="none"><circle cx="32" cy="403" r="3"/><path d="M32 398v2M32 406v2M27 403h2M35 403h2"/></g>
+<text class="t" x="46" y="408" font-size="12" fill="#59677C">系统运维</text>
+<path d="M18 800L232 800" stroke="#243247" stroke-width="1" fill="none"/>
+<rect x="12" y="812" width="226" height="62" rx="12" fill="#1B2433"/>
+<circle cx="36" cy="843" r="14" fill="#2A3547"/>
+<text class="t" x="36" y="847" font-size="11" fill="#4F5FD1" font-weight="700" text-anchor="middle">A</text>
+<text class="t" x="58" y="838" font-size="12" fill="#E8EDF6">管理员</text>
+<text class="t" x="58" y="855" font-size="11" fill="#8794A8">admin · 完全访问</text>
+<rect x="250" y="0" width="1190" height="82" rx="0" fill="#FFFFFF"/>
+<path d="M250 82L1440 82" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="282" y="36" font-size="12" fill="#657184">控制台　/　用户与协作</text>
+<rect x="1092" y="24" width="290" height="34" rx="9" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<g stroke="#657184" stroke-width="1.4" fill="none"><circle cx="1111" cy="38" r="3.2"/><path d="M1113.4 40.4l3 3"/></g>
+<text class="t" x="1128" y="46" font-size="11" fill="#657184">搜索页面、功能或数据</text>
+<text class="t" x="282" y="124" font-size="24" fill="#202B3D" font-weight="700">权限矩阵</text>
+<text class="t" x="282" y="148" font-size="11" fill="#657184">模块 × 角色；服务端鉴权，不以 UI 隐藏代替。</text>
+<rect x="1300" y="96" width="112" height="34" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1356.0" y="117.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">刷新</text>
+<text class="t" x="282" y="194" font-size="11" fill="#657184" font-weight="600">模块与角色</text>
+<rect x="282" y="246" width="1126" height="44" rx="8" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="298" y="273" font-size="11" fill="#657184">角色</text>
+<rect x="338" y="258" width="100" height="22" rx="11.0" fill="#EEF1FF"/>
+<text class="t" x="388.0" y="273.0" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="middle">超级管理员 ▾</text>
+<text class="t" x="450" y="273" font-size="11" fill="#657184">模块 33 · 路径权限来自 ADMIN_PATH_PERMISSIONS</text>
+<text class="t" x="1388" y="273" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="end">保存矩阵</text>
+<rect x="282" y="306" width="820" height="534" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="302" y="334" font-size="12" fill="#202B3D" font-weight="600">模块 × 角色</text>
+<rect x="302" y="348" width="780" height="30" rx="6" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="314" y="368" font-size="11" fill="#657184">模块</text>
+<text class="t" x="470" y="368" font-size="11" fill="#657184">超级</text>
+<text class="t" x="560" y="368" font-size="11" fill="#657184">内容</text>
+<text class="t" x="640" y="368" font-size="11" fill="#657184">审计</text>
+<text class="t" x="710" y="368" font-size="11" fill="#657184">运维</text>
+<text class="t" x="314" y="396" font-size="11" fill="#59677C">overview</text>
+<rect x="480" y="383" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 390L486 393" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 393L491 386" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="383" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M565 390L568 393" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M568 393L573 386" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="644" y="383" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M647 390L650 393" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M650 393L655 386" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="726" y="383" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M729 390L732 393" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M732 393L737 386" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M302 410L1082 410" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="432" font-size="11" fill="#59677C">users</text>
+<rect x="480" y="419" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 426L486 429" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 429L491 422" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="419" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="644" y="419" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="726" y="419" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M302 446L1082 446" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="468" font-size="11" fill="#59677C">models</text>
+<rect x="480" y="455" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 462L486 465" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 465L491 458" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="455" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M565 462L568 465" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M568 465L573 458" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="644" y="455" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="726" y="455" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M729 462L732 465" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M732 465L737 458" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M302 482L1082 482" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="504" font-size="11" fill="#59677C">providers</text>
+<rect x="480" y="491" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 498L486 501" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 501L491 494" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="491" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M565 498L568 501" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M568 501L573 494" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="644" y="491" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="726" y="491" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M302 518L1082 518" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="540" font-size="11" fill="#59677C">routes</text>
+<rect x="480" y="527" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 534L486 537" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 537L491 530" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="527" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="644" y="527" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M647 534L650 537" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M650 537L655 530" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="726" y="527" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M729 534L732 537" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M732 537L737 530" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M302 554L1082 554" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="576" font-size="11" fill="#59677C">agents</text>
+<rect x="480" y="563" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 570L486 573" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 573L491 566" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="563" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M565 570L568 573" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M568 573L573 566" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="644" y="563" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="726" y="563" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M302 590L1082 590" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="612" font-size="11" fill="#59677C">mcp</text>
+<rect x="480" y="599" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 606L486 609" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 609L491 602" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="599" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M565 606L568 609" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M568 609L573 602" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="644" y="599" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="726" y="599" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M729 606L732 609" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M732 609L737 602" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M302 626L1082 626" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="648" font-size="11" fill="#59677C">kb</text>
+<rect x="480" y="635" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 642L486 645" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 645L491 638" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="635" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="644" y="635" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="726" y="635" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M302 662L1082 662" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="684" font-size="11" fill="#59677C">backup</text>
+<rect x="480" y="671" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 678L486 681" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 681L491 674" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="671" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M565 678L568 681" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M568 681L573 674" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="644" y="671" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M647 678L650 681" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M650 681L655 674" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="726" y="671" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M729 678L732 681" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M732 681L737 674" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M302 698L1082 698" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="720" font-size="11" fill="#59677C">database</text>
+<rect x="480" y="707" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 714L486 717" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 717L491 710" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="707" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M565 714L568 717" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M568 717L573 710" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="644" y="707" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="726" y="707" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M302 734L1082 734" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="756" font-size="11" fill="#59677C">audit</text>
+<rect x="480" y="743" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 750L486 753" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 753L491 746" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="743" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="644" y="743" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="726" y="743" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M729 750L732 753" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M732 753L737 746" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M302 770L1082 770" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="314" y="792" font-size="11" fill="#59677C">share</text>
+<rect x="480" y="779" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M483 786L486 789" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M486 789L491 782" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="562" y="779" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M565 786L568 789" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<path d="M568 789L573 782" stroke="#1D7755" stroke-width="1.7" fill="none"/>
+<rect x="644" y="779" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="726" y="779" width="14" height="14" rx="3" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<path d="M302 806L1082 806" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<rect x="1120" y="306" width="288" height="534" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1140" y="334" font-size="12" fill="#202B3D" font-weight="600">模块详情</text>
+<text class="t" x="1140" y="358" font-size="11" fill="#202B3D" font-weight="600">providers</text>
+<text class="t" x="1140" y="378" font-size="11" fill="#657184">路径前缀</text>
+<text class="t" x="1140" y="396" font-size="11" fill="#59677C">/api/admin/providers</text>
+<text class="t" x="1140" y="414" font-size="11" fill="#59677C">/api/admin/providers/{id}</text>
+<text class="t" x="1140" y="432" font-size="11" fill="#59677C">/api/admin/providers/test</text>
+<path d="M1140 462L1388 462" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="1140" y="488" font-size="11" fill="#202B3D" font-weight="600">拥有此模块的角色</text>
+<text class="t" x="1140" y="520" font-size="11" fill="#59677C">超级管理员</text>
+<text class="t" x="1388" y="520" font-size="11" fill="#1D7755" text-anchor="end">全部</text>
+<text class="t" x="1140" y="552" font-size="11" fill="#59677C">内容管理员</text>
+<text class="t" x="1388" y="552" font-size="11" fill="#1D7755" text-anchor="end">是</text>
+<text class="t" x="1140" y="584" font-size="11" fill="#59677C">审计员</text>
+<text class="t" x="1388" y="584" font-size="11" fill="#657184" text-anchor="end">否</text>
+<text class="t" x="1140" y="616" font-size="11" fill="#59677C">运维</text>
+<text class="t" x="1388" y="616" font-size="11" fill="#1D7755" text-anchor="end">是</text>
+<text class="t" x="1140" y="660" font-size="11" fill="#657184">前端隐藏按钮不改变权限；</text>
+<text class="t" x="1140" y="678" font-size="11" fill="#657184">保存后立即重校验。</text>
+<rect x="1140" y="712" width="110" height="32" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1195.0" y="732.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">取消</text>
+<rect x="1260" y="712" width="128" height="32" rx="8" fill="#5266DA"/>
+<text class="t" x="1324.0" y="732.0" font-size="11" fill="#FFFFFF" font-weight="600" text-anchor="middle">保存</text>
+<text class="t" x="282" y="864" font-size="11" fill="#657184">未登记管理路径 permission_for_path() 返回 None，admin_user() 403。</text>
+</svg>
