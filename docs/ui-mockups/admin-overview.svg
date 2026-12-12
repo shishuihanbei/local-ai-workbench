@@ -1,1 +1,133 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900"><rect width="1440" height="900" fill="#f4f6fa"/><rect width="250" height="900" fill="#18243a"/><rect width="250" height="72" fill="#141f33"/><rect x="22" y="18" width="36" height="36" rx="11" fill="#7180ef"/><path d="M32 36h16m-8-8v16" stroke="#fff" stroke-width="2"/><text x="70" y="39" font-family="Arial" font-size="14" font-weight="bold" fill="#fff">WORKBENCH</text><text x="70" y="53" font-family="Arial" font-size="9" fill="#8998b1">ADMIN CONSOLE</text><text x="24" y="108" font-family="Arial" font-size="9" fill="#7f8da5">工作区</text><rect x="12" y="124" width="226" height="40" rx="8" fill="#2a3853"/><rect x="12" y="124" width="3" height="40" rx="2" fill="#8796ff"/><g font-family="Arial" font-size="12"><text x="38" y="149" fill="#fff">◉ 运行与诊断</text><text x="38" y="194" fill="#b1bdd0">▦ 模型中心</text><text x="38" y="235" fill="#b1bdd0">⇄ 模型接入与路由</text><text x="38" y="276" fill="#b1bdd0">✧ AI 能力中心</text><text x="38" y="317" fill="#b1bdd0">▤ 知识与内容资产</text><text x="38" y="358" fill="#b1bdd0">♙ 用户与协作</text><text x="38" y="399" fill="#b1bdd0">◇ 门户、安全与接入</text><text x="38" y="440" fill="#b1bdd0">⚙ 系统运维</text></g><rect x="250" width="1190" height="66" fill="#fff"/><path d="M250 66h1190" stroke="#e6eaf1"/><text x="282" y="39" font-family="Arial" font-size="12" fill="#8792a4">运行与诊断　/　</text><text x="382" y="39" font-family="Arial" font-size="12" font-weight="bold" fill="#29364d">运行总览</text><rect x="1194" y="17" width="160" height="32" rx="9" fill="#f5f7fa" stroke="#e8ecf2"/><text x="1210" y="38" font-family="Arial" font-size="10" fill="#98a2b2">⌕ 搜索功能或页面</text><text x="282" y="116" font-family="Arial" font-size="23" font-weight="bold" fill="#202d43">运行总览</text><text x="282" y="141" font-family="Arial" font-size="11" fill="#8792a4">查看服务健康、请求表现与资源使用情况</text><rect x="1260" y="96" width="148" height="34" rx="9" fill="#fff" stroke="#e3e8f0"/><text x="1280" y="118" font-family="Arial" font-size="11" fill="#59677d">最近 24 小时　⌄</text><g fill="#fff" stroke="#e7ebf1"><rect x="282" y="174" width="250" height="116" rx="13"/><rect x="550" y="174" width="250" height="116" rx="13"/><rect x="818" y="174" width="250" height="116" rx="13"/><rect x="1086" y="174" width="322" height="116" rx="13"/></g><g font-family="Arial"><text x="304" y="203" font-size="11" fill="#8792a4">请求总量</text><text x="304" y="251" font-size="29" font-weight="bold" fill="#26344b">24,891</text><text x="304" y="273" font-size="10" fill="#26966a">↑ 12.8% 较上一周期</text><text x="572" y="203" font-size="11" fill="#8792a4">成功率</text><text x="572" y="251" font-size="29" font-weight="bold" fill="#26344b">99.42%</text><text x="572" y="273" font-size="10" fill="#26966a">稳定</text><text x="840" y="203" font-size="11" fill="#8792a4">平均延迟</text><text x="840" y="251" font-size="29" font-weight="bold" fill="#26344b">1.28s</text><text x="840" y="273" font-size="10" fill="#b98536">较上一周期 +4.1%</text><text x="1108" y="203" font-size="11" fill="#8792a4">服务状态</text><circle cx="1115" cy="239" r="5" fill="#22a477"/><text x="1130" y="243" font-size="18" font-weight="bold" fill="#26344b">运行正常</text><text x="1108" y="272" font-size="10" fill="#8792a4">最后检查 2 分钟前</text></g><rect x="282" y="310" width="720" height="310" rx="13" fill="#fff" stroke="#e7ebf1"/><rect x="1020" y="310" width="388" height="310" rx="13" fill="#fff" stroke="#e7ebf1"/><text x="306" y="345" font-family="Arial" font-size="13" font-weight="bold" fill="#29364d">请求趋势</text><text x="306" y="366" font-family="Arial" font-size="10" fill="#9aa4b3">按时间聚合 · 请求数</text><path d="M320 555H970M320 500H970M320 445H970M320 390H970" stroke="#eef1f5" stroke-dasharray="3 4"/><path d="M330 525 C390 510 420 532 480 475 S570 460 620 485 S710 410 760 428 S850 390 960 405" fill="none" stroke="#7181f2" stroke-width="3"/><text x="1044" y="345" font-family="Arial" font-size="13" font-weight="bold" fill="#29364d">系统健康</text><g font-family="Arial" font-size="11" fill="#59677d"><circle cx="1060" cy="391" r="5" fill="#24a579"/><text x="1076" y="395">API 服务</text><text x="1365" y="395" text-anchor="end" fill="#24a579">正常</text><path d="M1044 415h340" stroke="#eef1f5"/><circle cx="1060" cy="444" r="5" fill="#24a579"/><text x="1076" y="448">数据库</text><text x="1365" y="448" text-anchor="end" fill="#24a579">正常</text><path d="M1044 468h340" stroke="#eef1f5"/><circle cx="1060" cy="497" r="5" fill="#d6a34c"/><text x="1076" y="501">模型引擎</text><text x="1365" y="501" text-anchor="end" fill="#b98536">需关注</text><path d="M1044 521h340" stroke="#eef1f5"/><circle cx="1060" cy="550" r="5" fill="#24a579"/><text x="1076" y="554">任务队列</text><text x="1365" y="554" text-anchor="end" fill="#24a579">正常</text></g><rect x="282" y="640" width="1126" height="210" rx="13" fill="#fff" stroke="#e7ebf1"/><text x="306" y="676" font-family="Arial" font-size="13" font-weight="bold" fill="#29364d">最近异常与待处理</text><text x="306" y="719" font-family="Arial" font-size="11" fill="#68758a">模型引擎健康检查需要关注</text><rect x="1245" y="701" width="130" height="29" rx="7" fill="#f5f6fa"/><text x="1273" y="720" font-family="Arial" font-size="10" fill="#68758a">查看诊断 →</text><path d="M306 746h1078" stroke="#eef1f5"/><text x="306" y="780" font-family="Arial" font-size="11" fill="#68758a">最近一次备份校验已完成</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="后台运行与诊断深色设计稿">
+  <defs><style>.t { font-family: Inter, "PingFang SC", "Microsoft YaHei", Arial, sans-serif; } .sb { font-weight: 600; } .b { font-weight: 700; }</style></defs>
+  <rect width="1440" height="900" fill="#F5F7FA"/>
+  <rect width="250" height="900" fill="#141F33"/>
+  <path d="M250 0v900M250 82h1190" stroke="#E7EBF1"/>
+
+  <rect x="18" y="18" width="34" height="34" rx="9" fill="#5266DA"/>
+  <path d="M28 35h14m-7-7v14" stroke="#FFFFFF" stroke-width="1.7"/>
+  <text x="64" y="35" class="t b" font-size="13" fill="#E8EDF6">WORKBENCH</text>
+  <text x="64" y="50" class="t" font-size="11" fill="#B7C2D3">ADMIN CONSOLE</text>
+
+  <rect x="12" y="90" width="226" height="30" rx="7" fill="#242D4A"/>
+  <g class="t" font-size="12">
+    <text x="44" y="109" font-weight="600" fill="#A7B1FF">运行与诊断</text>
+    <text x="44" y="153" fill="#B7C2D3">模型中心</text>
+    <text x="44" y="197" fill="#B7C2D3">模型接入与路由</text>
+    <text x="44" y="241" fill="#B7C2D3">AI 能力中心</text>
+    <text x="44" y="285" fill="#B7C2D3">知识与内容资产</text>
+    <text x="44" y="329" fill="#B7C2D3">用户与协作</text>
+    <text x="44" y="373" fill="#B7C2D3">门户、安全与接入</text>
+    <text x="44" y="417" fill="#B7C2D3">系统运维</text>
+  </g>
+
+  <g stroke="#A7B1FF" stroke-width="1.5" fill="none">
+    <path d="M24 103l6 6-6 6-6-6z"/>
+  </g>
+  <g stroke="#8794A8" stroke-width="1.5" fill="none">
+    <path d="M26 141l8-4 8 4v10l-8 4-8-4z"/>
+    <path d="M24 187h5m5 0h5M34 181v12M28 193l6-6"/>
+    <path d="M25 229l3 5 5 2-5 2-3 5-3-5-5-2 5-2z"/>
+    <path d="M24 269h5v5h-5zM32 269h5v5h-5zM24 277h5v5h-5zM32 277h5v5h-5z"/>
+    <circle cx="30" cy="319" r="4"/><path d="M24 331c0-4 12-4 12 0"/>
+    <path d="M30 357l8 3v5c0 4-4 6-8 6-4 0-8-2-8-6v-5z"/>
+    <path d="M30 399c-3 0-6 3-6 6s3 6 6 6 6-3 6-6-3-6-6-6zM25 405h10"/>
+  </g>
+
+  <rect x="12" y="798" width="226" height="66" rx="10" fill="#1B2433"/>
+  <circle cx="34" cy="828" r="14" fill="#2A3547"/>
+  <text x="34" y="833" class="t b" font-size="11" text-anchor="middle" fill="#B7C2D3">A</text>
+  <text x="57" y="824" class="t" font-size="12" fill="#E8EDF6">管理员</text>
+  <text x="57" y="841" class="t" font-size="11" fill="#8794A8">admin · 完全访问</text>
+
+  <text x="282" y="39" class="t" font-size="12" fill="#657184">控制台　/　运行与诊断</text>
+  <rect x="1024" y="20" width="236" height="34" rx="9" fill="#FFFFFF" stroke="#E7EBF1"/>
+  <path d="M1040 37a6 6 0 1 0 0.1 0" stroke="#8794A8" stroke-width="1.4" fill="none"/>
+  <text x="1056" y="41" class="t" font-size="11" fill="#657184">搜索功能、页面或数据</text>
+
+  <text x="282" y="116" class="t b" font-size="23" fill="#141F33">运行与诊断</text>
+  <text x="282" y="141" class="t" font-size="11" fill="#657184">查看服务健康、请求表现与资源使用情况</text>
+  <rect x="1260" y="94" width="120" height="34" rx="8" fill="#FFFFFF" stroke="#E7EBF1"/>
+  <text x="1278" y="116" class="t" font-size="11" fill="#4A5A72">最近 24 小时</text>
+  <path d="M1362 110l4 4 4-4" stroke="#8794A8" stroke-width="1.4" fill="none"/>
+
+  <rect x="282" y="154" width="696" height="40" rx="9" fill="#FFFFFF" stroke="#E7EBF1"/>
+  <rect x="290" y="160" width="116" height="28" rx="7" fill="#EEF1FF"/>
+  <text x="309" y="179" class="t b" font-size="11" fill="#4F5FD1">运行总览</text>
+  <text x="430" y="179" class="t" font-size="11" fill="#4A5A72">调用日志</text>
+  <text x="540" y="179" class="t" font-size="11" fill="#4A5A72">系统诊断</text>
+  <text x="650" y="179" class="t" font-size="11" fill="#4A5A72">资源监控</text>
+  <text x="762" y="179" class="t" font-size="11" fill="#657184">最近访问 · 运行与诊断</text>
+
+  <g fill="#FFFFFF" stroke="#E7EBF1">
+    <rect x="282" y="214" width="258" height="112" rx="12"/>
+    <rect x="562" y="214" width="258" height="112" rx="12"/>
+    <rect x="842" y="214" width="258" height="112" rx="12"/>
+    <rect x="1122" y="214" width="258" height="112" rx="12"/>
+  </g>
+  <g class="t">
+    <text x="302" y="244" font-size="11" fill="#657184">今日请求</text>
+    <text x="302" y="285" font-size="29" font-weight="700" fill="#141F33">12,480</text>
+    <text x="302" y="305" font-size="11" fill="#1D7755">↑ 12% 对比昨日</text>
+    <text x="582" y="244" font-size="11" fill="#657184">请求成功率</text>
+    <text x="582" y="285" font-size="29" font-weight="700" fill="#141F33">99.2%</text>
+    <text x="582" y="305" font-size="11" fill="#1D7755">↑ 0.3% 本周</text>
+    <text x="862" y="244" font-size="11" fill="#657184">平均延迟</text>
+    <text x="862" y="285" font-size="29" font-weight="700" fill="#141F33">1.8s</text>
+    <text x="862" y="305" font-size="11" fill="#4A5A72">P95 3.4s</text>
+    <text x="1142" y="244" font-size="11" fill="#657184">服务状态</text>
+    <text x="1142" y="285" font-size="29" font-weight="700" fill="#1D7755">正常</text>
+    <text x="1142" y="305" font-size="11" fill="#4A5A72">8 项检查 · 2 分钟前</text>
+  </g>
+
+  <rect x="282" y="350" width="660" height="300" rx="12" fill="#FFFFFF" stroke="#E7EBF1"/>
+  <text x="302" y="378" class="t b" font-size="12" fill="#141F33">请求趋势</text>
+  <text x="302" y="396" class="t" font-size="11" fill="#657184">按时间聚合 · 请求数</text>
+  <path d="M310 430h600M310 480h600M310 530h600M310 580h600" stroke="#EEF1F5"/>
+  <path d="M330 560C420 540 450 470 500 468C560 465 600 500 680 500C760 500 800 455 860 448C900 444 930 452 960 450" stroke="#8998FF" stroke-width="2" fill="none"/>
+  <path d="M510 470l12 4 12-2 12 6 12-3 12 5 12-2 12 4 12-5 12 3 12-4 12 2 12-3 12 1 12-2" stroke="#55C99A" stroke-width="1.6" fill="none"/>
+  <g class="t" font-size="11" fill="#657184">
+    <text x="330" y="620">00:00</text><text x="490" y="620">06:00</text><text x="650" y="620">12:00</text><text x="810" y="620">18:00</text><text x="960" y="620" text-anchor="end">24:00</text>
+  </g>
+
+  <rect x="962" y="350" width="418" height="300" rx="12" fill="#FFFFFF" stroke="#E7EBF1"/>
+  <text x="982" y="378" class="t b" font-size="12" fill="#141F33">系统健康</text>
+  <text x="982" y="396" class="t" font-size="11" fill="#657184">最近检查结果 · 8 项</text>
+  <g class="t" font-size="11">
+    <rect x="982" y="412" width="378" height="42" rx="8" fill="#F4F6FA"/>
+    <text x="994" y="429" fill="#4A5A72">推理服务</text><text x="1330" y="429" text-anchor="end" fill="#1D7755">正常 · p95 1.2s</text>
+    <text x="994" y="446" fill="#657184">Qwen 2.5 7B · 本机</text>
+    <rect x="982" y="462" width="378" height="42" rx="8" fill="#F4F6FA"/>
+    <text x="994" y="479" fill="#4A5A72">数据库</text><text x="1330" y="479" text-anchor="end" fill="#1D7755">正常 · 12ms</text>
+    <text x="994" y="496" fill="#657184">连接池 18/40</text>
+    <rect x="982" y="512" width="378" height="42" rx="8" fill="#F4F6FA"/>
+    <text x="994" y="529" fill="#4A5A72">向量索引</text><text x="1330" y="529" text-anchor="end" fill="#8C5D1A">需关注 · 1 个待重建</text>
+    <text x="994" y="546" fill="#657184">资料库 3,240 块</text>
+    <rect x="982" y="562" width="378" height="42" rx="8" fill="#F4F6FA"/>
+    <text x="994" y="579" fill="#4A5A72">存储与备份</text><text x="1330" y="579" text-anchor="end" fill="#1D7755">正常 · 2 小时前</text>
+    <text x="994" y="596" fill="#657184">可用 128 GB</text>
+  </g>
+
+  <rect x="282" y="666" width="660" height="220" rx="12" fill="#FFFFFF" stroke="#E7EBF1"/>
+  <text x="302" y="694" class="t b" font-size="12" fill="#141F33">最近异常</text>
+  <text x="302" y="712" class="t" font-size="11" fill="#657184">仅显示错误与告警，不含成功事件</text>
+  <g class="t" font-size="11">
+    <text x="302" y="744" fill="#8C5D1A">向量索引重建缓慢</text><text x="912" y="744" text-anchor="end" fill="#657184">12:42</text>
+    <text x="302" y="762" fill="#4A5A72">kb / product-docs · 已重试 2 次</text>
+    <text x="302" y="798" fill="#B84149">模型引擎健康检查失败</text><text x="912" y="798" text-anchor="end" fill="#657184">11:18</text>
+    <text x="302" y="816" fill="#4A5A72">Qwen 2.5 7B · 连接超时 30s</text>
+    
+  </g>
+
+  <rect x="962" y="666" width="418" height="220" rx="12" fill="#FFFFFF" stroke="#E7EBF1"/>
+  <text x="982" y="694" class="t b" font-size="12" fill="#141F33">待处理</text>
+  <text x="982" y="712" class="t" font-size="11" fill="#657184">需要管理员动作的条目</text>
+  <g class="t" font-size="11">
+    <rect x="982" y="728" width="378" height="50" rx="8" fill="#F4F6FA"/>
+    <text x="994" y="746" fill="#141F33">重建向量索引</text><text x="1330" y="746" text-anchor="end" fill="#8C5D1A">高</text>
+    <text x="994" y="764" fill="#657184">影响检索质量 · 约 4 分钟</text>
+    <rect x="982" y="786" width="378" height="50" rx="8" fill="#F4F6FA"/>
+    <text x="994" y="804" fill="#141F33">检查模型引擎配置</text><text x="1330" y="804" text-anchor="end" fill="#8C5D1A">中</text>
+    <text x="994" y="822" fill="#657184">连接超时 · 仅影响单个模型</text>
+  </g>
+</svg>

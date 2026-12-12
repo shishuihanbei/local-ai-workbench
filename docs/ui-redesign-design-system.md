@@ -3,6 +3,11 @@
 > 文档性质：UI/UX 设计基线与可实施视觉规格；不是已完成的前端代码，也不是运行截图。
 > 对应功能整合规格：[backend-frontend-integration-spec.md](./backend-frontend-integration-spec.md)
 > 代码审计基线：main @ e86b8257bd36e45b26378a4afc0962f4aee6ca82
+> 审阅报告：[ui-redesign-review-report.md](./ui-redesign-review-report.md)
+> 页面覆盖：[ui-redesign-page-coverage.md](./ui-redesign-page-coverage.md)
+> 组件矩阵：[ui-redesign-component-matrix.md](./ui-redesign-component-matrix.md)
+> 实施计划：[ui-redesign-implementation-plan.md](./ui-redesign-implementation-plan.md)
+> 风险登记：[ui-redesign-risk-register.md](./ui-redesign-risk-register.md)
 
 ## 1. 总体设计方向
 
@@ -21,7 +26,7 @@
 |---|---|---|
 | 核心目标 | 完成对话、文件和任务 | 配置、观察、管理和排障 |
 | 视觉密度 | 中低，强调专注 | 中高，强调扫描效率 |
-| 主导航 | 对话、工作台、能力中心、最近任务 | 8 个业务工作区 + 子导航 |
+| 主导航 | 对话、工作台、更多（能力发现）；最近任务在工作台内 | 8 个业务工作区 + 子导航 |
 | 主要布局 | 会话侧栏 + 对话主区 + 辅助面板 | 工作区侧栏 + 页面头部 + 内容区 |
 | 核心控件 | Composer、消息、模型选择、抽屉 | 数据表、筛选器、配置表单、状态面板 |
 
@@ -38,18 +43,44 @@
 | --ui-surface-2 | #F8FAFD | #1D2737 | 次级面板/输入区 |
 | --ui-text | #202B3D | #E8EDF6 | 主文字 |
 | --ui-text-2 | #59677C | #B7C2D3 | 次级文字 |
-| --ui-muted | #8B96A8 | #8794A8 | 辅助文字 |
+| --ui-muted | #657184 | #8794A8 | 辅助文字 |
 | --ui-border | #E5EAF1 | #2A3547 | 分隔/边框 |
-| --ui-brand | #6678EE | #8998FF | 品牌强调 |
-| --ui-brand-strong | #5266DA | #A7B1FF | 主按钮/焦点 |
+| --ui-brand | #6678EE | #8998FF | 品牌装饰、大字号强调、图形 |
+| --ui-brand-strong | #5266DA | #A7B1FF | 主按钮底色/焦点 |
+| --ui-brand-ink | #4F5FD1 | #A7B1FF | 白底/浅底上的品牌文字与链接 |
 | --ui-brand-soft | #EEF1FF | #242D4A | 选中背景 |
-| --ui-success | #21865F | #55C99A | 成功 |
-| --ui-warning | #A87527 | #E4B765 | 警告 |
-| --ui-danger | #C34D55 | #F07B83 | 危险 |
-| --ui-info | #3976B8 | #79B5F0 | 信息 |
+| --ui-success | #1D7755 | #55C99A | 成功 |
+| --ui-warning | #8C5D1A | #E4B765 | 警告 |
+| --ui-danger | #B84149 | #F07B83 | 危险 |
+| --ui-info | #2F6BA8 | #79B5F0 | 信息 |
 
 - 状态色必须配合文字/图标，不得只靠颜色表达。
-- Light/Dark 两套主题以 WCAG 2.2 AA 为对比度目标：普通文本至少 4.5:1，大文本至少 3:1。
+- Light/Dark 两套主题以 WCAG 2.2 AA 为对比度目标：普通文本至少 4.5:1，大文本至少 3:1，界面边界/图形至少 3:1。
+- `--ui-brand` 不作为 13–16px 白底正文颜色；白底正文链接统一用 `--ui-brand-ink`，主按钮用 `--ui-brand-strong` 配白字。
+- 以下对比度按 WCAG 2.2 相对亮度公式实测（2026-12-12，sRGB）：
+
+| 组合 | 对比度 | 结论 |
+|---|---:|---|
+| Light text / bg | 13.28:1 | 通过 |
+| Light text-2 / surface | 5.74:1 | 通过 |
+| Light muted / surface | 4.94:1 | 通过（辅助文字 11–12px） |
+| Light muted / surface-2 | 4.73:1 | 通过 |
+| Light brand-ink / surface | 5.40:1 | 通过 |
+| White / brand-strong | 4.92:1 | 通过（主按钮） |
+| Dark text / bg | 15.69:1 | 通过 |
+| Dark text-2 / surface | 9.19:1 | 通过 |
+| Dark muted / surface | 5.38:1 | 通过 |
+| Dark brand-strong / brand-soft | 6.70:1 | 通过 |
+| Light success / surface | 5.49:1 | 通过 |
+| Light warning / surface | 5.68:1 | 通过 |
+| Light danger / surface | 5.40:1 | 通过 |
+| Light info / surface | 5.54:1 | 通过 |
+| Dark success / surface | 8.04:1 | 通过 |
+| Dark warning / surface | 8.86:1 | 通过 |
+| Dark danger / surface | 6.19:1 | 通过 |
+| Dark info / surface | 7.62:1 | 通过 |
+
+- `#8B96A8` 白底仅 2.99:1、`#6678EE` 白底仅 3.83:1，均不得继续作为小字号文字色。若实现中改回旧值，视为对比度回归。
 - 主题切换保留用户手动选择，尊重系统偏好，避免首屏闪白。
 - 先盘点两个 CSS 文件的级联关系和旧组件依赖，不可只追加高优先级覆盖规则。
 
@@ -61,31 +92,36 @@
 | 页面标题 | 22–26px / 600–700 |
 | 区块标题 | 14–16px / 600 |
 | 正文 | 后台 13–14px；用户端 14–16px |
-| 辅助信息 | 11–12px；关键说明不得过小 |
+| 辅助信息 | 11–12px；关键说明不得过小，禁止 9/10px 正文/说明 |
 | 间距 | 4 / 8 / 12 / 16 / 20 / 24 / 32 / 40 / 48px |
 | 圆角 | 控件 8–10px；面板 12–16px；大容器 18–22px |
 | 控件高度 | 桌面 36–40px；移动触控目标至少 44px |
 | 阴影 | 仅浮层/抽屉使用；普通卡片优先边框分层 |
-| 图标 | 16/18/20px 线性图标，同一语义同一图标 |
+| 图标 | 16/18/20px 线性图标，同一语义同一图标；静态 SVG 中的字符占位不得进入实现 |
 
 ## 3. 用户前端 UI
 
 ### 3.1 信息架构
-- 一级入口：对话、工作台、能力中心、最近任务。
+- 一级入口：对话、工作台、更多（能力发现）。最近任务、任务、文件属于工作台子视图，不单独做一级入口。
 - 会话历史属于对话列表，不与工作台任务混在一起。
-- 能力中心聚合技能、资料库、知识库、联网和工具；区分“本条对话临时启用”与“账户级配置”。
+- “更多”聚合技能、资料库、知识库、联网和工具；区分“本条对话临时启用”与“账户级配置”。
 - 协作、公告、工单、分享按权限放在更多/账户区域，不挤占聊天输入区。
 - 账户设置按账号安全、对话偏好、模型/API、知识与记忆、外观、数据管理分组。
 - 代码模式可预留入口；OpenCode P1 未获授权和运行验收前必须隐藏或禁用，不得展示假功能。
+- 信息架构必须与功能整合规格一致：保留现有“更多”作为能力发现入口，不新增“能力中心”一级页面；`最近任务` 归入工作台的“任务/最近”子视图，不单独占用一级导航。
+- “对话 / 工作 / 代码”是对话模式切换，不与左侧工作空间导航混为同一级。
 
 ### 3.2 主对话桌面布局
 
 ![用户端对话工作区设计稿](./ui-mockups/user-chat-workspace.svg)
 
 - 左侧导航建议 260–280px，可折叠；顶部品牌区和新建对话清晰。
-- 主内容最大宽度建议 820–900px，长消息阅读不随超宽屏无限拉伸。
+- 主内容最大宽度建议 820–900px，长消息阅读不随超宽屏无限拉伸；本设计稿按 820px 执行。
 - 空状态提供欢迎语、常用任务卡和最近能力入口。
-- Composer 固定在主内容底部安全区域，包含附件、模型、能力和发送。
+- Composer 固定在主内容底部安全区域。常驻控件只保留：输入框、附件、模型、能力、发送/停止；语音放在输入框次操作区，不重复占一行。
+- “能力”弹层统一承载技能、资料库、通用助手、深度增强、强制联网、输出格式；“更多”菜单不再另做一套同义入口。
+- Composer 上方持续显示真实启用状态：当前模型、通用助手、已选资料数、联网状态、附件数；状态来自实际选择/API，不显示模板默认值。
+- 模型选择必须显示本地/云端、能力标签（工具、视觉、长上下文）和不可用原因；不得只显示“模型”两个字。
 - 工作台/设置采用统一抽屉容器，统一尺寸、关闭方式和焦点管理。
 - 消息区显示流式状态、停止生成、重试、复制、编辑、错误原因和上下文状态；状态必须来自真实 API/事件。
 
@@ -113,20 +149,22 @@
 ## 4. 管理控制台 UI
 
 ### 4.1 8 个业务工作区
-1. 运行与诊断
-2. 模型中心
-3. 模型接入与路由
-4. AI 能力中心
-5. 知识与内容资产
-6. 用户与协作
-7. 门户、安全与接入
-8. 系统运维
 
-左侧只显示工作区；进入后顶部显示子导航。搜索、Ctrl/Cmd+K、收藏和最近访问共用同一份导航元数据。
+| 工作区 | 首页 | 子视图（旧页签 ID 保留） |
+|---|---|---|
+| 运行与诊断 | 运行总览 | 运行总览 `overview`、调用日志 `requests`、系统诊断 `diagnose`、资源监控 `perf` |
+| 模型中心 | 模型仓库 | 模型仓库 `models`、下载任务 `downloads`、引擎与部署 `deploy`、多机算力池 `cluster` |
+| 模型接入与路由 | 模型供应商 | 模型供应商 `providers`、模型路由 `routes`、智能路由 `smart` |
+| AI 能力中心 | 智能体管理 | 智能体 `agents`、技能 `skills`、工具与媒体 `tools`、助手预设 `presets`、提示词 `prompts`、扩展市场 `market`、插件 `plugins` |
+| 知识与内容资产 | 知识库管理 | 知识库 `kb`、资料库 `library`、长期记忆 `memory`、附件解析 `parsing` |
+| 用户与协作 | 用户管理 | 用户 `users`、组织成员 `partners`、团队 `squads`、公告 `announcements`、工单 `tickets`、对话分享 `conv-shares` |
+| 门户、安全与接入 | 品牌与外观 | 品牌外观 `org`、前台配置 `front`、内容安全 `moderation`、登录认证 `auth`、API 接入 `api`、网络接入 `network`、联网检索 `websearch` |
+| 系统运维 | 备份与恢复 | 备份恢复 `backup`、操作审计 `audit`、数据库 `database`、程序分发包 `share` |
 
-![后台运行总览设计稿](./ui-mockups/admin-overview.svg)
-
-![后台模型中心设计稿](./ui-mockups/admin-model-center.svg)
+- 左侧只显示工作区；进入后顶部显示子导航。每个工作区必须有首页、说明、子导航、主操作和状态说明。
+- 搜索、Ctrl/Cmd+K、最近访问共用同一份导航元数据。当前产品没有“收藏”数据模型，本设计不新增收藏；若后续要做，必须先有服务端持久化、权限过滤和兼容方案。
+- 工作区不新增第 40 个一级业务页签；旧 39 个 ID 是不可删除的稳定路由标识。
+- 工作区侧栏不重复显示全部子页签；当前项在顶部子导航中高亮，侧栏仅显示工作区。
 
 ### 4.2 页面模板
 
@@ -153,26 +191,36 @@
 - 审计日志只读，不提供普通修改/删除操作。
 
 ### 4.4 39 个旧页签兼容
-- nav-map.js 的 39 个 ID 必须保留；旧 URL hash 仍能打开对应子视图。
-- 原页签名称保留为搜索别名；收藏、权限键、TAB_MODULES、ADMIN_PATH_PERMISSIONS 不得丢失。
-- 工作区导航是新展示层，旧 ID 是稳定路由标识。
+- `nav-map.js` 的 39 个 ID 必须保留；旧 URL hash 仍能打开对应子视图。
+- 规范路由仍为 `#<tab-id>`（如 `#models`、`#conv-shares`）。工作区只是视觉容器，不另造一套必须依赖的新 URL；如需层级化展示，只允许内部映射并在 `hashchange` 时归一化回旧 ID。
+- 原页签名称保留为搜索别名；`TAB_MODULES`、`ADMIN_PATH_PERMISSIONS`、`wb_console_recent_tabs` 本地键和命令面板命中结果不得丢失。
+- 工作区导航是新展示层，旧 ID 是稳定路由标识。未知 hash 回退到有权限的首个页，不显示空白页。
 - 不新增第 40 个一级业务页签；新工作区是导航容器，不删除原子能力。
+- 不允许因整合扩大权限：隐藏子导航不等于授权；所有写操作仍由服务端 `ADMIN_PATH_PERMISSIONS` + 角色校验执行。
 - 不因 UI 合并删除 API、数据库表、字段、历史数据或审计记录。
 
 ## 5. 共用组件规范
 
 必须统一 Button、Input/Select/Textarea、Search/FilterBar、Tabs/Breadcrumb、DataTable、StatusPill、EmptyState/Skeleton/ErrorState、Drawer/Dialog、Toast/InlineNotice、ConfirmDanger、SecretField、TaskProgress。
 
-- 按钮状态：default / hover / focus / active / disabled / loading。
-- 表单错误贴近字段；长任务显示真实进度；危险操作用确认对话框。
-- 对话框需管理焦点，Esc 关闭后焦点返回触发控件。
+用户端还必须统一：ModelPicker、Composer、AttachmentTray、CapabilityPopover、ConversationItem、MessageActions、WorkbenchTaskCard。
+管理端还必须统一：WorkspaceTabs、ResourceCard/List、DetailDrawer、EditorForm、TaskState、PermissionMatrix、MaintenanceWizard。
+
+- 按钮状态：default / hover / focus / active / disabled / loading。loading 时禁止重复提交，文案保持动作语义。
+- `ConfirmDanger` 必须显示对象名、影响范围、是否可恢复和取消路径；不得用 `window.confirm` 或一闪而过的 toast 代替。
+- 对话框/抽屉需管理焦点：打开聚焦首控件，Tab 不逃逸，Esc 关闭后焦点返回触发控件；危险操作默认焦点在“取消”。
+- 表单错误贴近字段；长任务显示真实进度、更新时间、阶段和失败原因；未知状态显示“未知”，不得伪造 0% 或成功。
+- SecretField 只显示掩码；创建时说明“仅显示一次”，关闭后不可回读明文；复制动作给明确反馈。
+- 表格必须有排序/筛选/分页/空态/加载/错误/行操作；窄屏切卡片或允许横向滚动，不隐藏关键列。
 - 图标按钮必须有 accessible name；键盘可操作所有导航和动作。
 - 焦点轮廓可见；颜色对比达到 WCAG 2.2 AA 目标。
 - 尊重 prefers-reduced-motion；触屏操作不依赖 hover。
+- 字符图标（`◉`、`▦`、`✧`、`♙` 等）只允许作为线框占位，U1 必须替换为统一线性 SVG 图标集，同一语义只保留一个图标。
 
 ## 6. 技术约束
 - 保持当前静态 HTML + CSS + JavaScript ES modules；不擅自引入 React/Vue/Vite/Node 构建链。
-- 设计令牌集中管理；先做组件盘点和 CSS cascade 清理，禁止无限追加覆盖规则。
+- 现状有 4 个主样式文件：`frontend/app.css`（1715 行）、`frontend/app.ui.css`（1179 行）、`backend/console/console.css`（3165 行）、`backend/console/console-ui.css`（775 行）。四者各自定义 token，`console-ui.css` 还把一批旧变量别名到 `--ui-*`；必须先做变量所有权和级联审计，禁止继续追加覆盖规则。
+- 设计令牌集中管理：建议新增 `frontend/ui/tokens.css` 作为两端唯一 token 源，旧变量只保留兼容别名；用户端 `app.css`/`app.ui.css` 与控制台 `console.css`/`console-ui.css` 只允许引用 token，不再各自定义同名值。具体文件位置在 U1 入口评审时确认，不能靠复制第三套。
 - 保持 API、关键 DOM ID、事件委托、hash 导航和资源加载顺序兼容；改 ID 前做全仓引用审计。
 - 控制台导航元数据只有一个权威来源；不复制 8 套菜单数组。
 - 用户端与控制台主题分别持久化，但令牌语义一致。
@@ -182,7 +230,7 @@
 ## 7. 实施顺序与验收
 
 ### U0 设计确认
-确认品牌色、主题默认值、移动端导航；核对本设计稿与功能整合规格。
+确认品牌色、主题默认值、移动端导航；核对本设计稿与功能整合规格。进入 U1 前必须完成：浅色/深色/手机用户端基线与后台深色基线确认、Composer 控件归属确认、8 工作区子导航确认、旧 hash 归一化确认、token 所有权确认。任一未确认，U1 只能做隔离样式实验，不得合并主分支。
 
 ### U1 设计系统
 建立 tokens、按钮/输入/状态/表格/弹层/空态；验证 Light/Dark、键盘、对比度和窄屏。
@@ -194,15 +242,16 @@
 按页面模板迁移 39 页签；每页完成 API/权限/状态/错误/审计矩阵，不允许只换 CSS。
 
 ### U4 用户端
-先主对话与 Composer，再会话、工作台、能力中心、设置和协作；覆盖桌面、平板、手机。
+先主对话与 Composer，再会话、工作台、“更多”能力面板、设置和协作；覆盖桌面、平板、手机。
 
 ### U5 回归门禁
 自动化测试、关键路径手工测试、视觉回归；未执行项目必须标为未验证。旧 URL、权限、API、数据和深色主题通过后才可合并。
 
 ### 验收清单
-- [ ] 用户端桌面/平板/手机主路径可用。
-- [ ] Light/Dark 对比度通过。
-- [ ] 后台 8 工作区清晰，39 个旧 ID 全部兼容。
+- [ ] 用户端桌面/平板/手机主路径可用（含深色）。
+- [ ] Light/Dark 对比度通过（以本文件实测表为最低门槛）。
+- [ ] 后台 8 工作区清晰，39 个旧 ID 与旧 hash 全部兼容。
+- [ ] 每个工作区有子导航和首页，且不新增第 40 个一级页签。
 - [ ] 页面模板一致，列表/表单/详情/任务状态统一。
 - [ ] 所有按钮都有真实动作，失败时不显示成功。
 - [ ] 服务端权限、CSRF、审计和危险操作确认保持有效。
@@ -212,11 +261,10 @@
 - [ ] 测试与视觉回归报告基于实际执行结果。
 
 ## 8. 设计稿资产
-- [用户端对话工作区](./ui-mockups/user-chat-workspace.svg)
-- [后台运行总览](./ui-mockups/admin-overview.svg)
-- [后台模型中心](./ui-mockups/admin-model-center.svg)
+- 用户端：[浅色桌面](./ui-mockups/user-chat-workspace.svg)、[深色桌面](./ui-mockups/user-chat-workspace-dark.svg)、[浅色手机](./ui-mockups/user-chat-mobile.svg)
+- 后台：[运行与诊断浅色](./ui-mockups/admin-overview.svg)、[运行与诊断深色](./ui-mockups/admin-overview-dark.svg)、[模型中心](./ui-mockups/admin-model-center.svg)
 
-SVG 是结构和视觉方向示意，不是当前产品截图；示意数据不可在实施中伪装成真实运行数据。
+SVG 是结构和视觉方向示意，不是当前产品截图；示意数据不可在实施中伪装成真实运行数据。当前视觉稿覆盖用户端对话空态和后台 2 个工作区；其余用户流程与 6 个工作区以本文件的 7 类页面模板和组件契约表达，正式重构前需按 `ui-redesign-page-coverage.md` 补齐页面级验收稿。
 
 ## 9. 与功能整合规格的关系
 本文件定义界面视觉、布局和交互反馈；backend-frontend-integration-spec.md 定义功能整合、API/权限/数据兼容。两份文件必须一起执行，不能只完成视觉层而遗漏业务逻辑。
