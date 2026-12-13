@@ -1109,7 +1109,7 @@
     box.className = "kb-cite-viewer";
     box.innerHTML = `<div class="kb-cite-card" role="dialog" aria-modal="true" aria-label="引用原文">
       <header><div class="kb-cite-title">${esc(title || "引用原文")}</div>
-        <button type="button" class="kb-cite-close" aria-label="关闭">×</button></header>
+        <button type="button" class="kb-cite-close" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg></button></header>
       <div class="kb-cite-meta"></div>
       <div class="kb-cite-body"><pre class="kb-cite-loading">加载中…</pre></div>
       <footer>
@@ -1144,7 +1144,7 @@
     closeImagePreview();
     const box = document.createElement("div");
     box.className = "img-viewer";
-    box.innerHTML = `<button type="button" class="img-viewer-close" aria-label="关闭">×</button>
+    box.innerHTML = `<button type="button" class="img-viewer-close" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg></button>
       <img src="${esc(src)}" alt="${esc(name || "图片")}">
       <div class="img-viewer-name">${esc(name || "图片")}</div>`;
     box.addEventListener("click", (ev) => {

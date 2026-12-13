@@ -448,6 +448,15 @@ if CONSOLE_DIR.exists():
     app.mount("/console", StaticFiles(directory=str(CONSOLE_DIR), html=True), name="console")
 
 
+@app.get("/ui/tokens.css", include_in_schema=False)
+async def design_tokens():
+    """唯一设计 Token 源：即使用户前端未挂载，控制台也能加载。"""
+    path = FRONTEND_DIR / "ui" / "tokens.css"
+    if not path.is_file():
+        return JSONResponse({"detail": "缺少 frontend/ui/tokens.css"}, status_code=404)
+    return FileResponse(path, media_type="text/css",
+                        headers={"Cache-Control": "no-cache, max-age=0"})
+
 @app.get("/chat/{conversation_id}")
 async def frontend_chat(conversation_id: int):
     """让对话有可收藏、可分享的地址：/chat/123 直接打开同一段对话。"""

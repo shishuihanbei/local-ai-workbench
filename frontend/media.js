@@ -276,7 +276,7 @@
     mask.className = "media-dialog-mask";
     mask.innerHTML = `<div class="media-dialog" role="dialog" aria-label="${esc(title)}">
       <div class="media-dialog-head"><b>${esc(title)}</b>
-        <button type="button" class="media-dialog-x" data-close aria-label="关闭">×</button></div>
+        <button type="button" class="media-dialog-x" data-close aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg></button></div>
       ${inner}</div>`;
     mask.addEventListener("click", (ev) => {
       if (ev.target === mask || ev.target.closest("[data-close]")) closeDialog();

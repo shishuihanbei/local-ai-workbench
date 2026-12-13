@@ -117,7 +117,7 @@
    return `<button type="button" class="pick-row ${idx === S.pick.idx ? "active" : ""} ${already ? "on" : ""}" data-ct-pick="${idx}">
      <span class="pick-mark ${item.kind === "lib" ? "lib" : ""}">${item.kind === "lib" ? "料" : "库"}</span>
      <span class="pick-copy"><b>${esc(item.title)}</b><em>${esc(tag)} · ${Number(item.chars || 0).toLocaleString()} 字${already ? " · 已引用" : ""}</em></span>
-     <span class="pick-go">${already ? "✓" : "›"}</span>
+     <span class="pick-go">${already ? '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-right"/></svg>'}</span>
    </button>`;
  }
 

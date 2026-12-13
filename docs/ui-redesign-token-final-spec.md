@@ -4,6 +4,7 @@
 - 唯一 Token 权威：本文件；`ui-redesign-design-system.md` 只作视觉说明
 - 目标：解决 `app.css`、`app.ui.css`、`console-ui.css` 等文件的同名变量、重复 `:root` 和级联冲突
 - 本阶段不修改业务 CSS，只定义实施规则
+- 实施状态（2026-12-13）：`frontend/ui/tokens.css` 已建立并接入用户端/控制台；旧 CSS 中的重复 `:root` 与 Token 块已在本实施分支删除，详见 `ui-redesign-implementation-log.md` 的 UI-01
 
 ## 1. 现状证据
 

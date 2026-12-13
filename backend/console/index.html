@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>管理控制台 · 本地 AI 工作台</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/ui/tokens.css?v=__ASSET_VERSION__&r=tokens">
 <link rel="stylesheet" href="/console/console.css?v=__ASSET_VERSION__">
 <link rel="stylesheet" href="/console/console-ui.css?v=__ASSET_VERSION__">
 <script>
@@ -65,7 +66,7 @@
 <nav class="tabs" id="tabs" hidden>
   <div class="nav-mobile-head">
     <b>全部页面</b>
-    <button class="iconbtn" id="navClose" title="关闭导航" type="button">×</button>
+    <button class="iconbtn" id="navClose" title="关闭导航" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <div class="nav-sticky">
     <label class="nav-search" for="navSearch">
@@ -783,7 +784,7 @@
       <div class="front-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="frontIconTitle">
         <div class="front-modal-head">
           <div><span class="eyebrow">图标自定义</span><h2 id="frontIconTitle">图标库</h2></div>
-          <button class="iconbtn" type="button" data-front-modal-close title="关闭">×</button>
+          <button class="iconbtn" type="button" data-front-modal-close title="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </div>
         <div class="front-modal-body">
           <div class="front-icon-target">
@@ -4352,7 +4353,7 @@ ollama pull qwen2.5:7b
         <span class="guide-kicker">页面使用说明</span>
         <h2 id="guideModalTitle">页面说明</h2>
       </div>
-      <button class="iconbtn guide-close" id="guideModalClose" type="button" title="关闭说明">×</button>
+      <button class="iconbtn guide-close" id="guideModalClose" type="button" title="关闭说明"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
     <div class="guide-dialog-body" id="guideModalBody"></div>
     <footer class="guide-dialog-foot">
@@ -4370,7 +4371,7 @@ ollama pull qwen2.5:7b
         <span class="guide-kicker">在线模型库</span>
         <h2 id="onlineModalTitle">在线找模型</h2>
       </div>
-      <button class="iconbtn guide-close" id="onlineModelClose" type="button" title="关闭">×</button>
+      <button class="iconbtn guide-close" id="onlineModelClose" type="button" title="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
     <div class="guide-dialog-body">
       <div class="online-search-row">
@@ -4393,7 +4394,7 @@ ollama pull qwen2.5:7b
         <span class="guide-kicker">本地模型导入</span>
         <h2 id="importModalTitle">导入本地模型</h2>
       </div>
-      <button class="iconbtn guide-close" id="importModelClose" type="button" title="关闭">×</button>
+      <button class="iconbtn guide-close" id="importModelClose" type="button" title="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
     <div class="guide-dialog-body">
       <p class="import-lead">把你已经在别的盘下好的 <code>.gguf</code> 登记进清单。文件不会被复制或移动，原来通过后台下载的模型也不受影响；哪天把移动硬盘拔了，清单里会提示文件找不到，接回来就能用。</p>
@@ -4436,7 +4437,7 @@ ollama pull qwen2.5:7b
         <h2 id="obWizardTitle">先给这台机器配个合适的模型</h2>
         <p class="obw-lead">硬件体检、部署平台、默认模型都在这儿选好，点一次就开始装；装的时候可以关掉，顶部会显示进度。</p>
       </div>
-      <button class="iconbtn guide-close" id="obWizardClose" type="button" title="最小化，部署继续">×</button>
+      <button class="iconbtn guide-close" id="obWizardClose" type="button" title="最小化，部署继续"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div class="guide-dialog-body obw-body">
       <section class="obw-sec">
@@ -4510,30 +4511,3 @@ ollama pull qwen2.5:7b
 <script type="module" src="/console/boot.js?v=__ASSET_VERSION__"></script>
 </body>
 </html>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
