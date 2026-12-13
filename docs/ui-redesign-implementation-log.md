@@ -187,13 +187,21 @@
 
 截图保存在本机临时目录 `C:\Users\Administrator\AppData\Local\Temp\ui02-shots`，不提交仓库。
 
+### GitHub Actions 与 CI 修复
+
+- 首次 PR #9 CI：`frontend`、`e2e` 通过，`test (3.10)`、`test (3.12)` 失败（`1 failed, 1243 passed, 59 skipped`）。
+- 失败点：`tests/test_thinking_ui.py::test_can_send_while_thinking` 仍断言旧的“生成中直接发送并打断”行为，与 UI-02 的“生成中可输入、不可发送”契约冲突。
+- 修复：将测试改为断言输入框保持可用、发送按钮隐藏、发送入口拒绝，同时保留停止收尾路径；未放宽任何代码行为。
+- 修复提交 `63a17c6`，远端 head `98e7052912ba74554a680d767371b6a3b0dc66fa`；复跑 PR #9 四项检查全部成功。
+
 ### 未执行
 
 - 真实模型生成、流式、停止、重试：未执行。本地 QA 账号当前没有可用模型，发送按钮按设计禁用。
 - 真实附件上传/解析/OCR/移除：未执行；仅验证了上传态代码路径与样式，未上传文件。
 - 语音输入、真机软键盘、`safe-area` 真机表现：未执行。
 - Composer 六态逐态截图：仅覆盖默认、输入、模型不可用、能力面板、已选能力；生成中、上传中、解析失败未做运行时截图。
-- 27 条用户流程回归、pytest、E2E、GitHub Actions CI：未执行。
+- 27 条用户流程运行时回归：未执行。
+- 本地 pytest、E2E、GitHub Actions CI：本机未执行（当前 `.venv` 无 pytest）。GitHub Actions 已在 PR #9 真实执行：`frontend`、`e2e`、`test (3.10)`、`test (3.12)` 4/4 通过；合并后 main 的 `smoke`、`build`、`frontend`、`e2e`、`test (3.10)`、`test (3.12)` 6/6 通过。
 - AA 对比度测量：未执行；仅人工检查浅/深首屏可读性。
 - 智能体选择：QA 账号没有智能体，`#agentWrap` 按真实数据隐藏，未做真实切换。
 - 资料库选择：QA 前台功能未启用资料库，`#libBtn` 按真实开关隐藏，未做真实选择。
@@ -209,8 +217,8 @@
 
 ### 回滚
 
-- 回滚本批次：`git revert <UI-02 commit>`。
-- UI-02 分支独立于 UI-01，回滚不影响已提交的 Token 层。
+- 回滚本批次：`git revert -m 1 546c676392bad73c16ee1debf0fed97be9faf455`，只撤销 UI-02 合并，保留 UI-01 Token 层。
+- UI-02 分支基于 UI-01 的 `7c2ab5c`；回滚 UI-02 不影响已合并的 Token 层与规格文档。
 
 ## 下一批次
 
