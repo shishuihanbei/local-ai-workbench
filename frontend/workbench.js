@@ -1133,7 +1133,12 @@
           return;
         }
         if (Date.now() < deadline) setTimeout(tick, 3000);
-        else if (btn.isConnected) btn.disabled = false;
+        else {
+          if (btn.isConnected) btn.disabled = false;
+          /* 超时不等于失败：以后端状态为准，明确提示仍在运行，避免界面假装完成。 */
+          toast("任务仍在运行（已超过 10 分钟观察窗口），刷新页面会重新读取服务端状态");
+          loadWorkbench().catch(() => {});
+        }
       };
       setTimeout(tick, 4000);
     } catch (e) {

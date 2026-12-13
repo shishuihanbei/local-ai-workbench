@@ -1,7 +1,10 @@
 /* 用户端 · 设置：账号、知识库、资料库、选择器、API、对话、数据、输入布局 | 原 app.js 第 2188–3261 行 */
 "use strict";
   /* ------------------------------------------------------------------ 设置：账号 */
-  async function openSettings(tab = "account") {
+  async function openSettings(tab = "") {
+    if (!tab) {
+      try { tab = localStorage.getItem("wb.drawerTab") || "account"; } catch { tab = "account"; }
+    }
     $("#settingsDrawer").hidden = false;
     selectDrawerTab(tab);
     loadSessions().catch(() => {});
@@ -14,12 +17,14 @@
     const feature = FRONT_TAB_FEATURE[tab];
     if (feature && !frontOn(feature)) tab = "account";
     S.drawerTab = tab;
+    S.chatPrefsDirty = !!S.chatPrefsDirty;
+    try { localStorage.setItem("wb.drawerTab", tab); } catch {}
     $$("#drawerTabs button").forEach((b) => b.classList.toggle("active", b.dataset.dtab === tab));
     $$(".dpanel").forEach((p) => p.classList.toggle("active", p.id === `dpanel-${tab}`));
     if (tab === "account") loadSessions().catch(() => {});
     if (tab === "account") loadIdentities().catch(() => {});
     if (tab === "api") loadApi().catch((e) => toast(e.message));
-    if (tab === "chat") applyChatPrefsToUI(true);
+    if (tab === "chat" && !S.chatPrefsDirty) applyChatPrefsToUI(true, true);
     if (tab === "kb") loadMyKb().catch((e) => toast(e.message));
     if (tab === "library") loadMyLibrary().catch((e) => toast(e.message));
     if (tab === "memory") loadMyMemory().catch((e) => toast(e.message));
@@ -1013,8 +1018,9 @@
   }
 
   /* ------------------------------------------------------------------ 设置：对话 */
-  function applyChatPrefsToUI(includeSystemPrompt = true) {
+  function applyChatPrefsToUI(includeSystemPrompt = true, force = true) {
     if (!S.prefs) return;
+    if (S.chatPrefsDirty && !force) return;
     $("#setTemp").value = S.prefs.temperature;
     $("#tempValue").textContent = Number(S.prefs.temperature).toFixed(1);
     $("#setMaxTokens").value = S.prefs.maxTokens;
@@ -1025,24 +1031,46 @@
     }
   }
 
+  function markChatPrefsDirty() {
+    S.chatPrefsDirty = true;
+    const note = $("#chatPrefsDirty");
+    if (note) note.hidden = false;
+  }
+
   async function saveChatPrefs() {
+    if (S.chatPrefsSaving) return toast("正在保存，请稍候");
     const max = clamp(parseInt($("#setMaxTokens").value, 10) || 2048, 64, 8192);
     const temp = clamp(parseFloat($("#setTemp").value) || 0.7, 0, 1.5);
     const promptText = $("#setSystemPrompt").value.trim();
-    savePrefs({ temperature: temp, maxTokens: max, useKb: $("#setKb").checked });
-    if (S.cid) {
-      try {
+    const btn = $("#saveChatPrefs");
+    const oldText = btn ? btn.textContent : "";
+    S.chatPrefsSaving = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "保存中…";
+    }
+    try {
+      if (S.cid) {
         await api(`/api/chat/conversations/${S.cid}`, { method: "PATCH", body: { system_prompt: promptText } });
         S.convSystemPrompt = promptText;
-      } catch (e) {
-        toast(e.message);
-        return;
       }
-    } else {
-      savePrefs({ systemPrompt: promptText });
+      savePrefs({ temperature: temp, maxTokens: max, useKb: $("#setKb").checked });
+      if (!S.cid) savePrefs({ systemPrompt: promptText });
+      S.chatPrefsDirty = false;
+      const note = $("#chatPrefsDirty");
+      if (note) note.hidden = true;
+      applyChatPrefsToUI(true, true);
+      toast("生成参数已保存");
+    } catch (e) {
+      // 失败时保留用户输入，不回滚表单，也不能先给成功提示。
+      toast(`保存失败：${e.message || "请稍后重试"}`);
+    } finally {
+      S.chatPrefsSaving = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = oldText || "保存参数";
+      }
     }
-    applyChatPrefsToUI(true);
-    toast("生成参数已保存");
   }
 
   function resetChatPrefs() {
@@ -1052,7 +1080,10 @@
     if (S.cid) {
       api(`/api/chat/conversations/${S.cid}`, { method: "PATCH", body: { system_prompt: "" } }).catch(() => {});
     }
-    applyChatPrefsToUI(true);
+    S.chatPrefsDirty = false;
+    const note = $("#chatPrefsDirty");
+    if (note) note.hidden = true;
+    applyChatPrefsToUI(true, true);
     if (fallback) setModel(fallback.key, false);
     toast("已恢复默认");
   }

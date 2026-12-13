@@ -555,6 +555,7 @@
           <label class="checkline tall"><input id="setKb" type="checkbox" checked> 使用本机知识库检索</label>
         </div>
         <label class="field"><span>系统提示词 <em id="sysPromptScope">（用于新对话）</em></span><textarea id="setSystemPrompt" rows="5" placeholder="例如：回答简洁、专业，默认使用简体中文。"></textarea></label>
+        <div class="note-card" id="chatPrefsDirty" hidden>有未保存的修改；切到其他分类不会覆盖，保存成功后才写入。</div>
         <div class="row-end">
           <button class="btn ghost" id="resetChatPrefs">恢复默认</button>
           <button class="btn primary" id="saveChatPrefs">保存</button>

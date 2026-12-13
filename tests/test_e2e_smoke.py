@@ -88,11 +88,13 @@ class _StubUpstream(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "close")
         self.end_headers()
-        for text in REPLY_CHUNKS:
+        slow = "慢速" in json.dumps(req, ensure_ascii=False)
+        chunks = (REPLY_CHUNKS * 12) if slow else REPLY_CHUNKS
+        for text in chunks:
             payload = {"choices": [{"index": 0, "delta": {"content": text}}]}
             self.wfile.write(b"data: " + json.dumps(payload, ensure_ascii=False).encode() + b"\n\n")
             self.wfile.flush()
-            time.sleep(0.03)
+            time.sleep(0.18 if slow else 0.03)
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
         self.close_connection = True
@@ -274,6 +276,18 @@ def _wait_text(page, selector: str, want: str, timeout: float = 30):
 
 
 
+def _disable_agent(page):
+    """关掉默认「通用助手」，让消息走普通 SSE 流，而不是智能体一次性回复。
+
+    通用助手是 UI-02 的默认能力，打开时后端走智能体路径，不适合验证
+    “流式增量 / 停止按钮只在生成中出现”这两件事。
+    """
+    chip = page.locator("#capChips .cap-chip").first
+    if chip.count():
+        chip.click()
+        page.wait_for_timeout(300)
+
+
 def test_user_login_renders_app(browser, e2e_server):
     ctx, page, errors = _new_page(browser)
     try:
@@ -300,6 +314,101 @@ def test_send_message_streams_reply(browser, e2e_server):
         text = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
         assert "你好，做个自检" in text, f"用户消息没上屏：{text[:200]}"
         assert errors == [], f"发消息过程有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def test_attachment_queue_uploads_parses_and_sends(browser, e2e_server):
+    """真实浏览器：文件进队列、上传、后端解析，禁用到已解析，再随消息发送。"""
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option", state="attached", timeout=25000)
+        deadline = time.time() + 20
+        while time.time() < deadline and not page.input_value("#modelSelect"):
+            page.wait_for_timeout(150)
+        assert page.input_value("#modelSelect"), "模型下拉一直没选中任何模型"
+
+        text = f"E2E 附件队列 {int(time.time())}"
+        page.set_input_files("#fileInput", {
+            "name": "e2e-附件.txt", "mimeType": "text/plain",
+            "buffer": (text + "\n第二行").encode("utf-8"),
+        })
+        page.wait_for_selector("#attachList .attach-card", state="visible", timeout=15000)
+        _wait_text(page, "#attachList", "已解析", timeout=30)
+        card = page.locator("#attachList .attach-card").first
+        assert "e2e-附件.txt" in card.inner_text()
+        assert "已解析" in card.inner_text()
+
+        _disable_agent(page)
+        page.fill("#messageInput", "请看附件")
+        page.press("#messageInput", "Enter")
+        body = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+        assert "请看附件" in body
+        assert page.locator("#attachList .attach-card").count() == 0
+        assert errors == [], f"附件链路有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def test_stop_generation_and_send_again(browser, e2e_server):
+    """真实浏览器：停止按钮只在生成中显示，停止后回到可发送，旧流不锁死。"""
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option", state="attached", timeout=25000)
+        deadline = time.time() + 20
+        while time.time() < deadline and not page.input_value("#modelSelect"):
+            page.wait_for_timeout(150)
+        assert page.input_value("#modelSelect")
+
+        _disable_agent(page)
+        page.fill("#messageInput", "慢速停止测试")
+        page.press("#messageInput", "Enter")
+        page.wait_for_selector("#stopBtn", state="visible", timeout=15)
+        page.click("#stopBtn")
+        page.wait_for_selector("#stopBtn", state="hidden", timeout=15)
+        _wait_text(page, "#currentMeta", "已停止", timeout=15)
+        assert page.is_visible("#messageInput")
+
+        page.fill("#messageInput", "停止后再发")
+        page.press("#messageInput", "Enter")
+        body = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+        assert "停止后再发" in body
+        assert page.locator("#stopBtn").is_hidden()
+        assert errors == [], f"停止/重发链路有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def test_settings_tab_keeps_dirty_input_and_saves(browser, e2e_server):
+    """真实浏览器：切换设置分类不丢未保存输入；保存按钮有真实等待和服务端确认。"""
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option", state="attached", timeout=25000)
+        deadline = time.time() + 20
+        while time.time() < deadline and not page.input_value("#modelSelect"):
+            page.wait_for_timeout(150)
+        assert page.input_value("#modelSelect")
+        page.fill("#messageInput", "设置保存前先建会话")
+        page.press("#messageInput", "Enter")
+        _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+        cid = int(page.url.split("cid=")[-1].split("&")[0]) if "cid=" in page.url else 0
+        assert cid, f"发消息后 URL 没有会话 id：{page.url}"
+
+        page.click("#userChip")
+        page.wait_for_selector("#settingsDrawer", state="visible", timeout=15000)
+        page.click("[data-dtab='chat']")
+        page.wait_for_selector("#setSystemPrompt", state="visible", timeout=15000)
+        page.fill("#setSystemPrompt", "E2E 未保存的系统提示词")
+        page.click("[data-dtab='account']")
+        page.click("[data-dtab='chat']")
+        assert page.input_value("#setSystemPrompt") == "E2E 未保存的系统提示词"
+        page.click("#saveChatPrefs")
+        _wait_text(page, "#toast", "生成参数已保存", timeout=20)
+        conv = httpx.get(e2e_server["base"] + f"/api/chat/conversations/{cid}",
+                         headers=e2e_server["api"], timeout=10).json()
+        assert conv.get("system_prompt") == "E2E 未保存的系统提示词", conv
+        assert page.input_value("#setSystemPrompt") == "E2E 未保存的系统提示词"
+        assert errors == [], f"设置保存有 console 报错：{errors}"
     finally:
         ctx.close()
 

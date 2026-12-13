@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import json
 import logging
 import re
 import threading
@@ -356,7 +357,7 @@ def _pptx_text(raw: bytes) -> str:
     return "\n".join(parts)
 
 
-def extract_text(name: str, suffix: str, raw: bytes) -> str:
+def extract_text(name: str, suffix: str, raw: bytes, strict_docs: bool = False) -> str:
     if suffix in IMAGE_EXTS:
         text = _ocr_image_text(raw)
         return re.sub(r"\r\n?", "\n", text or "").strip()[:MAX_TEXT]
@@ -383,6 +384,10 @@ def extract_text(name: str, suffix: str, raw: bytes) -> str:
             text = _decode(raw)
     except Exception as e:
         log.warning("文件解析失败 %s: %s", suffix, e)
+        # 队列重解析要区分“文件结构损坏/解析器失败”和“正常但没提取到文字”，
+        # 前者必须落 failed 让用户重新上传，后者只提示未识别正文。
+        if strict_docs and suffix in DOC_EXTS:
+            raise
         text = "" if suffix in DOC_EXTS else _decode(raw)
     text = re.sub(r"\r\n?", "\n", text or "").strip()
     return text[:MAX_TEXT]
@@ -404,6 +409,20 @@ def supported(suffix: str) -> bool:
 
 def public(row: dict[str, Any]) -> dict[str, Any]:
     text = str(row.get("text_content") or "")
+    state = str(row.get("parse_state") or "").strip()
+    if state not in {"pending", "parsing", "done", "failed"}:
+        # 老库或同步上传的历史记录没有 parse_state，按“已完成”展示；
+        # parse_error 仍会保留，前端不会把“没提取到正文”误写成解析成功。
+        state = "done"
+    library = {}
+    raw_library = str(row.get("library_json") or "").strip()
+    if raw_library:
+        try:
+            parsed_library = json.loads(raw_library)
+            if isinstance(parsed_library, dict):
+                library = parsed_library
+        except Exception:
+            library = {}
     return {
         "id": int(row["id"]),
         "name": row.get("name") or "未命名",
@@ -412,9 +431,13 @@ def public(row: dict[str, Any]) -> dict[str, Any]:
         "kind": row.get("kind") or "file",
         "chars": len(text),
         "preview": text[:180].replace("\n", " "),
+        "parse_state": state,
+        "parse_state_at": float(row.get("parse_state_at") or 0),
         "parsed_at": float(row.get("parsed_at") or 0),
         "parse_ms": int(row.get("parse_ms") or 0),
         "parse_error": row.get("parse_error") or "",
+        "can_retry": state in {"done", "failed"},
+        "library": library,
         "url": f"/api/chat/files/{int(row['id'])}",
     }
 
@@ -450,11 +473,104 @@ async def save(user_id: int, filename: str, mime: str, raw: bytes) -> dict[str, 
     path.write_bytes(raw)
     row_id = await execute(
         "INSERT INTO uploads(user_id,name,stored_name,mime,size,kind,text_content,created_at,"
-        "parsed_at,parse_ms,parse_error) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        "parsed_at,parse_ms,parse_error,parse_state,parse_state_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (user_id, name, stored, mime or "", len(raw), kind_of(suffix), text, time.time(),
-         time.time(), parse_ms, parse_error))
+         time.time(), parse_ms, parse_error, "done", time.time()))
     row = await fetch_one("SELECT * FROM uploads WHERE id=?", (row_id,))
     return public(row or {})
+
+
+def _clean_upload_name(filename: str) -> tuple[str, str]:
+    name = Path(filename or "未命名").name[:180] or "未命名"
+    suffix = name.rsplit(".", 1)[-1].lower() if "." in name else "txt"
+    if not supported(suffix):
+        raise ValueError(f"暂不支持 .{suffix} 文件")
+    return name, suffix
+
+
+async def save_queued(user_id: int, filename: str, mime: str, raw: bytes,
+                     client_token: str = "") -> dict[str, Any]:
+    """先落盘并立即返回 pending，解析交给后台队列。
+
+    现有同步接口 /api/chat/files 保持不变，浏览器端改用 /queue 才能显示真实的
+    “等待解析 / 解析中”状态，而不是靠前端定时器假装进度。
+    client_token 用于防止网络重传造成同一文件重复落盘。
+    """
+    name, suffix = _clean_upload_name(filename)
+    if not raw:
+        raise ValueError("文件是空的")
+    if len(raw) > MAX_BYTES:
+        raise ValueError("文件过大，单文件上限 20MB")
+    token = str(client_token or "").strip()[:80]
+    if token:
+        existing = await fetch_one(
+            "SELECT * FROM uploads WHERE user_id=? AND client_token=?",
+            (int(user_id), token))
+        if existing:
+            return public(existing)
+    stored = f"{user_id}-{uuid.uuid4().hex}.{suffix}"
+    path = UPLOAD_DIR / stored
+    await asyncio.to_thread(path.write_bytes, raw)
+    now = time.time()
+    try:
+        row_id = await execute(
+            "INSERT INTO uploads(user_id,name,stored_name,mime,size,kind,text_content,created_at,"
+            "parsed_at,parse_ms,parse_error,parse_state,parse_state_at,client_token) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (user_id, name, stored, mime or "", len(raw), kind_of(suffix), "", now,
+             0, 0, "", "pending", now, token))
+    except Exception:
+        # 唯一索引兜底：并发重传同一个 token 时返回已存在的那一份，不重复落盘。
+        if token:
+            existing = await fetch_one(
+                "SELECT * FROM uploads WHERE user_id=? AND client_token=?",
+                (int(user_id), token))
+            if existing:
+                try:
+                    path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                return public(existing)
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    row = await fetch_one("SELECT * FROM uploads WHERE id=?", (row_id,))
+    return public(row or {})
+
+
+async def mark_state(file_id: int, state: str, error: str | None = None) -> None:
+    now = time.time()
+    if error is None:
+        await execute(
+            "UPDATE uploads SET parse_state=?,parse_state_at=? WHERE id=?",
+            (state, now, int(file_id)))
+    else:
+        await execute(
+            "UPDATE uploads SET parse_state=?,parse_state_at=?,parse_error=? WHERE id=?",
+            (state, now, error[:300], int(file_id)))
+
+
+async def set_library_result(file_id: int, result: dict[str, Any]) -> None:
+    await execute(
+        "UPDATE uploads SET library_json=? WHERE id=?",
+        (json.dumps(result, ensure_ascii=False)[:4000], int(file_id)))
+
+
+def _human_parse_error(e: Exception) -> str:
+    raw = str(e)
+    low = raw.lower()
+    if "zip" in low or "package" in low or "content type" in low:
+        return "文件结构损坏或不是有效的 Office 文档，请重新导出后上传"
+    if "pdf" in low and ("encrypt" in low or "password" in low):
+        return "PDF 已加密或需要密码，当前无法读取正文"
+    if "ocr" in low and ("not installed" in low or "未安装" in raw):
+        return "OCR 组件未安装，无法识别图片或扫描件"
+    if "unsupported" in low or "not supported" in low:
+        return "服务器不支持该文件格式"
+    return raw[:160]
 
 
 async def reparse(row: dict[str, Any]) -> dict[str, Any]:
@@ -473,11 +589,11 @@ async def reparse(row: dict[str, Any]) -> dict[str, Any]:
     fatal = False
     try:
         raw = await asyncio.to_thread(path.read_bytes)
-        text = await executor.run_blocking(extract_text, name, suffix, raw)
+        text = await executor.run_blocking(extract_text, name, suffix, raw, strict_docs=True)
         error = "" if (text or "").strip() else "未提取到正文，可检查是否扫描件或图片是否清晰"
     except Exception as e:
         text = ""
-        error = f"解析失败：{str(e)[:160]}"
+        error = f"解析失败：{_human_parse_error(e)}"
         fatal = True
     cost = int((time.time() - started) * 1000)
     await execute(

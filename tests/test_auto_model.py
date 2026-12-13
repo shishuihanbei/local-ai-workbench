@@ -68,7 +68,7 @@ def test_frontend_auto_option_and_payload():
     assert "function autoPickModel" in models
     assert "function modelIsAuto" in models
     gen = (ROOT / "frontend/generation.js").read_text("utf-8")
-    assert 'const autoMode = (S.prefs && S.prefs.model) === AUTO_MODEL;' in gen
+    assert "autoMode = (S.prefs && S.prefs.model) === AUTO_MODEL;" in gen
     assert "autoPickModel(imageCount > 0)" in gen
     msgs = (ROOT / "frontend/messages.js").read_text("utf-8")
     assert "function renderAutoModel" in msgs

@@ -220,6 +220,118 @@
 - 回滚本批次：`git revert -m 1 546c676392bad73c16ee1debf0fed97be9faf455`，只撤销 UI-02 合并，保留 UI-01 Token 层。
 - UI-02 分支基于 UI-01 的 `7c2ab5c`；回滚 UI-02 不影响已合并的 Token 层与规格文档。
 
+## UI-03 附件队列、消息链路与任务状态
+
+状态：**代码实施与本地测试完成，待 GitHub PR 评审**。
+
+开工基线：远端 `main=8cc3418a4d871dfbc59bcd7a85407db8ba529e92`，分支 `feat/ui-redesign-20261213-ui03`。
+
+### 开工核对
+
+1. 本地主仓库 `D:\nasbsdp\local-ai-workbench` 当前在 `feat/backend-frontend-integration-20261212`，工作区无 UI-03 改动；UI-03 在独立 worktree `D:\nasbsdp\ui-redesign-impl` 从最新 `origin/main` 创建。
+2. PR #7、#8、#9、#10 均已合并；唯一 Open PR 是 #6。
+3. PR #6 base=`main`，head=`feat/backend-frontend-integration-20261212` / `b44bcbf5`；相对 UI-03 起点 merge-base `e86b8257`，24 个文件 +1394/−78。
+4. PR #6 与用户前端的重叠只有管理控制台入口、代码模式占位和少量样式；不包含附件队列、消息流、工作台任务状态或设置保存逻辑。UI-03 不吸收 #6，也未合并 #6。
+
+### 附件上传与解析队列
+
+原流程是逐文件 `POST /api/chat/files`，请求一直阻塞到解析结束，前端只有一个全局 `S.uploading`。本批次在不破坏旧接口的前提下做了兼容扩展：
+
+1. 数据库迁移 45 `attachment_parse_queue`：
+   - `uploads` 新增 `parse_state`、`parse_state_at`、`library_json`、`client_token`。
+   - 建 `(user_id, client_token)` 部分唯一索引，空 token 不占用；旧记录回填 `done` 和原解析时间。
+2. 新接口：
+   - `POST /api/chat/files/queue`：落盘后立即返回 `pending`，解析异步执行。
+   - `GET /api/chat/files/{id}/status`：返回真实 `pending/parsing/done/failed`、错误、字数和下次轮询建议。
+   - `POST /api/chat/files/{id}/reparse`：单项重试，只对已结束项生效，避免重复排队。
+   - 原同步上传、下载、删除接口保持不变。
+3. 进程内 `asyncio` 解析队列：
+   - 并发默认 2，`WORKBENCH_PARSE_CONCURRENCY` 可调；未引入 Redis / Celery。
+   - 同一 `file_id` 不重复排队；单文件失败只写自己的状态。
+   - 启动时把中断的 `parsing` 恢复为 `pending` 并重新排队。
+   - `strict_docs=True` 重解析遇到损坏 Office/PDF 结构时明确失败，不再静默当成“没有正文”。
+   - 异常统一翻译成中文可操作提示，不把 `File is not a zip file` 直接抛给用户。
+4. 前端队列：
+   - 单次最多 5 个、单文件 20MB；上传并发 2。
+   - 进度条来自 `XMLHttpRequest.upload.onprogress`，解析状态来自后端轮询，没有前端定时器造进度。
+   - 单项状态：`queued/uploading/pending/parsing/done/failed/removing`。
+   - 单项失败隔离、单项重新上传/重新解析、单项移除；失败附件阻止发送。
+   - `client_token` 防网络重传重复落盘；服务端接受消息请求后才释放已发送附件。
+   - `sessionStorage` 保存未提交队列，刷新后恢复并继续查询后端状态；已提交附件不恢复。
+5. 并发与恢复测试覆盖：
+   - 真实队列上传并解析成功。
+   - token 幂等与用户越权隔离。
+   - 双附件一成功一失败的隔离与单项重试。
+   - 删除 `pending` 附件。
+   - 同一文件重复 schedule 不重复执行。
+
+### 消息流式、停止、重试与重新生成
+
+1. 错误分七类：`network / server / model / busy / content / timeout / user_stopped`；错误卡片写 `dataset.errorKind`，页面顶部状态显示“网络错误 / 服务端错误 / 模型不可用 / 服务繁忙 / 内容未通过检查 / 上游超时”，不再统一叫“生成失败”。
+2. 每次发送保存 `S.lastRequest` 快照；重试按快照恢复模型、温度、KB、资料库、技能、联网、智能体、深度增强和输出格式，不依赖当前已被用户改过的控件。
+3. 流所有权用 `streamSeq` 和当前 assistant/controller 双重校验。切会话后旧流不能再往里追加，旧流退出时会清理自己的全局状态，避免新会话永久 loading。
+4. 停止按钮只在真实生成期间显示；停止后不再追加旧内容，状态落为“已停止”。
+5. UI-02 的“生成中可继续输入、发送按钮隐藏、普通 Enter 拒绝”保持不变；新增 `Ctrl/Cmd+Enter` 作为显式“停止并发送”入口，避免恢复旧的“Enter 直接打断”语义，也没有永久删除用户的中断能力。
+6. 普通 Enter 在生成中提示先停止或等待，Ctrl/Cmd+Enter 才会中断并发送；该交互由源码契约测试覆盖。
+7. 发送前附件必须是 `done`；有上传中、解析中或失败附件时发送被拒绝，避免把尚未解析完成的文件当成上下文。
+8. 服务端返回 401、4xx/5xx、429、SSE `error`、断网、空闲超时分别生成不同错误类型；可重试错误提供“重试”，内容违规不提供无意义重试。
+
+### 工作台任务状态
+
+1. 启动时 `recover_running()` 把上次进程遗留的 `running` 运行记录和任务行标为失败，错误写明“服务重启，任务执行被中断”。
+2. `reconcile_stale(2h)` 在 overview/tasks 读取前兜底回收超 2 小时仍未收尾的运行记录，防止界面永久显示执行中。
+3. `tasks` 返回前用最近一条已结束运行记录修正任务行残留的 `last_status=running`，页面显示以运行记录为准。
+4. 前端 10 分钟观察窗口超时不再当成失败或完成，改为提示“任务仍在运行，刷新会重新读取服务端状态”，并重新拉取工作台。
+
+### 设置页导航与保存反馈
+
+1. 设置分类写入 `wb.drawerTab`，刷新后仍高亮上次分类。
+2. `chatPrefsDirty` 标记未保存改动；切换分类不覆盖表单，保存成功后才清除。
+3. 保存按钮使用真实 `保存中…`，服务端 PATCH 成功后才写本地 `savePrefs`；失败保留用户输入并显示“保存失败”。
+4. `chatPrefsSaving` 防重复点击，重复点击只提示“正在保存”，不会发第二个请求。
+5. 不涉及 Provider 密钥或生产配置。
+
+### Composer、语音与移动端
+
+1. 关键状态截图已重拍并提交到 `docs/images/ui03/`：
+   - 空输入、已输入、上传中（真实 48%）、已解析、解析失败、生成中、已停止、断网错误、390×844 移动端附件。
+   - 生成中截图可见“正在输出…”、流式光标和停止按钮；停止截图可见半截回答、“已停止生成”提示和恢复后的发送按钮。
+   - 解析失败截图为中文说明 + “重新解析”，不再显示英文 zip 异常。
+2. 语音输入只做了源码核验：浏览器不支持、麦克风权限拒绝、无识别结果、`onresult`、`onend` 分支均存在；本批次没有可用麦克风权限的真实录音，不声称语音端到端通过。
+3. 移动端只做了 390×844 浏览器模拟：附件卡不遮挡输入框，Composer 保留底部安全距离，`visualViewport` 写入 `--kb-inset`。未做真机软键盘测试，不声称真机通过。
+4. AA 对比度仍未逐页测量。
+
+### 本地测试结果
+
+| 检查 | 方式 | 结果 |
+|---|---|---|
+| UI-03 专项 | 本机 `.venv` Python 3.12 + 临时 pytest | 15 passed（附件 6、工作台 3、前端契约 6） |
+| 旧断言适配 | `test_auto_model` + `test_core_api` 两条契约用例 | 2 passed（按新实现更新断言） |
+| 全量 pytest | 本机 `.venv` Python 3.12，`pytest -q tests` | 1314 passed, 4 skipped（耗时 312.72s） |
+| JS 语法 | `node --check frontend/*.js` | 0 失败 |
+| 空白/冲突 | `git diff --check` | 通过 |
+| 浏览器 QA | 本机 Chrome headless CDP，9133 应用 + 9134 OpenAI 兼容 stub | 9 张截图，console errors 为空 |
+| 流式/停止 | 浏览器真实 SSE 慢流 | 生成中截图与停止后截图均有效 |
+| 断网 | 浏览器拦截网络 | 错误卡 `data-error-kind=network`，可重试 |
+| E2E | 新增 3 个 Playwright 用例 | 本地 `.venv` 无 Playwright，未执行；由 GitHub Actions `e2e` 执行 |
+
+全量测试首轮有 3 个失败：其中 2 个是旧断言仍匹配 UI-02 前的 `const autoMode` / `web: !!web` 写法，已按新实现更新断言；另 1 个 `test_gen_jobs_persist.py::test_memory_only_keeps_active_and_few_recent` 为既有异步收尾竞态，单测重跑通过，全量复跑也通过，未改生产代码。
+
+### 已知风险与未完成
+
+1. 真实模型端到端只在本机 OpenAI 兼容 stub 上验证了 SSE 传输、增量、停止、断网和重试；没有生产模型账号，不把 stub 结果写成“真实模型验收通过”。
+2. 附件并发删除与解析任务竞态没有单独压测；已覆盖删除 `pending`、重试、去重和用户隔离。
+3. 设置页刷新高亮、保存失败保留输入、重复点击防抖只有源码契约测试；浏览器 E2E 只覆盖切换分类保留脏输入和保存落库。
+4. 语音和真机软键盘未执行；移动端为浏览器模拟。
+5. AA 对比度未逐页测量。
+6. PR #6 保持 Open，未合并，也未吸收其管理控制台改动。
+
+### 回滚
+
+- 回滚本批次：`git revert <UI-03 merge sha>`。
+- 数据库迁移 45 只新增列和索引，旧代码读取原字段不受影响；回滚代码后新列可保留，不需要删表或清库。
+- 若需彻底撤销迁移，只能人工备份后删除新列/索引；本批次不自动执行任何数据库回滚。
+
 ## 下一批次
 
-UI-03：消息流、附件解析状态、工作台与设置页。先补真实附件队列与失败重试，再做消息操作与工作台状态一致性。
+UI-04：后台 8 工作区与 39 页签运行时回归，危险操作服务端预览/版本/幂等/审计，以及 AA 对比度和真机移动端验收。

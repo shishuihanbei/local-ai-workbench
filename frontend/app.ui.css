@@ -662,6 +662,52 @@ body { font-size: 14.5px; }
 .attach-meta span { margin-top: 2px; font-size: 11px; }
 .attach-vision-hint { margin: 0 2px 6px; padding: 7px 10px; border-radius: 10px; font-size: 12px; line-height: 1.55; }
 
+/* 附件队列：上传、等待解析、解析中、成功、失败各自有明确状态，不用假进度。 */
+.attach-list { align-items: stretch; }
+.attach-card {
+  max-width: min(320px, 78vw);
+  min-width: 196px;
+  align-items: flex-start;
+  padding: 8px 30px 8px 8px;
+  border-radius: 12px;
+  transition: border-color .18s ease, background .18s ease;
+}
+.attach-card img, .attach-file-ico { width: 38px; height: 38px; border-radius: 9px; }
+.attach-card.is-processing { border-color: color-mix(in srgb, var(--brand) 34%, var(--line)); }
+.attach-card.is-done { border-color: color-mix(in srgb, var(--ui-good, #2f9e6f) 30%, var(--line)); }
+.attach-card.is-warn { border-color: color-mix(in srgb, var(--ui-warn, #c8871a) 38%, var(--line)); background: color-mix(in srgb, var(--ui-warn-soft, #fff7e6) 45%, var(--panel-soft)); }
+.attach-card.is-failed { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); background: color-mix(in srgb, var(--danger-soft) 55%, var(--panel-soft)); }
+.attach-meta { flex: 1; min-width: 0; }
+.attach-meta b { max-width: 208px; }
+.attach-sub { max-width: 208px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-state { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 11px; color: var(--ui-muted); }
+.attach-state em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
+.attach-card.is-done .attach-state em { color: var(--ui-good, #2f9e6f); }
+.attach-card.is-warn .attach-state em { color: var(--ui-warn, #b06f0a); }
+.attach-card.is-failed .attach-state em { color: var(--danger); }
+.attach-spin {
+  width: 10px; height: 10px; flex: 0 0 auto; border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--brand) 24%, transparent);
+  border-top-color: var(--brand);
+  animation: attach-spin 0.8s linear infinite;
+}
+@keyframes attach-spin { to { transform: rotate(360deg); } }
+.attach-progress { display: block; height: 4px; margin-top: 5px; overflow: hidden; border-radius: 99px; background: var(--line); }
+.attach-progress i { display: block; height: 100%; border-radius: inherit; background: var(--brand); transition: width .18s linear; }
+.attach-error { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; color: var(--danger); font-size: 10.5px; line-height: 1.45; }
+.attach-retry {
+  flex: 0 0 auto; height: 20px; padding: 0 5px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--brand); font-size: 10.5px; font-weight: 600;
+}
+.attach-retry:hover { background: var(--brand-soft); }
+.attach-remove { top: 8px; transform: none; }
+@media (max-width: 900px) {
+  /* 软键盘弹出时 visualViewport 变矮，但布局视口不变；把 Composer 抬到键盘上方。 */
+  .composer-wrap { margin-bottom: var(--kb-inset, 0px); }
+  .attach-card { max-width: min(270px, 76vw); min-width: 176px; }
+  .attach-meta b, .attach-sub { max-width: 168px; }
+}
+
 .agent-trace { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
 .agent-action {
   display: inline-flex; align-items: center; gap: 6px; width: fit-content;

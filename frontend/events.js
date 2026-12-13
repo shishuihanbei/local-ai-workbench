@@ -135,8 +135,13 @@
       uploadFiles(files);
     });
     $("#attachList").addEventListener("click", (ev) => {
-      const rm = ev.target.closest("[data-remove-att]");
-      if (rm) removeAttachment(rm.dataset.removeAtt);
+      const rm = ev.target.closest("[data-att-remove]");
+      if (rm) {
+        removeAttachment(rm.dataset.attRemove);
+        return;
+      }
+      const retry = ev.target.closest("[data-att-retry]");
+      if (retry) retryAttachment(retry.dataset.attRetry);
     });
     $("#skillBtn").addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -292,6 +297,11 @@
       if (composerPopKeydown(ev)) return;
       if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault();
+        /* 生成中普通回车仍只提示；Ctrl/Cmd+Enter 是明确的中断并发送入口。 */
+        if (S.stream && (ev.ctrlKey || ev.metaKey)) {
+          interruptAndSend($("#messageInput").value);
+          return;
+        }
         sendMessage($("#messageInput").value);
       }
     });
@@ -518,7 +528,10 @@
       if (cp) copyText(S.apiDocs[cp.dataset.copyTarget] || "", cp);
     });
 
-    $("#setTemp").addEventListener("input", () => { $("#tempValue").textContent = Number($("#setTemp").value).toFixed(1); });
+    $("#setTemp").addEventListener("input", () => { $("#tempValue").textContent = Number($("#setTemp").value).toFixed(1); markChatPrefsDirty(); });
+    $("#setMaxTokens").addEventListener("input", markChatPrefsDirty);
+    $("#setSystemPrompt").addEventListener("input", markChatPrefsDirty);
+    $("#setKb").addEventListener("change", markChatPrefsDirty);
     $("#saveChatPrefs").addEventListener("click", saveChatPrefs);
     $("#resetChatPrefs").addEventListener("click", resetChatPrefs);
 
@@ -572,7 +585,23 @@
     window.addEventListener("resize", () => {
       if (window.innerWidth > 900) closeSidebar();
     });
+    bindViewportInset();
     initComposerTools();
+  }
+
+  function bindViewportInset() {
+    const apply = () => {
+      const vv = window.visualViewport;
+      const kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      document.documentElement.style.setProperty("--kb-inset", `${Math.round(kb)}px`);
+      document.documentElement.classList.toggle("is-keyboard", kb > 80);
+    };
+    apply();
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", apply);
+      window.visualViewport.addEventListener("scroll", apply);
+    }
+    window.addEventListener("orientationchange", () => setTimeout(apply, 120));
   }
 
   async function copyText(text, btn) {
