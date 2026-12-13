@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="能力中心设计稿">
+<defs><style>.t{font-family:Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif}.b{font-weight:700}.sb{font-weight:600}</style></defs>
+<rect width="1440" height="900" fill="#F5F7FB"/>
+<rect x="0" y="0" width="1440" height="900" rx="0" fill="#0E1420" opacity="0.55"/>
+<rect x="190" y="80" width="1060" height="740" rx="18" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="222" y="122" font-size="22" fill="#202B3D" font-weight="700">能力中心</text>
+<text class="t" x="222" y="146" font-size="11" fill="#657184">从“更多”打开；这里是能力发现弹层，不是一级页面。</text>
+<rect x="1196" y="104" width="28" height="28" rx="7" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1210" y="123" font-size="14" fill="#657184" text-anchor="middle">×</text>
+<rect x="222" y="170" width="996" height="38" rx="9" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<g stroke="#657184" stroke-width="1.4" fill="none"><circle cx="241" cy="188" r="3.2"/><path d="M243.4 190.4l3 3"/></g>
+<text class="t" x="258" y="194" font-size="11" fill="#657184">搜索技能、资料库、智能体</text>
+<rect x="222" y="228" width="120" height="30" rx="6" fill="#EEF1FF"/>
+<text class="t" x="282.0" y="248" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="middle">技能</text>
+<text class="t" x="410.0" y="248" font-size="11" fill="#59677C" text-anchor="middle">资料库</text>
+<text class="t" x="538.0" y="248" font-size="11" fill="#59677C" text-anchor="middle">智能体</text>
+<text class="t" x="666.0" y="248" font-size="11" fill="#59677C" text-anchor="middle">工具</text>
+<text class="t" x="1218" y="248" font-size="11" fill="#657184" text-anchor="end">已启用 12 / 34</text>
+<rect x="222" y="280" width="316" height="148" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="238" y="296" width="28" height="28" rx="8" fill="#EEF1FF"/>
+<g stroke="#4F5FD1" stroke-width="1.4" fill="none"><path d="M252 304l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M257 313l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/></g>
+<text class="t" x="276" y="314" font-size="12" fill="#202B3D" font-weight="600">文档摘要</text>
+<text class="t" x="238" y="344" font-size="11" fill="#59677C">读取 PDF/Word，输出带页码的摘要</text>
+<rect x="238" y="384" width="54" height="20" rx="10.0" fill="#EAF7F0"/>
+<text class="t" x="265.0" y="398.0" font-size="11" fill="#1D7755" font-weight="600" text-anchor="middle">已启用</text>
+<text class="t" x="504" y="399" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="end">查看 →</text>
+<rect x="554" y="280" width="316" height="148" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="570" y="296" width="28" height="28" rx="8" fill="#EEF1FF"/>
+<g stroke="#4F5FD1" stroke-width="1.4" fill="none"><rect x="578" y="304" width="4.0" height="4.0" rx="1"/><rect x="584.0" y="304" width="4.0" height="4.0" rx="1"/><rect x="578" y="310.0" width="4.0" height="4.0" rx="1"/><rect x="584.0" y="310.0" width="4.0" height="4.0" rx="1"/></g>
+<text class="t" x="608" y="314" font-size="12" fill="#202B3D" font-weight="600">数据分析</text>
+<text class="t" x="570" y="344" font-size="11" fill="#59677C">对 CSV 做清洗、聚合和图表</text>
+<rect x="570" y="384" width="54" height="20" rx="10.0" fill="#EAF7F0"/>
+<text class="t" x="597.0" y="398.0" font-size="11" fill="#1D7755" font-weight="600" text-anchor="middle">已启用</text>
+<text class="t" x="836" y="399" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="end">查看 →</text>
+<rect x="886" y="280" width="316" height="148" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="902" y="296" width="28" height="28" rx="8" fill="#EEF1FF"/>
+<g stroke="#4F5FD1" stroke-width="1.4" fill="none"><circle cx="915" cy="309" r="3.2"/><path d="M917.4 311.4l3 3"/></g>
+<text class="t" x="940" y="314" font-size="12" fill="#202B3D" font-weight="600">网页检索</text>
+<text class="t" x="902" y="344" font-size="11" fill="#59677C">联网搜索并标注来源</text>
+<rect x="902" y="384" width="54" height="20" rx="10.0" fill="#FFF5E5"/>
+<text class="t" x="929.0" y="398.0" font-size="11" fill="#8C5D1A" font-weight="600" text-anchor="middle">需配置</text>
+<text class="t" x="1168" y="399" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="end">查看 →</text>
+<rect x="222" y="444" width="316" height="148" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="238" y="460" width="28" height="28" rx="8" fill="#EEF1FF"/>
+<g stroke="#4F5FD1" stroke-width="1.4" fill="none"><path d="M252 468l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M257 477l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/></g>
+<text class="t" x="276" y="478" font-size="12" fill="#202B3D" font-weight="600">图片生成</text>
+<text class="t" x="238" y="508" font-size="11" fill="#59677C">根据描述生成配图</text>
+<rect x="238" y="548" width="54" height="20" rx="10.0" fill="#EAF7F0"/>
+<text class="t" x="265.0" y="562.0" font-size="11" fill="#1D7755" font-weight="600" text-anchor="middle">已启用</text>
+<text class="t" x="504" y="563" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="end">查看 →</text>
+<rect x="554" y="444" width="316" height="148" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="570" y="460" width="28" height="28" rx="8" fill="#EEF1FF"/>
+<g stroke="#4F5FD1" stroke-width="1.3" fill="none"><path d="M584 469l5 3v5l-5 3-5-3v-5z"/><path d="M582 473h4v3h-4z"/></g>
+<text class="t" x="608" y="478" font-size="12" fill="#202B3D" font-weight="600">代码审阅</text>
+<text class="t" x="570" y="508" font-size="11" fill="#59677C">按仓库规范检查变更</text>
+<rect x="570" y="548" width="54" height="20" rx="10.0" fill="#EAF7F0"/>
+<text class="t" x="597.0" y="562.0" font-size="11" fill="#1D7755" font-weight="600" text-anchor="middle">已启用</text>
+<text class="t" x="836" y="563" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="end">查看 →</text>
+<rect x="886" y="444" width="316" height="148" rx="12" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="902" y="460" width="28" height="28" rx="8" fill="#EEF1FF"/>
+<g stroke="#4F5FD1" stroke-width="1.4" fill="none"><rect x="914" y="469" width="4" height="7" rx="2"/><path d="M912 474a4 4 0 0 0 8 0M916 478v2"/></g>
+<text class="t" x="940" y="478" font-size="12" fill="#202B3D" font-weight="600">语音转写</text>
+<text class="t" x="902" y="508" font-size="11" fill="#59677C">录音转文字并生成纪要</text>
+<rect x="902" y="548" width="54" height="20" rx="10.0" fill="#FBEDEE"/>
+<text class="t" x="929.0" y="562.0" font-size="11" fill="#B84149" font-weight="600" text-anchor="middle">不可用</text>
+<text class="t" x="1168" y="563" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="end">查看 →</text>
+<path d="M222 640L1218 640" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<text class="t" x="222" y="670" font-size="12" fill="#202B3D" font-weight="600">资料库</text>
+<text class="t" x="222" y="694" font-size="11" fill="#657184">从知识库、上传文件或收藏中选择上下文；没有资料时显示空状态。</text>
+<rect x="1080" y="670" width="138" height="34" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1149.0" y="691.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">管理资料库</text>
+<rect x="222" y="720" width="996" height="70" rx="10" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="238" y="746" font-size="11" fill="#202B3D" font-weight="600">未选择任何资料库</text>
+<text class="t" x="238" y="766" font-size="11" fill="#657184">选择后仅对当前对话生效；不会改变全局默认。</text>
+</svg>

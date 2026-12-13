@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="登录与注册设计稿">
+<defs><style>.t{font-family:Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif}.b{font-weight:700}.sb{font-weight:600}</style></defs>
+<rect width="1440" height="900" fill="#F5F7FB"/>
+<rect x="0" y="0" width="470" height="900" rx="0" fill="#172033"/>
+<rect x="40" y="40" width="42" height="42" rx="12" fill="#5266DA"/>
+<text class="t" x="96" y="62" font-size="15" fill="#FFFFFF" font-weight="700">WORKBENCH</text>
+<text class="t" x="96" y="80" font-size="11" fill="#B7C2D3" letter-spacing="0.4">LOCAL AI SPACE</text>
+<text class="t" x="40" y="300" font-size="28" fill="#FFFFFF" font-weight="700">你的本地 AI 工作台</text>
+<text class="t" x="40" y="334" font-size="13" fill="#B7C2D3">对话、附件、技能与任务，数据留在本机。</text>
+<text class="t" x="40" y="386" font-size="12" fill="#E8EDF6">✓  本地模型与数据</text>
+<text class="t" x="40" y="416" font-size="12" fill="#E8EDF6">✓  深色/浅色一致</text>
+<text class="t" x="40" y="446" font-size="12" fill="#E8EDF6">✓  管理员权限与审计</text>
+<text class="t" x="40" y="820" font-size="11" fill="#8794A8">local-ai-workbench · 设计稿</text>
+<rect x="520" y="150" width="420" height="600" rx="16" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="552" y="192" font-size="22" fill="#202B3D" font-weight="700">登录</text>
+<text class="t" x="552" y="216" font-size="11" fill="#657184">使用邮箱和密码，或已配置的登录方式。</text>
+<text class="t" x="552" y="256" font-size="11" fill="#657184">邮箱</text>
+<rect x="552" y="264" width="356" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="564" y="286" font-size="12" fill="#202B3D">me@example.com</text>
+<text class="t" x="552" y="328" font-size="11" fill="#657184">密码</text>
+<rect x="552" y="336" width="356" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="564" y="358" font-size="12" fill="#202B3D">••••••••</text>
+<text class="t" x="552" y="402" font-size="11" fill="#4F5FD1" font-weight="600">忘记密码？</text>
+<rect x="552" y="430" width="356" height="40" rx="8" fill="#5266DA"/>
+<text class="t" x="730.0" y="454.0" font-size="12" fill="#FFFFFF" font-weight="600" text-anchor="middle">登录</text>
+<text class="t" x="730" y="494" font-size="11" fill="#657184" text-anchor="middle">或</text>
+<rect x="552" y="512" width="356" height="40" rx="8" fill="none" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="730.0" y="536.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">使用 SSO 登录</text>
+<text class="t" x="552" y="586" font-size="11" fill="#657184">还没有账户？</text>
+<text class="t" x="634" y="586" font-size="11" fill="#4F5FD1" font-weight="600">创建账户</text>
+<rect x="552" y="614" width="356" height="100" rx="10" fill="#FBEDEE" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="568" y="638" font-size="11" fill="#B84149" font-weight="600">登录失败</text>
+<text class="t" x="568" y="658" font-size="11" fill="#59677C">邮箱或密码不正确；连续失败会触发限流。</text>
+<text class="t" x="568" y="678" font-size="11" fill="#657184">trace 9c1e…</text>
+<rect x="970" y="150" width="420" height="600" rx="16" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1002" y="192" font-size="22" fill="#202B3D" font-weight="700">创建账户</text>
+<text class="t" x="1002" y="216" font-size="11" fill="#657184">首个账户会成为管理员；之后由管理员分配角色。</text>
+<text class="t" x="1002" y="256" font-size="11" fill="#657184">显示名称</text>
+<rect x="1002" y="264" width="356" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1014" y="286" font-size="12" fill="#202B3D">我的工作区</text>
+<text class="t" x="1002" y="328" font-size="11" fill="#657184">邮箱</text>
+<rect x="1002" y="336" width="356" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1014" y="358" font-size="12" fill="#202B3D">me@example.com</text>
+<text class="t" x="1002" y="400" font-size="11" fill="#657184">密码</text>
+<rect x="1002" y="408" width="356" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1014" y="430" font-size="12" fill="#657184">至少 12 位</text>
+<text class="t" x="1002" y="472" font-size="11" fill="#657184">确认密码</text>
+<rect x="1002" y="480" width="356" height="36" rx="8" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1014" y="502" font-size="12" fill="#657184">再次输入</text>
+<rect x="1002" y="534" width="16" height="16" rx="4" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="1026" y="546" font-size="11" fill="#59677C">我已阅读并同意本地数据使用说明</text>
+<rect x="1002" y="564" width="356" height="40" rx="8" fill="#5266DA"/>
+<text class="t" x="1180.0" y="588.0" font-size="12" fill="#FFFFFF" font-weight="600" text-anchor="middle">创建账户</text>
+<text class="t" x="1002" y="632" font-size="11" fill="#657184">注册成功后会进入首次使用引导，不会自动生成假会话。</text>
+<text class="t" x="1002" y="654" font-size="11" fill="#4F5FD1">已有账户？ 返回登录</text>
+</svg>

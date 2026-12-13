@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844" role="img" aria-label="移动端对话设计稿">
+<defs><style>.t{font-family:Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif}.b{font-weight:700}.sb{font-weight:600}</style></defs>
+<rect width="390" height="844" fill="#F5F7FB"/>
+<rect x="0" y="0" width="390" height="56" rx="0" fill="#FFFFFF"/>
+<path d="M22 27L16 34" stroke="#59677C" stroke-width="1.6" fill="none"/>
+<path d="M16 34L22 41" stroke="#59677C" stroke-width="1.6" fill="none"/>
+<text class="t" x="195" y="34" font-size="13" fill="#202B3D" font-weight="600" text-anchor="middle">产品方案梳理</text>
+<g fill="#59677C"><circle cx="346" cy="34" r="1.7"/><circle cx="350" cy="34" r="1.7"/><circle cx="354" cy="34" r="1.7"/></g>
+<path d="M0 56L390 56" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<rect x="330" y="70" width="48" height="22" rx="11" fill="#EEF1FF"/>
+<text class="t" x="354" y="85" font-size="11" fill="#4F5FD1" font-weight="600" text-anchor="middle">本地</text>
+<text class="t" x="18" y="88" font-size="11" fill="#657184">Qwen2.5 · 32K</text>
+<rect x="150" y="106" width="222" height="48" rx="12" fill="#EEF1FF"/>
+<text class="t" x="164" y="128" font-size="11" fill="#202B3D">梳理这个产品的核心流程。</text>
+<text class="t" x="164" y="146" font-size="11" fill="#202B3D">尽量简洁。</text>
+<circle cx="28" cy="176" r="10" fill="#EEF1FF"/>
+<text class="t" x="28" y="180" font-size="11" fill="#4F5FD1" font-weight="700" text-anchor="middle">AI</text>
+<text class="t" x="44" y="178" font-size="11" fill="#202B3D" font-weight="600">助手</text>
+<text class="t" x="44" y="200" font-size="11" fill="#59677C">可以分三层：对话、任务、能力。</text>
+<text class="t" x="44" y="220" font-size="11" fill="#59677C">先保证单轮可用，再加工作台。</text>
+<rect x="44" y="236" width="132" height="26" rx="7" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="54" y="253" font-size="11" fill="#4F5FD1">查看 3 条建议</text>
+<rect x="28" y="278" width="334" height="48" rx="8" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<rect x="40" y="288" width="28" height="28" rx="5" fill="#EEF1FF"/>
+<text class="t" x="54" y="306" font-size="11" fill="#B84149" font-weight="700" text-anchor="middle">PDF</text>
+<text class="t" x="78" y="298" font-size="11" fill="#202B3D" font-weight="600">方案.pdf</text>
+<text class="t" x="78" y="314" font-size="11" fill="#657184">已解析 12 页 · 正在提取结论</text>
+<text class="t" x="352" y="304" font-size="11" fill="#657184" text-anchor="middle">×</text>
+<rect x="126" y="338" width="138" height="26" rx="13" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="195" y="355" font-size="11" fill="#59677C" text-anchor="middle">跳到最新 ↓</text>
+<rect x="0" y="378" width="390" height="142" rx="0" fill="#FFFFFF"/>
+<path d="M0 378L390 378" stroke="#E5EAF1" stroke-width="1" fill="none"/>
+<rect x="10" y="388" width="370" height="124" rx="14" fill="#F8FAFD" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="24" y="412" font-size="11" fill="#657184">输入消息，或 / 调用技能</text>
+<rect x="20" y="446" width="160" height="42" rx="8" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="30" y="464" font-size="11" fill="#202B3D">方案.pdf</text>
+<text class="t" x="30" y="480" font-size="11" fill="#1D7755">已解析 · 可引用</text>
+<text class="t" x="168" y="464" font-size="11" fill="#657184" text-anchor="middle">×</text>
+<path d="M32 492l-5 5a3 3 0 0 0 4 4l4-4a2 2 0 0 0-3-3l-4 4" stroke="#59677C" stroke-width="1.4" fill="none"/>
+<rect x="44" y="486" width="54" height="18" rx="9.0" fill="#F8FAFD"/>
+<text class="t" x="71.0" y="499.0" font-size="11" fill="#59677C" font-weight="600" text-anchor="middle">模型 ▾</text>
+<g stroke="#59677C" stroke-width="1.4" fill="none"><path d="M110 489l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M115 498l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/></g>
+<text class="t" x="118" y="500" font-size="11" fill="#59677C">能力</text>
+<rect x="340" y="482" width="30" height="30" rx="9" fill="#5266DA"/>
+<path d="M348 491l10 5-10 5 2-5z" stroke="#FFFFFF" stroke-width="1.4" fill="none"/><rect x="0" y="520" width="390" height="300" rx="0" fill="#F8FAFD"/>
+<rect x="10.0" y="532" width="33.4" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="26.7" y="560" font-size="11" fill="#202B3D" text-anchor="middle">Q</text>
+<rect x="47.4" y="532" width="33.4" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="64.1" y="560" font-size="11" fill="#202B3D" text-anchor="middle">W</text>
+<rect x="84.8" y="532" width="33.4" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="101.5" y="560" font-size="11" fill="#202B3D" text-anchor="middle">E</text>
+<rect x="122.19999999999999" y="532" width="33.4" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="138.89999999999998" y="560" font-size="11" fill="#202B3D" text-anchor="middle">R</text>
+<rect x="159.6" y="532" width="33.4" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="176.29999999999998" y="560" font-size="11" fill="#202B3D" text-anchor="middle">T</text>
+<rect x="197.0" y="532" width="33.4" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="213.7" y="560" font-size="11" fill="#202B3D" text-anchor="middle">Y</text>
+<rect x="234.39999999999998" y="532" width="33.4" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="251.09999999999997" y="560" font-size="11" fill="#202B3D" text-anchor="middle">U</text>
+<rect x="271.8" y="532" width="33.4" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="288.5" y="560" font-size="11" fill="#202B3D" text-anchor="middle">I</text>
+<rect x="309.2" y="532" width="33.4" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="325.9" y="560" font-size="11" fill="#202B3D" text-anchor="middle">O</text>
+<rect x="346.59999999999997" y="532" width="33.4" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="363.29999999999995" y="560" font-size="11" fill="#202B3D" text-anchor="middle">P</text>
+<rect x="10.0" y="580" width="37.55555555555556" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="28.77777777777778" y="608" font-size="11" fill="#202B3D" text-anchor="middle">A</text>
+<rect x="51.55555555555556" y="580" width="37.55555555555556" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="70.33333333333334" y="608" font-size="11" fill="#202B3D" text-anchor="middle">S</text>
+<rect x="93.11111111111111" y="580" width="37.55555555555556" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="111.88888888888889" y="608" font-size="11" fill="#202B3D" text-anchor="middle">D</text>
+<rect x="134.66666666666669" y="580" width="37.55555555555556" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="153.44444444444446" y="608" font-size="11" fill="#202B3D" text-anchor="middle">F</text>
+<rect x="176.22222222222223" y="580" width="37.55555555555556" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="195.0" y="608" font-size="11" fill="#202B3D" text-anchor="middle">G</text>
+<rect x="217.77777777777777" y="580" width="37.55555555555556" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="236.55555555555554" y="608" font-size="11" fill="#202B3D" text-anchor="middle">H</text>
+<rect x="259.33333333333337" y="580" width="37.55555555555556" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="278.11111111111114" y="608" font-size="11" fill="#202B3D" text-anchor="middle">J</text>
+<rect x="300.8888888888889" y="580" width="37.55555555555556" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="319.6666666666667" y="608" font-size="11" fill="#202B3D" text-anchor="middle">K</text>
+<rect x="342.44444444444446" y="580" width="37.55555555555556" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="361.22222222222223" y="608" font-size="11" fill="#202B3D" text-anchor="middle">L</text>
+<rect x="10.0" y="628" width="49.42857142857143" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="34.714285714285715" y="656" font-size="11" fill="#202B3D" text-anchor="middle">Z</text>
+<rect x="63.42857142857143" y="628" width="49.42857142857143" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="88.14285714285714" y="656" font-size="11" fill="#202B3D" text-anchor="middle">X</text>
+<rect x="116.85714285714286" y="628" width="49.42857142857143" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="141.57142857142858" y="656" font-size="11" fill="#202B3D" text-anchor="middle">C</text>
+<rect x="170.28571428571428" y="628" width="49.42857142857143" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="195.0" y="656" font-size="11" fill="#202B3D" text-anchor="middle">V</text>
+<rect x="223.71428571428572" y="628" width="49.42857142857143" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="248.42857142857144" y="656" font-size="11" fill="#202B3D" text-anchor="middle">B</text>
+<rect x="277.14285714285717" y="628" width="49.42857142857143" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="301.8571428571429" y="656" font-size="11" fill="#202B3D" text-anchor="middle">N</text>
+<rect x="330.57142857142856" y="628" width="49.42857142857143" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="355.2857142857143" y="656" font-size="11" fill="#202B3D" text-anchor="middle">M</text>
+<rect x="10" y="676" width="270" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="145" y="702" font-size="11" fill="#657184" text-anchor="middle">空格</text>
+<rect x="288" y="676" width="92" height="40" rx="5" fill="#FFFFFF" stroke="#E5EAF1" stroke-width="1"/>
+<text class="t" x="334" y="702" font-size="11" fill="#657184" text-anchor="middle">换行</text>
+<text class="t" x="195" y="744" font-size="11" fill="#657184" text-anchor="middle">软键盘顶起 · 输入框随键盘上移</text>
+<rect x="0" y="800" width="390" height="44" rx="0" fill="#F5F7FB"/>
+<text class="t" x="195" y="826" font-size="11" fill="#657184" text-anchor="middle">安全区 24px · 底部操作不贴边</text>
+</svg>
