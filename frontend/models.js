@@ -386,7 +386,7 @@
     welcome.dataset.tone = tpl ? (tpl.tone || "custom") : "";
     if (tpl) {
       mark.classList.add("emoji");
-      mark.innerHTML = `<span>${esc(tpl.icon || "🧩")}</span>`;
+      mark.innerHTML = tpl.icon ? `<span>${esc(tpl.icon)}</span>` : `<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-puzzle"/></svg>`;
       badge.hidden = false;
       badge.textContent = `正在使用 · ${tpl.name}`;
       title.textContent = tpl.welcome || `今天想在「${tpl.name}」里做什么？`;
@@ -481,4 +481,3 @@
     note.hidden = false;
     note.innerHTML = emptyModelHint();
   }
-
