@@ -306,6 +306,46 @@ def public(task: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def recover_running() -> int:
+    """进程启动时把上次中断的运行记录标成失败，避免界面永久显示执行中。"""
+    now = time.time()
+    rows = await fetch_all(
+        "SELECT DISTINCT task_id FROM task_runs WHERE status='running'")
+    await execute(
+        "UPDATE task_runs SET status='error',finished_at=?,"
+        "error=CASE WHEN COALESCE(error,'')='' THEN '服务重启，任务执行被中断；可重新运行或查看历史结果' ELSE error END "
+        "WHERE status='running'", (now,))
+    await execute(
+        "UPDATE scheduled_tasks SET last_status='error',"
+        "last_result=CASE WHEN COALESCE(last_result,'')='' THEN '服务重启，任务执行被中断' ELSE last_result END "
+        "WHERE last_status='running'")
+    return len(rows)
+
+
+async def reconcile_stale(max_age_seconds: int = 2 * 60 * 60) -> int:
+    """运行中的记录长时间没有收尾时标成失败，防止同一个进程内也永久 loading。
+
+    正常情况下 queue_task 的 finally 会写最终状态；这里是异常退出或卡死的兜底。
+    """
+    cutoff = time.time() - max(60, int(max_age_seconds))
+    rows = await fetch_all(
+        "SELECT id,task_id FROM task_runs WHERE status='running' AND started_at<?",
+        (cutoff,))
+    if not rows:
+        return 0
+    now = time.time()
+    await execute(
+        "UPDATE task_runs SET status='error',finished_at=?,"
+        "error=CASE WHEN COALESCE(error,'')='' THEN '任务超时未收尾，已标记为失败；请查看运行记录或重新运行' ELSE error END "
+        "WHERE status='running' AND started_at<?", (now, cutoff))
+    for task_id in {int(r["task_id"]) for r in rows}:
+        await execute(
+            "UPDATE scheduled_tasks SET last_status='error',last_result=? "
+            "WHERE id=? AND last_status='running'",
+            ("任务运行超时，已标记为失败；请查看运行记录或重新运行", task_id))
+    return len(rows)
+
+
 def public_run(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": int(row["id"]),

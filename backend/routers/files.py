@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import time
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
 from ..errors import (
@@ -15,7 +15,7 @@ from ..errors import (
 from ..config import EXPORT_DIR, TOOL_IMAGE_DIR, UPLOAD_DIR
 from ..db import audit, fetch_all, fetch_one
 from ..security import current_user
-from ..services import attachments, docgen, library, preview, retention
+from ..services import attachments, attachment_queue, docgen, library, preview, retention
 
 router = APIRouter(prefix="/api/chat/files", tags=["chat-files"])
 exports_router = APIRouter(prefix="/api/files", tags=["files"])
@@ -59,6 +59,47 @@ async def upload(file: UploadFile = File(...), user: dict = Depends(current_user
             await audit(user, "library.chat_import", row.get("name"), f"id={imported['doc_id']}")
         except Exception:
             pass
+    return row
+
+
+@router.post("/queue")
+async def upload_queue(file: UploadFile = File(...), client_token: str = Form(""),
+                       user: dict = Depends(current_user)):
+    """浏览器端附件队列入口：立即返回 pending，解析由后端队列异步完成。
+
+    /api/chat/files 的同步上传保持原样，兼容已有调用方和测试。
+    """
+    raw = await file.read()
+    if not raw:
+        raise error(400, "文件是空的", FILE_EMPTY)
+    try:
+        row = await attachments.save_queued(
+            user["id"], file.filename or "未命名", file.content_type or "", raw, client_token)
+    except ValueError as e:
+        raise error(400, str(e), FILE_INVALID)
+    except Exception as e:
+        raise error(400, f"文件处理失败：{e}", FILE_PROCESS_FAILED)
+    if row.get("parse_state") in {"pending", "parsing"}:
+        attachment_queue.schedule(row["id"])
+    row["next_poll_ms"] = 900
+    return row
+
+
+@router.get("/{file_id}/status")
+async def upload_status(file_id: int, user: dict = Depends(current_user)):
+    row = await attachment_queue.status(user["id"], file_id)
+    if not row:
+        raise error(404, "文件不存在", FILE_NOT_FOUND)
+    row["next_poll_ms"] = 1200 if row.get("parse_state") in {"pending", "parsing"} else 0
+    return row
+
+
+@router.post("/{file_id}/reparse")
+async def upload_reparse(file_id: int, user: dict = Depends(current_user)):
+    row = await attachment_queue.retry(user["id"], file_id)
+    if not row:
+        raise error(404, "文件不存在", FILE_NOT_FOUND)
+    row["next_poll_ms"] = 900 if row.get("parse_state") in {"pending", "parsing"} else 0
     return row
 
 

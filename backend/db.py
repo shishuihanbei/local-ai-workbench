@@ -1759,6 +1759,28 @@ async def _migration_042_mcp_tools(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migration_045_attachment_parse_queue(db: aiosqlite.Connection) -> None:
+    """附件异步解析队列：状态、状态时间和一次性的资料库导入结果。
+
+    旧库里的附件都是同步解析完才入库的，因此统一回填成 done；
+    没有正文的标记为 done 但保留 parse_error，前端显示“已保存、未提取到正文”，
+    不能把它误报成解析成功，也不能把历史附件当成失败。
+    """
+    await _add_column(db, "uploads", "parse_state", "parse_state TEXT NOT NULL DEFAULT ''")
+    await _add_column(db, "uploads", "parse_state_at", "parse_state_at REAL NOT NULL DEFAULT 0")
+    await _add_column(db, "uploads", "library_json", "library_json TEXT NOT NULL DEFAULT ''")
+    await _add_column(db, "uploads", "client_token", "client_token TEXT NOT NULL DEFAULT ''")
+    await db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_uploads_client_token "
+        "ON uploads(user_id, client_token) WHERE client_token<>''")
+    await db.execute(
+        "UPDATE uploads SET parse_state='done' "
+        "WHERE parse_state='' OR parse_state IS NULL")
+    await db.execute(
+        "UPDATE uploads SET parse_state_at=COALESCE(NULLIF(parsed_at,0),created_at) "
+        "WHERE parse_state_at=0")
+
+
 async def _migration_043_media_manifests(db: aiosqlite.Connection) -> None:
     """图片/视频创作的模型清单与工作流清单：导入即待审批，未知节点默认不跑。"""
     await db.execute(
@@ -1967,6 +1989,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (42, "mcp_tools", _migration_042_mcp_tools),
     (43, "media_manifests", _migration_043_media_manifests),
     (44, "admin_role_hardening", _migration_044_admin_role_hardening),
+    (45, "attachment_parse_queue", _migration_045_attachment_parse_queue),
 ]
 
 

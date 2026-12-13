@@ -431,6 +431,7 @@
     const initialCid = chatIdFromUrl();
     if (initialCid) await openConversation(initialCid, false);
     else newChat(false);
+    if (typeof restoreAttachmentQueue === "function") restoreAttachmentQueue();
     if (window.innerWidth <= 900) closeSidebar();
     initWbRecommendations();
     if (!S.modelPoll) S.modelPoll = setInterval(() => {

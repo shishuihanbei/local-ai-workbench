@@ -104,10 +104,14 @@
     const input = $("#messageInput");
     const hasText = !!String(input?.value || "").trim();
     const hasAttachment = !!((S.attachments || []).length);
-    const blocked = !!S.modelBlocked || !!S.uploading;
+    const attachmentBusy = typeof attachmentsProcessing === "function" && attachmentsProcessing();
+    const attachmentBlocked = typeof attachmentsBlocking === "function" && attachmentsBlocking();
+    const blocked = !!S.modelBlocked || !!S.uploading || attachmentBusy || attachmentBlocked;
     btn.disabled = blocked || (!hasText && !hasAttachment) || !!S.stream;
     btn.title = blocked
-      ? "当前模型不可用或附件仍在处理，暂时不能发送"
+      ? (attachmentBlocked
+        ? "有附件还在上传/解析或已失败，请等待完成、重试或移除后再发送"
+        : "当前模型不可用或附件仍在处理，暂时不能发送")
       : (!hasText && !hasAttachment) ? "输入内容或添加附件后才能发送" : "发送";
   }
 

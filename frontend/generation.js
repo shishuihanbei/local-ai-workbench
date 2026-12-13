@@ -18,7 +18,7 @@
     if (state) {
       state.hidden = !on;
       state.innerHTML = on
-        ? '<span class="composer-state-dot" aria-hidden="true"></span><span>正在生成</span><em>可继续输入；停止后恢复发送</em>'
+        ? '<span class="composer-state-dot" aria-hidden="true"></span><span>正在生成</span><em>可继续输入；Ctrl+Enter 停止并发送</em>'
         : "";
     }
     if (typeof syncSendState === "function") syncSendState();
@@ -32,16 +32,60 @@
     return v.startsWith("preset:") ? "" : v;   /* 助手不是模型，别把它当模型名发出去 */
   }
 
+  function streamError(message, kind, code = "") {
+    const e = new Error(message || "生成失败");
+    e.kind = kind || "server";
+    e.code = code || "";
+    return e;
+  }
+
+  function classifyStreamFailure(e) {
+    const kind = String((e && e.kind) || "");
+    const code = String((e && e.code) || "");
+    const raw = String((e && e.message) || "生成失败");
+    if (kind === "network") return { kind, message: `网络连接中断：${raw}。请检查网络后重试。`, toast: "网络中断", retry: true };
+    if (kind === "busy" || code === "admission_limited") {
+      return { kind: "busy", message: `服务繁忙：${raw}。稍等几秒再重试，或换一个模型。`, toast: "服务繁忙，请稍后重试", retry: true };
+    }
+    if (kind === "content" || code === "content_blocked") {
+      return { kind: "content", message: `内容未能通过检查：${raw}`, toast: raw, retry: false };
+    }
+    if (kind === "model" || /所有候选模型都失败|所有节点都失败|模型不可用|没有可用模型|model.*(not|unavailable)|no models/i.test(raw)) {
+      return { kind: "model", message: `模型暂时不可用：${raw}。可换一个模型或稍后重试。`, toast: "模型不可用", retry: true };
+    }
+    if (kind === "network" || /Failed to fetch|Load failed|NetworkError|network error|ECONN|连接被重置|网络/i.test(raw)) {
+      return { kind: "network", message: `网络连接中断：请检查网络后重试（${raw}）`, toast: "网络中断", retry: true };
+    }
+    if (kind === "server" || /服务端|服务器|HTTP 5\d\d|500|502|503|504/i.test(raw)) {
+      return { kind: "server", message: `服务端错误：${raw}。这不是你的输入问题，可直接重试。`, toast: "服务端错误", retry: true };
+    }
+    return { kind: "server", message: `生成失败：${raw}`, toast: raw, retry: true };
+  }
+
+  function retryLastStream() {
+    if (!S.lastUserMessage) return toast("没有可重试的消息");
+    const replay = S.lastRequest ? { ...S.lastRequest } : null;
+    sendMessage(S.lastUserMessage, replay ? { regenerate: true, replay } : { regenerate: true });
+  }
+
   async function sendMessage(text, opts = {}) {
-    if (S.uploading) return toast("文件还在上传，请稍候");
     if (S.stream) {
       return toast("正在生成，请先停止或等待完成后再发送");
     }
+    if (S.uploading) return toast("附件还在上传或解析，请等待全部完成后再发送");
+    if (typeof attachmentsBlocking === "function" && attachmentsBlocking()) {
+      return toast("有附件上传或解析失败，请重试或移除后再发送");
+    }
     if (!S.user) return showAuth();
     if (!S.models.length) return toast("当前账号没有可用模型，请联系管理员分配");
-    const autoMode = (S.prefs && S.prefs.model) === AUTO_MODEL;
+    const replay = (opts.replay && typeof opts.replay === "object") ? opts.replay : null;
+    let autoMode = (S.prefs && S.prefs.model) === AUTO_MODEL;
+    if (replay && replay.modelKey) autoMode = replay.modelKey === AUTO_MODEL;
     const imageCount = (opts.regenerate ? [] : S.attachments).filter((f) => f.kind === "image").length;
     let model = autoMode ? autoPickModel(imageCount > 0) : selectedModel();
+    if (replay && replay.modelKey && replay.modelKey !== AUTO_MODEL) {
+      model = (S.models || []).find((m) => m.key === replay.modelKey) || model;
+    }
     if (autoMode && !model) {
       return toast(imageCount > 0 ? "自动模式下没有能看图的模型，请手动选一个" : "自动模式下没有可用模型");
     }
@@ -55,14 +99,36 @@
     const regen = !!opts.regenerate;
     const cont = !!opts.continue;
     const attachments = (regen || cont) ? [] : S.attachments.slice();
-    const skill = regen ? (S.lastSkill || S.skill) : S.skill;
-    const web = regen ? S.lastWeb : S.web;
-    const agentMode = regen ? S.lastAgentMode : S.agentMode;
-    const deep = regen ? S.lastDeep : S.deep;
-    const outFormat = regen ? (S.lastOutputFormat || S.outputFormat) : S.outputFormat;
-    const agent = S.agentId ? (S.agents.find((a) => Number(a.id) === Number(S.agentId)) || null) : null;
+    const skill = replay ? (replay.skill || null) : (regen ? (S.lastSkill || S.skill) : S.skill);
+    const web = replay ? !!replay.web : (regen ? S.lastWeb : S.web);
+    const agentMode = replay ? !!replay.agentMode : (regen ? S.lastAgentMode : S.agentMode);
+    const deep = replay ? !!replay.deep : (regen ? S.lastDeep : S.deep);
+    const outFormat = replay ? String(replay.outputFormat || "") : (regen ? (S.lastOutputFormat || S.outputFormat) : S.outputFormat);
+    const agent = replay && replay.agentId
+      ? (S.agents.find((a) => Number(a.id) === Number(replay.agentId)) || null)
+      : (S.agentId ? (S.agents.find((a) => Number(a.id) === Number(S.agentId)) || null) : null);
+    const request = replay ? { ...replay } : {
+      modelKey: currentModel() || (model && model.key) || "",
+      temperature: Number(S.prefs.temperature) || 0.7,
+      maxTokens: Number(S.prefs.maxTokens) || 2048,
+      useKb: !!S.prefs.useKb,
+      kbDocIds: [...S.kbMentions].map((m) => Number(m.id)).filter(Boolean),
+      libraryDocs: [...S.librarySelected],
+      skill,
+      web,
+      agentMode,
+      deep,
+      outputFormat: outFormat,
+      agentId: S.agentId || null,
+      preset: (S.prefs && S.prefs.preset) || null,
+      vision: (autoMode ? imageCount > 0 : !!model.vision) && !!model.vision,
+      systemPrompt: S.cid ? S.convSystemPrompt : (S.prefs.systemPrompt || ""),
+      message,
+    };
+    if (!regen || !replay) S.lastRequest = { ...request };
     if (!message && attachments.length) message = "请阅读这些附件并总结要点。";
     if (!message) return;
+    if (S.lastRequest && !replay) S.lastRequest.message = message;
     let idleGuard = true;
     let idleSeconds = 200;
     try {
@@ -108,42 +174,45 @@
     let idleKilled = false;
     const IDLE_LIMIT_MS = idleGuard ? idleSeconds * 1000 : 0; /* 0 = 后台关掉了空闲超时保护 */
     const controller = new AbortController();
+    const streamSeq = S.openedConversation;
     S.abort = controller;
-    S.stream = { assistant, controller };
+    S.stream = { assistant, controller, seq: streamSeq };
+    const streamIsCurrent = () => (
+      streamSeq === S.openedConversation
+      && !!S.stream
+      && S.stream.assistant === assistant
+      && S.stream.controller === controller
+    );
 
     streamingOn(true);
     const csrf = cookie("wb_csrf");
     const payload = {
       message,
-      model: currentModel() || null,
+      model: request.modelKey || null,
       conversation_id: S.cid || null,
-      temperature: Number(S.prefs.temperature) || 0.7,
-      max_tokens: Number(S.prefs.maxTokens) || 2048,
-      use_kb: !!S.prefs.useKb,
-      kb_doc_ids: [...S.kbMentions].map((m) => Number(m.id)).filter(Boolean),
-      library_docs: [...S.librarySelected],
+      temperature: Number(request.temperature) || 0.7,
+      max_tokens: Number(request.maxTokens) || 2048,
+      use_kb: !!request.useKb,
+      kb_doc_ids: [...(request.kbDocIds || [])],
+      library_docs: [...(request.libraryDocs || [])],
       regenerate: regen,
       cont: cont,
-      attachments: attachments.map((f) => f.id),
-      vision: (autoMode ? imageCount > 0 : !!model.vision) && !!model.vision,
-      skill: skill ? skill.id : null,
-      preset: (S.prefs && S.prefs.preset) || null,
-      web: !!web,
-      agent_mode: !!agentMode,
-      agent_id: S.agentId || null,
-      output_format: outFormat || null,
-      assist_reason: deep ? "用户开启深度增强" : "",
+      attachments: (regen || cont) ? [] : (typeof sendAttachmentsPayload === "function"
+        ? sendAttachmentsPayload() : attachments.map((f) => f.id)),
+      vision: !!request.vision,
+      skill: request.skill ? request.skill.id : null,
+      preset: request.preset || null,
+      web: !!request.web,
+      agent_mode: !!request.agentMode,
+      agent_id: request.agentId || null,
+      output_format: request.outputFormat || null,
+      assist_reason: request.deep ? "用户开启深度增强" : "",
     };
     S.lastSkill = skill || null;
     S.lastWeb = !!web;
     S.lastAgentMode = !!agentMode;
     S.lastDeep = !!deep;
     S.lastOutputFormat = outFormat || "";
-    if (!regen) {
-      S.attachments = [];
-      renderAttachments();
-      setSkill(null);
-    }
     if (S.cid) {
       if (S.convSystemPrompt) payload.system_prompt = S.convSystemPrompt;
     } else if (S.prefs.systemPrompt) {
@@ -175,12 +244,20 @@
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
-      if (res.status === 401) { showAuth(); throw new Error("登录已失效，请重新登录"); }
+      if (res.status === 401) { showAuth(); throw streamError("登录已失效，请重新登录", "auth", "unauthorized"); }
       if (!res.ok) {
         let data = null;
         const raw = await res.text();
         try { data = JSON.parse(raw); } catch {}
-        throw new Error(errorText(data, `请求失败（${res.status}）`));
+        const kind = res.status === 429 ? "busy" : (res.status >= 500 ? "server" : "request");
+        throw streamError(errorText(data, `请求失败（${res.status}）`), kind, `http_${res.status}`);
+      }
+      /* 服务端已接受请求后才释放本地附件队列；网络失败时附件仍留在队列里可重试。 */
+      if (!regen) {
+        if (typeof releaseSentAttachments === "function") releaseSentAttachments();
+        else S.attachments = [];
+        renderAttachments();
+        setSkill(null);
       }
       const reader = res.body.getReader();
       const decoder = new TextDecoder("utf-8");
@@ -188,17 +265,29 @@
       while (true) {
         const { value, done: eof } = await reader.read();
         if (eof) break;
+        if (!streamIsCurrent()) {
+          controller.abort();
+          break;
+        }
         lastEventAt = Date.now();
         buf += decoder.decode(value, { stream: true });
         const events = buf.split(/\r?\n\r?\n/);
         buf = events.pop() || "";
         for (const ev of events) {
+          if (!streamIsCurrent()) {
+            controller.abort();
+            break;
+          }
           const dataLines = ev.split(/\r?\n/).filter((x) => x.startsWith("data:"));
           if (!dataLines.length) continue;
           const raw = dataLines.map((x) => x.slice(5).trim()).join("\n");
           let evt = null;
           try { evt = JSON.parse(raw); } catch { continue; }
           if (evt.type === "meta") {
+            if (!streamIsCurrent()) {
+              controller.abort();
+              break;
+            }
             if (evt.conversation_id) {
               const wasNew = !S.cid;
               S.cid = evt.conversation_id;
@@ -277,7 +366,12 @@
               }, fileMode ? 180 : 60);
             }
           } else if (evt.type === "error") {
-            throw new Error(evt.message || "生成失败");
+            const code = String(evt.code || "");
+            const kind = code === "admission_limited" ? "busy"
+              : code === "content_blocked" ? "content"
+              : (/所有候选模型都失败|所有节点都失败|模型不可用|没有可用模型/.test(String(evt.message || ""))
+                ? "model" : "server");
+            throw streamError(evt.message || "生成失败", kind, code);
           } else if (evt.type === "done") {
             done = true;
             stopped = !!evt.stopped;
@@ -330,24 +424,47 @@
         const msg = `上游 ${idleSeconds} 秒没有任何返回，已自动中断。`
           + "模型可能卡在 NAS / CPU 上：重启那边的 Ollama，或换一个更小的模型再试；"
           + "也可以在控制台「通用助手」里关掉「上游空闲超时保护」，让它继续等。";
-        renderErrorCard(assistant, msg, true);
+        renderErrorCard(assistant, msg, true, "timeout");
         toast("上游超时，已中断");
+        S.lastErrorKind = "timeout";
       } else if (e.name === "AbortError") {
         stopped = true;
+        S.lastErrorKind = "user_stopped";
       } else {
-        renderErrorCard(assistant, e.message || "生成失败", true);
-        toast(e.message);
+        const info = classifyStreamFailure(e);
+        S.lastErrorKind = info.kind;
+        renderErrorCard(assistant, info.message, info.retry, info.kind);
+        toast(info.toast || "生成失败");
       }
     } finally {
-      finishAssistantThinking(assistant);
       if (timer) clearTimeout(timer);
       if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
-      const meta = $("#currentMeta");
-      if (meta && (meta.textContent.startsWith("正在生成") || meta.textContent.startsWith("正在输出"))) {
-        meta.textContent = done
-          ? `已完成 · 用时 ${Math.max(1, Math.round((Date.now() - waitStarted) / 1000))}s`
-          : (stopped ? "已停止" : "已中断");
+      if (!streamIsCurrent()) {
+        const ownsThisStream = !!S.stream
+          && S.stream.assistant === assistant
+          && S.stream.controller === controller;
+        if (ownsThisStream) {
+          /* 会话已切走、还没有新流接管：必须把旧的全局流状态清掉，否则新会话无法发送。 */
+          S.stream = null;
+          S.abort = null;
+          streamingOn(false);
+          if (typeof updateAttachmentComposerState === "function") updateAttachmentComposerState();
+        }
+        return;
       }
+      finishAssistantThinking(assistant);
+      const meta = $("#currentMeta");
+      const failLabel = {
+        network: "网络错误",
+        server: "服务端错误",
+        model: "模型不可用",
+        busy: "服务繁忙",
+        content: "内容未通过检查",
+        timeout: "上游超时",
+      }[String(S.lastErrorKind || "")] || "生成中断";
+      meta.textContent = done
+        ? `已完成 · 用时 ${Math.max(1, Math.round((Date.now() - waitStarted) / 1000))}s`
+        : (stopped ? "已停止" : `${failLabel} · 可重试`);
       const resend = S.resendAfterStop || "";
       S.resendAfterStop = "";
       if (content) {
@@ -364,6 +481,7 @@
       S.stream = null;
       S.abort = null;
       streamingOn(false);
+      if (typeof updateAttachmentComposerState === "function") updateAttachmentComposerState();
       if (S.cid) {
         updateConversationLater();
         if (stopped && !resend) setTimeout(() => openConversation(S.cid), 350);
@@ -373,12 +491,13 @@
   }
 
   /* 错误卡片：一句话说明 + 两个动作（重试 / 换个模型），不弹横幅 */
-  function renderErrorCard(assistant, message, allowRetry = false) {
+  function renderErrorCard(assistant, message, allowRetry = false, kind = "") {
     if (!assistant) return;
     const body = $(".body", assistant);
     if (!body) return;
     const box = document.createElement("div");
     box.className = "msg-error";
+    if (kind) box.dataset.errorKind = kind;
     const text = document.createElement("div");
     text.className = "msg-error-text";
     text.textContent = message;
@@ -395,8 +514,7 @@
         const last = $$("#messages .msg-assistant").pop();
         if (S.stream) return toast("正在生成，请稍候");
         if (last && last === row) last.remove();
-        if (S.lastUserMessage) sendMessage(S.lastUserMessage, { regenerate: true });
-        else toast("没有可重试的消息");
+        retryLastStream();
       });
     }
     body.appendChild(box);

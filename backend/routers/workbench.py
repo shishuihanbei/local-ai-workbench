@@ -362,6 +362,10 @@ async def read_template_share(token: str):
 @router.get("/overview")
 async def overview(user: dict = Depends(current_user)):
     uid = int(user["id"])
+    try:
+        await scheduler.reconcile_stale()
+    except Exception:
+        pass
     conv_count = int((await fetch_one(
         "SELECT COUNT(*) c FROM conversations WHERE user_id=?", (uid,)) or {}).get("c") or 0)
     now = time.time()
@@ -398,6 +402,10 @@ async def overview(user: dict = Depends(current_user)):
 
 @router.get("/tasks")
 async def list_tasks(user: dict = Depends(current_user)):
+    try:
+        await scheduler.reconcile_stale()
+    except Exception:
+        pass
     rows = await fetch_all(
         "SELECT * FROM scheduled_tasks WHERE user_id=? "
         "ORDER BY enabled DESC, next_run_at ASC, id DESC", (int(user["id"]),))
@@ -409,6 +417,11 @@ async def list_tasks(user: dict = Depends(current_user)):
             "SELECT * FROM task_runs WHERE task_id=? ORDER BY id DESC LIMIT 1",
             (int(r["id"]),))
         item["last_run"] = scheduler.public_run(last) if last else None
+        # 运行记录已经是终态、但任务行的 last_status 还停在 running 时，以运行记录为准。
+        if last and str(last.get("status") or "") != "running" and str(r.get("last_status") or "") == "running":
+            fixed = str(last.get("status") or "error")
+            await execute("UPDATE scheduled_tasks SET last_status=? WHERE id=?", (fixed, int(r["id"])))
+            item["last_status"] = fixed
         items.append(item)
     return {"items": items}
 

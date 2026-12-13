@@ -76,6 +76,20 @@ async def lifespan(app: FastAPI):
         log.exception("存储目录初始化失败，将使用配置里的原路径")
     await init_db()
     try:
+        from .services import attachment_queue
+        recovered_uploads = await attachment_queue.recover()
+        if recovered_uploads:
+            log.info("恢复了 %s 个未完成的附件解析任务", recovered_uploads)
+    except Exception:
+        log.exception("附件解析队列恢复失败，已有附件仍可查看和重新解析")
+    try:
+        from .services import scheduler
+        stale_tasks = await scheduler.recover_running()
+        if stale_tasks:
+            log.info("上次有 %s 个工作台任务没跑完，已标成中断", stale_tasks)
+    except Exception:
+        log.exception("工作台任务收尾失败，历史任务仍可查看")
+    try:
         from .services import gen_jobs
         stale = await gen_jobs.recover()
         if stale:

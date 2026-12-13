@@ -468,7 +468,7 @@ def test_frontend_web_toggle_contract():
     js = "".join(p.read_text(encoding="utf-8") for p in sorted((root / "frontend").glob("*.js")))
     assert 'id="webBtn"' in html
     assert "联网" in html
-    assert "web: !!web" in js
+    assert "web: !!request.web" in js
     assert "renderWebTags" in js
     assert "renderWebNote" in js
     assert "正在思考" in js
