@@ -59,12 +59,12 @@
     } else {
       S.skill = S.skills.find((s) => s.id === id) || null;
     }
-    $("#skillBtnLabel").textContent = S.skill ? S.skill.name : "技能";
-    const more = $("#moreSkillState");
-    if (more) more.textContent = S.skill ? `已选 ${S.skill.name}` : "默认不使用";
-    $("#skillBtn").classList.toggle("active", !!S.skill);
+    const label = $("#skillBtnLabel");
+    if (label) label.textContent = S.skill ? `已选：${S.skill.name}` : "默认不使用";
+    $("#skillBtn")?.classList.toggle("active", !!S.skill);
     renderSkillMenu();
     setSkillMenu(false);
+    syncComposerCap();
   }
 
   function setOutputFormat(value, silent = false) {
@@ -72,17 +72,16 @@
     S.outputFormat = fmt;
     const pick = $("#fmtPick");
     const sel = $("#formatSelect");
-    const sel2 = $("#formatSelectMore");
     if (sel && sel.value !== fmt) sel.value = fmt;
-    if (sel2 && sel2.value !== fmt) sel2.value = fmt;
     if (pick) {
-      pick.hidden = !fmt;
+      pick.hidden = false;
       pick.classList.toggle("active", !!fmt);
       pick.title = fmt
         ? `已选择 ${OUT_FORMATS[fmt]}：回答会直接生成可下载文件`
-        : "输出格式：自动；需要文件时在「更多」里选择";
+        : "输出格式：自动，不生成文件";
     }
     try { localStorage.setItem("wb.outputFormat", fmt); } catch {}
+    syncComposerCap();
     if (!silent) toast(fmt ? `输出格式：${OUT_FORMATS[fmt]}，回答将生成文件` : "输出格式：自动（不生成文件）");
   }
 
@@ -99,17 +98,10 @@
     btn.classList.toggle("active", S.web);
     btn.setAttribute("aria-pressed", String(S.web));
     btn.title = S.web ? "强制联网已开启：发送时会先搜索网页" : "强制联网检索实时网页，默认关闭";
-    const state = $("#webState");
-    if (state) state.textContent = S.web ? "本条已开启" : "关闭";
+    syncComposerCap();
   }
 
-  function setToolMenu(open) {
-    const menu = $("#toolMenu");
-    const btn = $("#moreBtn");
-    if (!menu) return;
-    menu.hidden = !open;
-    if (btn) btn.setAttribute("aria-expanded", String(!!open));
-  }
+  function setToolMenu() { /* 旧“更多工具”入口已并入能力面板 */ }
 
   function setDeep(on) {
     S.deep = !!on;
@@ -118,6 +110,7 @@
     btn.classList.toggle("active", S.deep);
     btn.setAttribute("aria-pressed", String(S.deep));
     btn.title = S.deep ? "深度增强已开启：复杂任务优先云端补强，不是自主思考；未接入或超预算时留在本地" : "深度增强：复杂任务优先调用云端模型补强，不是自主思考；受预算、敏感词和附件策略约束";
+    syncComposerCap();
   }
 
   function modelSupportsAgentTools() {
@@ -138,6 +131,36 @@
     btn.title = locked
       ? "当前为算力池模型，暂不支持通用助手工具闭环，已按普通对话生成"
       : S.agentMode ? "通用助手已开启：自动检索资料、附件；支持工具调用的模型可按需联网" : "通用助手关闭：本轮按普通对话生成";
+    syncComposerCap();
+  }
+
+  function capChip(kind, label) {
+    return `<button class="cap-chip" type="button" data-cap-clear="${kind}" title="移除${esc(label)}">`
+      + `<span>${esc(label)}</span><svg aria-hidden="true"><use href="#i-close"/></svg></button>`;
+  }
+
+  function syncComposerCap() {
+    const chips = [];
+    if (S.skill) chips.push(capChip("skill", S.skill.name));
+    const libCount = (S.librarySelected || []).length;
+    if (libCount) chips.push(capChip("lib", `资料 ${libCount} 篇`));
+    if (S.agentMode) chips.push(capChip("agent", "通用助手"));
+    const agent = (S.agents || []).find((a) => Number(a.id) === Number(S.agentId));
+    if (S.agentId && agent) chips.push(capChip("agent_sel", agent.name));
+    if (S.deep) chips.push(capChip("deep", "深度增强"));
+    if (S.web) chips.push(capChip("web", "强制联网"));
+    if (S.outputFormat && OUT_FORMATS[S.outputFormat]) chips.push(capChip("format", OUT_FORMATS[S.outputFormat]));
+    const box = $("#capChips");
+    if (box) {
+      box.innerHTML = chips.join("");
+      box.hidden = chips.length === 0;
+    }
+    const badge = $("#capBadge");
+    if (badge) {
+      badge.hidden = chips.length === 0;
+      badge.textContent = String(chips.length);
+    }
+    $("#capBtn")?.classList.toggle("active", chips.length > 0);
   }
 
   function syncAgentModelLock() {
@@ -157,7 +180,7 @@
   const FEATURE_CENTER_META = {
     skills: { desc: "输入框技能、插件入口与工作台技能页", go: "打开", run: () => openWorkbench("caps") },
     web: { desc: "发送前检索实时网页，并在回答里保留来源", go: "开启", run: () => { setWeb(true); toast("联网已开启"); } },
-    docgen: { desc: "把回答整理成 Word、Excel、PPT、PDF", go: "选格式", run: () => { setToolMenu(true); $("#formatSelectMore")?.focus(); } },
+    docgen: { desc: "把回答整理成 Word、Excel、PPT、PDF", go: "选格式", run: () => { setCapMenu(true); $("#formatSelect")?.focus(); } },
     attach: { desc: "上传文档、图片并解析或 OCR", go: "上传", run: () => { $("#attachBtn")?.click(); } },
     agent: { desc: "在输入框左侧切换智能体", go: "切换", run: () => { const s = $("#agentSelect"); if (s) { s.focus(); try { s.showPicker?.(); } catch {} } } },
     agent_tools: { desc: "通用助手自动检索资料、网页和附件；不支持工具调用时按固定顺序兜底", go: "开启", run: () => {
@@ -294,15 +317,12 @@
     if (!frontOn("skills")) {
       S.skill = null;
       S.lastSkill = null;
-      if ($("#skillBtnLabel")) $("#skillBtnLabel").textContent = "技能";
+      if ($("#skillBtnLabel")) $("#skillBtnLabel").textContent = "默认不使用";
       if ($("#skillBtn")) $("#skillBtn").classList.remove("active");
       renderSkillMenu();
       if (S.wbTab === "caps" && $("#workbenchDrawer") && !$("#workbenchDrawer").hidden) setWbTab("overview");
     }
     if (!frontOn("web") && S.web) setWeb(false);
-    const moreBtn = $("#moreBtn");
-    if (moreBtn) moreBtn.hidden = !frontOn("web");
-    if (!frontOn("web") && $("#toolMenu") && !$("#toolMenu").hidden) setToolMenu(false);
     if (!frontOn("agent_tools") && S.agentMode) setAgentMode(false);
     if (!frontOn("docgen") && S.outputFormat) {
       setOutputFormat("", true);

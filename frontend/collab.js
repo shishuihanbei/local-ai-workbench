@@ -209,6 +209,7 @@
       S.agentId = Number(ev.target.value || 0) || null;
       const item = S.agents.find((a) => a.id === S.agentId);
       if (item) toast(`已选择智能体：${item.name}`);
+      if (typeof syncComposerCap === "function") syncComposerCap();
     });
   }
   if ($("#shareChatBtn")) {

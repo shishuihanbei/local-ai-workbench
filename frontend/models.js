@@ -74,17 +74,41 @@
   /* 只在“选中的模型被停用”时提示一句；不弹横幅、也不悄悄改选别的模型。 */
   function renderModelHint(off) {
     const el = $("#modelHint");
+    const blocked = !!off || !(S.models || []).length;
+    S.modelBlocked = blocked;
+    const composer = $("#composer");
+    composer?.classList.toggle("model-unavailable", blocked);
+    if (typeof syncSendState === "function") syncSendState();
     if (!el) return;
     if (!off) {
+      if (!(S.models || []).length) {
+        el.hidden = false;
+        el.textContent = "暂无可用模型 · 请联系管理员分配模型，或启动本地模型后重试";
+        el.title = "当前账号没有可用模型，请联系管理员分配或启动本地模型。";
+        return;
+      }
       el.hidden = true;
       el.textContent = "";
+      el.title = "";
       return;
     }
     el.hidden = false;
     const reason = off.unavailable_reason || "供应商或算力池已停用";
-    /* 顶栏位置窄，这里只放最短的状态词；“谁停用了、怎么恢复”放进提示气泡和首页那句 */
-    el.textContent = reason.replace(/^.*?」/, "").trim() || reason;
+    el.textContent = `不可用：${reason.replace(/^.*?」/, "").trim() || reason}`;
     el.title = `${off.label || off.key}（不可用）：${reason}。到控制台启用后即可继续用这个模型。`;
+  }
+
+  function syncSendState() {
+    const btn = $("#sendBtn");
+    if (!btn) return;
+    const input = $("#messageInput");
+    const hasText = !!String(input?.value || "").trim();
+    const hasAttachment = !!((S.attachments || []).length);
+    const blocked = !!S.modelBlocked || !!S.uploading;
+    btn.disabled = blocked || (!hasText && !hasAttachment) || !!S.stream;
+    btn.title = blocked
+      ? "当前模型不可用或附件仍在处理，暂时不能发送"
+      : (!hasText && !hasAttachment) ? "输入内容或添加附件后才能发送" : "发送";
   }
 
   function renderModelOptions() {

@@ -183,9 +183,11 @@
     </div>
 
     <div class="side-tools side-nav" id="sideNav">
-      <button class="side-nav-item" id="newTaskBtn" type="button" title="新建工作任务"><svg><use href="#i-task"/></svg><span>新工作任务</span></button>
-      <button class="side-nav-item" id="newChatBtn" type="button" title="开始新对话"><svg><use href="#i-chat"/></svg><span>新对话</span></button>
-      <button class="side-nav-item" id="workbenchBtn" type="button" data-front="workbench"><svg><use href="#i-grid"/></svg><span>工作台</span><b class="side-badge" id="workbenchBadge" hidden>0</b></button>
+      <button class="side-nav-item" id="newChatBtn" type="button" title="开始新对话"><svg><use href="#i-chat"/></svg><span>对话</span></button>
+      <div class="side-work-row">
+        <button class="side-nav-item side-work-main" id="workbenchBtn" type="button" data-front="workbench"><svg><use href="#i-grid"/></svg><span>工作台</span><b class="side-badge" id="workbenchBadge" hidden>0</b></button>
+        <button class="side-work-add" id="newTaskBtn" type="button" title="新建工作任务" aria-label="新建工作任务"><svg><use href="#i-plus"/></svg></button>
+      </div>
       <button class="side-nav-item side-more" id="allFeaturesBtn" type="button" aria-haspopup="dialog" aria-controls="featureCenter"><svg><use href="#i-more"/></svg><span>更多</span><svg class="nav-chev" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
     </div>
 
@@ -239,11 +241,6 @@
         <select id="presetSelect"></select>
       </label>
       <span class="preset-hint" id="presetHint" hidden></span>
-      <label class="model-select top-model" title="选择模型">
-        <svg><use href="#i-spark"/></svg>
-        <select id="modelSelect"></select>
-      </label>
-      <span class="preset-hint" id="modelHint" hidden></span>
       <button class="toolbtn top-share" id="shareChatBtn" data-front="collab" type="button" title="分享当前对话" hidden>
         <svg><use href="#i-share"/></svg><span>分享</span>
       </button>
@@ -311,51 +308,95 @@
         <div class="mention-chips" id="mentionChips" hidden></div>
         <div class="attach-list" id="attachList" hidden></div>
         <div class="attach-vision-hint" id="attachVisionHint" hidden></div>
-        <textarea id="messageInput" rows="1" placeholder="给 AI 一个任务，或粘贴一段文字…"></textarea>
+        <div class="composer-input-row">
+          <textarea id="messageInput" rows="1" placeholder="给 AI 一个任务，或粘贴一段文字…"></textarea>
+          <button class="toolbtn mic-btn" id="micBtn" type="button" title="语音输入：说完自动转成文字"><svg><use href="#i-mic"/></svg></button>
+        </div>
+        <div class="model-hint" id="modelHint" role="status" hidden></div>
+        <div class="cap-chips" id="capChips" hidden></div>
+        <div class="composer-state" id="composerState" hidden></div>
         <div class="composer-actions">
           <div class="composer-left">
-            <label class="agent-inline agent-picker" id="agentWrap" data-front="agent" title="选择智能体" hidden>
+            <button class="toolbtn icon-only attach-btn" id="attachBtn" data-front="attach" type="button" title="上传文件或粘贴截图（文档解析和图片 OCR 后存入个人资料库）" aria-label="上传附件"><svg><use href="#i-paperclip"/></svg></button>
+            <div class="model-cluster">
+              <label class="model-pick" title="选择模型">
+                <svg><use href="#i-spark"/></svg>
+                <select id="modelSelect" aria-label="选择模型"></select>
+              </label>
+            </div>
+            <button class="toolbtn cap-btn" id="capBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="capMenu">
+              <svg><use href="#i-settings"/></svg><span>能力</span><b class="cap-badge" id="capBadge" hidden>0</b>
+            </button>
+          </div>
+          <div class="composer-buttons">
+            <button class="sendbtn" id="sendBtn" title="发送" aria-label="发送"><svg><use href="#i-send"/></svg></button>
+            <button class="sendbtn stop" id="stopBtn" title="停止生成" aria-label="停止生成" hidden><svg><use href="#i-stop"/></svg></button>
+          </div>
+        </div>
+
+        <div class="cap-menu" id="capMenu" hidden role="dialog" aria-label="本条消息能力">
+          <div class="cap-head">
+            <div><b>本条消息能力</b><span>只影响本次发送，随时可清除</span></div>
+            <button class="iconbtn small" id="capClose" type="button" title="关闭能力面板" aria-label="关闭能力面板"><svg><use href="#i-close"/></svg></button>
+          </div>
+          <div class="cap-body">
+            <button class="cap-row" id="skillBtn" data-front="skills" type="button" aria-expanded="false" aria-controls="skillMenu">
+              <svg><use href="#i-spark"/></svg>
+              <span class="cap-copy"><b>技能</b><em id="skillBtnLabel">默认不使用</em></span>
+              <svg class="cap-chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+            </button>
+            <div class="cap-subpanel" id="skillMenu" hidden>
+              <div class="pop-head"><b>技能</b><span>点选后只作用于本条消息</span></div>
+              <div class="skill-list" id="skillList"></div>
+            </div>
+
+            <button class="cap-row" id="libBtn" data-front="library" type="button" aria-expanded="false" aria-controls="libMenu">
+              <svg><use href="#i-book"/></svg>
+              <span class="cap-copy"><b>资料库</b><em>选择随本条消息带入的资料</em></span>
+              <b class="lib-badge" id="libBtnCount" hidden>0</b>
+              <svg class="cap-chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+            </button>
+            <div class="cap-subpanel lib-pop" id="libMenu" hidden>
+              <div class="pop-head"><b>资料库</b><span>可多选；选中的资料会随每条消息反复使用</span></div>
+              <input class="lib-picker-search" id="libPickerSearch" placeholder="筛选标题、来源、文件夹或标签…" autocomplete="off">
+              <div class="lib-picker-filters">
+                <select id="libPickerFolder" aria-label="按文件夹筛选资料"><option value="">全部文件夹</option></select>
+                <select id="libPickerTag" aria-label="按标签筛选资料"><option value="">全部标签</option></select>
+              </div>
+              <div class="lib-picker-list" id="libPickerList"><div class="empty-line">读取中…</div></div>
+              <div class="inline-notice" id="libPickerNotice" hidden></div>
+              <div class="lib-picker-foot">
+                <span class="hint" id="libPickerHint">默认不选择资料</span>
+                <button class="btn ghost sm" id="libClear" type="button">清空选择</button>
+              </div>
+            </div>
+
+            <label class="cap-row cap-select" id="agentWrap" data-front="agent" title="选择智能体">
               <svg><use href="#i-brain"/></svg>
-              <select id="agentSelect"><option value="">通用助手</option></select>
-              <svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+              <span class="cap-copy"><b>智能体</b><em>切换回答角色与工作方式</em></span>
+              <select id="agentSelect" aria-label="选择智能体"><option value="">通用助手</option></select>
+              <svg class="cap-chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
             </label>
-            <div class="skill-wrap composer-aux">
-              <button class="toolbtn skill-btn" id="skillBtn" data-front="skills" type="button" title="选择技能" aria-expanded="false" aria-controls="skillMenu">
-                <svg><use href="#i-spark"/></svg><span id="skillBtnLabel">技能</span>
-              </button>
-              <div class="skill-pop" id="skillMenu" hidden>
-                <div class="pop-head"><b>技能</b><span>默认不使用，点选后只作用于本条消息</span></div>
-                <div class="skill-list" id="skillList"></div>
-              </div>
-            </div>
-            <div class="skill-wrap composer-aux">
-              <button class="toolbtn lib-btn" id="libBtn" data-front="library" type="button" title="从资料库挑选本次要带入的资料" aria-expanded="false" aria-controls="libMenu">
-                <svg><use href="#i-book"/></svg><span>资料库</span><b class="lib-badge" id="libBtnCount" hidden>0</b>
-              </button>
-              <div class="skill-pop lib-pop" id="libMenu" hidden>
-                <div class="pop-head"><b>资料库</b><span>可多选；选中的资料会随每条消息反复使用</span></div>
-                <input class="lib-picker-search" id="libPickerSearch" placeholder="筛选标题、来源、文件夹或标签…" autocomplete="off">
-                <div class="lib-picker-filters">
-                  <select id="libPickerFolder" aria-label="按文件夹筛选资料"><option value="">全部文件夹</option></select>
-                  <select id="libPickerTag" aria-label="按标签筛选资料"><option value="">全部标签</option></select>
-                </div>
-                <div class="lib-picker-list" id="libPickerList"><div class="empty-line">读取中…</div></div>
-                <div class="inline-notice" id="libPickerNotice" hidden></div>
-                <div class="lib-picker-foot">
-                  <span class="hint" id="libPickerHint">默认不选择资料</span>
-                  <button class="btn ghost sm" id="libClear" type="button">清空选择</button>
-                </div>
-              </div>
-            </div>
-            <button class="toolbtn agent-tool-btn" id="agentBtn" data-front="agent_tools" type="button" aria-label="通用助手" title="通用助手：自动检索知识库、资料库、附件；支持工具调用的模型可按需联网" aria-pressed="false">
-              <svg><use href="#i-brain"/></svg><span>通用助手</span>
+
+            <button class="cap-row cap-toggle" id="agentBtn" data-front="agent_tools" type="button" aria-pressed="false" aria-label="通用助手">
+              <svg><use href="#i-brain"/></svg>
+              <span class="cap-copy"><b>通用助手</b><em>自动检索资料、附件；可用时按需联网</em></span>
+              <span class="cap-switch" aria-hidden="true"><i></i></span>
             </button>
-            <button class="toolbtn deep-btn" id="deepBtn" type="button" aria-label="深度增强" title="深度增强：复杂任务优先调用云端模型补强，不是自主思考；受预算、敏感词和附件策略约束" aria-pressed="false">
-              <svg><use href="#i-plan"/></svg><span>深度</span>
+            <button class="cap-row cap-toggle" id="deepBtn" type="button" aria-pressed="false">
+              <svg><use href="#i-plan"/></svg>
+              <span class="cap-copy"><b>深度增强</b><em>复杂任务优先云端补强，不是自主思考</em></span>
+              <span class="cap-switch" aria-hidden="true"><i></i></span>
             </button>
-            <label class="fmt-pick" id="fmtPick" data-front="docgen" hidden title="输出格式：自动；需要文件时在「更多」里选择">
+            <button class="cap-row cap-toggle" id="webBtn" data-front="web" type="button" aria-pressed="false" title="强制联网检索实时网页，默认关闭">
+              <svg><use href="#i-search"/></svg>
+              <span class="cap-copy"><b>强制联网</b><em>本条先用网页搜索，再回答</em></span>
+              <span class="cap-switch" aria-hidden="true"><i></i></span>
+            </button>
+
+            <label class="cap-row cap-select fmt-pick" id="fmtPick" data-front="docgen" title="输出格式：自动，不生成文件">
               <svg><use href="#i-file"/></svg>
-              <span class="fmt-label">输出格式</span>
+              <span class="cap-copy"><b>输出格式</b><em>选择后本轮回答直接生成文件</em></span>
               <select id="formatSelect" aria-label="输出文件格式">
                 <option value="">自动</option>
                 <option value="docx">Word</option>
@@ -365,50 +406,11 @@
                 <option value="md">Markdown</option>
                 <option value="txt">文本</option>
               </select>
+              <svg class="cap-chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
             </label>
           </div>
-          <div class="composer-buttons">
-            <div class="more-wrap">
-              <button class="toolbtn more-btn" id="moreBtn" type="button" title="更多工具：技能、资料库、输出格式、强制联网" aria-haspopup="true" aria-expanded="false" aria-controls="toolMenu">
-                <svg><use href="#i-plus"/></svg>
-              </button>
-              <div class="tool-menu" id="toolMenu" hidden>
-                <div class="pop-head"><b>更多</b><span>按需选用</span></div>
-                <button class="menu-item" id="moreSkillBtn" type="button" title="选择技能，只作用于本条消息">
-                  <svg><use href="#i-spark"/></svg>
-                  <span class="menu-copy"><b>技能</b><em id="moreSkillState">默认不使用</em></span>
-                  <span class="menu-go"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-right"/></svg></span>
-                </button>
-                <button class="menu-item" id="moreLibBtn" type="button" title="从资料库挑选本次要带入的资料">
-                  <svg><use href="#i-book"/></svg>
-                  <span class="menu-copy"><b>资料库</b><em id="moreLibState">默认不选择</em></span>
-                  <span class="menu-go"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-right"/></svg></span>
-                </button>
-                <label class="menu-field">
-                  <span class="menu-copy"><b>输出格式</b><em>默认自动，不生成文件</em></span>
-                  <select id="formatSelectMore" aria-label="输出文件格式">
-                    <option value="">自动</option>
-                    <option value="docx">Word</option>
-                    <option value="xlsx">Excel</option>
-                    <option value="pptx">PPT</option>
-                    <option value="pdf">PDF</option>
-                    <option value="md">Markdown</option>
-                    <option value="txt">文本</option>
-                  </select>
-                </label>
-                <div class="menu-divider"></div>
-                <button class="menu-item" id="webBtn" data-front="web" type="button" title="强制联网检索实时网页，默认关闭" aria-pressed="false">
-                  <svg><use href="#i-search"/></svg>
-                  <span class="menu-copy"><b>强制联网</b><em id="webState">关闭</em></span>
-                  <span class="menu-switch" aria-hidden="true"><i></i></span>
-                </button>
-                <div class="menu-note">通用助手会自动判断新闻、价格、时效类问题并联网；这里用于手动强制搜索。</div>
-              </div>
-            </div>
-            <button class="toolbtn mic-btn" id="micBtn" type="button" title="语音输入：说完自动转成文字"><svg><use href="#i-mic"/></svg></button>
-            <button class="toolbtn attach-btn" id="attachBtn" data-front="attach" type="button" title="上传文件或粘贴截图（文档解析和图片 OCR 后存入个人资料库）"><svg><use href="#i-paperclip"/></svg></button>
-            <button class="sendbtn" id="sendBtn" title="发送"><svg><use href="#i-send"/></svg></button>
-            <button class="sendbtn stop" id="stopBtn" title="停止生成" hidden><svg><use href="#i-stop"/></svg></button>
+          <div class="cap-foot">
+            <button class="cap-more" id="capMoreBtn" type="button"><svg><use href="#i-more"/></svg><span>更多能力、协作与管理</span><svg class="cap-chev" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
           </div>
         </div>
       </div>

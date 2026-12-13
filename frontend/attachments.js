@@ -81,6 +81,7 @@
         <button class="attach-remove" type="button" data-remove-att="${f.id}" title="移除"><svg><use href="#i-close"/></svg></button>
       </div>`).join("");
     renderVisionHint();
+    if (typeof syncSendState === "function") syncSendState();
   }
 
   async function removeAttachment(id) {
@@ -114,6 +115,13 @@
     let libAdded = 0;
     S.uploading = true;
     $("#attachBtn").disabled = true;
+    $("#composer").classList.add("is-uploading");
+    const state = $("#composerState");
+    if (state) {
+      state.hidden = false;
+      state.innerHTML = `上传附件 · ${files.length} 个文件`;
+    }
+    if (typeof syncSendState === "function") syncSendState();
     for (const file of files) {
       if (file.size > 20 * 1024 * 1024) { toast(`${file.name} 超过 20MB`); continue; }
       toast(`正在上传 ${file.name}…`);
@@ -156,5 +164,11 @@
     S.uploading = false;
     $("#attachBtn").disabled = false;
     $("#fileInput").value = "";
+    $("#composer").classList.remove("is-uploading");
+    if (state) {
+      state.hidden = true;
+      state.textContent = "";
+    }
+    if (typeof syncSendState === "function") syncSendState();
   }
 
