@@ -110,6 +110,108 @@
 - 或放弃分支：保留 `b78dad9` 基线，删除 `feat/ui-redesign-20261213` 后重新创建。
 - 未修改数据库结构、Provider 配置、依赖或生产数据。
 
+## UI-02 用户端布局与 Composer
+
+状态：**实现完成，已做静态与首屏运行时验证；待独立 PR 评审**。真实生成、附件解析与语音未验证。
+
+### 已完成
+
+1. 侧栏一级项从 4 个收敛为 3 个：`对话`、`工作台`、`更多`。
+   - `新建任务` 改为工作台行右侧的 `+` 快捷按钮，不再占用一级导航。
+   - 保留全部原有功能入口：工作台、更多功能中心、设置、最近对话、搜索。
+2. Composer 控件收敛为一条操作栏：
+   - 输入框、语音、附件、模型、能力、发送/停止位于同一 Composer 内。
+   - 模型选择从顶栏移入 Composer 左侧，顶栏只保留标题、预设、分享、查找、跟随。
+   - 语音按钮移入输入行右侧，不再占用底部按钮位。
+3. 新增“本条消息能力”面板 `#capMenu`，作为技能、资料库、智能体、通用助手、深度增强、强制联网、输出格式的唯一入口。
+   - 删除旧“更多工具”入口及 `moreBtn`、`toolMenu`、`moreSkillBtn`、`moreLibBtn`、`formatSelectMore`。
+   - 技能与资料库子面板从绝对浮层改为能力面板内子面板。
+   - 面板支持 Esc 关闭、点击外部关闭、关闭后焦点返回 `#capBtn`。
+4. 新增已选能力区与状态反馈：
+   - `#capChips` 显示技能、资料库数量、智能体、通用助手、深度、联网、输出格式。
+   - `#capBadge` 显示已选数量；点击 chip 可单独移除对应能力。
+   - `#composerState` 显示生成中、正在停止、附件上传中，并带“可继续输入”说明。
+5. 发送与生成互锁：
+   - `syncSendState()` 在无模型、模型不可用、附件上传中、输入为空且无附件、正在生成时禁用发送。
+   - 生成中再次发送会被拒绝并 toast，不再静默中断当前生成。
+   - 停止按钮在停止过程中禁用并显示“正在停止生成”。
+6. 附件上传状态：
+   - 上传开始设置 `.is-uploading` 与状态条，结束后清理并重新同步发送状态。
+   - 保留原有附件数量、类型、大小与解析流程，未改后端解析契约。
+7. 模型不可用提示：
+   - 没有可用模型时，在 Composer 内显示“暂无可用模型 · 请联系管理员分配模型，或启动本地模型后重试”。
+   - 已停用模型仍保留在选择器中，并显示不可用原因。
+8. UI-02 正式样式写入 `frontend/app.ui.css`：
+   - 删除原第 380–491 行“输入框”段与原 770–829 行“输入区”段。
+   - 新增 Composer、模型簇、能力面板、chips、状态条、发送/停止、侧栏工作台行的正式样式。
+   - 移动端能力面板改为底部抽屉，最小控件高度 44px，Composer 适配 `safe-area-inset-bottom`。
+   - `app.ui.css` 从 1136 行增至 1469 行。
+
+### 修改文件
+
+- `frontend/index.html`
+- `frontend/app.ui.css`
+- `frontend/events.js`
+- `frontend/skills.js`
+- `frontend/models.js`
+- `frontend/generation.js`
+- `frontend/attachments.js`
+- `frontend/settings.js`
+- `frontend/collab.js`
+- `frontend/conversations.js`
+- `docs/ui-redesign-final-acceptance-checklist.md`
+- `docs/ui-redesign-implementation-log.md`（本文件）
+
+### 已执行检查与真实结果
+
+| 检查 | 命令/方法 | 结果 |
+|---|---|---|
+| JS 语法 | `node --check` 遍历 `frontend/**.js` | 0 失败 |
+| HTML 解析 | lxml 解析 `frontend/index.html` | 412 个 id，0 重复 |
+| CSS 括号 | 6 个 CSS 文件统计 `{}` | 6/6 平衡；`app.ui.css` 589/589 |
+| Token 引用 | 提取 6 个 CSS 文件的 `var(--x)` 与 `tokens.css` 定义比对 | 115 个定义，104 个引用，0 缺失 |
+| 字号下限 | 6 个 CSS 文件正则统计 `font-size <11px` | 0 |
+| 空白/冲突标记 | `git diff --check` | 通过 |
+| 首屏浅色 | Chrome headless 1440×1000 | 完整，无 JS 异常 |
+| 首屏深色 | Chrome headless 1440×1000 | 完整，无 JS 异常 |
+| 1280 桌面 | Chrome headless 1280×900 | 完整，无 JS 异常 |
+| 1024 平板 | Chrome headless 1024×768 | 完整，无 JS 异常 |
+| 390 移动端 | Chrome headless 390×844 | 完整，无 JS 异常 |
+| 能力面板浅/深 | Chrome headless 1440×1000 | 可打开，面板完整，无 JS 异常 |
+| 能力面板移动端 | Chrome headless 390×844 | 底部抽屉完整，无横向溢出 |
+| 已选能力 | 运行时点击“强制联网” | chip=1，badge=1，`aria-pressed=true` |
+| chip 清除 | 运行时点击 chip 关闭图标 | chip=0，`aria-pressed=false` |
+| Esc 与焦点 | 打开面板 → Esc | 面板关闭，焦点从 `skillBtn` 返回 `capBtn` |
+| 空输入发送 | 运行时读取 | `sendBtn.disabled=true` |
+| 运行时 JS 错误 | `window.error` / `unhandledrejection` | 所有截图均为 `[]` |
+
+截图保存在本机临时目录 `C:\Users\Administrator\AppData\Local\Temp\ui02-shots`，不提交仓库。
+
+### 未执行
+
+- 真实模型生成、流式、停止、重试：未执行。本地 QA 账号当前没有可用模型，发送按钮按设计禁用。
+- 真实附件上传/解析/OCR/移除：未执行；仅验证了上传态代码路径与样式，未上传文件。
+- 语音输入、真机软键盘、`safe-area` 真机表现：未执行。
+- Composer 六态逐态截图：仅覆盖默认、输入、模型不可用、能力面板、已选能力；生成中、上传中、解析失败未做运行时截图。
+- 27 条用户流程回归、pytest、E2E、GitHub Actions CI：未执行。
+- AA 对比度测量：未执行；仅人工检查浅/深首屏可读性。
+- 智能体选择：QA 账号没有智能体，`#agentWrap` 按真实数据隐藏，未做真实切换。
+- 资料库选择：QA 前台功能未启用资料库，`#libBtn` 按真实开关隐藏，未做真实选择。
+
+### 已知风险
+
+1. 本地 QA 数据库没有可用模型，无法在真实生成链路上验证发送、流式、停止与模型切换；不能用截图替代该验收。
+2. 附件解析仍沿用原逐文件同步流程，未实现队列、进度和失败重试；UI-03 需继续。
+3. 能力面板是非模态 popover，未做完整焦点陷阱；Esc、外部点击和焦点返回已验证。
+4. 移动端能力面板是底部抽屉，真机软键盘弹起时的可视区域尚未验证。
+5. `app.css` 仍保留旧 `.top-model`、`.skill-wrap`、`.more-wrap` 等未引用样式，未在本批次删除，避免误伤其他页面。
+6. 侧栏“更多”仍打开现有功能中心，未重做功能中心信息层级。
+
+### 回滚
+
+- 回滚本批次：`git revert <UI-02 commit>`。
+- UI-02 分支独立于 UI-01，回滚不影响已提交的 Token 层。
+
 ## 下一批次
 
-UI-02：用户端整体布局与 Composer。先收敛重复入口，再按组件契约实现默认/展开/生成中/附件/模型不可用/移动端六态，并保留现有全部真实控件与 API。
+UI-03：消息流、附件解析状态、工作台与设置页。先补真实附件队列与失败重试，再做消息操作与工作台状态一致性。

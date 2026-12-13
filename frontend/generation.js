@@ -4,13 +4,24 @@
   function streamingOn(on) {
     $("#sendBtn").hidden = on;
     $("#stopBtn").hidden = !on;
-    /* 回答期间仍可继续输入；直接发送会打断当前回答，像豆包一样不锁输入框。 */
+    $("#stopBtn").disabled = false;
+    /* 回答期间仍可继续输入，但不能直接发送；先停止或等待完成。 */
     $("#messageInput").disabled = false;
     $("#messageInput").placeholder = on
-      ? "回答中，继续发送会打断当前回答…"
+      ? "回答中，可继续输入，停止后可发送…"
       : "给 AI 一个任务，或粘贴一段文字…";
     $("#modelSelect").disabled = on && false;
     $("#composer").classList.toggle("busy", on);
+    $("#composer").classList.toggle("is-generating", on);
+    $("#composer").setAttribute("aria-busy", String(!!on));
+    const state = $("#composerState");
+    if (state) {
+      state.hidden = !on;
+      state.innerHTML = on
+        ? '<span class="composer-state-dot" aria-hidden="true"></span><span>正在生成</span><em>可继续输入；停止后恢复发送</em>'
+        : "";
+    }
+    if (typeof syncSendState === "function") syncSendState();
   }
 
   function currentModel() {
@@ -24,10 +35,7 @@
   async function sendMessage(text, opts = {}) {
     if (S.uploading) return toast("文件还在上传，请稍候");
     if (S.stream) {
-      const next = String(text || "").trim();
-      if (!next) return toast("正在生成，请稍候");
-      if (opts.regenerate) return toast("正在生成，请稍候");
-      return interruptAndSend(next);
+      return toast("正在生成，请先停止或等待完成后再发送");
     }
     if (!S.user) return showAuth();
     if (!S.models.length) return toast("当前账号没有可用模型，请联系管理员分配");
@@ -437,7 +445,18 @@
   }
 
   function stopStream() {
-    if (S.abort) S.abort.abort();
+    if (!S.abort) return;
+    const btn = $("#stopBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.title = "正在停止…";
+    }
+    const state = $("#composerState");
+    if (state) {
+      state.hidden = false;
+      state.innerHTML = '<span class="composer-state-dot" aria-hidden="true"></span><span>正在停止生成</span><em>保留已生成内容</em>';
+    }
+    S.abort.abort();
     toast("已停止生成");
   }
 

@@ -1,5 +1,34 @@
 /* 用户端 · 全局事件分发 bindEvents | 原 app.js 第 3262–3645 行 */
 "use strict";
+  function setCapMenu(open, returnFocus = false) {
+    const menu = $("#capMenu");
+    const btn = $("#capBtn");
+    if (!menu) return;
+    menu.hidden = !open;
+    btn?.setAttribute("aria-expanded", String(!!open));
+    btn?.classList.toggle("active", !!open);
+    if (!open) {
+      setSkillMenu(false);
+      setLibMenu(false);
+      if (returnFocus) btn?.focus();
+    }
+  }
+
+  function clearCapability(kind) {
+    if (kind === "skill" && typeof setSkill === "function") setSkill("none");
+    if (kind === "lib" && typeof clearLibSelection === "function") clearLibSelection();
+    if (kind === "agent" && typeof setAgentMode === "function") setAgentMode(false);
+    if (kind === "agent_sel") {
+      const sel = $("#agentSelect");
+      if (sel) sel.value = "";
+      S.agentId = null;
+      if (typeof syncComposerCap === "function") syncComposerCap();
+    }
+    if (kind === "deep" && typeof setDeep === "function") setDeep(false);
+    if (kind === "web" && typeof setWeb === "function") setWeb(false);
+    if (kind === "format" && typeof setOutputFormat === "function") setOutputFormat("");
+  }
+
   /* ------------------------------------------------------------------ 事件 */
   function bindEvents() {
     document.addEventListener("click", (ev) => {
@@ -13,7 +42,14 @@
       }
     });
     document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape") { closeImagePreview(); closeKbCitation(); }
+      if (ev.key === "Escape") {
+        closeImagePreview();
+        closeKbCitation();
+        if ($("#capMenu") && !$("#capMenu").hidden) {
+          ev.preventDefault();
+          setCapMenu(false, true);
+        }
+      }
     });
     document.addEventListener("keydown", (ev) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f" && S.cid && S.user) {
@@ -104,14 +140,12 @@
     });
     $("#skillBtn").addEventListener("click", (ev) => {
       ev.stopPropagation();
-      $("#skillMenu").classList.remove("from-more");
       setSkillMenu($("#skillMenu").hidden);
-      if (!$("#skillMenu").hidden) { setLibMenu(false); setToolMenu(false); }
+      if (!$("#skillMenu").hidden) setLibMenu(false);
     });
     $("#libBtn").addEventListener("click", (ev) => {
       ev.stopPropagation();
-      $("#libMenu").classList.remove("from-more");
-      if ($("#libMenu").hidden) setToolMenu(false);
+      if ($("#libMenu").hidden) setSkillMenu(false);
       openLibMenu();
     });
     $("#libPickerSearch").addEventListener("input", () => {
@@ -128,25 +162,32 @@
       ev.stopPropagation();
       clearLibSelection();
     });
-    $("#moreBtn").addEventListener("click", (ev) => {
+    $("#capBtn")?.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      const opening = $("#toolMenu").hidden;
-      if (opening) { setSkillMenu(false); setLibMenu(false); }
-      setToolMenu(opening);
+      const opening = $("#capMenu").hidden;
+      setCapMenu(opening);
+      if (opening) {
+        const first = [...$("#capMenu").querySelectorAll(".cap-row")]
+          .find((el) => !el.hasAttribute("data-front-off") && !el.hidden && !el.disabled);
+        first?.focus({ preventScroll: true });
+      }
     });
-    $("#moreSkillBtn").addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      setToolMenu(false);
-      setLibMenu(false);
-      $("#skillMenu").classList.add("from-more");
-      setSkillMenu(true);
+    $("#capClose")?.addEventListener("click", () => setCapMenu(false, true));
+    $("#capMoreBtn")?.addEventListener("click", () => {
+      setCapMenu(false);
+      openFeatureCenter();
     });
-    $("#moreLibBtn").addEventListener("click", (ev) => {
+    $("#capMenu")?.addEventListener("click", (ev) => {
+      const clear = ev.target.closest("[data-cap-clear]");
+      if (!clear) return;
       ev.stopPropagation();
-      setToolMenu(false);
-      setSkillMenu(false);
-      $("#libMenu").classList.add("from-more");
-      openLibMenu();
+      clearCapability(clear.dataset.capClear);
+    });
+    $("#capChips")?.addEventListener("click", (ev) => {
+      const clear = ev.target.closest("[data-cap-clear]");
+      if (!clear) return;
+      ev.stopPropagation();
+      clearCapability(clear.dataset.capClear);
     });
     $("#webBtn").addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -165,11 +206,6 @@
       setOutputFormat(ev.target.value);
       ev.target.blur();
     });
-    $("#formatSelectMore").addEventListener("change", (ev) => {
-      setOutputFormat(ev.target.value);
-      setToolMenu(false);
-      ev.target.blur();
-    });
     $("#skillList").addEventListener("click", (ev) => {
       const item = ev.target.closest("[data-skill-id]");
       if (item) setSkill(item.dataset.skillId);
@@ -184,9 +220,9 @@
         closeFilePreview();
         return;
       }
-      if (!ev.target.closest(".skill-wrap")) setSkillMenu(false);
+      if (!ev.target.closest("#skillBtn") && !ev.target.closest("#skillMenu")) setSkillMenu(false);
       if (!ev.target.closest("#libBtn") && !ev.target.closest("#libMenu")) setLibMenu(false);
-      if (!ev.target.closest(".more-wrap")) setToolMenu(false);
+      if (!ev.target.closest("#capMenu") && !ev.target.closest("#capBtn")) setCapMenu(false);
     });
     $("#refreshConv").addEventListener("click", () => loadConversations($("#convSearch").value.trim()));
     $("#convManageBtn")?.addEventListener("click", () => toggleConvManage());
@@ -247,6 +283,7 @@
 
     $("#messageInput").addEventListener("input", autoResizeInput);
     $("#messageInput").addEventListener("input", () => scheduleContextBar());
+    $("#messageInput").addEventListener("input", () => syncSendState());
     $("#paramChips")?.addEventListener("click", (ev) => {
       const chip = ev.target.closest("[data-temp-preset]");
       if (chip) applyTempPreset(chip.dataset.tempPreset);
@@ -523,7 +560,6 @@
       if (ev.key === "Escape") {
         if (!$("#featureCenter")?.hidden) closeFeatureCenter();
         else if (!$("#skillMenu").hidden) setSkillMenu(false);
-        else if (!$("#toolMenu").hidden) setToolMenu(false);
         else if ($("#sideSearchWrap") && !$("#sideSearchWrap").hidden) {
           $("#sideSearchWrap").hidden = true;
           $("#sideSearchBtn")?.setAttribute("aria-expanded", "false");

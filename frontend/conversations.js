@@ -48,7 +48,7 @@
     const manageBtn = $("#convManageBtn");
     if (manageBtn) manageBtn.classList.toggle("on", !!S.convManage);
     if (!S.conversations.length) {
-      box.innerHTML = `<div class="conv-empty">还没有对话。<br>点上方「新建对话」开始。</div>`;
+      box.innerHTML = `<div class="conv-empty">还没有对话。<br>点上方「对话」开始。</div>`;
       return;
     }
     const pinned = S.conversations.filter((c) => Number(c.pinned));

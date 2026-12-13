@@ -62,17 +62,17 @@ def test_web_sources_stay_inside_thinking_while_streaming():
     assert ".reasoning-sources" in styles
 
 
-def test_can_send_while_thinking():
-    """回答进行中仍可输入，直接发送会中断当前回答并发出新消息。"""
+def test_generating_state_allows_typing_but_blocks_send():
+    """回答进行中仍可输入，但发送按钮隐藏；停止后恢复发送。"""
     generation = (FRONTEND / "generation.js").read_text(encoding="utf-8")
 
-    assert '#messageInput").disabled = on' not in generation
-    assert "interruptAndSend" in generation
+    assert '#messageInput").disabled = false' in generation
+    assert '#sendBtn").hidden = on' in generation
+    assert "正在生成，请先停止或等待完成后再发送" in generation
+    assert "回答中，可继续输入，停止后可发送…" in generation
+    # 中断/停止后的收尾路径仍保留，避免停止时留下空回答块。
     assert "resendAfterStop" in generation
-    assert "回答中，继续发送会打断当前回答" in generation
-    # 中断后不能再用「重载对话」把刚发出的新消息冲掉。
     assert "stopped && !resend" in generation
-    # 被打断且一个字都没出：去掉这条空回答，别留空头像块。
     assert "assistant.remove()" in generation
 
 
