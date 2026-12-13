@@ -311,9 +311,9 @@
 | JS 语法 | `node --check frontend/*.js` | 0 失败 |
 | 空白/冲突 | `git diff --check` | 通过 |
 | 浏览器 QA | 本机 Chrome headless CDP，9133 应用 + 9134 OpenAI 兼容 stub | 9 张截图，console errors 为空 |
+| E2E | 本机临时安装 Playwright 1.66 + 系统 Chromium，`WORKBENCH_E2E=1` | 9 passed（含新增 3 项），44.45s |
 | 流式/停止 | 浏览器真实 SSE 慢流 | 生成中截图与停止后截图均有效 |
 | 断网 | 浏览器拦截网络 | 错误卡 `data-error-kind=network`，可重试 |
-| E2E | 新增 3 个 Playwright 用例 | 本地 `.venv` 无 Playwright，未执行；由 GitHub Actions `e2e` 执行 |
 
 全量测试首轮有 3 个失败：其中 2 个是旧断言仍匹配 UI-02 前的 `const autoMode` / `web: !!web` 写法，已按新实现更新断言；另 1 个 `test_gen_jobs_persist.py::test_memory_only_keeps_active_and_few_recent` 为既有异步收尾竞态，单测重跑通过，全量复跑也通过，未改生产代码。
 

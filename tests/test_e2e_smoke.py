@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -165,7 +166,8 @@ def e2e_server():
                        json={"username": ADMIN, "password": PASSWORD}, timeout=10)
         assert r.status_code == 200, f"初始化管理员失败：{r.status_code} {r.text}"
         token = r.json()["access_token"]
-        yield {"base": base, "token": token, "api": {"Authorization": "Bearer " + token}}
+        yield {"base": base, "token": token, "api": {"Authorization": "Bearer " + token},
+               "data_dir": data_dir}
     finally:
         proc.terminate()
         try:
@@ -288,6 +290,21 @@ def _disable_agent(page):
         page.wait_for_timeout(300)
 
 
+def _dismiss_onboarding(page, timeout: float = 10):
+    """控制台首次登录会延迟弹出配置向导；它不是本用例目标，先关掉再操作。"""
+    deadline = time.time() + timeout
+    clicked = False
+    while time.time() < deadline:
+        if page.locator("#obWizardModal.open").count():
+            page.locator("#obWizardClose").click(force=True)
+            page.wait_for_timeout(600)
+            clicked = True
+        elif clicked:
+            return
+        else:
+            page.wait_for_timeout(300)
+
+
 def test_user_login_renders_app(browser, e2e_server):
     ctx, page, errors = _new_page(browser)
     try:
@@ -363,16 +380,23 @@ def test_stop_generation_and_send_again(browser, e2e_server):
         _disable_agent(page)
         page.fill("#messageInput", "慢速停止测试")
         page.press("#messageInput", "Enter")
-        page.wait_for_selector("#stopBtn", state="visible", timeout=15)
+        page.wait_for_selector("#stopBtn", state="visible", timeout=15000)
         page.click("#stopBtn")
-        page.wait_for_selector("#stopBtn", state="hidden", timeout=15)
+        page.wait_for_selector("#stopBtn", state="hidden", timeout=15000)
         _wait_text(page, "#currentMeta", "已停止", timeout=15)
+        page.wait_for_timeout(600)
         assert page.is_visible("#messageInput")
 
         page.fill("#messageInput", "停止后再发")
-        page.press("#messageInput", "Enter")
+        deadline = time.time() + 8
+        while time.time() < deadline and not page.is_enabled("#sendBtn"):
+            page.wait_for_timeout(150)
+        assert page.is_enabled("#sendBtn"), "停止后发送按钮没有恢复"
+        page.click("#sendBtn")
+        _wait_text(page, "#messages", "停止后再发", timeout=10)
         body = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
         assert "停止后再发" in body
+        _wait_text(page, "#currentMeta", "已完成", timeout=20)
         assert page.locator("#stopBtn").is_hidden()
         assert errors == [], f"停止/重发链路有 console 报错：{errors}"
     finally:
@@ -391,7 +415,12 @@ def test_settings_tab_keeps_dirty_input_and_saves(browser, e2e_server):
         page.fill("#messageInput", "设置保存前先建会话")
         page.press("#messageInput", "Enter")
         _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
-        cid = int(page.url.split("cid=")[-1].split("&")[0]) if "cid=" in page.url else 0
+        if "/chat/" in page.url:
+            cid = int(page.url.split("/chat/")[-1].split("?")[0].split("&")[0])
+        elif "cid=" in page.url:
+            cid = int(page.url.split("cid=")[-1].split("&")[0])
+        else:
+            cid = 0
         assert cid, f"发消息后 URL 没有会话 id：{page.url}"
 
         page.click("#userChip")
@@ -404,9 +433,13 @@ def test_settings_tab_keeps_dirty_input_and_saves(browser, e2e_server):
         assert page.input_value("#setSystemPrompt") == "E2E 未保存的系统提示词"
         page.click("#saveChatPrefs")
         _wait_text(page, "#toast", "生成参数已保存", timeout=20)
-        conv = httpx.get(e2e_server["base"] + f"/api/chat/conversations/{cid}",
-                         headers=e2e_server["api"], timeout=10).json()
-        assert conv.get("system_prompt") == "E2E 未保存的系统提示词", conv
+        conn = sqlite3.connect(e2e_server["data_dir"] / "workbench.db", timeout=10)
+        try:
+            saved = conn.execute(
+                "SELECT system_prompt FROM conversations WHERE id=?", (cid,)).fetchone()
+        finally:
+            conn.close()
+        assert saved and saved[0] == "E2E 未保存的系统提示词", saved
         assert page.input_value("#setSystemPrompt") == "E2E 未保存的系统提示词"
         assert errors == [], f"设置保存有 console 报错：{errors}"
     finally:
@@ -446,6 +479,7 @@ def test_console_login_and_save_branding(browser, e2e_server):
         page.fill("#p", PASSWORD)
         page.click("#loginBtn")
         page.wait_for_selector("#loginWrap", state="hidden", timeout=20000)
+        _dismiss_onboarding(page)
         page.click("[data-tab='org']")
         page.wait_for_selector("#brandTagline", state="visible", timeout=15000)
         deadline = time.time() + 15
@@ -454,6 +488,7 @@ def test_console_login_and_save_branding(browser, e2e_server):
         assert page.input_value("#brandTagline"), "外观页没把现有品牌副标题读出来"
         tagline = "E2E 冒烟副标题"
         page.fill("#brandTagline", tagline)
+        _dismiss_onboarding(page, timeout=2)
         page.click("#saveOrgBtn")
         _wait_text(page, "#orgSaveHint", "保存", timeout=15)
 
