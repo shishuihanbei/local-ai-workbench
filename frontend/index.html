@@ -7,6 +7,7 @@
 <meta name="description" content="本地 AI 工作台：多模型对话、账号与 API 管理">
 <title>本地 AI 工作台</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/ui/tokens.css?v=__ASSET_VERSION__&r=tokens">
 <link rel="stylesheet" href="/app.css?v=__ASSET_VERSION__&r=composer">
 <link rel="stylesheet" href="/app.ui.css?v=__ASSET_VERSION__&r=home2">
 <link rel="stylesheet" href="/media.css?v=__ASSET_VERSION__&r=media">
@@ -62,6 +63,11 @@
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-10.9 6.7L4 20l1.8-4.1A7.5 7.5 0 1 1 20 11.5z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.2 2.3 3.4 5.3 3.4 8.5s-1.2 6.2-3.4 8.5c-2.2-2.3-3.4-5.3-3.4-8.5S9.8 5.8 12 3.5z"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 16v-4M12 16V8M16 16v-6"/></symbol>
+  <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M4 12h15M13 5l7 7-7 7"/></symbol>
+  <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M10 4a2 2 0 0 1 4 0v2h2a2 2 0 0 1 2 2v2h2a2 2 0 0 1 0 4h-2v2a2 2 0 0 1-2 2h-2v2a2 2 0 0 1-4 0v-2h-2a2 2 0 0 1-2-2v-2H4a2 2 0 0 1 0-4h2V8a2 2 0 0 1 2-2h2V4z"/></symbol>
+  <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M9 4v16M12 8h5M12 12h5"/></symbol>
+  <symbol id="i-file-lines" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></symbol>
 </svg>
 
 <!-- ============================ 登录 / 注册 / 初始化 ============================ -->
@@ -157,7 +163,7 @@
       <div class="auth-provider-note" id="providerNote"></div>
 
       <div class="auth-note" id="authNote"></div>
-      <button class="auth-admin-link" id="toConsole" type="button">进入管理控制台 <span>→</span></button>
+      <button class="auth-admin-link" id="toConsole" type="button">进入管理控制台 <svg class="inline-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
     </div>
   </div>
 </section>
@@ -185,7 +191,7 @@
 
     <div class="side-active-wb" id="sideActiveWb" hidden>
       <button type="button" class="side-active-main" id="sideActiveWbOpen" title="打开当前工作台">
-        <span class="side-active-icon" id="sideActiveWbIcon">🧩</span>
+        <span class="side-active-icon" id="sideActiveWbIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-puzzle"/></svg></span>
         <span class="side-active-copy"><b id="sideActiveWbName">当前工作台</b></span>
       </button>
       <button type="button" class="side-active-close" id="sideActiveWbClose" title="关闭当前工作台" aria-label="关闭当前工作台"><svg><use href="#i-close"/></svg></button>
@@ -341,10 +347,10 @@
                 </div>
               </div>
             </div>
-            <button class="toolbtn agent-tool-btn" id="agentBtn" data-front="agent_tools" type="button" title="通用助手：自动检索知识库、资料库、附件；支持工具调用的模型可按需联网" aria-pressed="false">
+            <button class="toolbtn agent-tool-btn" id="agentBtn" data-front="agent_tools" type="button" aria-label="通用助手" title="通用助手：自动检索知识库、资料库、附件；支持工具调用的模型可按需联网" aria-pressed="false">
               <svg><use href="#i-brain"/></svg><span>通用助手</span>
             </button>
-            <button class="toolbtn deep-btn" id="deepBtn" type="button" title="深度增强：复杂任务优先调用云端模型补强，不是自主思考；受预算、敏感词和附件策略约束" aria-pressed="false">
+            <button class="toolbtn deep-btn" id="deepBtn" type="button" aria-label="深度增强" title="深度增强：复杂任务优先调用云端模型补强，不是自主思考；受预算、敏感词和附件策略约束" aria-pressed="false">
               <svg><use href="#i-plan"/></svg><span>深度</span>
             </button>
             <label class="fmt-pick" id="fmtPick" data-front="docgen" hidden title="输出格式：自动；需要文件时在「更多」里选择">
@@ -371,12 +377,12 @@
                 <button class="menu-item" id="moreSkillBtn" type="button" title="选择技能，只作用于本条消息">
                   <svg><use href="#i-spark"/></svg>
                   <span class="menu-copy"><b>技能</b><em id="moreSkillState">默认不使用</em></span>
-                  <span class="menu-go">›</span>
+                  <span class="menu-go"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-right"/></svg></span>
                 </button>
                 <button class="menu-item" id="moreLibBtn" type="button" title="从资料库挑选本次要带入的资料">
                   <svg><use href="#i-book"/></svg>
                   <span class="menu-copy"><b>资料库</b><em id="moreLibState">默认不选择</em></span>
-                  <span class="menu-go">›</span>
+                  <span class="menu-go"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-right"/></svg></span>
                 </button>
                 <label class="menu-field">
                   <span class="menu-copy"><b>输出格式</b><em>默认自动，不生成文件</em></span>
@@ -736,16 +742,16 @@
             <p id="wbHeroSub">选一个模板，快捷提示和定时任务都会跟着换。</p>
             <div class="wb-hero-caps" id="wbHeroCaps" hidden></div>
             <div class="wb-hero-actions">
-              <button type="button" class="wb-hero-action" id="wbHeroBrowse">浏览推荐 <span>›</span></button>
+              <button type="button" class="wb-hero-action" id="wbHeroBrowse">浏览推荐 <span class="inline-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow-right"/></svg></span></button>
               <button type="button" class="wb-hero-action ghost" id="wbHeroCustom">+ 自定义工作台</button>
               <button type="button" class="wb-hero-action ghost" id="wbHeroExit" hidden>退出工作台</button>
               <button type="button" class="wb-hero-action ghost" id="wbHeroShare" hidden>分享</button>
             </div>
           </div>
           <div class="wb-hero-art" id="wbHeroArt" aria-hidden="true">
-            <span class="wb-art-card a">◧</span>
-            <span class="wb-art-card b">▤</span>
-            <span class="wb-art-orb">✦</span>
+            <span class="wb-art-card a"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-panel-left"/></svg></span>
+            <span class="wb-art-card b"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file-lines"/></svg></span>
+            <span class="wb-art-orb"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-spark"/></svg></span>
           </div>
         </div>
         <div class="wb-section" id="wbMyTemplateSection" hidden>
@@ -907,7 +913,7 @@
             <div class="caps-summary" id="wbCapSummary"></div>
           </div>
           <div class="caps-hero-art" aria-hidden="true">
-            <span class="caps-art-orb">✦</span>
+            <span class="caps-art-orb"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-spark"/></svg></span>
             <span class="caps-art-pill a">SKILL</span>
             <span class="caps-art-pill b">PLUGIN</span>
           </div>
@@ -961,22 +967,3 @@
 <script src="/workbench.js?v=__ASSET_VERSION__&r=home"></script>
 </body>
 </html>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

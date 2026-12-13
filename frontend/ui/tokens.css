@@ -1,0 +1,220 @@
+/* ==========================================================================
+   本地 AI 工作台 · 唯一设计 Token 源
+   ==========================================================================
+   规范：docs/ui-redesign-token-final-spec.md
+   - 本文件只定义语义 Token 与主题覆盖，不写组件规则。
+   - 用户端加载顺序：tokens.css → app.css → app.ui.css → media.css
+   - 控制台加载顺序：tokens.css → console.css → console-ui.css
+   - 旧变量只保留一版兼容别名，且只能指向新 Token。
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* 字体 */
+  --ui-font: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --ui-mono: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --font: var(--ui-font);
+  --mono: var(--ui-mono);
+  --chat-font: 15.5px;
+
+  /* 基础色 */
+  --ui-bg: #F5F7FB;
+  --ui-bg-soft: #F0F3F9;
+  --ui-surface: #FFFFFF;
+  --ui-surface-2: #F8FAFD;
+  --ui-surface-3: #EEF2F8;
+  --ui-text: #202B3D;
+  --ui-text-2: #59677C;
+  --ui-muted: #657184;
+  --ui-border: #E5EAF1;
+  --ui-border-soft: #EDF1F7;
+  --ui-border-strong: #D4DAE4;
+
+  /* 品牌与动作 */
+  --ui-brand: #6678EE;
+  --ui-brand-strong: #5266DA;
+  --ui-action: var(--ui-brand-strong);
+  --ui-action-hover: #4557C6;
+  --ui-brand-ink: #4F5FD1;
+  --ui-brand-soft: #EEF1FF;
+  --ui-brand-soft-2: #E2E8FF;
+  --ui-on-brand: #FFFFFF;
+
+  /* 语义状态 */
+  --ui-success: #1D7755;
+  --ui-success-soft: #E8F5EF;
+  --ui-success-border: #B7E3CF;
+  --ui-warning: #8C5D1A;
+  --ui-warning-soft: #FFF4E0;
+  --ui-warning-border: #ECD3A8;
+  --ui-danger: #B84149;
+  --ui-danger-soft: #FBEAEC;
+  --ui-danger-border: #E9B8BC;
+  --ui-danger-strong: #A5353D;
+  --ui-on-danger: #FFFFFF;
+  --ui-info: #2F6BA8;
+  --ui-info-soft: #EAF2FB;
+  --ui-info-border: #BFD7EE;
+
+  /* 浮层与层级 */
+  --ui-overlay: rgba(32, 43, 61, .46);
+  --ui-focus-ring: color-mix(in srgb, var(--ui-brand-strong) 34%, transparent);
+  --ui-shadow-sm: 0 1px 2px rgba(23, 33, 54, .05);
+  --ui-shadow-md: 0 10px 30px rgba(23, 33, 54, .08);
+  --ui-shadow-lg: 0 24px 68px rgba(23, 33, 54, .16);
+  --ui-shadow-pop: 0 18px 60px rgba(23, 33, 54, .18);
+
+  /* 尺寸与形状 */
+  --ui-gap: 16px;
+  --ui-control-h: 40px;
+  --ui-control-h-sm: 32px;
+  --ui-row-h: 44px;
+  --ui-radius: 12px;
+  --ui-radius-sm: 8px;
+  --ui-radius-xs: 6px;
+  --ui-radius-lg: 18px;
+  --ui-max-width: 1440px;
+  --ui-sidebar: 248px;
+  --radius: var(--ui-radius);
+  --radius-lg: var(--ui-radius-lg);
+  --ease: cubic-bezier(.22, .61, .36, 1);
+
+  /* 代码块（两主题都保持深色可读） */
+  --code-bg: #101522;
+  --code-head: #171E2E;
+  --code-text: #E8EDF7;
+  --code-line: #293247;
+
+  /* 旧变量兼容层：只指向新 Token，不再保留旧色值 */
+  --bg: var(--ui-bg);
+  --bg-soft: var(--ui-bg-soft);
+  --bg-2: var(--ui-bg-soft);
+  --panel: var(--ui-surface);
+  --panel-soft: var(--ui-surface-2);
+  --text: var(--ui-text);
+  --text-2: var(--ui-text-2);
+  --text-mute: var(--ui-muted);
+  --text-soft: var(--ui-text-2);
+  --muted: var(--ui-muted);
+  --line: var(--ui-border);
+  --line-soft: var(--ui-border-soft);
+  --line-strong: var(--ui-border-strong);
+  --brand: var(--ui-action);
+  --brand-2: var(--ui-brand);
+  --brand-ink: var(--ui-brand-ink);
+  --brand-soft: var(--ui-brand-soft);
+  --brand-soft-2: var(--ui-brand-soft-2);
+  --brand-dark: var(--ui-action-hover);
+  --good: var(--ui-success);
+  --good-soft: var(--ui-success-soft);
+  --ok: var(--ui-info);
+  --warn: var(--ui-warning);
+  --warn-soft: var(--ui-warning-soft);
+  --danger: var(--ui-danger);
+  --danger-soft: var(--ui-danger-soft);
+  --bad: var(--ui-danger);
+  --accent: var(--ui-info);
+  --hover: var(--ui-surface-2);
+  --ink: var(--ui-text);
+  --card: var(--ui-surface);
+  --card-2: var(--ui-surface-2);
+  --card-3: var(--ui-surface-3);
+  --shadow: var(--ui-shadow-md);
+  --shadow-sm: var(--ui-shadow-sm);
+  --shadow-md: var(--ui-shadow-md);
+  --shadow-lg: var(--ui-shadow-lg);
+  --ui-shadow: var(--ui-shadow-md);
+  --topbar: rgba(255, 255, 255, .94);
+  --overlay: rgba(255, 255, 255, .70);
+
+  /* 旧 --ui-* 别名 */
+  --ui-ink: var(--ui-text);
+  --ui-line: var(--ui-border);
+  --ui-line-soft: var(--ui-border-soft);
+  --ui-soft: var(--ui-surface-2);
+  --ui-blue: var(--ui-action);
+  --ui-type: var(--ui-text);
+  --ui-brand-strong-ink: var(--ui-brand-ink);
+
+  /* 控制台旧语义别名 */
+  --ui-good: var(--ui-success);
+  --ui-good-soft: var(--ui-success-soft);
+  --ui-warn: var(--ui-warning);
+  --ui-warn-soft: var(--ui-warning-soft);
+  --ui-bad: var(--ui-danger);
+  --ui-bad-soft: var(--ui-danger-soft);
+
+  /* 用户端侧栏宽度：桌面 → 平板 → 手机 */
+  --sidebar-w: 272px;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ui-bg: #0E1420;
+  --ui-bg-soft: #121A28;
+  --ui-surface: #171F2D;
+  --ui-surface-2: #1D2737;
+  --ui-surface-3: #232E42;
+  --ui-text: #E8EDF6;
+  --ui-text-2: #B7C2D3;
+  --ui-muted: #8794A8;
+  --ui-border: #2A3547;
+  --ui-border-soft: #232C3D;
+  --ui-border-strong: #3B475D;
+
+  --ui-brand: #8998FF;
+  --ui-brand-strong: #A7B1FF;
+  --ui-action-hover: #8C9BFF;
+  --ui-brand-ink: #A7B1FF;
+  --ui-brand-soft: #242D4A;
+  --ui-brand-soft-2: #2A3560;
+  --ui-on-brand: #0E1420;
+
+  --ui-success: #55C99A;
+  --ui-success-soft: #163026;
+  --ui-success-border: #2E5C49;
+  --ui-warning: #E4B765;
+  --ui-warning-soft: #332715;
+  --ui-warning-border: #5A4724;
+  --ui-danger: #F07B83;
+  --ui-danger-soft: #331C22;
+  --ui-danger-border: #61313A;
+  --ui-danger-strong: #FF9AA1;
+  --ui-on-danger: #2A0F13;
+  --ui-info: #79B5F0;
+  --ui-info-soft: #172A3D;
+  --ui-info-border: #2E4D6B;
+
+  --ui-overlay: rgba(4, 8, 15, .62);
+  --ui-focus-ring: color-mix(in srgb, var(--ui-brand-strong) 42%, transparent);
+  --ui-shadow-sm: 0 1px 3px rgba(0, 0, 0, .34);
+  --ui-shadow-md: 0 12px 36px rgba(0, 0, 0, .40);
+  --ui-shadow-lg: 0 26px 76px rgba(0, 0, 0, .58);
+  --ui-shadow-pop: 0 18px 60px rgba(0, 0, 0, .52);
+
+  --code-bg: #0B0F18;
+  --code-head: #121826;
+  --code-line: #242D40;
+
+  --topbar: rgba(18, 26, 40, .94);
+  --overlay: rgba(255, 255, 255, .06);
+}
+
+/* 响应式只调整尺寸型 Token，不改变语义色。 */
+@media (max-width: 1200px) {
+  :root { --ui-sidebar: 232px; }
+}
+@media (max-width: 900px) {
+  :root { --sidebar-w: 280px; --ui-sidebar: 220px; }
+}
+@media (max-width: 560px) {
+  :root { --sidebar-w: 100vw; --ui-control-h: 44px; --ui-control-h-sm: 36px; }
+}
+@media (min-width: 1800px) {
+  :root { --ui-max-width: 1560px; --ui-sidebar: 264px; }
+}
+@media (min-width: 3000px) {
+  :root { --ui-max-width: 1660px; --ui-sidebar: 276px; }
+}
