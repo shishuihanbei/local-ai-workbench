@@ -3,7 +3,7 @@
 日期：2026-12-14  
 分支：`feat/ui-redesign-20261214-ui04-02`  
 仓库：`shishuihanbei/local-ai-workbench`  
-状态：**代码、自动化测试、真实本地模型复验已完成；PR 与 CI 待完成。未合并，未部署生产。**
+状态：**代码、自动化测试、真实本地模型复验、PR #12 与 CI 已完成。未合并，未部署生产。**
 
 ## 1. Git 基线及最终 SHA
 
@@ -11,7 +11,10 @@
 | --- | --- |
 | UI-03 合并基线 / 远程 main | `266e853536351082395dccde6343842f2d22c19d`（PR #11） |
 | UI-04-02 分支基线 | `266e853536351082395dccde6343842f2d22c19d` |
-| 本地最终 HEAD | `1604009`（报告提交后以 `git rev-parse HEAD` 为准） |
+| 代码最终 HEAD | `1604009` |
+| 报告首版提交 | `cf746e96562ab6f355a652c358f9e466d4ae486b` |
+| PR 最新提交 | 以 PR #12 页面 `head.sha` 为准 |
+| PR | **#12** `https://github.com/shishuihanbei/local-ai-workbench/pull/12` |
 | 实施工作区 | `D:\nasbsdp\ui-redesign-impl` |
 | 禁止使用的主工作区 | `D:\nasbsdp\local-ai-workbench`（仍在 PR #6 分支 `b44bcbf5535559ead63c0ffeb3b8d41dfdf2557b`，全程未切换、未清理） |
 
@@ -235,7 +238,7 @@ UI-04-01 已复现：停止后会话只有用户消息、无助手消息，独�
 | `node --check frontend/generation.js` | PASS |
 | `py_compile` 变更 Python 文件 | PASS |
 | `git diff --check` | PASS（仅 CRLF 提示，无空白错误） |
-| GitHub PR CI | **待 PR 创建后填写** |
+| GitHub PR CI | **PASS**：PR #12，frontend、test (3.10)、test (3.12)、e2e 全部 success |
 | Docker build/smoke | **BLOCKED：当前环境无 `docker` 命令** |
 
 58 个 skip 主要是缺少 `pytest-asyncio` 的 async 用例和默认跳过的 E2E；未删除原有测试，未降低原有断言。
@@ -247,7 +250,7 @@ UI-04-01 已复现：停止后会话只有用户消息、无助手消息，独�
 3. 真实云端 429：无 Provider 凭据。**BLOCKED。**
 4. 超时、SSE 接收期间断网：未稳定复现/未执行。**BLOCKED / NOT RUN。**
 5. Docker build/smoke：无 Docker。**BLOCKED。**
-6. GitHub CI：PR 创建后执行。
+6. GitHub CI：PR #12 全部 4 个 job success，已补齐；未合并。
 7. 真实浏览器跨会话 A/B 并发、失败后 UI 重试、重新生成点击：仅契约测试覆盖，未做真实点击。**NOT RUN。**
 
 ## 13. 风险与回滚
