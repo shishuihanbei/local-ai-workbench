@@ -972,10 +972,72 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 for action in agent_trace:
                     yield f"data: {json.dumps({'type':'agent_action','action':action}, ensure_ascii=False)}\n\n".encode()
             if use_agent:
-                agent_result = await agent_runtime.run_agent(
+                agent_queue: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
+                streamed_content = False
+                streamed_reason = False
+
+                async def on_agent_delta(kind: str, text: str) -> None:
+                    nonlocal first_token, ttft_ms, mod_blocked, err, status
+                    nonlocal streamed_content, streamed_reason
+                    if mod_blocked or not text:
+                        return
+                    if kind == "reasoning":
+                        safe_rc = reason_filter.feed(text)
+                        if reason_filter.blocked:
+                            mod_blocked = True
+                            err = "回复触发内容安全策略，已拦截"
+                            status = "moderation_blocked"
+                            await agent_queue.put(("error", err))
+                            return
+                        if safe_rc:
+                            streamed_reason = True
+                            await agent_queue.put(("reasoning", safe_rc))
+                    elif kind == "content":
+                        safe_c = output_filter.feed(text)
+                        if output_filter.blocked:
+                            mod_blocked = True
+                            err = "回复触发内容安全策略，已拦截"
+                            status = "moderation_blocked"
+                            await agent_queue.put(("error", err))
+                            return
+                        if safe_c:
+                            streamed_content = True
+                            await agent_queue.put(("delta", safe_c))
+
+                agent_task = asyncio.create_task(agent_runtime.run_agent(
                     messages=msgs, tools=agent_tools, base=base, key=key,
                     model=model_name, params=params, ctx=agent_ctx,
-                    fallback=ensure_semi)
+                    fallback=ensure_semi, on_delta=on_agent_delta))
+                try:
+                    while True:
+                        if agent_task.done() and agent_queue.empty():
+                            break
+                        try:
+                            kind, text = await asyncio.wait_for(agent_queue.get(), timeout=0.05)
+                        except asyncio.TimeoutError:
+                            continue
+                        if kind == "error":
+                            yield f"data: {json.dumps({'type':'error','message':text,'code':'content_blocked'}, ensure_ascii=False)}\n\n".encode()
+                        elif kind == "reasoning":
+                            if first_token:
+                                ttft_ms = int((time.monotonic() - upstream_started) * 1000)
+                                first_token = False
+                            reason_buf.append(text)
+                            yield f"data: {json.dumps({'type':'reasoning','text':text}, ensure_ascii=False)}\n\n".encode()
+                        elif kind == "delta":
+                            if first_token:
+                                ttft_ms = int((time.monotonic() - upstream_started) * 1000)
+                                first_token = False
+                            content_buf.append(text)
+                            yield f"data: {json.dumps({'type':'delta','text':text}, ensure_ascii=False)}\n\n".encode()
+                    agent_result = await agent_task
+                finally:
+                    if not agent_task.done():
+                        agent_task.cancel()
+                        try:
+                            await agent_task
+                        except BaseException:
+                            pass
                 fallback_result = agent_result.get("fallback")
                 if fallback_result:
                     semi_state["result"] = fallback_result
@@ -998,7 +1060,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 for action in agent_trace:
                     yield f"data: {json.dumps({'type':'agent_action','action':action}, ensure_ascii=False)}\n\n".encode()
                 agent_reason = str(agent_result.get("reasoning") or "")
-                if agent_reason:
+                if agent_reason and not streamed_reason and not mod_blocked:
                     safe_rc = reason_filter.feed(agent_reason)
                     if reason_filter.blocked:
                         mod_blocked = True
@@ -1013,7 +1075,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                             reason_buf.append(safe_rc)
                             yield f"data: {json.dumps({'type':'reasoning','text':safe_rc}, ensure_ascii=False)}\n\n".encode()
                 agent_content = str(agent_result.get("content") or "")
-                if agent_content and not mod_blocked:
+                if agent_content and not streamed_content and not mod_blocked:
                     safe_c = output_filter.feed(agent_content)
                     if output_filter.blocked:
                         mod_blocked = True
@@ -1027,6 +1089,15 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                         if safe_c:
                             content_buf.append(safe_c)
                             yield f"data: {json.dumps({'type':'delta','text':safe_c}, ensure_ascii=False)}\n\n".encode()
+                if not mod_blocked:
+                    safe_tail = output_filter.flush()
+                    if safe_tail:
+                        content_buf.append(safe_tail)
+                        yield f"data: {json.dumps({'type':'delta','text':safe_tail}, ensure_ascii=False)}\n\n".encode()
+                    safe_reason = reason_filter.flush()
+                    if safe_reason:
+                        reason_buf.append(safe_reason)
+                        yield f"data: {json.dumps({'type':'reasoning','text':safe_reason}, ensure_ascii=False)}\n\n".encode()
             async for line in upstream_lines():
                 if await request.is_disconnected():
                     raise asyncio.CancelledError()
