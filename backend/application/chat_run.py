@@ -415,18 +415,11 @@ async def _build_context(user: dict, body: Any, cfg: dict,
     return msgs, (body.max_tokens or 2048), meta
 
 
-async def persist_assistant_message(*, cid: int, display: str, reason: str,
-                                    tokens: int, meta: dict[str, Any],
-                                    files: list[dict[str, Any]],
-                                    message_id: int = 0) -> int:
-    """原子写入助手消息、生成文件关联和会话更新时间。
-
-    助手消息是取消收尾的关键数据，必须和文件/会话时间在同一个事务里提交。
-    这里用线程里的同步 SQLite 事务，而不是协程事务：客户端断开时 ASGI 会
-    取消请求 cancel scope 里的任务，协程 commit 可能被打断；线程事务不会。
-    传入 ``message_id`` 时更新流式开始时创建的 running 占位行，避免刷新前后
-    出现两条助手消息。
-    """
+def assistant_write_fn(*, cid: int, display: str, reason: str,
+                       tokens: int, meta: dict[str, Any],
+                       files: list[dict[str, Any]],
+                       message_id: int = 0):
+    """构造在线程里执行的同步写事务回调。"""
     def _write(conn) -> int:
         msg_id = int(message_id or 0)
         if msg_id:
@@ -452,8 +445,25 @@ async def persist_assistant_message(*, cid: int, display: str, reason: str,
                 log.exception("关联生成文件失败：message_id=%s file_id=%s", msg_id, f.get("id"))
         conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), cid))
         return msg_id
+    return _write
 
-    return await asyncio.to_thread(run_write_transaction_sync, _write)
+
+async def persist_assistant_message(*, cid: int, display: str, reason: str,
+                                    tokens: int, meta: dict[str, Any],
+                                    files: list[dict[str, Any]],
+                                    message_id: int = 0) -> int:
+    """原子写入助手消息、生成文件关联和会话更新时间。
+
+    助手消息是取消收尾的关键数据，必须和文件/会话时间在同一个事务里提交。
+    这里用线程里的同步 SQLite 事务，而不是协程事务：客户端断开时 ASGI 会
+    取消请求 cancel scope 里的任务，协程 commit 可能被打断；线程事务不会。
+    传入 ``message_id`` 时更新流式开始时创建的 running 占位行，避免刷新前后
+    出现两条助手消息。
+    """
+    return await asyncio.to_thread(
+        run_write_transaction_sync,
+        assistant_write_fn(cid=cid, display=display, reason=reason, tokens=tokens,
+                           meta=meta, files=files, message_id=message_id))
 
 
 async def stream_chat(body: Any, request: Request, user: dict) -> StreamingResponse:
@@ -1253,6 +1263,33 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 err = f"{err}（{fallback_reason}）"
             yield f"data: {json.dumps({'type':'error','message':err}, ensure_ascii=False)}\n\n".encode()
         finally:
+            # 请求取消时收尾任务可能还没被调度就被 anyio 取消（刷新尤其常见）。
+            # 先在当前栈里同步落一次快照，保证 running 占位行不会永久停在 running。
+            if running_msg_id and (status != "ok" or not content_buf):
+                snap_full = "".join(content_buf)
+                snap_reason = "".join(reason_buf)
+                snap_tokens = (int(usage.get("prompt_tokens") or 0)
+                               + int(usage.get("completion_tokens") or 0))
+                if not snap_tokens:
+                    snap_tokens = pipeline.estimate_tokens(snap_full + snap_reason)
+                snap_meta = {"model": model_name,
+                             "stopped": status in ("stopped", "ok"),
+                             "status": "stopped" if status == "ok" else status,
+                             "error": (err or None) if status != "ok" else "stopped",
+                             "trace_id": ctx["trace_id"],
+                             "provider": decision["provider"],
+                             "agent_mode": bool(use_agent),
+                             "agent_plan": extra.get("agent_plan") or None,
+                             "tokens_in": int(usage.get("prompt_tokens") or 0),
+                             "tokens_out": int(usage.get("completion_tokens") or 0)}
+                try:
+                    msg_id = run_write_transaction_sync(assistant_write_fn(
+                        cid=cid, display=snap_full, reason=snap_reason,
+                        tokens=snap_tokens, meta=snap_meta, files=[],
+                        message_id=running_msg_id))
+                except Exception:
+                    log.exception("请求取消时的助手消息快照保存失败：conversation_id=%s", cid)
+
             async def finalize_stream() -> bytes:
                 """在独立任务里完成收尾；外层取消不会打断助手消息提交。"""
                 nonlocal msg_id

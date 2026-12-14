@@ -89,8 +89,11 @@
         const last = assistants[assistants.length - 1];
         if (last && Number(last.id) > afterId) {
           const meta = last.meta && typeof last.meta === "object" ? last.meta : {};
-          return { ok: true, status: String(meta.status || (meta.stopped ? "stopped" : "done")),
-            message: last };
+          const status = String(meta.status || (meta.stopped ? "stopped" : "done"));
+          /* running 是流开始时创建的占位行，不能当成“已保存”提前重载。 */
+          if (status !== "running") {
+            return { ok: true, status, message: last };
+          }
         }
       } catch (e) {
         if (Date.now() >= deadline) return { ok: false, reason: "network" };

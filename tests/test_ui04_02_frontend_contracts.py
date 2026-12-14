@@ -16,6 +16,7 @@ def test_stopped_message_keeps_partial_content_until_confirmed():
     text = (FRONTEND / "generation.js").read_text(encoding="utf-8")
     assert "S.openedConversation !== stopSeq" in text
     assert "markSaveUnconfirmed" in text
+    assert 'if (status !== "running")' in text
 
 
 def test_history_shows_server_generation_status():
