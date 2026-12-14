@@ -753,6 +753,10 @@
       parts.push(`${tok.toLocaleString()} tokens`);
     }
     if (Number(opts.tool_rounds || 0) > 0) parts.push(`工具 ${opts.tool_rounds} 轮`);
+    const status = String(opts.status || "");
+    if (status === "running") parts.push("上次生成未完成 · 已保存部分内容");
+    else if (status === "stopped") parts.push("已停止");
+    else if (status === "error") parts.push("生成失败");
     if (!parts.length) return;
     const line = document.createElement("div");
     line.className = "msg-meta";

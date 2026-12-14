@@ -787,6 +787,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
         reason_buf: list[str] = []
         err = ""
         msg_id = 0
+        running_msg_id = 0
         ttft_ms = 0
         usage: dict = {}
         first_token = True
@@ -795,6 +796,31 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
         admission_token = None
         agent_result: dict[str, Any] | None = None
         agent_trace: list[dict[str, Any]] = []
+        last_checkpoint = 0.0
+
+        async def checkpoint_assistant() -> None:
+            """生成中把已收到的正文写进 running 占位行，刷新后能看到部分内容。"""
+            nonlocal last_checkpoint
+            if not running_msg_id:
+                return
+            if time.monotonic() - last_checkpoint < 2.0:
+                return
+            if not content_buf and not reason_buf:
+                return
+            last_checkpoint = time.monotonic()
+            try:
+                await execute(
+                    "UPDATE messages SET content=?, reasoning=?, meta=? "
+                    "WHERE id=? AND conversation_id=?",
+                    ("".join(content_buf), "".join(reason_buf),
+                     json.dumps({"status": "running", "model": model_name,
+                                 "agent_mode": bool(use_agent),
+                                 "ttft_ms": ttft_ms}, ensure_ascii=False),
+                     running_msg_id, cid))
+            except Exception:
+                log.exception("流式检查点保存失败：conversation_id=%s message_id=%s",
+                              cid, running_msg_id)
+
         async def upstream_lines():
             nonlocal model_name, decision
             if use_agent:
@@ -960,6 +986,13 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
             usage_model = str(getattr(llama.server, "model_key", "") or model_name)
             model_usage.begin(usage_model, str(user.get("username") or ""))
 
+        running_msg_id = await execute(
+            "INSERT INTO messages(conversation_id,role,content,reasoning,tokens,meta,created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (cid, "assistant", "", "", 0,
+             json.dumps({"status": "running", "model": model_name,
+                         "agent_mode": bool(use_agent)}, ensure_ascii=False), time.time()))
+
         try:
             yield f"data: {json.dumps({'type':'meta','conversation_id':cid,'kb':extra.get('kb',[]),'web':extra.get('web') or None,'memory':extra.get('memory') or None,'model':model_name,'provider':decision['provider'],'trace_id':ctx['trace_id'],'route':decision['strategy'],'file_mode':bool(extra.get('file_mode')),'output_format':extra.get('output_format') or None,'model_switch':extra.get('model_switch') or None,'auto':auto_info,'agent_mode':bool(use_agent),'agent_plan':extra.get('agent_plan') or None,'agent_tools':extra.get('agent_tools') or [],'assist':assist_info}, ensure_ascii=False)}\n\n".encode()
             if extra.get("web_fallback"):
@@ -1023,12 +1056,14 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                                 ttft_ms = int((time.monotonic() - upstream_started) * 1000)
                                 first_token = False
                             reason_buf.append(text)
+                            await checkpoint_assistant()
                             yield f"data: {json.dumps({'type':'reasoning','text':text}, ensure_ascii=False)}\n\n".encode()
                         elif kind == "delta":
                             if first_token:
                                 ttft_ms = int((time.monotonic() - upstream_started) * 1000)
                                 first_token = False
                             content_buf.append(text)
+                            await checkpoint_assistant()
                             yield f"data: {json.dumps({'type':'delta','text':text}, ensure_ascii=False)}\n\n".encode()
                     agent_result = await agent_task
                 finally:
@@ -1131,6 +1166,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                         break
                     if safe_rc:
                         reason_buf.append(safe_rc)
+                        await checkpoint_assistant()
                         yield f"data: {json.dumps({'type':'reasoning','text':safe_rc}, ensure_ascii=False)}\n\n".encode()
                 c = delta.get("content") or ""
                 if c:
@@ -1146,6 +1182,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                         break
                     if safe_c:
                         content_buf.append(safe_c)
+                        await checkpoint_assistant()
                         yield f"data: {json.dumps({'type':'delta','text':safe_c}, ensure_ascii=False)}\n\n".encode()
             if not mod_blocked:
                 # 上游正常结束后，把过滤器里为避免跨块漏检而保留的尾巴吐出来。
@@ -1249,7 +1286,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 tool_rounds = sum(1 for a in agent_trace if a.get("tool"))
                 persist_error = ""
                 final_status = status
-                if full or reason or status in ("stopped", "error", "moderation_blocked"):
+                if full or reason or status in ("stopped", "error", "moderation_blocked") or running_msg_id:
                     meta = {"model": model_name, "stopped": status == "stopped",
                             "status": status, "error": err or None,
                             "kb": extra.get("kb", []), "trace_id": ctx["trace_id"],
@@ -1272,7 +1309,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                     try:
                         msg_id = await persist_assistant_message(
                             cid=cid, display=display, reason=reason, tokens=ptok + ctok,
-                            meta=meta, files=files)
+                            meta=meta, files=files, message_id=running_msg_id)
                     except Exception as exc:
                         persist_error = f"助手消息保存失败：{str(exc)[:160]}"
                         final_status = "error"

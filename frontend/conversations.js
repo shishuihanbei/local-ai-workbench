@@ -251,6 +251,7 @@
             tokens_out: meta.tokens_out || 0,
             tool_rounds: meta.tool_rounds || 0,
             tokens: m.tokens || 0,
+            status: meta.status || (meta.stopped ? "stopped" : "done"),
             actions: true,
           });
         }

@@ -62,6 +62,55 @@
     return { kind: "server", message: `生成失败：${raw}`, toast: raw, retry: true };
   }
 
+  function currentMaxMessageId() {
+    let maxId = 0;
+    document.querySelectorAll("[data-message-id]").forEach((row) => {
+      const id = Number(row.dataset.messageId) || 0;
+      if (id > maxId) maxId = id;
+    });
+    return maxId;
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /* 停止后不能猜“350ms 一定写完”。轮询服务端消息，直到新助手消息真正落库。 */
+  async function waitForAssistantPersisted(cid, afterId, timeoutMs = 8000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetch(`/api/chat/conversations/${cid}/messages`, {
+          credentials: "same-origin",
+        });
+        if (!res.ok) return { ok: false, reason: `http_${res.status}` };
+        const data = await res.json();
+        const assistants = (data.items || []).filter((m) => m.role === "assistant");
+        const last = assistants[assistants.length - 1];
+        if (last && Number(last.id) > afterId) {
+          const meta = last.meta && typeof last.meta === "object" ? last.meta : {};
+          return { ok: true, status: String(meta.status || (meta.stopped ? "stopped" : "done")),
+            message: last };
+        }
+      } catch (e) {
+        if (Date.now() >= deadline) return { ok: false, reason: "network" };
+      }
+      await sleep(250);
+    }
+    return { ok: false, reason: "timeout" };
+  }
+
+  function markSaveUnconfirmed(assistant, text) {
+    if (!assistant || !assistant.parentNode) return;
+    let note = assistant.querySelector(".persist-note");
+    if (!note) {
+      note = document.createElement("div");
+      note.className = "file-note persist-note";
+      $(".body", assistant).appendChild(note);
+    }
+    note.textContent = text;
+  }
+
   function retryLastStream() {
     if (!S.lastUserMessage) return toast("没有可重试的消息");
     const replay = S.lastRequest ? { ...S.lastRequest } : null;
@@ -140,6 +189,7 @@
       toast("当前模型不能直接看图：本轮只带 OCR 文字，换视觉模型后可看原图");
     }
 
+    const beforeMessageId = currentMaxMessageId();
     if (!regen && !cont) {
       S.lastUserMessage = message;
       addUserMessage(message, true, { attachments, skill, web, agent, output_format: outFormat });
@@ -404,6 +454,12 @@
               setAssistantText(assistant, content, false);
               renderActions(assistant, content, actionOpts);
             }
+            if (evt.persist_error) {
+              markSaveUnconfirmed(assistant, "服务端没有保存这条回答；当前内容只存在于页面。"
+                + "请复制留存，或稍后重试。");
+              S.lastErrorKind = "server";
+              toast("服务端未保存回答");
+            }
             if (evt.ttft_ms) {
               const tin = Number(evt.tokens_in || 0);
               const tout = Number(evt.tokens_out || 0);
@@ -484,7 +540,28 @@
       if (typeof updateAttachmentComposerState === "function") updateAttachmentComposerState();
       if (S.cid) {
         updateConversationLater();
-        if (stopped && !resend) setTimeout(() => openConversation(S.cid), 350);
+        if (stopped && !resend) {
+          const stopCid = S.cid;
+          const stopSeq = streamSeq;
+          if (meta) meta.textContent = "已停止 · 等待服务端确认保存";
+          waitForAssistantPersisted(stopCid, beforeMessageId, 8000).then((saved) => {
+            if (S.cid !== stopCid || S.stream || S.openedConversation !== stopSeq) return;
+            if (!saved.ok) {
+              if (meta) meta.textContent = "已停止 · 服务端未确认保存";
+              markSaveUnconfirmed(assistant, "服务端未确认保存。请稍后刷新会话；如果仍然看不到，"
+                + "说明上一轮没有落库，可直接重试。");
+              toast("服务端未确认保存，请刷新查看");
+              return;
+            }
+            if (saved.status === "error") {
+              markSaveUnconfirmed(assistant, "已停止，但服务端保存时发生错误；请刷新查看已保存的部分。");
+            }
+            openConversation(stopCid);
+          }).catch(() => {
+            if (meta) meta.textContent = "已停止 · 服务端未确认保存";
+            markSaveUnconfirmed(assistant, "查询保存状态失败，请刷新会话查看。");
+          });
+        }
       }
       if (resend) setTimeout(() => sendMessage(resend), 30);
     }
