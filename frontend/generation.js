@@ -128,6 +128,10 @@
     if (!S.user) return showAuth();
     if (!S.models.length) return toast("当前账号没有可用模型，请联系管理员分配");
     const replay = (opts.replay && typeof opts.replay === "object") ? opts.replay : null;
+    if (replay && replay.conversationId != null
+        && Number(replay.conversationId) !== Number(S.cid || 0)) {
+      return toast("请求快照属于另一个会话，已阻止跨会话重试");
+    }
     let autoMode = (S.prefs && S.prefs.model) === AUTO_MODEL;
     if (replay && replay.modelKey) autoMode = replay.modelKey === AUTO_MODEL;
     const imageCount = (opts.regenerate ? [] : S.attachments).filter((f) => f.kind === "image").length;
@@ -173,6 +177,7 @@
       vision: (autoMode ? imageCount > 0 : !!model.vision) && !!model.vision,
       systemPrompt: S.cid ? S.convSystemPrompt : (S.prefs.systemPrompt || ""),
       message,
+      conversationId: S.cid || null,
     };
     if (!regen || !replay) S.lastRequest = { ...request };
     if (!message && attachments.length) message = "请阅读这些附件并总结要点。";
@@ -341,6 +346,7 @@
             if (evt.conversation_id) {
               const wasNew = !S.cid;
               S.cid = evt.conversation_id;
+              if (S.lastRequest && !replay) S.lastRequest.conversationId = S.cid;
               syncChatUrl(S.cid);
               renderConversations();
               if (wasNew) {

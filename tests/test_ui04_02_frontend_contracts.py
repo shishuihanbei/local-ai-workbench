@@ -24,3 +24,11 @@ def test_history_shows_server_generation_status():
     text = (FRONTEND / "messages.js").read_text(encoding="utf-8")
     assert "上次生成未完成" in text
     assert "已停止" in text
+
+
+def test_request_snapshot_carries_conversation_id_and_blocks_cross_conversation_replay():
+    gen = (FRONTEND / "generation.js").read_text(encoding="utf-8")
+    conv = (FRONTEND / "conversations.js").read_text(encoding="utf-8")
+    assert "conversationId: S.cid || null" in gen
+    assert "请求快照属于另一个会话" in gen
+    assert "S.lastRequest = null" in conv
