@@ -219,3 +219,42 @@ def test_stream_cancel_stops_upstream(monkeypatch):
     asyncio.run(scenario())
     assert got[:2] == ["一", "二"]
     assert "三" not in got
+
+
+def test_agent_fallback_in_context_streams_single_round(monkeypatch):
+    """半自主材料已预置时，首轮直接流式，不再发第二次非流式请求。"""
+    FakeClient.scripts = [[
+        _chunk(reasoning="先想一点"), 0.02, _chunk(reasoning="再想一点"),
+        0.02, _chunk(content="答案"), 0.2, _chunk(content="继续"),
+    ]]
+    monkeypatch.setattr(agent.httpx, "AsyncClient", FakeClient)
+    got = []
+    stamps = []
+    loop_start = [0.0]
+
+    async def on_delta(kind, text):
+        got.append((kind, text))
+        stamps.append(asyncio.get_running_loop().time() - loop_start[0])
+
+    async def fallback():
+        return {"steps": [{"tool": "search_web", "status": "skip"}],
+                "prompt": "材料已经在 system 里"}
+
+    async def scenario():
+        loop_start[0] = asyncio.get_running_loop().time()
+        return await agent.run_agent(
+            messages=[{"role": "system", "content": "材料已经在 system 里"},
+                      {"role": "user", "content": "hi"}],
+            tools=[{"type": "function", "function": {"name": "read_attachments"}}],
+            base="http://local", key="k", model="m", params={}, ctx={"cfg": {}},
+            fallback=fallback, fallback_in_context=True, on_delta=on_delta)
+
+    result = asyncio.run(scenario())
+    assert result["plan"] == "semi"
+    assert result["content"] == "答案继续"
+    assert result["fallback"]["steps"][0]["tool"] == "search_web"
+    assert not FakeClient.scripts, "不应再发起第二次上游请求"
+    assert [t for k, t in got if k == "reasoning"] == ["先想一点再想一点"]
+    assert [t for k, t in got if k == "content"] == ["答案", "继续"]
+    first_content = next(i for i, (k, _) in enumerate(got) if k == "content")
+    assert stamps[first_content] < stamps[-1], "首个正文应在流结束前到达"

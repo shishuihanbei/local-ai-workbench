@@ -163,26 +163,19 @@ def test_f_persist_failure_is_not_success(tmp_path):
     async def scenario():
         cid = await _prepare(tmp_path)
 
-        async def broken_insert(*args, **kwargs):
+        real = chat_run.run_write_transaction_sync
+
+        def broken_insert(callback):
             raise sqlite3.OperationalError("disk I/O error")
 
-        real = chat_run.write_transaction
-
-        class _Broken:
-            async def __aenter__(self):
-                raise sqlite3.OperationalError("disk I/O error")
-
-            async def __aexit__(self, *exc):
-                return False
-
-        chat_run.write_transaction = lambda: _Broken()
+        chat_run.run_write_transaction_sync = broken_insert
         try:
             with pytest.raises(sqlite3.OperationalError):
                 await persist_assistant_message(
                     cid=cid, display="不能保存", reason="", tokens=1,
                     meta={"status": "stopped"}, files=[])
         finally:
-            chat_run.write_transaction = real
+            chat_run.run_write_transaction_sync = real
         assert await _assistant_rows(cid) == []
         await _assert_no_open_transaction_and_writable()
         await db.close_shared()

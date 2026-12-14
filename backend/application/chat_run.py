@@ -14,7 +14,8 @@ from fastapi.responses import StreamingResponse
 
 from .. import logbus, pipeline
 from ..config import load_config
-from ..db import execute, fetch_all, fetch_one, parse_meta, write_transaction
+from ..db import (execute, fetch_all, fetch_one, parse_meta,
+                  run_write_transaction_sync)
 from ..errors import QUOTA_EXCEEDED, APIError
 from ..services import (access, admission, attachments, cluster, collab, custom_tools,
                         docgen, kb, library, llama, mcp_client, memory, model_fit,
@@ -420,15 +421,16 @@ async def persist_assistant_message(*, cid: int, display: str, reason: str,
                                     message_id: int = 0) -> int:
     """原子写入助手消息、生成文件关联和会话更新时间。
 
-    助手消息是取消收尾的关键数据，必须和文件/会话时间在同一个独立连接事务里
-    提交。调用方负责用 shield 保护整个收尾任务，避免外层取消把 commit 打断。
+    助手消息是取消收尾的关键数据，必须和文件/会话时间在同一个事务里提交。
+    这里用线程里的同步 SQLite 事务，而不是协程事务：客户端断开时 ASGI 会
+    取消请求 cancel scope 里的任务，协程 commit 可能被打断；线程事务不会。
     传入 ``message_id`` 时更新流式开始时创建的 running 占位行，避免刷新前后
     出现两条助手消息。
     """
-    async with write_transaction() as conn:
+    def _write(conn) -> int:
         msg_id = int(message_id or 0)
         if msg_id:
-            cur = await conn.execute(
+            cur = conn.execute(
                 "UPDATE messages SET content=?, reasoning=?, tokens=?, meta=?, created_at=? "
                 "WHERE id=? AND conversation_id=?",
                 (display, reason, tokens, json.dumps(meta, ensure_ascii=False),
@@ -436,7 +438,7 @@ async def persist_assistant_message(*, cid: int, display: str, reason: str,
             if not cur.rowcount:
                 msg_id = 0
         if not msg_id:
-            cur = await conn.execute(
+            cur = conn.execute(
                 "INSERT INTO messages(conversation_id,role,content,reasoning,tokens,meta,created_at) "
                 "VALUES(?,?,?,?,?,?,?)",
                 (cid, "assistant", display, reason, tokens,
@@ -444,12 +446,14 @@ async def persist_assistant_message(*, cid: int, display: str, reason: str,
             msg_id = int(cur.lastrowid or 0)
         for f in files:
             try:
-                await conn.execute("UPDATE generated_files SET message_id=? WHERE id=?",
-                                   (msg_id, f["id"]))
+                conn.execute("UPDATE generated_files SET message_id=? WHERE id=?",
+                             (msg_id, f["id"]))
             except Exception:
                 log.exception("关联生成文件失败：message_id=%s file_id=%s", msg_id, f.get("id"))
-        await conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), cid))
+        conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), cid))
         return msg_id
+
+    return await asyncio.to_thread(run_write_transaction_sync, _write)
 
 
 async def stream_chat(body: Any, request: Request, user: dict) -> StreamingResponse:
@@ -681,13 +685,10 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
 
     semi_result = await ensure_semi()
     if candidate_agent:
-        # 工具闭环路径保留兜底来源/轨迹用于控制台记录，但首轮不把检索材料塞进系统提示，
-        # 避免弱模型被过长预检索材料拖垮；模型不调用工具时再由 fallback 注入材料。
-        context_semi: dict[str, Any] | None
-        if semi_result:
-            context_semi = {**semi_result, "prompt": ""}
-        else:
-            context_semi = {"handles_kb": True, "handles_web": True}
+        # 工具闭环路径保留兜底来源/轨迹用于控制台记录。强模型可以把半自主材料
+        # 直接并入提示，首轮流式生成；模型调用工具时材料仍可用。
+        context_semi: dict[str, Any] | None = semi_result if semi_result else {
+            "handles_kb": True, "handles_web": True}
     else:
         context_semi = semi_result
 
@@ -1040,7 +1041,8 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 agent_task = asyncio.create_task(agent_runtime.run_agent(
                     messages=msgs, tools=agent_tools, base=base, key=key,
                     model=model_name, params=params, ctx=agent_ctx,
-                    fallback=ensure_semi, on_delta=on_agent_delta))
+                    fallback=ensure_semi, fallback_in_context=True,
+                    on_delta=on_agent_delta))
                 try:
                     while True:
                         if agent_task.done() and agent_queue.empty():
@@ -1415,8 +1417,9 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                     log.exception("写请求日志失败")
                 return f"data: {json.dumps({'type':'done','message_id':msg_id,'status':final_status,'stopped':status=='stopped','error':err or None,'persist_error':persist_error or None,'chars':len(full),'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':elapsed_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':tool_rounds,'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
 
-            # 收尾必须放在独立任务里并 shield：客户端断开/刷新会取消当前请求，
-            # 但助手消息、文件关联和会话时间仍要完成提交后才能结束。
+            # 请求被 anyio cancel scope 取消时，这个收尾任务本身仍可能被取消；
+            # 助手消息通过 asyncio.to_thread 在独立线程里提交，等待被取消也不影响
+            # 线程内的事务完成。其余钩子只在正常完成路径执行。
             finalize_task = asyncio.create_task(finalize_stream())
             try:
                 done_payload = await asyncio.shield(finalize_task)

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Iterable, TypeVar
 
 import aiosqlite
+import anyio
 
 from .config import DB_PATH
 from .errors import APIError, WRITE_CONFLICT
@@ -813,29 +814,32 @@ async def write_transaction():
     """独立连接的写事务：BEGIN IMMEDIATE，异常回滚，锁冲突返回 409。
 
     管理员/角色写操作必须走这里，不能再用多次 execute() 拼一个非原子流程。
-    取消发生在事务体或 commit 时，也会先回滚/等待 commit 完成，再关闭连接。
+    整个事务放在 anyio 的 shield 取消域里：Starlette 在客户端断开时会取消
+    请求 cancel scope 内的所有任务（含 asyncio.shield 创建的内层任务），
+    只有 shield 域能保证 execute/commit 不被中途打断。
     """
-    db = await connect()
-    try:
+    with anyio.CancelScope(shield=True):
+        db = await connect()
         try:
-            await db.execute("BEGIN IMMEDIATE")
-        except Exception as exc:
-            if _locked_error(exc):
-                raise APIError(409, "数据库繁忙，请稍后重试", WRITE_CONFLICT)
-            raise
-        try:
-            yield db
-            await _await_cancellation_safe(db.commit())
-        except BaseException as exc:
-            await _rollback_quiet(db)
-            if _locked_error(exc):
-                raise APIError(409, "数据库繁忙，请稍后重试", WRITE_CONFLICT)
-            raise
-    finally:
-        try:
-            await _await_cancellation_safe(db.close())
-        except BaseException:
-            log.exception("关闭独立写连接失败")
+            try:
+                await db.execute("BEGIN IMMEDIATE")
+            except Exception as exc:
+                if _locked_error(exc):
+                    raise APIError(409, "数据库繁忙，请稍后重试", WRITE_CONFLICT)
+                raise
+            try:
+                yield db
+                await _await_cancellation_safe(db.commit())
+            except BaseException as exc:
+                await _rollback_quiet(db)
+                if _locked_error(exc):
+                    raise APIError(409, "数据库繁忙，请稍后重试", WRITE_CONFLICT)
+                raise
+        finally:
+            try:
+                await _await_cancellation_safe(db.close())
+            except BaseException:
+                log.exception("关闭独立写连接失败")
 
 
 # 常驻共享连接：多协程访问时复用同一条 aiosqlite 连接，由异步锁串行化，
@@ -2129,28 +2133,52 @@ async def fetch_one(sql: str, params: Iterable[Any] = ()) -> dict[str, Any] | No
     return rows[0] if rows else None
 
 
+def run_write_transaction_sync(callback):
+    """在独立线程里跑一个 SQLite 写事务。
+
+    取消安全收尾不能用协程事务：ASGI 客户端断开时 anyio 会取消请求
+    cancel scope 里的任务，连 asyncio.shield 的内层任务也会被取消。线程
+    不参与协程取消，回调里的 execute/commit 一定会跑完。调用方用
+    ``asyncio.to_thread`` 等待结果，即使等待被取消，线程仍会提交。
+    """
+    conn = sqlite3.connect(str(DB_PATH), timeout=15)
+    try:
+        conn.execute("PRAGMA busy_timeout=15000")
+        conn.execute("BEGIN IMMEDIATE")
+        value = callback(conn)
+        conn.commit()
+        return value
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 async def execute(sql: str, params: Iterable[Any] = ()) -> int:
-    async with _shared_guard():
-        db = await _shared_connection()
-        try:
-            cur = await db.execute(sql, tuple(params))
-            lastrowid = cur.lastrowid or 0
-            await _await_cancellation_safe(db.commit())
-            return lastrowid
-        except BaseException:
-            await _rollback_quiet(db)
-            raise
+    with anyio.CancelScope(shield=True):
+        async with _shared_guard():
+            db = await _shared_connection()
+            try:
+                cur = await db.execute(sql, tuple(params))
+                lastrowid = cur.lastrowid or 0
+                await _await_cancellation_safe(db.commit())
+                return lastrowid
+            except BaseException:
+                await _rollback_quiet(db)
+                raise
 
 
 async def executemany(sql: str, seq: list[tuple]) -> None:
-    async with _shared_guard():
-        db = await _shared_connection()
-        try:
-            await db.executemany(sql, list(seq))
-            await _await_cancellation_safe(db.commit())
-        except BaseException:
-            await _rollback_quiet(db)
-            raise
+    with anyio.CancelScope(shield=True):
+        async with _shared_guard():
+            db = await _shared_connection()
+            try:
+                await db.executemany(sql, list(seq))
+                await _await_cancellation_safe(db.commit())
+            except BaseException:
+                await _rollback_quiet(db)
+                raise
 
 
 async def get_setting(key: str, default: str | None = None) -> str | None:
