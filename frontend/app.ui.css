@@ -1546,11 +1546,25 @@ html[data-theme="dark"] .mention-chip { background: color-mix(in srgb, var(--bra
   .composer-foot { margin: 3px auto 0; font-size: 10.5px; line-height: 1.3; }
   .composer-foot .foot-hint svg { width: 12px; height: 12px; flex-basis: 12px; }
 }
+@media (orientation: landscape) and (max-height: 480px) {
+  /* 430 高这一档（932×430）此前还留着键盘提示行，它只是说明文字、不是控件：
+     收起后消息区多出约 14px。 */
+  .composer-foot { display: none; }
+  /* 430 高仍属矮视口：输入框与附件条同样按视口高度封顶（都保留内部滚动），
+     状态行按 11px/1.35 收一行，按钮尺寸与字号不动。 */
+  .composer textarea { max-height: clamp(30px, 8dvh, 46px); }
+  .attach-list { max-height: clamp(24px, 6.5dvh, 40px); }
+  .composer-state { padding: 1px 7px; line-height: 1.35; }
+}
 @media (orientation: landscape) and (max-height: 410px) {
   /* 360～410 高：顶栏与键盘提示行收紧（提示行不是控件），按钮一个都不藏。 */
   .topbar { min-height: 46px; padding: 5px 10px; }
-  .composer-foot { display: none; }
-  .composer { padding: 5px 10px 4px; }
+  .composer { padding: 4px 10px 3px; }
+  /* Composer 垂直留白各收 1～2px、上下文条下边距去掉 2px：不改按钮尺寸、不改字号，
+     只把纯间距让给消息区，让 800×360 停止态的消息区从 174px 回到 180px 以上。 */
+  .composer-actions { padding: 2px 2px 0; }
+  .composer-wrap { padding-bottom: max(4px, env(safe-area-inset-bottom)); }
+  .ctx-meter { margin-bottom: 0; }
   .composer textarea { min-height: 28px; max-height: clamp(28px, 8dvh, 40px); }
   .composer-state { padding: 1px 7px; font-size: 10.5px; line-height: 1.25; }
   /* 附件态在 360 高视口还要再多让几像素：附件条压到 20px、状态行按 10px/1.25 收，
