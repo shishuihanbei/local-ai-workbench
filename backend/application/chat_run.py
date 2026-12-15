@@ -22,7 +22,7 @@ from ..errors import QUOTA_EXCEEDED, APIError
 from ..services import (access, admission, attachments, cluster, collab, custom_tools,
                         docgen, kb, library, llama, mcp_client, memory, model_fit,
                         model_usage, moderation, presets, prompts, quota, routing,
-                        skills, stream_errors, upstream, websearch)
+                        skills, stream_diagnostics, stream_errors, upstream, websearch)
 from ..services import agent as agent_runtime
 from ..services import agent_semi, assist
 from . import run_guard
@@ -142,6 +142,46 @@ def stream_end_label(*, saw_done: bool, finish_reason: str, status: str,
 def _node_headers(candidate: dict) -> dict[str, str]:
     """算力池节点的请求头；节点没配 Key 时不发 Authorization。"""
     return upstream.json_headers(candidate.get("key"))
+
+
+async def _request_gone(request: Request) -> bool:
+    """客户端是否已断开；探测失败按“还连着”处理，不能因此误判成用户停止。"""
+    try:
+        return bool(await request.is_disconnected())
+    except Exception:
+        return False
+
+
+def candidate_failure(prefix: str, errors: list[str], failed_excs: list[BaseException],
+                      failed_status: "list[int] | tuple[int, ...]" = (),
+                      note: str = "") -> RuntimeError:
+    """所有候选都失败时的统一异常：文案留给用户看，码留给前端分类。
+
+    以前两条路径各写一份：直连路径带了码，池路径抛的是裸 RuntimeError，
+    于是池里的超时/断网最终都显示成“服务端错误 · 可重试”。这里统一口径：
+    异常对象能作证就用异常类型，只有 HTTP 状态时按状态码取证，都认不出来保持无码。
+    """
+    tail = ("：" + "；".join(errors[-5:])) if errors else ""
+    failure = RuntimeError(prefix + note + tail)
+    # 先认异常对象自己带的码：StreamInterrupt 已经把「上游 4xx 被拒绝」这类
+    # 结论算好了，不能因为外层再包一层就退回“未分类”。
+    explicit = [str(getattr(e, "code", "") or "") for e in (failed_excs or [])]
+    code = ""
+    for wanted in (stream_errors.UPSTREAM_REJECTED, stream_errors.UPSTREAM_TIMEOUT,
+                   stream_errors.UPSTREAM_NETWORK, stream_errors.UPSTREAM_SERVER):
+        if wanted in explicit:
+            code = wanted
+            break
+    if not code:
+        code = stream_errors.classify_stream_failures(list(failed_excs or []))
+    if not code and failed_status:
+        code = (stream_errors.UPSTREAM_SERVER
+                if any(stream_errors.upstream_http_code(s) == stream_errors.UPSTREAM_SERVER
+                       for s in failed_status)
+                else stream_errors.UPSTREAM_REJECTED)
+    if code:
+        failure.code = code  # type: ignore[attr-defined]
+    return failure
 
 
 async def _explicit_kb(user_id: int, doc_ids: list[int],
@@ -1021,6 +1061,14 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
         # 只有“连接层抛异常”才算传输失败；空正文、内容过滤这类内容级判定
         # 仍然属于“流正常结束但没有可用结果”，不能被标成服务端错误。
         transport_failed = False
+        # 一次运行的可观测事实：收尾时写一行脱敏日志，并随 meta 落库，
+        # 下次再出现“服务端错误”能直接看出是哪条路径、哪个阶段、什么异常类。
+        diag = stream_diagnostics.StreamDiag(
+            trace_id=str(ctx.get("trace_id") or ""),
+            conversation_id=int(cid or 0),
+            run=str(getattr(body, "client_request_id", "") or "")[:40],
+            path="agent" if use_agent else ("pool" if is_pool else "direct"))
+        retryable = True
 
         async def checkpoint_assistant() -> None:
             """生成中把已收到的正文写进 running 占位行，刷新后能看到部分内容。"""
@@ -1063,6 +1111,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                         targets.append(item)
                 errors: list[str] = []
                 failed_excs: list[BaseException] = []
+                diag.candidates = max(diag.candidates, len(targets))
                 timeout = httpx.Timeout(connect=10, read=_stream_idle_seconds(), write=10, pool=10)
                 for idx, target in enumerate(targets):
                     tbase = str(target.get("base") or "").rstrip("/")
@@ -1085,6 +1134,9 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                                         headers=headers) as r:
                                     if r.status_code != 200:
                                         detail = (await r.aread()).decode("utf-8", "replace")[:300]
+                                        diag.note(stream_diagnostics.STAGE_UPSTREAM_STATUS,
+                                                  upstream_status=r.status_code,
+                                                  detail=detail[:120])
                                         # 429 是上游限流（免费模型尤其常见）。同一个模型原地等一会儿再试，
                                         # 不换模型：用户选的就是它，不能在我们这儿被悄悄改掉。
                                         if (upstream.is_rate_limited(r.status_code, detail)
@@ -1102,8 +1154,13 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                                             errors.append(f"{who} HTTP {r.status_code}")
                                             move_on = True
                                             break
-                                        raise RuntimeError(_upstream_error(
-                                            r.status_code, detail, tmodel))
+                                        # 最后一个候选也非 200：按状态码分类。
+                                        # 4xx（鉴权/模型不存在）重试无用，必须给能区分的码，
+                                        # 不能统一变成“服务端错误 · 可重试”。
+                                        raise stream_errors.StreamInterrupt(
+                                            f"上游 {who}",
+                                            code=stream_errors.upstream_http_code(r.status_code),
+                                            detail=_upstream_error(r.status_code, detail, tmodel))
                                     if idx > 0:
                                         old_model = model_name
                                         model_name = tmodel
@@ -1127,38 +1184,40 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                                     async for line in r.aiter_lines():
                                         if upstream.sse_has_visible_output(line):
                                             visible = True
+                                            diag.visible = True
+                                            diag.stage = stream_diagnostics.STAGE_STREAMING
                                         yield line
                             return
                         except asyncio.CancelledError:
                             raise
                         except Exception as exc:
+                            diag.note(stream_diagnostics.STAGE_UPSTREAM_CONNECT, exc=exc)
                             if visible:
                                 raise stream_errors.StreamInterrupt(f"上游 {who}", exc)
                             failed_excs.append(exc)
                             if isinstance(exc, httpx.TimeoutException):
                                 errors.append(_idle_timeout_error(who))
                             else:
-                                errors.append(f"{who}：{str(exc)[:120]}")
+                                # 异常文本里常带上游地址与查询串，落进会展示给用户的
+                                # 聚合消息前必须先脱敏，否则 http://host:port 会漏出去。
+                                errors.append(f"{who}：{stream_errors.safe_error_detail(exc, 120)}")
                             move_on = True
                             break
                     if move_on:
                         continue
                 if errors:
-                    failure = RuntimeError("所有候选模型都失败：" + "；".join(errors[-3:]))
-                    # 失败原因在多次尝试里被折叠成一句话时，别把错误码也一起丢掉：
-                    # 只有底层异常类型能作证时才带码，认不出来仍保持“未分类”。
-                    code = stream_errors.classify_stream_failures(failed_excs)
-                    if code:
-                        failure.code = code  # type: ignore[attr-defined]
-                    raise failure
+                    raise candidate_failure("所有候选模型都失败", errors, failed_excs)
                 return
 
             attempts = pool_candidates[:max(
                 1, min(len(pool_candidates), 1 + int((pool_info or {}).get("retries") or 0)))]
             errors: list[str] = []
+            failed_excs: list[BaseException] = []
+            failed_status: list[int] = []
             cooled: list[str] = []
+            diag.candidates = max(diag.candidates, len(attempts))
             for candidate in attempts:
-                if await request.is_disconnected():
+                if await _request_gone(request):
                     raise asyncio.CancelledError()
                 cluster.begin(candidate["node_id"])
                 visible = False
@@ -1171,16 +1230,23 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                                 headers=(_node_headers(candidate))) as r:
                             if r.status_code != 200:
                                 detail = (await r.aread()).decode("utf-8", "replace")[:300]
+                                diag.note(stream_diagnostics.STAGE_UPSTREAM_STATUS,
+                                          upstream_status=r.status_code, detail=detail[:120])
                                 if r.status_code >= 500:
                                     await cluster.record_failure(candidate["node_id"], detail)
                                 if r.status_code == 429 or r.status_code >= 500:
                                     errors.append(f"{candidate['node_name']} HTTP {r.status_code}")
+                                    failed_status.append(int(r.status_code))
                                     continue
-                                raise RuntimeError(
-                                    f"上游 {candidate['node_name']} 返回 {r.status_code}: {detail[:200]}")
+                                raise stream_errors.StreamInterrupt(
+                                    f"上游 {candidate['node_name']}",
+                                    code=stream_errors.upstream_http_code(r.status_code),
+                                    detail=f"上游 {candidate['node_name']} 返回 {r.status_code}: {detail[:200]}")
                             async for line in r.aiter_lines():
                                 if upstream.sse_has_visible_output(line):
                                     visible = True
+                                    diag.visible = True
+                                    diag.stage = stream_diagnostics.STAGE_STREAMING
                                 yield line
                     await cluster.record_success(candidate["node_id"], 0)
                     decision["node"] = candidate["node_name"]
@@ -1190,23 +1256,27 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                     raise
                 except Exception as exc:
                     hung = isinstance(exc, httpx.TimeoutException)
+                    diag.note(stream_diagnostics.STAGE_UPSTREAM_CONNECT, exc=exc)
                     if visible:
                         await cluster.record_failure(candidate["node_id"], str(exc), timeout=hung)
                         raise stream_errors.StreamInterrupt(
                             f"上游 {candidate['node_name']}", exc)
                     # 卡死的节点起步冷却 5 分钟：别让下一条消息又等满 180 秒。
                     await cluster.record_failure(candidate["node_id"], str(exc), timeout=hung)
+                    failed_excs.append(exc)
                     if hung:
                         errors.append(_idle_timeout_error(candidate["node_name"]))
                         cooled.append(candidate["node_name"])
                     else:
-                        errors.append(f"{candidate['node_name']}：{str(exc)[:120]}")
+                        errors.append(f"{candidate['node_name']}："
+                                      f"{stream_errors.safe_error_detail(exc, 120)}")
                     continue
                 finally:
                     cluster.end(candidate["node_id"])
             note = (f"（{'、'.join(cooled)} 已暂时摘除，冷却期内不会再派活）" if cooled else "")
-            raise RuntimeError("所有节点都失败" + note
-                               + ("：" + "；".join(errors[-3:]) if errors else ""))
+            # 池路径以前直接把「所有节点都失败」抛成裸 RuntimeError，底层是超时还是
+            # 断网全丢了，前端只能显示“服务端错误”。这里与直连路径同一口径带上码。
+            raise candidate_failure("所有节点都失败", errors, failed_excs, failed_status, note)
 
         # 全局并发上限 + 单账号限流：拿不到名额直接在流里返回错误事件，不占用模型。
         admission_token = None
@@ -1215,6 +1285,10 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
         except admission.AdmissionRejected as e:
             with anyio.CancelScope(shield=True):
                 await lease.release()
+            diag.note(stream_diagnostics.STAGE_ADMISSION, detail=e.message)
+            diag.finish(status="error", stream_end=STREAM_END_SERVER_ERROR,
+                        code="admission_limited", retryable=True)
+            stream_diagnostics.log_stream_end(log, diag)
             yield f"data: {json.dumps({'type':'error','message':e.message,'code':'admission_limited'}, ensure_ascii=False)}\n\n".encode()
             return
         except Exception as e:
@@ -1223,8 +1297,12 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                 await lease.release()
             message = f"获取生成名额失败：{str(e)[:160]}"
             log.exception("获取生成名额异常：conversation_id=%s", cid)
+            diag.note(stream_diagnostics.STAGE_ADMISSION, exc=e)
+            diag.finish(status="error", stream_end=STREAM_END_SERVER_ERROR,
+                        code="admission_failed", retryable=True)
+            stream_diagnostics.log_stream_end(log, diag)
             yield f"data: {json.dumps({'type':'error','message':message,'code':'admission_failed'}, ensure_ascii=False)}\n\n".encode()
-            yield f"data: {json.dumps({'type':'done','message_id':0,'status':'error','stopped':False,'error':message,'chars':0,'finish_reason':'','truncated':False,'stream_complete':False}, ensure_ascii=False)}\n\n".encode()
+            yield f"data: {json.dumps({'type':'done','message_id':0,'status':'error','stopped':False,'error':message,'error_code':'admission_failed','retryable':True,'chars':0,'finish_reason':'','truncated':False,'stream_complete':False,'stream_end':STREAM_END_SERVER_ERROR}, ensure_ascii=False)}\n\n".encode()
             return
 
         # 从这里开始名额和模型占用已经属于本次运行：所有退出路径都必须归还。
@@ -1317,8 +1395,13 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                                       cid, running_row_box["id"])
             await release_run_resources_once()
             if not isinstance(exc, asyncio.CancelledError):
+                diag.note("", exc=exc)
+                diag.finish(status="error", stream_end=STREAM_END_SERVER_ERROR,
+                            code="run_init_failed", retryable=True)
+                diag.elapsed_ms = int((time.monotonic() - upstream_started) * 1000)
+                stream_diagnostics.log_stream_end(log, diag)
                 yield f"data: {json.dumps({'type':'error','message':err,'code':'run_init_failed'}, ensure_ascii=False)}\n\n".encode()
-                yield f"data: {json.dumps({'type':'done','message_id':running_row_box['id'],'status':'error','stopped':False,'error':err,'chars':0,'finish_reason':'','truncated':False,'stream_complete':False}, ensure_ascii=False)}\n\n".encode()
+                yield f"data: {json.dumps({'type':'done','message_id':running_row_box['id'],'status':'error','stopped':False,'error':err,'error_code':'run_init_failed','retryable':True,'chars':0,'finish_reason':'','truncated':False,'stream_complete':False,'stream_end':STREAM_END_SERVER_ERROR}, ensure_ascii=False)}\n\n".encode()
             return
 
         try:
@@ -1465,7 +1548,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                         reason_buf.append(safe_reason)
                         yield f"data: {json.dumps({'type':'reasoning','text':safe_reason}, ensure_ascii=False)}\n\n".encode()
             async for line in upstream_lines():
-                if await request.is_disconnected():
+                if await _request_gone(request):
                     raise asyncio.CancelledError()
                 if not line or not line.startswith("data:"):
                     continue
@@ -1545,14 +1628,23 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                 saw_done=saw_done or stream_complete, finish_reason=finish_reason,
                 status=status, error_code=error_code,
                 failed=transport_failed and status not in ("ok", "stopped"))
+            diag.note(stream_diagnostics.STAGE_FINALIZE)
+            diag.saw_done = bool(saw_done or stream_complete)
+            diag.finish_reason = str(finish_reason or "")
+            diag.finish(status=status, stream_end=stream_end, code=error_code)
+            retryable = diag.retryable
         except asyncio.CancelledError:
             err = "stopped"
             status = "stopped"
             stream_end = STREAM_END_STOPPED
+            diag.finish(status=status, stream_end=stream_end, code="", retryable=False)
+            retryable = diag.retryable
         except Exception as e:
             err = str(e)[:500]
             status = "error"
             transport_failed = True
+            # 记下异常类名与上游状态码：字符串里不带正文，便于事后按类名归因。
+            diag.note("", exc=e)
             error_code = str(getattr(e, "code", "") or "")
             if not error_code and isinstance(e, (httpx.HTTPError, OSError)):
                 # Agent 路径的流异常没有包一层 StreamInterrupt，这里补同样的分类与脱敏，
@@ -1626,6 +1718,10 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                 saw_done=saw_done or stream_complete, finish_reason=finish_reason,
                 status=status, error_code=error_code,
                 failed=transport_failed and status not in ("ok", "stopped"))
+            diag.saw_done = bool(saw_done or stream_complete)
+            diag.finish_reason = str(finish_reason or "")
+            diag.finish(status=status, stream_end=stream_end, code=error_code)
+            retryable = diag.retryable
         finally:
             # 请求取消时收尾任务可能还没被调度就被 anyio 取消（刷新尤其常见）。
             # 先在当前栈里同步落一次快照，保证 running 占位行不会永久停在 running。
@@ -1684,6 +1780,12 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                 persist_error = ""
                 final_status = status
                 if full or reason or status in ("stopped", "error", "moderation_blocked") or running_msg_id:
+                    # 落库前把阶段标成 persist：这样即使持久化本身出问题，
+                    # meta.diag 也能说明“流已经结束，是写库这一步失败”。
+                    # 失败运行时保留“失败发生在哪个阶段”，不要被收尾覆盖成 persist。
+                    if status in ("ok", "stopped"):
+                        diag.stage = stream_diagnostics.STAGE_PERSIST
+                    diag.elapsed_ms = elapsed_ms
                     meta = {"model": model_name, "stopped": final_status == "stopped",
                             "status": final_status, "error": err or None,
                             "error_code": error_code or None,
@@ -1707,12 +1809,18 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                             "tokens_in": ptok, "tokens_out": ctok,
                             "tool_rounds": tool_rounds,
                             "tool_images": [u for a in agent_trace for u in (a.get("images") or [])][:8],
-                            "tool_media": [m for a in agent_trace for m in (a.get("media") or [])][:8]}
+                            "tool_media": [m for a in agent_trace for m in (a.get("media") or [])][:8],
+                            "diag": diag.as_meta()}
                     msg_id, persist_error, final_status, meta = (
                         await persist_with_terminal_compensation(
                             cid=cid, display=display, reason=reason, tokens=ptok + ctok,
                             meta=meta, files=files,
                             message_id=running_msg_id or running_row_box["id"]))
+                    if persist_error:
+                        # 写库失败不属于“流怎么结束”，但必须能从一个字段看出来。
+                        diag.extra["persist_failed"] = True
+                        diag.code = diag.code or stream_errors.PERSIST_FAILED
+                        diag.retryable = True
 
                 hit_words = list(dict.fromkeys(output_filter.matched + reason_filter.matched))
                 if hit_words:
@@ -1812,7 +1920,13 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                     await logbus.put(event)
                 except Exception:
                     log.exception("写请求日志失败")
-                return f"data: {json.dumps({'type':'done','message_id':msg_id,'status':final_status,'stopped':final_status=='stopped','error':err or persist_error or None,'error_code':error_code or None,'persist_error':persist_error or None,'chars':len(full),'finish_reason':finish_reason or None,'truncated':bool(truncated),'stream_complete':bool(stream_complete),'stream_end':stream_end or None,'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':elapsed_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':tool_rounds,'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
+                diag.elapsed_ms = diag.elapsed_ms or elapsed_ms
+                stream_diagnostics.log_stream_end(log, diag)
+                # 持久化失败时对外错误码补成 persist_failed：前端不再显示“可重试的服务端错误”
+                # 而能给“结果没保存”的提示；meta 侧由 persist_error 字段承担同一事实。
+                done_code = error_code or (stream_errors.PERSIST_FAILED if persist_error else "")
+                done_retryable = bool(retryable if not persist_error else True)
+                return f"data: {json.dumps({'type':'done','message_id':msg_id,'status':final_status,'stopped':final_status=='stopped','error':err or persist_error or None,'error_code':done_code or None,'retryable':done_retryable,'persist_error':persist_error or None,'chars':len(full),'finish_reason':finish_reason or None,'truncated':bool(truncated),'stream_complete':bool(stream_complete),'stream_end':stream_end or None,'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':elapsed_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':tool_rounds,'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
 
             async def finalize_stream() -> bytes:
                 """单飞租约和并发名额必须覆盖助手消息真正落库，不能在收尾前提前放锁。"""
