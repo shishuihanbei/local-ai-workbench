@@ -132,6 +132,15 @@ class StreamDiag:
         if detail:
             self.detail = redact(detail)
 
+    def set_stage(self, stage: str) -> None:
+        """强制把阶段钉在某一处（用于“已经选好路由、却卡在更早的门槛”）。
+
+        note() 只让阶段往前走，所以路由已经解析完之后再撞上准入拒绝时，
+        默认会保留 stage=route。准入是更精确的卡点，这里显式覆盖。
+        """
+        if stage:
+            self.stage = stage
+
     def finish(self, *, status: str, stream_end: str, code: str,
                retryable: bool | None = None) -> None:
         self.status = str(status or "")

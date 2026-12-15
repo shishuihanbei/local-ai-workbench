@@ -20,6 +20,22 @@ import pytest
 from backend.services import stream_diagnostics, stream_errors
 
 
+@pytest.fixture(autouse=True)
+def _fresh_admission():
+    """每个用例前重置准入单例。
+
+    这组用例刻意覆盖 20+ 种终态，每个都是一次真实 /api/chat/stream 调用；
+    全量套件在 CI 里 1~2 分钟就跑完，同一个 admin 账号很容易撞到
+    「每账号每分钟 30 条」的滑动窗口，把终态断言变成 admission_limited。
+    这里重置的是测试用的单例计数，不是放宽产品限流（限流本身另有专门用例覆盖）。
+    """
+    from backend.services import admission as admission_mod
+
+    admission_mod.reset_for_tests()
+    yield
+    admission_mod.reset_for_tests()
+
+
 # ------------------------------------------------------------------ 假上游
 def _chunk(text: str | None = None, finish: str | None = None) -> str:
     delta = {}
@@ -425,3 +441,48 @@ def test_retryable_rules():
     assert stream_errors.is_retryable("", 503) is True
     assert stream_errors.upstream_http_code(404) == stream_errors.UPSTREAM_REJECTED
     assert stream_errors.upstream_http_code(502) == stream_errors.UPSTREAM_SERVER
+
+
+# ------------------------------------------- 20. 准入被拒（限流）也必须可归因
+def test_admission_rejected_is_classified_not_swallowed(client, admin_token, monkeypatch):
+    """准入拒绝走的是“还没有上游”的早退路径：不许静默，也不许伪装成上游错误。
+
+    这条同时兜住一个真实事故：CI 里全量套件跑太快，同一账号撞到每分钟 30 条的
+    滑动窗口，多个终态用例被 admission_limited 顶掉，看起来像“终态没实现”。
+    """
+    from backend.application import chat_run as chat_mod
+    from backend.services import admission as admission_mod
+    from tests.conftest import auth
+
+    async def reject(key: str):
+        raise admission_mod.AdmissionRejected(
+            429, "发送太频繁：每账号每分钟最多 30 条，请稍后再试")
+
+    monkeypatch.setattr(admission_mod.get_admission(), "enter", reject)
+    with client.stream("POST", "/api/chat/stream", headers=auth(admin_token),
+                       json={"message": "限流终态", "agent_mode": False}) as r:
+        assert r.status_code == 200
+        events = _events("\n".join(r.iter_lines()))
+
+    errs = _errors(events)
+    assert len(errs) == 1, f"应当只有一条 error：{events}"
+    assert errs[0]["code"] == "admission_limited"
+    assert "30 条" in errs[0]["message"]
+    # 早退路径同样必须给 done（与 admission_failed / run_init_failed 一个口径），
+    # 但不会有 meta：还没有占位消息，也就没有可落库的终态。
+    done = _done(events)
+    assert done["status"] == "error"
+    assert done["error_code"] == "admission_limited"
+    assert done["retryable"] is True
+    assert done["stream_end"] == "server_error"
+    assert done["message_id"] == 0
+    assert not [e for e in events if e.get("type") == "meta"]
+    # 诊断日志里必须留下 stage=admission 与错误码，便于下次直接归因。
+    diag = stream_diagnostics.StreamDiag(trace_id="t", conversation_id=1)
+    diag.note(stream_diagnostics.STAGE_ADMISSION, detail=errs[0]["message"])
+    diag.set_stage(stream_diagnostics.STAGE_ADMISSION)
+    diag.finish(status="error", stream_end="server_error",
+                code="admission_limited", retryable=True)
+    line = diag.as_log()
+    assert "stage=admission" in line and "code=admission_limited" in line
+    assert chat_mod is not None

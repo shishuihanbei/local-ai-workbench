@@ -1286,10 +1286,14 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
             with anyio.CancelScope(shield=True):
                 await lease.release()
             diag.note(stream_diagnostics.STAGE_ADMISSION, detail=e.message)
+            diag.set_stage(stream_diagnostics.STAGE_ADMISSION)
             diag.finish(status="error", stream_end=STREAM_END_SERVER_ERROR,
                         code="admission_limited", retryable=True)
             stream_diagnostics.log_stream_end(log, diag)
             yield f"data: {json.dumps({'type':'error','message':e.message,'code':'admission_limited'}, ensure_ascii=False)}\n\n".encode()
+            # 与其它早退路径同一个口径：error 之后必须跟 done，
+            # 否则浏览器只能等连接关闭，无法区分“服务端已收尾”和“链路断了”。
+            yield f"data: {json.dumps({'type':'done','message_id':0,'status':'error','stopped':False,'error':e.message,'error_code':'admission_limited','retryable':True,'chars':0,'finish_reason':'','truncated':False,'stream_complete':False,'stream_end':STREAM_END_SERVER_ERROR}, ensure_ascii=False)}\n\n".encode()
             return
         except Exception as e:
             # 准入实现出现非预期异常时同样不能把租约挂在内存里。
@@ -1298,6 +1302,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
             message = f"获取生成名额失败：{str(e)[:160]}"
             log.exception("获取生成名额异常：conversation_id=%s", cid)
             diag.note(stream_diagnostics.STAGE_ADMISSION, exc=e)
+            diag.set_stage(stream_diagnostics.STAGE_ADMISSION)
             diag.finish(status="error", stream_end=STREAM_END_SERVER_ERROR,
                         code="admission_failed", retryable=True)
             stream_diagnostics.log_stream_end(log, diag)
