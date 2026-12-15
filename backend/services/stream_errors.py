@@ -21,13 +21,52 @@ UPSTREAM_NETWORK = "upstream_network"
 UPSTREAM_TIMEOUT = "upstream_timeout"
 UPSTREAM_SERVER = "upstream_server"
 UPSTREAM_INTERRUPTED = "upstream_interrupted"
+# 上游明确拒绝（4xx：鉴权失败、模型不存在、参数不合法）。这类错误重试也不会好，
+# 以前它们被折叠进「所有候选模型都失败」或直接抛 RuntimeError，最终显示成
+# 「服务端错误 · 可重试」，用户会反复点重试。单独给码，才能提示“去改配置”。
+UPSTREAM_REJECTED = "upstream_rejected"
+# 助手消息没能落库：流本身可能已经完整，但结果只存在于页面。
+PERSIST_FAILED = "persist_failed"
 
 INTERRUPT_LABELS = {
     UPSTREAM_NETWORK: "连接中断",
     UPSTREAM_TIMEOUT: "响应超时",
     UPSTREAM_SERVER: "服务异常",
     UPSTREAM_INTERRUPTED: "中断（原因未分类）",
+    UPSTREAM_REJECTED: "拒绝了请求（请检查模型配置或密钥）",
+    PERSIST_FAILED: "结果未能保存",
 }
+
+# 这些状态码虽然是 4xx，但属于“现在重试也许就好”，与配置错误分开。
+_RETRYABLE_4XX = {408, 409, 425, 429}
+
+
+def upstream_http_code(status: int) -> str:
+    """上游 HTTP 状态 → 错误码：5xx/限流算服务端，其余 4xx 算被拒绝。"""
+    try:
+        code = int(status or 0)
+    except Exception:
+        return UPSTREAM_SERVER
+    if code >= 500 or code in _RETRYABLE_4XX or code < 400:
+        return UPSTREAM_SERVER
+    return UPSTREAM_REJECTED
+
+
+def is_retryable(code: str, upstream_status: int = 0) -> bool:
+    """这个错误值不值得让用户再点一次重试。
+
+    只有“确定是配置/请求本身不对”的才说不值得：上游 4xx（除限流与 408/409/425）
+    与 upstream_rejected。超时、断网、服务端 5xx、持久化失败都属于可重试。
+    """
+    if str(code or "") == UPSTREAM_REJECTED:
+        return False
+    try:
+        status = int(upstream_status or 0)
+    except Exception:
+        status = 0
+    if 400 <= status < 500 and status not in _RETRYABLE_4XX:
+        return False
+    return True
 
 _URL_RE = re.compile(r"https?://[^\s\"'）)，,。；;]+")
 _TOKEN_RE = re.compile(r"(?i)(sk-[A-Za-z0-9_\-]{6,}|bearer\s+[A-Za-z0-9._\-]{8,})")

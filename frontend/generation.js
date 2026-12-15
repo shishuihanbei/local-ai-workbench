@@ -47,6 +47,10 @@
     if (c === "upstream_network") return "network";
     if (c === "upstream_timeout") return "timeout";
     if (c === "upstream_server" || c === "upstream_interrupted") return "server";
+    /* 上游明确拒绝（鉴权失败、模型不存在、参数不合法）重试也没用；
+       结果没落库是“保存”问题，两者都不能混进“服务端错误 · 可重试”。 */
+    if (c === "upstream_rejected") return "config";
+    if (c === "persist_failed") return "persist";
     if (c === "terminal_error") return "server";
     return "";
   }
@@ -257,6 +261,9 @@
     let doneError = "";
     let doneCode = "";
     let doneStreamEnd = "";
+    /* 服务端给的“值不值得重试”：只有 4xx 配置类错误会明确说 false，
+       缺省按可重试处理，保持老服务端兼容。 */
+    let doneRetryable = true;
     let pendingError = null;
     let stopped = false;
     let fileMode = !!outFormat;
@@ -481,6 +488,7 @@
             doneError = String(evt.error || "服务端未能完成这次生成");
             doneCode = String(evt.error_code || "");
             doneStreamEnd = String(evt.stream_end || "");
+            doneRetryable = evt.retryable !== false;
             stopped = doneStatus === "stopped";
             pendingError = null;
             if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
@@ -580,10 +588,12 @@
         busy: "服务繁忙",
         content: "内容未通过检查",
         timeout: "上游超时",
+        config: "上游拒绝了这次请求",
+        persist: "结果未保存",
       }[String(S.lastErrorKind || "")] || "生成中断";
       meta.textContent = done
         ? (doneStatus !== "ok" && doneStatus !== "stopped"
-          ? `${failLabel} · 可重试`
+          ? `${failLabel}${doneRetryable ? " · 可重试" : " · 需检查模型配置"}`
           : doneStatus === "stopped" ? "已停止"
           /* 缺 [DONE] 有三种事实：finish_reason 已收尾、连接提前结束、长度截断。
              按服务端 stream_end 标签分开说，不能一律说成“已截断”或“服务端错误”。 */
@@ -606,7 +616,7 @@
         setAssistantText(assistant, done ? "（没有返回内容）" : "（生成中断）", false);
       }
       if (done && doneStatus !== "ok" && doneStatus !== "stopped") {
-        renderErrorCard(assistant, doneError, true, S.lastErrorKind || "server");
+        renderErrorCard(assistant, doneError, doneRetryable, S.lastErrorKind || "server");
         toast("生成未完成");
       } else if (done && doneTruncated && !fileDone) {
         const note = document.createElement("div");
