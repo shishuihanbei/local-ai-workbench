@@ -42,3 +42,6 @@ dist/
 build/
 *.zip
 *.tar.gz
+
+# UI-04-06 移动端/语音验收产物
+reports/mobile-voice/

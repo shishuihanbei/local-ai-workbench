@@ -76,3 +76,36 @@ jobs:
         env:
           WORKBENCH_E2E: "1"
         run: pytest -q tests/test_e2e_smoke.py
+
+  mobile-voice:
+    # 移动端 + 语音联合验收：全部是「模拟设备 / 模拟麦克风」。
+    # CI 机器没有 iOS/Android 真机，也没有物理麦克风 —— 这一层过了只说明模拟测试过了，
+    # 真机与真麦的结论必须另附证据，不能拿这里的绿勾代替。
+    # 证据（evidence.json / 截图 / trace / 原始日志）一律上传，失败也要留。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+      - name: Install browser
+        run: python -m playwright install --with-deps chromium
+      - name: Mobile + voice acceptance (simulated only)
+        env:
+          WORKBENCH_E2E: "1"
+          MV_ARTIFACTS: ${{ github.workspace }}/reports/mobile-voice
+          MV_TRACE: "1"
+        run: pytest -q tests/e2e_mobile_voice
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-voice-evidence
+          path: reports/mobile-voice
+          if-no-files-found: warn
