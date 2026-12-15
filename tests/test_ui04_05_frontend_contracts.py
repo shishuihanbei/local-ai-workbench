@@ -26,7 +26,10 @@ def test_done_error_code_drives_terminal_label():
     text = _code(GEN)
     assert 'doneCode = String(evt.error_code || "");' in text
     assert 'S.lastErrorKind = kindFromCode(doneCode) || "server";' in text
-    assert 'renderErrorCard(assistant, doneError, true, S.lastErrorKind || "server");' in text
+    # UI-04-08：done 现在带 retryable，错误卡片的重试入口必须跟着它走，
+    # 而不是一律给“重试”。缺省 true 兼容旧服务端。
+    assert "doneRetryable = evt.retryable !== false;" in text
+    assert 'renderErrorCard(assistant, doneError, doneRetryable, S.lastErrorKind || "server");' in text
 
 
 def test_error_event_uses_code_before_message_sniffing():
