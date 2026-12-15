@@ -51,6 +51,8 @@ class _StubUpstream(BaseHTTPRequestHandler):
     """假的 OpenAI 兼容服务：/v1/models 让平台探测认出模型，/v1/chat/completions 按 SSE 吐固定回复。"""
 
     protocol_version = "HTTP/1.1"
+    request_lock = threading.Lock()
+    request_log: list[str] = []
 
     def do_GET(self):  # noqa: N802
         body = json.dumps({"object": "list", "data": [{"id": "e2e-model", "object": "model"}]}).encode()
@@ -84,12 +86,56 @@ class _StubUpstream(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        all_messages = json.dumps(req.get("messages") or [], ensure_ascii=False)
+        with _StubUpstream.request_lock:
+            _StubUpstream.request_log.append(all_messages)
+        if "上游失败测试" in all_messages:
+            body = json.dumps({"error": {"message": "E2E 假上游故障"}},
+                              ensure_ascii=False).encode()
+            self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if "无DONE测试" in all_messages:
+            # 有完整 HTTP body 但没有 SSE [DONE]：模拟上游提前正常结束流。
+            body = (b'data: ' + json.dumps(
+                {"choices": [{"delta": {"content": "没有结束标记的正文"}}]},
+                ensure_ascii=False).encode() + b"\n\n")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "close")
         self.end_headers()
-        slow = "慢速" in json.dumps(req, ensure_ascii=False)
+        if "空正文测试" in all_messages:
+            self.wfile.write(
+                b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+            self.close_connection = True
+            return
+        if "截断测试" in all_messages:
+            self.wfile.write(
+                b'data: ' + json.dumps({"choices": [{"delta": {"content": "半句"}}]},
+                                       ensure_ascii=False).encode() + b"\n\n")
+            self.wfile.write(
+                b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n')
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+            self.close_connection = True
+            return
+        slow = "慢速" in all_messages or "并发单飞" in all_messages
         chunks = (REPLY_CHUNKS * 12) if slow else REPLY_CHUNKS
         for text in chunks:
             payload = {"choices": [{"index": 0, "delta": {"content": text}}]}
@@ -403,6 +449,122 @@ def test_stop_generation_and_send_again(browser, e2e_server):
         ctx.close()
 
 
+def test_double_click_starts_only_one_generation(browser, e2e_server):
+    """真实浏览器：两个同步点击只能产生一个 /api/chat/stream 请求。"""
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option", state="attached", timeout=25000)
+        deadline = time.time() + 20
+        while time.time() < deadline and not page.input_value("#modelSelect"):
+            page.wait_for_timeout(150)
+        assert page.input_value("#modelSelect")
+
+        _disable_agent(page)
+        requests = {"n": 0}
+
+        def on_request(req):
+            if req.method == "POST" and req.url.endswith("/api/chat/stream"):
+                requests["n"] += 1
+
+        page.on("request", on_request)
+        page.fill("#messageInput", "慢速 双击只发一次")
+        page.evaluate("document.querySelector('#sendBtn').click();"
+                      "document.querySelector('#sendBtn').click();")
+        body = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+        assert "双击只发一次" in body
+        _wait_text(page, "#currentMeta", "已完成", timeout=20)
+        assert requests["n"] == 1, f"快速双击产生了 {requests['n']} 个流请求"
+        assert errors == [], f"双击链路有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def test_duplicate_retry_only_one_request(browser, e2e_server):
+    """真实浏览器：错误卡上的两个同步重试点击只能发一次请求。"""
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option", state="attached", timeout=25000)
+        deadline = time.time() + 20
+        while time.time() < deadline and not page.input_value("#modelSelect"):
+            page.wait_for_timeout(150)
+        assert page.input_value("#modelSelect")
+
+        _disable_agent(page)
+        page.fill("#messageInput", "上游失败测试")
+        page.press("#messageInput", "Enter")
+        _wait_text(page, "#messages", "E2E 假上游故障", timeout=30)
+        _wait_text(page, "#currentMeta", "可重试", timeout=20)
+
+        requests = {"n": 0}
+
+        def on_request(req):
+            if req.method == "POST" and req.url.endswith("/api/chat/stream"):
+                requests["n"] += 1
+
+        page.on("request", on_request)
+        page.evaluate("const b=document.querySelector('[data-retry-last]');"
+                      "if(b){b.click();b.click();}")
+        _wait_text(page, "#messages", "E2E 假上游故障", timeout=30)
+        page.wait_for_timeout(800)
+        assert requests["n"] == 1, f"快速重试产生了 {requests['n']} 个流请求"
+        assert errors == [], f"重试链路有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def test_terminal_status_truncated_empty_and_missing_done(browser, e2e_server):
+    """真实浏览器：截断、空正文、缺 [DONE] 都不能伪装成正常完成。"""
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option", state="attached", timeout=25000)
+        deadline = time.time() + 20
+        while time.time() < deadline and not page.input_value("#modelSelect"):
+            page.wait_for_timeout(150)
+        assert page.input_value("#modelSelect")
+
+        _disable_agent(page)
+
+        page.fill("#messageInput", "截断测试")
+        page.press("#messageInput", "Enter")
+        _wait_text(page, "#currentMeta", "回答已截断", timeout=25)
+        assert page.locator("#stopBtn").is_hidden()
+        assert "半句" in page.inner_text("#messages")
+        assert "回答因长度限制被截断" in page.inner_text("#messages")
+
+        page.fill("#messageInput", "空正文测试")
+        page.press("#messageInput", "Enter")
+        _wait_text(page, "#messages", "没有返回任何正文", timeout=25)
+        body_text = page.inner_text("#messages")
+        assert "（生成中断）" in body_text or "（没有返回内容）" in body_text
+        assert "已完成" not in page.inner_text("#currentMeta")
+
+        page.fill("#messageInput", "无DONE测试")
+        page.press("#messageInput", "Enter")
+        _wait_text(page, "#currentMeta", "回答已截断", timeout=25)
+        assert "没有结束标记的正文" in page.inner_text("#messages")
+
+        if "/chat/" in page.url:
+            cid = int(page.url.split("/chat/")[-1].split("?")[0].split("&")[0])
+        else:
+            cid = int(page.url.split("cid=")[-1].split("&")[0])
+        conn = sqlite3.connect(e2e_server["data_dir"] / "workbench.db", timeout=10)
+        try:
+            rows = conn.execute(
+                "SELECT meta FROM messages WHERE conversation_id=? AND role='assistant' "
+                "ORDER BY id", (cid,)).fetchall()
+        finally:
+            conn.close()
+        metas = [json.loads(row[0] or "{}") for row in rows]
+        assert [m.get("status") for m in metas] == ["ok", "error", "ok"], metas
+        assert metas[0].get("finish_reason") == "length" and metas[0].get("truncated") is True
+        assert metas[1].get("finish_reason") == "stop"
+        assert metas[2].get("truncated") is True and metas[2].get("stream_complete") is False
+
+        assert errors == [], f"终态展示有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
 def test_settings_tab_keeps_dirty_input_and_saves(browser, e2e_server):
     """真实浏览器：切换设置分类不丢未保存输入；保存按钮有真实等待和服务端确认。"""
     ctx, page, errors = _open_app(browser, e2e_server)
@@ -560,3 +722,86 @@ def test_shared_conversation_page(browser, e2e_server):
         assert errors == [], f"分享页有 console 报错：{errors}"
     finally:
         ctx.close()
+
+
+def test_parallel_api_chat_stream_single_flight(e2e_server):
+    """真实 uvicorn + 真实 SSE：同会话同 client_request_id 并发只启动一个上游任务。"""
+    base, headers = e2e_server["base"], e2e_server["api"]
+    conv = httpx.post(base + "/api/chat/conversations", headers=headers,
+                      json={"title": "并发单飞"}, timeout=10).json()
+    cid = conv["id"]
+    payload = {
+        "conversation_id": cid,
+        "message": "并发单飞测试",
+        "agent_mode": False,
+        "client_request_id": "e2e-parallel-single-flight",
+    }
+    barrier = threading.Barrier(2)
+    results: list[tuple[int, int, str]] = []
+    result_lock = threading.Lock()
+
+    def _send() -> None:
+        with httpx.Client(timeout=90) as client:
+            barrier.wait(timeout=20)
+            with client.stream("POST", base + "/api/chat/stream", headers=headers,
+                               json=payload) as r:
+                code = r.status_code
+                lines = list(r.iter_lines())
+                text = "\n".join(lines)
+        with result_lock:
+            results.append((code, len(lines), text))
+
+    with _StubUpstream.request_lock:
+        _StubUpstream.request_log.clear()
+    threads = [threading.Thread(target=_send, daemon=True) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=90)
+    assert not any(t.is_alive() for t in threads), "并发请求 90 秒内没有结束"
+    assert sorted(code for code, _, _ in results) == [200, 409], results
+    ok_lines = [count for code, count, _ in results if code == 200][0]
+    assert ok_lines > 5, "成功请求没有收到 SSE 数据"
+    with _StubUpstream.request_lock:
+        hits = sum(1 for item in _StubUpstream.request_log if "并发单飞测试" in item)
+    assert hits == 1, f"上游被调用了 {hits} 次，服务端没有单飞"
+
+
+def test_parallel_api_chat_stream_allows_different_conversations(e2e_server):
+    """真实 uvicorn：不同会话的并发请求不能被同一把锁串行化或误拒。"""
+    base, headers = e2e_server["base"], e2e_server["api"]
+    cids = [
+        httpx.post(base + "/api/chat/conversations", headers=headers,
+                   json={"title": f"跨会话并发-{i}"}, timeout=10).json()["id"]
+        for i in range(2)
+    ]
+    barrier = threading.Barrier(2)
+    results: list[tuple[int, int]] = []
+    result_lock = threading.Lock()
+
+    def _send(cid: int) -> None:
+        with httpx.Client(timeout=90) as client:
+            barrier.wait(timeout=20)
+            with client.stream(
+                "POST", base + "/api/chat/stream", headers=headers,
+                json={"conversation_id": cid, "message": f"跨会话并发-{cid}",
+                      "agent_mode": False, "client_request_id": f"conv-{cid}"},
+            ) as r:
+                code = r.status_code
+                lines = list(r.iter_lines())
+        with result_lock:
+            results.append((code, len(lines)))
+
+    with _StubUpstream.request_lock:
+        _StubUpstream.request_log.clear()
+    threads = [threading.Thread(target=_send, args=(cid,), daemon=True) for cid in cids]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=90)
+    assert not any(t.is_alive() for t in threads), "跨会话并发 90 秒内没有结束"
+    assert [code for code, _ in results] == [200, 200], results
+    assert all(lines > 5 for _, lines in results), "跨会话并发中有请求没收到 SSE 数据"
+    with _StubUpstream.request_lock:
+        hits = sum(1 for item in _StubUpstream.request_log if "跨会话并发-" in item)
+    assert hits == 2, f"跨会话并发上游调用 {hits} 次，期望 2 次"

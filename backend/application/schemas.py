@@ -46,6 +46,7 @@ class ChatBody(BaseModel):
     assist: bool | None = None       # 单次请求是否允许云端补强，默认跟随全局配置
     assist_reason: str = Field(default="", max_length=80)  # 内部调用标记，用于审计
     task_id: int | None = None       # 定时任务内部调用，用于把云端成本归到任务运行上
+    client_request_id: str = Field(default="", max_length=80)  # 前端每次生成尝试的幂等键
 
 
 class TTSBody(BaseModel):

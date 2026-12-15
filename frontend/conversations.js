@@ -199,6 +199,9 @@
     const seq = S.openedConversation;
     $("#messageInput").value = "";
     autoResizeInput();
+    if (S.lastRequest && Number(S.lastRequest.conversationId || 0) !== Number(id)) {
+      S.lastRequest = null;
+    }
     S.cid = Number(id);
     if (syncUrl) syncChatUrl(S.cid, true);
     S.lastUserMessage = "";
@@ -251,6 +254,7 @@
             tokens_out: meta.tokens_out || 0,
             tool_rounds: meta.tool_rounds || 0,
             tokens: m.tokens || 0,
+            status: meta.status || (meta.stopped ? "stopped" : "done"),
             actions: true,
           });
         }

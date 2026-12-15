@@ -26,6 +26,7 @@ MAX_TOOL_RESULT_CHARS = 3000
 MAX_TOOL_QUERY_CHARS = 180
 
 ToolCaller = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+AgentDelta = Callable[[str, str], Awaitable[None]]
 AgentFallback = Callable[[], Awaitable[dict[str, Any]]]
 
 
@@ -508,10 +509,133 @@ def _add_usage(total: dict[str, Any], usage: dict[str, Any]) -> None:
     total["total_tokens"] = int(total.get("total_tokens") or 0) + int(usage.get("total_tokens") or 0)
 
 
+def _merge_tool_call_fragment(acc: dict[int, dict[str, str]],
+                              fragments: Any) -> None:
+    if not isinstance(fragments, list):
+        return
+    for frag in fragments:
+        if not isinstance(frag, dict):
+            continue
+        try:
+            idx = int(frag.get("index") if frag.get("index") is not None else len(acc))
+        except Exception:
+            idx = len(acc)
+        slot = acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+        if frag.get("id"):
+            slot["id"] = str(frag["id"])
+        fn = frag.get("function") or {}
+        name = str(fn.get("name") or frag.get("name") or "")
+        if name and name != slot["name"]:
+            slot["name"] = name if not slot["name"] else slot["name"] + name
+        args = fn.get("arguments", frag.get("arguments", ""))
+        if isinstance(args, str):
+            slot["arguments"] += args
+        elif args is not None:
+            slot["arguments"] += json.dumps(args, ensure_ascii=False)
+
+
+async def _consume_openai_stream(lines: Any,
+                                 on_delta: AgentDelta | None = None,
+                                 stream_reasoning: bool = False) -> dict[str, Any]:
+    """把 OpenAI 兼容 SSE 聚合成一条完整 assistant message。
+
+    正文在确认当前轮没有工具调用后逐块回调；reasoning 默认先缓存，避免模型先思考
+    再调用工具时，前端把思考内容误当成最终正文。最终回答轮（不带工具）可以
+    直接流式回传 reasoning，让推理型模型也有可见增量。工具调用参数按 index 拼接。
+    """
+    content_parts: list[str] = []
+    reason_parts: list[str] = []
+    tool_acc: dict[int, dict[str, str]] = {}
+    usage: dict[str, Any] = {}
+    finish_reason = ""
+    saw_done = False
+    mode = "unknown"  # unknown | content | tool
+    reasoning_emitted = False
+
+    async def flush_reasoning() -> None:
+        nonlocal reasoning_emitted
+        if on_delta and reason_parts and not reasoning_emitted:
+            reasoning_emitted = True
+            await on_delta("reasoning", "".join(reason_parts))
+    async for raw in lines:
+        line = str(raw or "").strip()
+        if not line or not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            saw_done = True
+            break
+        try:
+            obj = json.loads(data)
+        except Exception:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        if obj.get("error"):
+            err = obj.get("error")
+            if isinstance(err, dict):
+                err = err.get("message") or json.dumps(err, ensure_ascii=False)
+            raise RuntimeError(f"上游流式错误：{str(err)[:300]}")
+        if isinstance(obj.get("usage"), dict):
+            usage = obj["usage"]
+        choices = obj.get("choices") or []
+        if not choices:
+            continue
+        choice = choices[0] or {}
+        if choice.get("finish_reason"):
+            finish_reason = str(choice["finish_reason"])
+        delta = choice.get("delta") or {}
+        fragments = delta.get("tool_calls")
+        if fragments:
+            if mode == "content":
+                raise RuntimeError("上游在已输出正文后又返回工具调用，无法保证最终正文一致")
+            mode = "tool"
+            _merge_tool_call_fragment(tool_acc, fragments)
+        rc = delta.get("reasoning_content") or delta.get("reasoning") or ""
+        if rc:
+            reason_parts.append(str(rc))
+            if stream_reasoning and on_delta:
+                reasoning_emitted = True
+                await on_delta("reasoning", str(rc))
+        content = delta.get("content") or ""
+        if content:
+            if mode == "tool":
+                # 工具轮次中模型偶尔会先写一句“我来查一下”，不能当作最终正文。
+                content_parts.append(str(content))
+            else:
+                if mode == "unknown":
+                    mode = "content"
+                    await flush_reasoning()
+                content_parts.append(str(content))
+                if on_delta:
+                    await on_delta("content", str(content))
+
+    if mode != "tool":
+        await flush_reasoning()
+    calls = [
+        {"id": slot["id"] or f"call_{idx}", "type": "function",
+         "function": {"name": slot["name"], "arguments": slot["arguments"] or "{}"}}
+        for idx, slot in sorted(tool_acc.items(), key=lambda item: item[0])
+        if slot["name"]
+    ]
+    message: dict[str, Any] = {
+        "role": "assistant",
+        "content": "".join(content_parts),
+    }
+    if reason_parts:
+        message["reasoning_content"] = "".join(reason_parts)
+    if calls:
+        message["tool_calls"] = calls
+    return {"message": message, "usage": usage, "finish_reason": finish_reason,
+            "stream_complete": saw_done}
+
+
 async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
                     base: str, key: str, model: str, params: dict[str, Any],
                     ctx: dict[str, Any], caller: ToolCaller | None = None,
-                    fallback: AgentFallback | None = None) -> dict[str, Any]:
+                    fallback: AgentFallback | None = None,
+                    fallback_in_context: bool = False,
+                    on_delta: AgentDelta | None = None) -> dict[str, Any]:
     """执行通用助手闭环。
 
     支持 Function Calling 的模型会按需调用工具；模型首轮不调用工具时，
@@ -525,6 +649,8 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
     fallback_result: dict[str, Any] | None = None
     final_content = ""
     final_reasoning = ""
+    final_finish_reason = ""
+    final_stream_complete = True
 
     async def default_caller(payload: dict[str, Any]) -> dict[str, Any]:
         timeout = httpx.Timeout(connect=10, read=300, write=10, pool=10)
@@ -555,23 +681,68 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
             raise RuntimeError(f"上游返回 {r.status_code}: {detail}")
         return r.json()
 
+    async def default_stream_caller(payload: dict[str, Any],
+                                    stream_reasoning: bool = False) -> dict[str, Any]:
+        """真实流式调用：保留 429 原地重试，逐块回调正文。"""
+        timeout = httpx.Timeout(connect=10, read=300, write=10, pool=10)
+        headers = upstream.json_headers(key)
+        rate_hits = 0
+        while True:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream(
+                        "POST", f"{base}/chat/completions", json=payload,
+                        headers=headers) as r:
+                    if r.status_code != 200:
+                        detail = (await r.aread()).decode("utf-8", "replace")[:300]
+                        if (upstream.is_rate_limited(r.status_code, detail)
+                                and rate_hits < len(upstream.RATE_LIMIT_WAITS)):
+                            await asyncio.sleep(upstream.RATE_LIMIT_WAITS[rate_hits])
+                            rate_hits += 1
+                            continue
+                        if upstream.is_rate_limited(r.status_code, detail):
+                            raise RuntimeError(upstream.rate_limit_message(
+                                f"上游 {payload.get('model') or model}", rate_hits))
+                        if r.status_code == 404 and ("not found" in detail.lower()
+                                                     or "not_found" in detail.lower()):
+                            raise RuntimeError(
+                                f"模型 {payload.get('model')} 在该平台已不存在（可能被删除，或模型目录没对上）。"
+                                "请重新选择模型；或在「模型」页确认平台已启动、模型已拉取。")
+                        raise RuntimeError(f"上游返回 {r.status_code}: {detail}")
+                    data = await _consume_openai_stream(
+                        r.aiter_lines(), on_delta, stream_reasoning=stream_reasoning)
+                    return {
+                        "choices": [{"message": data["message"],
+                                     "finish_reason": data.get("finish_reason") or ""}],
+                        "usage": data.get("usage") or {},
+                        "stream_complete": bool(data.get("stream_complete", True)),
+                    }
+
     call_llm = caller or default_caller
     tools_supported = True
 
-    async def call_once(with_tools: bool = True) -> dict[str, Any]:
+    async def call_once(with_tools: bool = True, allow_stream: bool = True) -> dict[str, Any]:
         nonlocal tools_supported
+        stream_enabled = bool(on_delta) and caller is None and allow_stream
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "stream": False,
+            "stream": stream_enabled,
             "temperature": params.get("temperature", 0.7),
             "max_tokens": params.get("max_tokens", 2048),
         }
         if with_tools and tools and tools_supported:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        if stream_enabled:
+            async def call_stream(p: dict[str, Any]) -> dict[str, Any]:
+                return await default_stream_caller(
+                    p, stream_reasoning=not with_tools)
+
+            call_fn = call_stream
+        else:
+            call_fn = caller or default_caller
         try:
-            data = await call_llm(payload)
+            data = await call_fn(payload)
         except Exception as exc:
             if payload.get("tools") and _tool_unsupported(exc):
                 # 模型不支持 Function Calling：去掉 tools 重试，交给兜底检索继续回答。
@@ -589,44 +760,56 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
                 })
                 payload.pop("tools", None)
                 payload.pop("tool_choice", None)
-                data = await call_llm(payload)
+                data = await call_fn(payload)
             else:
                 raise
         _add_usage(usage, data.get("usage") or {})
         choices = data.get("choices") or [{}]
-        message = (choices[0] or {}).get("message") or {}
+        choice = choices[0] or {}
+        message = choice.get("message") or {}
         content = str(message.get("content") or "")
         reasoning = str(message.get("reasoning_content") or message.get("reasoning") or "")
         calls = [_normalize_call(c, i) for i, c in enumerate(_tool_calls_of(message))]
         return {"message": message, "content": content, "reasoning": reasoning,
-                "calls": calls}
+                "calls": calls,
+                "finish_reason": str(choice.get("finish_reason")
+                                     or data.get("finish_reason") or ""),
+                "stream_complete": bool(data.get("stream_complete", True))}
 
     async def finish_with(result: dict[str, Any]) -> None:
         nonlocal final_content, final_reasoning
+        nonlocal final_finish_reason, final_stream_complete
         final_content = result["content"].strip()
         final_reasoning = result["reasoning"].strip()
+        final_finish_reason = str(result.get("finish_reason") or "")
+        final_stream_complete = bool(result.get("stream_complete", True))
         final_message: dict[str, Any] = {"role": "assistant", "content": final_content}
         if final_reasoning:
             final_message["reasoning_content"] = final_reasoning
         messages.append(final_message)
 
-    first = await call_once()
+    first = await call_once(allow_stream=(fallback is None or fallback_in_context))
     if not first["calls"]:
         if fallback is not None:
             fallback_result = await fallback()
             fallback_steps = fallback_result.get("steps") or fallback_result.get("trace") or []
             trace.extend(fallback_steps)
-            fallback_prompt = str(fallback_result.get("prompt") or "").strip()
-            if fallback_prompt:
-                system_msg = next((m for m in messages if m.get("role") == "system"), None)
-                existing = str(system_msg.get("content") or "") if system_msg else ""
-                if fallback_prompt not in existing:
-                    if system_msg is not None:
-                        system_msg["content"] = (existing + "\n\n" + fallback_prompt).strip()
-                    else:
-                        messages.insert(0, {"role": "system", "content": fallback_prompt})
-            final = await call_once(with_tools=False)
-            await finish_with(final)
+            if fallback_in_context:
+                # 半自主材料已经预置在 system prompt 里，首轮就是最终回答，
+                # 不再花一整轮非流式调用重答一次。
+                await finish_with(first)
+            else:
+                fallback_prompt = str(fallback_result.get("prompt") or "").strip()
+                if fallback_prompt:
+                    system_msg = next((m for m in messages if m.get("role") == "system"), None)
+                    existing = str(system_msg.get("content") or "") if system_msg else ""
+                    if fallback_prompt not in existing:
+                        if system_msg is not None:
+                            system_msg["content"] = (existing + "\n\n" + fallback_prompt).strip()
+                        else:
+                            messages.insert(0, {"role": "system", "content": fallback_prompt})
+                final = await call_once(with_tools=False)
+                await finish_with(final)
         else:
             await finish_with(first)
     else:
@@ -691,4 +874,6 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
         "used_tools": used_tools,
         "plan": plan,
         "fallback": fallback_result,
+        "finish_reason": final_finish_reason,
+        "stream_complete": final_stream_complete,
     }

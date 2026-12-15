@@ -8,13 +8,16 @@ import re
 import time
 from typing import Any, AsyncIterator
 
+import anyio
 import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 
 from .. import logbus, pipeline
 from ..config import load_config
-from ..db import execute, fetch_all, fetch_one, parse_meta
+from ..db import (execute, fetch_all, fetch_one, parse_meta,
+                  run_write_transaction_sync)
 from ..errors import QUOTA_EXCEEDED, APIError
 from ..services import (access, admission, attachments, cluster, collab, custom_tools,
                         docgen, kb, library, llama, mcp_client, memory, model_fit,
@@ -22,6 +25,7 @@ from ..services import (access, admission, attachments, cluster, collab, custom_
                         skills, upstream, websearch)
 from ..services import agent as agent_runtime
 from ..services import agent_semi, assist
+from . import run_guard
 from .schemas import ChatBody
 
 log = logging.getLogger(__name__)
@@ -65,6 +69,38 @@ def _upstream_error(status: int, detail: str, model: str | None = None) -> str:
 
 
 MAX_CONTEXT_CHARS = 24000
+PROCESS_STARTED_AT = time.time()
+
+_FILTERED_FINISH_REASONS = {"content_filter", "safety"}
+_LENGTH_FINISH_REASONS = {"length", "max_tokens", "token_limit"}
+
+
+def resolve_terminal_state(*, status: str, content: str, reasoning: str,
+                           finish_reason: str, stream_complete: bool) -> tuple[str, str, bool]:
+    """把上游结束方式映射成可持久化、可展示的终态。
+
+    返回 ``(status, error, truncated)``。空正文绝不允许沿用 ok；长度截断
+    保留 ok 但必须带 truncated，前端据此提示“已截断/可继续”，不能显示“已完成”。
+    """
+    if status != "ok":
+        return status, "", False
+    text = (content or "").strip()
+    reason_low = (finish_reason or "").strip().lower()
+    if not text:
+        if (reasoning or "").strip():
+            return ("error",
+                    f"上游只返回了思考内容，没有生成正文（finish_reason={finish_reason or 'unknown'}）",
+                    False)
+        return ("error",
+                f"上游没有返回任何正文（finish_reason={finish_reason or 'unknown'}）",
+                False)
+    if reason_low in _FILTERED_FINISH_REASONS:
+        return "error", f"上游因内容过滤停止（finish_reason={reason_low}）", True
+    if reason_low in _LENGTH_FINISH_REASONS:
+        return "ok", "", True
+    if not stream_complete:
+        return "ok", "", True
+    return "ok", "", False
 
 
 def _node_headers(candidate: dict) -> dict[str, str]:
@@ -414,6 +450,175 @@ async def _build_context(user: dict, body: Any, cfg: dict,
     return msgs, (body.max_tokens or 2048), meta
 
 
+def assistant_write_fn(*, cid: int, display: str, reason: str,
+                       tokens: int, meta: dict[str, Any],
+                       files: list[dict[str, Any]],
+                       message_id: int = 0):
+    """构造在线程里执行的同步写事务回调。"""
+    def _write(conn) -> int:
+        msg_id = int(message_id or 0)
+        if msg_id:
+            cur = conn.execute(
+                "UPDATE messages SET content=?, reasoning=?, tokens=?, meta=?, created_at=? "
+                "WHERE id=? AND conversation_id=?",
+                (display, reason, tokens, json.dumps(meta, ensure_ascii=False),
+                 time.time(), msg_id, cid))
+            if not cur.rowcount:
+                msg_id = 0
+        if not msg_id:
+            cur = conn.execute(
+                "INSERT INTO messages(conversation_id,role,content,reasoning,tokens,meta,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (cid, "assistant", display, reason, tokens,
+                 json.dumps(meta, ensure_ascii=False), time.time()))
+            msg_id = int(cur.lastrowid or 0)
+        for f in files:
+            try:
+                conn.execute("UPDATE generated_files SET message_id=? WHERE id=?",
+                             (msg_id, f["id"]))
+            except Exception:
+                log.exception("关联生成文件失败：message_id=%s file_id=%s", msg_id, f.get("id"))
+        conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), cid))
+        return msg_id
+    return _write
+
+
+async def persist_assistant_message(*, cid: int, display: str, reason: str,
+                                    tokens: int, meta: dict[str, Any],
+                                    files: list[dict[str, Any]],
+                                    message_id: int = 0) -> int:
+    """原子写入助手消息、生成文件关联和会话更新时间。
+
+    助手消息是取消收尾的关键数据，必须和文件/会话时间在同一个事务里提交。
+    这里用线程里的同步 SQLite 事务，而不是协程事务：客户端断开时 ASGI 会
+    取消请求 cancel scope 里的任务，协程 commit 可能被打断；线程事务不会。
+    传入 ``message_id`` 时更新流式开始时创建的 running 占位行，避免刷新前后
+    出现两条助手消息。
+    """
+    with anyio.CancelScope(shield=True):
+        return await asyncio.to_thread(
+            run_write_transaction_sync,
+            assistant_write_fn(cid=cid, display=display, reason=reason, tokens=tokens,
+                               meta=meta, files=files, message_id=message_id))
+
+
+async def snapshot_assistant_message(*, cid: int, display: str, reason: str,
+                                     tokens: int, meta: dict[str, Any],
+                                     message_id: int,
+                                     files: list[dict[str, Any]] | None = None) -> int:
+    """取消/异常收尾快照：在线程里提交，shield 保证等待期间不被打断。
+
+    ``run_write_transaction_sync`` 自带 15 秒 busy timeout；如果直接在当前
+    协程里调用，会卡住整个事件循环。这里只把等待放到线程池，事务语义不变。
+    """
+    with anyio.CancelScope(shield=True):
+        return await asyncio.to_thread(
+            run_write_transaction_sync,
+            assistant_write_fn(cid=cid, display=display, reason=reason, tokens=tokens,
+                               meta=meta, files=list(files or []), message_id=message_id))
+
+
+async def reconcile_stale_running_messages(process_started_at: float | None = None) -> int:
+    """启动时把上一个进程遗留的 running 助手行收敛成 error。
+
+    只处理 ``created_at`` 早于本进程启动时间的行，绝不碰当前进程正在生成的
+    记录，也不删除消息或改 ID。数据库持续不可用时只能等下次启动/恢复后再收敛。
+    """
+    cutoff = float(process_started_at or PROCESS_STARTED_AT)
+
+    def _reconcile(conn) -> int:
+        rows = conn.execute(
+            "SELECT id,meta FROM messages WHERE role='assistant' AND created_at < ? "
+            "AND meta LIKE ?", (cutoff, "%running%")).fetchall()
+        changed = 0
+        for row in rows:
+            try:
+                meta = json.loads(row[1] or "{}")
+            except Exception:
+                continue
+            if not isinstance(meta, dict) or meta.get("status") != "running":
+                continue
+            meta.update({
+                "status": "error",
+                "stopped": False,
+                "error": "服务在生成完成前退出，已标记为未完成；可重新生成。",
+                "reconciled_stale_running": True,
+            })
+            conn.execute("UPDATE messages SET meta=? WHERE id=?",
+                         (json.dumps(meta, ensure_ascii=False), row[0]))
+            changed += 1
+        return changed
+
+    try:
+        changed = await asyncio.to_thread(run_write_transaction_sync, _reconcile)
+    except Exception:
+        log.exception("启动时收敛遗留 running 消息失败")
+        return 0
+    if changed:
+        log.warning("启动时收敛了 %s 条遗留 running 助手消息", changed)
+    return int(changed or 0)
+
+
+async def _persist_with_terminal_compensation(*, cid: int, display: str, reason: str,
+                                              tokens: int, meta: dict[str, Any],
+                                              files: list[dict[str, Any]],
+                                              message_id: int) -> tuple[int, str, str, dict[str, Any]]:
+    """保存助手消息；首次失败时另起线程事务把占位行收敛为 error。
+
+    返回 ``(message_id, persist_error, final_status, effective_meta)``。补偿失败
+    不会伪装成成功：persist_error 同时记录首次和补偿失败，message_id 可能为 0，
+    由启动 reconciliation 在下次启动时收敛遗留 running 行。
+    """
+    try:
+        msg_id = await persist_assistant_message(
+            cid=cid, display=display, reason=reason, tokens=tokens,
+            meta=meta, files=files, message_id=message_id)
+        return int(msg_id or 0), "", str(meta.get("status") or "ok"), meta
+    except Exception as exc:
+        persist_error = f"助手消息保存失败：{str(exc)[:160]}"
+        log.exception("助手消息持久化失败：conversation_id=%s status=%s",
+                      cid, meta.get("status"))
+        compensate_meta = {
+            **meta,
+            "status": "error",
+            "stopped": False,
+            "error": persist_error,
+            "persist_error": persist_error,
+        }
+        comp_id = 0
+        comp_error = ""
+        # SQLite 短暂 BUSY/LOCKED 往往几秒内恢复。用短退避重试补偿，
+        # 但绝不把“没写进去”包装成成功；三次都失败就明确返回 persist_error。
+        for attempt, delay in enumerate((0.0, 0.2, 0.5), start=1):
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                comp_id = await snapshot_assistant_message(
+                    cid=cid, display=display, reason=reason, tokens=tokens,
+                    meta=compensate_meta, message_id=message_id, files=files)
+                if comp_id:
+                    break
+                comp_error = "补偿事务没有返回可用的消息 ID"
+            except Exception as exc2:
+                comp_error = str(exc2)[:160]
+                log.exception("助手消息终态补偿失败（第 %s/3 次）：conversation_id=%s message_id=%s",
+                              attempt, cid, message_id)
+        if not comp_id:
+            persist_error += f"；终态补偿写入失败（3 次）：{comp_error}"
+        return int(comp_id or 0), persist_error, "error", compensate_meta
+
+
+async def persist_with_terminal_compensation(*, cid: int, display: str, reason: str,
+                                             tokens: int, meta: dict[str, Any],
+                                             files: list[dict[str, Any]],
+                                             message_id: int) -> tuple[int, str, str, dict[str, Any]]:
+    """持久化/补偿必须完整跑完，客户端断开的取消不能跳过失败收敛。"""
+    with anyio.CancelScope(shield=True):
+        return await _persist_with_terminal_compensation(
+            cid=cid, display=display, reason=reason, tokens=tokens,
+            meta=meta, files=files, message_id=message_id)
+
+
 async def stream_chat(body: Any, request: Request, user: dict) -> StreamingResponse:
     if not (body.message or "").strip():
         raise HTTPException(400, "消息不能为空")
@@ -422,6 +627,21 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
     ok, reason = await quota.check(user)
     if not ok:
         raise APIError(429, reason, QUOTA_EXCEEDED)
+    lease = await run_guard.get_run_registry().acquire(
+        user_id=int(user["id"]), conversation_id=body.conversation_id,
+        client_request_id=body.client_request_id)
+    if lease is None:
+        raise HTTPException(409, "同一会话已有生成任务正在运行，请等待完成或先停止当前回答")
+    try:
+        return await _stream_chat_impl(body, request, user, lease)
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await lease.release()
+        raise
+
+
+async def _stream_chat_impl(body: Any, request: Request, user: dict,
+                            lease: run_guard.RunLease) -> StreamingResponse:
     cfg = load_config()
     body.model = (body.model or "").strip() or None
     # 「自动 · 按任务」是用户显式选的：只有他把选择器切到这个选项，才允许按任务换模型
@@ -643,13 +863,10 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
 
     semi_result = await ensure_semi()
     if candidate_agent:
-        # 工具闭环路径保留兜底来源/轨迹用于控制台记录，但首轮不把检索材料塞进系统提示，
-        # 避免弱模型被过长预检索材料拖垮；模型不调用工具时再由 fallback 注入材料。
-        context_semi: dict[str, Any] | None
-        if semi_result:
-            context_semi = {**semi_result, "prompt": ""}
-        else:
-            context_semi = {"handles_kb": True, "handles_web": True}
+        # 工具闭环路径保留兜底来源/轨迹用于控制台记录。强模型可以把半自主材料
+        # 直接并入提示，首轮流式生成；模型调用工具时材料仍可用。
+        context_semi: dict[str, Any] | None = semi_result if semi_result else {
+            "handles_kb": True, "handles_web": True}
     else:
         context_semi = semi_result
 
@@ -749,6 +966,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
         reason_buf: list[str] = []
         err = ""
         msg_id = 0
+        running_msg_id = 0
         ttft_ms = 0
         usage: dict = {}
         first_token = True
@@ -757,6 +975,36 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
         admission_token = None
         agent_result: dict[str, Any] | None = None
         agent_trace: list[dict[str, Any]] = []
+        last_checkpoint = 0.0
+        finish_reason = ""
+        saw_done = False
+        stream_complete = False
+        truncated = False
+
+        async def checkpoint_assistant() -> None:
+            """生成中把已收到的正文写进 running 占位行，刷新后能看到部分内容。"""
+            nonlocal last_checkpoint
+            # 有真实输出就说明运行仍活着：顺手续期单飞租约，长回答不会被 TTL 误回收。
+            lease.touch()
+            if not running_msg_id:
+                return
+            if time.monotonic() - last_checkpoint < 2.0:
+                return
+            if not content_buf and not reason_buf:
+                return
+            last_checkpoint = time.monotonic()
+            try:
+                await execute(
+                    "UPDATE messages SET content=?, reasoning=?, meta=? "
+                    "WHERE id=? AND conversation_id=?",
+                    ("".join(content_buf), "".join(reason_buf),
+                     json.dumps({"status": "running", "model": model_name,
+                                 "agent_mode": bool(use_agent),
+                                 "ttft_ms": ttft_ms}, ensure_ascii=False),
+                     running_msg_id, cid))
+            except Exception:
+                log.exception("流式检查点保存失败：conversation_id=%s message_id=%s",
+                              cid, running_msg_id)
 
         async def upstream_lines():
             nonlocal model_name, decision
@@ -911,17 +1159,117 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                                + ("：" + "；".join(errors[-3:]) if errors else ""))
 
         # 全局并发上限 + 单账号限流：拿不到名额直接在流里返回错误事件，不占用模型。
+        admission_token = None
         try:
             admission_token = await admission.get_admission().enter(str(user["id"]))
         except admission.AdmissionRejected as e:
+            with anyio.CancelScope(shield=True):
+                await lease.release()
             yield f"data: {json.dumps({'type':'error','message':e.message,'code':'admission_limited'}, ensure_ascii=False)}\n\n".encode()
             return
+        except Exception as e:
+            # 准入实现出现非预期异常时同样不能把租约挂在内存里。
+            with anyio.CancelScope(shield=True):
+                await lease.release()
+            message = f"获取生成名额失败：{str(e)[:160]}"
+            log.exception("获取生成名额异常：conversation_id=%s", cid)
+            yield f"data: {json.dumps({'type':'error','message':message,'code':'admission_failed'}, ensure_ascii=False)}\n\n".encode()
+            yield f"data: {json.dumps({'type':'done','message_id':0,'status':'error','stopped':False,'error':message,'chars':0,'finish_reason':'','truncated':False,'stream_complete':False}, ensure_ascii=False)}\n\n".encode()
+            return
+
+        # 从这里开始名额和模型占用已经属于本次运行：所有退出路径都必须归还。
+        usage_model = ""
+        usage_begun = False
+        resources_released = False
+        running_row_box: dict[str, int] = {"id": 0}
+
+        async def release_run_resources_once() -> None:
+            nonlocal resources_released
+            if resources_released:
+                return
+            resources_released = True
+            with anyio.CancelScope(shield=True):
+                if admission_token is not None:
+                    try:
+                        await admission_token.release()
+                    except Exception:
+                        log.exception("释放并发名额失败：conversation_id=%s", cid)
+                if usage_begun and usage_model:
+                    try:
+                        model_usage.end(usage_model, str(user.get("username") or ""))
+                    except Exception:
+                        log.exception("释放本地模型占用失败：model=%s", usage_model)
+                try:
+                    await lease.release()
+                except Exception:
+                    log.exception("释放运行租约失败：conversation_id=%s", cid)
 
         # 本地 llama.cpp 是全局单模型：这里登记占用，切换模型前会检查。
-        usage_model = ""
         if decision.get("provider") == "local" and not is_pool:
             usage_model = str(getattr(llama.server, "model_key", "") or model_name)
             model_usage.begin(usage_model, str(user.get("username") or ""))
+            usage_begun = True
+
+        def _insert_running_message(conn) -> int:
+            cur = conn.execute(
+                "INSERT INTO messages(conversation_id,role,content,reasoning,tokens,meta,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (cid, "assistant", "", "", 0,
+                 json.dumps({"status": "running", "model": model_name,
+                             "agent_mode": bool(use_agent)}, ensure_ascii=False), time.time()))
+            row_id = int(cur.lastrowid or 0)
+            # 线程里先记住 ID：即使协程在 await 返回前被取消，收尾仍能更新这一行。
+            running_row_box["id"] = row_id
+            return row_id
+
+        try:
+            insert_task = asyncio.create_task(
+                asyncio.to_thread(run_write_transaction_sync, _insert_running_message))
+            try:
+                running_msg_id = await asyncio.shield(insert_task)
+            except asyncio.CancelledError:
+                # 等待被取消不代表线程没提交；等线程拿到结果后再进入 stopped 收尾。
+                with anyio.CancelScope(shield=True):
+                    try:
+                        await insert_task
+                    except BaseException:
+                        pass
+                raise
+            running_row_box["id"] = running_msg_id
+        except BaseException as exc:
+            if isinstance(exc, asyncio.CancelledError):
+                status = "stopped"
+                err = "stopped"
+            else:
+                status = "error"
+                err = f"创建回答占位行失败：{str(exc)[:200]}"
+            log.exception("运行初始化失败：conversation_id=%s", cid)
+            if running_row_box["id"]:
+                snap_meta = {
+                    "model": model_name,
+                    "stopped": status == "stopped",
+                    "status": status,
+                    "error": err,
+                    "trace_id": ctx["trace_id"],
+                    "provider": decision["provider"],
+                    "agent_mode": bool(use_agent),
+                    "agent_plan": extra.get("agent_plan") or None,
+                    "tokens_in": 0,
+                    "tokens_out": 0,
+                }
+                with anyio.CancelScope(shield=True):
+                    try:
+                        await persist_assistant_message(
+                            cid=cid, display="", reason="", tokens=0,
+                            meta=snap_meta, files=[], message_id=running_row_box["id"])
+                    except Exception:
+                        log.exception("运行初始化失败时收敛占位行失败：conversation_id=%s message_id=%s",
+                                      cid, running_row_box["id"])
+            await release_run_resources_once()
+            if not isinstance(exc, asyncio.CancelledError):
+                yield f"data: {json.dumps({'type':'error','message':err,'code':'run_init_failed'}, ensure_ascii=False)}\n\n".encode()
+                yield f"data: {json.dumps({'type':'done','message_id':running_row_box['id'],'status':'error','stopped':False,'error':err,'chars':0,'finish_reason':'','truncated':False,'stream_complete':False}, ensure_ascii=False)}\n\n".encode()
+            return
 
         try:
             yield f"data: {json.dumps({'type':'meta','conversation_id':cid,'kb':extra.get('kb',[]),'web':extra.get('web') or None,'memory':extra.get('memory') or None,'model':model_name,'provider':decision['provider'],'trace_id':ctx['trace_id'],'route':decision['strategy'],'file_mode':bool(extra.get('file_mode')),'output_format':extra.get('output_format') or None,'model_switch':extra.get('model_switch') or None,'auto':auto_info,'agent_mode':bool(use_agent),'agent_plan':extra.get('agent_plan') or None,'agent_tools':extra.get('agent_tools') or [],'assist':assist_info}, ensure_ascii=False)}\n\n".encode()
@@ -935,10 +1283,75 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 for action in agent_trace:
                     yield f"data: {json.dumps({'type':'agent_action','action':action}, ensure_ascii=False)}\n\n".encode()
             if use_agent:
-                agent_result = await agent_runtime.run_agent(
+                agent_queue: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
+                streamed_content = False
+                streamed_reason = False
+
+                async def on_agent_delta(kind: str, text: str) -> None:
+                    nonlocal first_token, ttft_ms, mod_blocked, err, status
+                    nonlocal streamed_content, streamed_reason
+                    if mod_blocked or not text:
+                        return
+                    if kind == "reasoning":
+                        safe_rc = reason_filter.feed(text)
+                        if reason_filter.blocked:
+                            mod_blocked = True
+                            err = "回复触发内容安全策略，已拦截"
+                            status = "moderation_blocked"
+                            await agent_queue.put(("error", err))
+                            return
+                        if safe_rc:
+                            streamed_reason = True
+                            await agent_queue.put(("reasoning", safe_rc))
+                    elif kind == "content":
+                        safe_c = output_filter.feed(text)
+                        if output_filter.blocked:
+                            mod_blocked = True
+                            err = "回复触发内容安全策略，已拦截"
+                            status = "moderation_blocked"
+                            await agent_queue.put(("error", err))
+                            return
+                        if safe_c:
+                            streamed_content = True
+                            await agent_queue.put(("delta", safe_c))
+
+                agent_task = asyncio.create_task(agent_runtime.run_agent(
                     messages=msgs, tools=agent_tools, base=base, key=key,
                     model=model_name, params=params, ctx=agent_ctx,
-                    fallback=ensure_semi)
+                    fallback=ensure_semi, fallback_in_context=True,
+                    on_delta=on_agent_delta))
+                try:
+                    while True:
+                        if agent_task.done() and agent_queue.empty():
+                            break
+                        try:
+                            kind, text = await asyncio.wait_for(agent_queue.get(), timeout=0.05)
+                        except asyncio.TimeoutError:
+                            continue
+                        if kind == "error":
+                            yield f"data: {json.dumps({'type':'error','message':text,'code':'content_blocked'}, ensure_ascii=False)}\n\n".encode()
+                        elif kind == "reasoning":
+                            if first_token:
+                                ttft_ms = int((time.monotonic() - upstream_started) * 1000)
+                                first_token = False
+                            reason_buf.append(text)
+                            await checkpoint_assistant()
+                            yield f"data: {json.dumps({'type':'reasoning','text':text}, ensure_ascii=False)}\n\n".encode()
+                        elif kind == "delta":
+                            if first_token:
+                                ttft_ms = int((time.monotonic() - upstream_started) * 1000)
+                                first_token = False
+                            content_buf.append(text)
+                            await checkpoint_assistant()
+                            yield f"data: {json.dumps({'type':'delta','text':text}, ensure_ascii=False)}\n\n".encode()
+                    agent_result = await agent_task
+                finally:
+                    if not agent_task.done():
+                        agent_task.cancel()
+                        try:
+                            await agent_task
+                        except BaseException:
+                            pass
                 fallback_result = agent_result.get("fallback")
                 if fallback_result:
                     semi_state["result"] = fallback_result
@@ -958,10 +1371,12 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 extra["agent_plan"] = agent_result.get("plan") or "direct"
                 extra["agent_trace"] = agent_trace
                 usage = agent_result.get("usage") or {}
+                finish_reason = str(agent_result.get("finish_reason") or "")
+                stream_complete = bool(agent_result.get("stream_complete", True))
                 for action in agent_trace:
                     yield f"data: {json.dumps({'type':'agent_action','action':action}, ensure_ascii=False)}\n\n".encode()
                 agent_reason = str(agent_result.get("reasoning") or "")
-                if agent_reason:
+                if agent_reason and not streamed_reason and not mod_blocked:
                     safe_rc = reason_filter.feed(agent_reason)
                     if reason_filter.blocked:
                         mod_blocked = True
@@ -976,7 +1391,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                             reason_buf.append(safe_rc)
                             yield f"data: {json.dumps({'type':'reasoning','text':safe_rc}, ensure_ascii=False)}\n\n".encode()
                 agent_content = str(agent_result.get("content") or "")
-                if agent_content and not mod_blocked:
+                if agent_content and not streamed_content and not mod_blocked:
                     safe_c = output_filter.feed(agent_content)
                     if output_filter.blocked:
                         mod_blocked = True
@@ -990,6 +1405,15 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                         if safe_c:
                             content_buf.append(safe_c)
                             yield f"data: {json.dumps({'type':'delta','text':safe_c}, ensure_ascii=False)}\n\n".encode()
+                if not mod_blocked:
+                    safe_tail = output_filter.flush()
+                    if safe_tail:
+                        content_buf.append(safe_tail)
+                        yield f"data: {json.dumps({'type':'delta','text':safe_tail}, ensure_ascii=False)}\n\n".encode()
+                    safe_reason = reason_filter.flush()
+                    if safe_reason:
+                        reason_buf.append(safe_reason)
+                        yield f"data: {json.dumps({'type':'reasoning','text':safe_reason}, ensure_ascii=False)}\n\n".encode()
             async for line in upstream_lines():
                 if await request.is_disconnected():
                     raise asyncio.CancelledError()
@@ -997,6 +1421,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
+                    saw_done = True
                     break
                 try:
                     obj = json.loads(data)
@@ -1008,6 +1433,8 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 if obj.get("usage"):
                     usage = obj["usage"]
                 choice = (obj.get("choices") or [{}])[0]
+                if choice and choice.get("finish_reason"):
+                    finish_reason = str(choice.get("finish_reason") or "")
                 delta = choice.get("delta") or {}
                 rc = delta.get("reasoning_content") or ""
                 if rc:
@@ -1023,6 +1450,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                         break
                     if safe_rc:
                         reason_buf.append(safe_rc)
+                        await checkpoint_assistant()
                         yield f"data: {json.dumps({'type':'reasoning','text':safe_rc}, ensure_ascii=False)}\n\n".encode()
                 c = delta.get("content") or ""
                 if c:
@@ -1038,6 +1466,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                         break
                     if safe_c:
                         content_buf.append(safe_c)
+                        await checkpoint_assistant()
                         yield f"data: {json.dumps({'type':'delta','text':safe_c}, ensure_ascii=False)}\n\n".encode()
             if not mod_blocked:
                 # 上游正常结束后，把过滤器里为避免跨块漏检而保留的尾巴吐出来。
@@ -1049,6 +1478,18 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 if safe_reason:
                     reason_buf.append(safe_reason)
                     yield f"data: {json.dumps({'type':'reasoning','text':safe_reason}, ensure_ascii=False)}\n\n".encode()
+            # 正常走到流尾也必须做终态判定：只收到 [DONE]、只有 reasoning、
+            # 缺 [DONE] 或 finish_reason=length/content_filter 都不能沿用 ok。
+            if not use_agent:
+                stream_complete = saw_done
+            if status == "ok":
+                status, terminal_error, truncated = resolve_terminal_state(
+                    status=status, content="".join(content_buf),
+                    reasoning="".join(reason_buf), finish_reason=finish_reason,
+                    stream_complete=stream_complete)
+                if terminal_error:
+                    err = terminal_error
+                    yield f"data: {json.dumps({'type':'error','message':err,'code':'terminal_error'}, ensure_ascii=False)}\n\n".encode()
         except asyncio.CancelledError:
             err = "stopped"
             status = "stopped"
@@ -1089,6 +1530,8 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                         usage = res.get("usage") or {}
                         status = "ok"
                         err = ""
+                        finish_reason = "stop"
+                        stream_complete = True
                         ptok = int(usage.get("prompt_tokens") or 0) or len(prompt_text) // 2
                         ctok = int(usage.get("completion_tokens") or 0) or len(safe_c) // 2
                         await assist.log(
@@ -1105,41 +1548,61 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
             if fallback_reason and fallback_reason != "本地调用失败，云端补强" and "云端补强失败" not in err:
                 err = f"{err}（{fallback_reason}）"
             yield f"data: {json.dumps({'type':'error','message':err}, ensure_ascii=False)}\n\n".encode()
+            if status == "ok":
+                if not use_agent:
+                    stream_complete = saw_done
+                status, terminal_error, truncated = resolve_terminal_state(
+                    status=status, content="".join(content_buf),
+                    reasoning="".join(reason_buf), finish_reason=finish_reason,
+                    stream_complete=stream_complete)
+                if terminal_error:
+                    err = terminal_error
         finally:
-            if admission_token:
+            # 请求取消时收尾任务可能还没被调度就被 anyio 取消（刷新尤其常见）。
+            # 先在当前栈里同步落一次快照，保证 running 占位行不会永久停在 running。
+            if running_msg_id and (status != "ok" or not content_buf):
+                snap_full = "".join(content_buf)
+                snap_reason = "".join(reason_buf)
+                snap_tokens = (int(usage.get("prompt_tokens") or 0)
+                               + int(usage.get("completion_tokens") or 0))
+                if not snap_tokens:
+                    snap_tokens = pipeline.estimate_tokens(snap_full + snap_reason)
+                snap_meta = {"model": model_name,
+                             "stopped": status in ("stopped", "ok"),
+                             "status": "stopped" if status == "ok" else status,
+                             "error": (err or None) if status != "ok" else "stopped",
+                             "trace_id": ctx["trace_id"],
+                             "provider": decision["provider"],
+                             "agent_mode": bool(use_agent),
+                             "agent_plan": extra.get("agent_plan") or None,
+                             "tokens_in": int(usage.get("prompt_tokens") or 0),
+                             "tokens_out": int(usage.get("completion_tokens") or 0)}
                 try:
-                    await admission_token.release()
+                    await snapshot_assistant_message(
+                        cid=cid, display=snap_full, reason=snap_reason,
+                        tokens=snap_tokens, meta=snap_meta,
+                        message_id=running_msg_id)
                 except Exception:
-                    pass
-            if usage_model:
-                model_usage.end(usage_model, str(user.get("username") or ""))
-            if not body.regenerate:
-                try:
-                    await memory.maybe_capture(user["id"], body.message, cid)
-                except Exception:
-                    pass
-            full = "".join(content_buf)
-            reason = "".join(reason_buf)
-            display = full
-            files: list[dict[str, Any]] = []
-            file_error = ""
-            file_fmt = extra.get("output_format") or ""
-            if file_fmt and status == "ok" and not mod_blocked and len(full.strip()) >= 40:
-                try:
-                    made = await docgen.build(user["id"], cid, full, file_fmt)
-                    files.append(made)
-                    display = docgen.summary(made)
-                except Exception as exc:
-                    file_error = f"文件生成失败：{str(exc)[:160]}"
-                    log.exception("生成 %s 失败", file_fmt)
+                    log.exception("请求取消时的助手消息快照保存失败：conversation_id=%s", cid)
 
-            hit_words = list(dict.fromkeys(output_filter.matched + reason_filter.matched))
-            if hit_words:
-                await moderation.record_hit(
-                    user=user, direction="output",
-                    action=mod_cfg["output_action"] if mod_cfg["enabled"] else "warn",
-                    words=hit_words, text=full or reason, model=model_name, conversation_id=cid)
-            if full or reason:
+            async def _finalize_stream_core() -> bytes:
+                """在独立任务里完成收尾；外层取消不会打断助手消息提交。"""
+                nonlocal msg_id
+                full = "".join(content_buf)
+                reason = "".join(reason_buf)
+                display = full
+                files: list[dict[str, Any]] = []
+                file_error = ""
+                file_fmt = extra.get("output_format") or ""
+                if file_fmt and status == "ok" and not mod_blocked and len(full.strip()) >= 40:
+                    try:
+                        made = await docgen.build(user["id"], cid, full, file_fmt)
+                        files.append(made)
+                        display = docgen.summary(made)
+                    except Exception as exc:
+                        file_error = f"文件生成失败：{str(exc)[:160]}"
+                        log.exception("生成 %s 失败", file_fmt)
+
                 ptok = int(usage.get("prompt_tokens") or 0)
                 ctok = int(usage.get("completion_tokens") or 0)
                 if not ptok:
@@ -1148,118 +1611,164 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                     ctok = pipeline.estimate_tokens(full + reason)
                 elapsed_ms = int((time.monotonic() - upstream_started) * 1000)
                 tool_rounds = sum(1 for a in agent_trace if a.get("tool"))
-                meta = {"model": model_name, "stopped": status == "stopped",
-                        "kb": extra.get("kb", []), "trace_id": ctx["trace_id"],
-                        "provider": decision["provider"], "web": extra.get("web") or None,
-                        "agent": ({"id": agent["id"], "name": agent["name"],
-                                   "avatar": agent["avatar"]} if agent else None),
-                        "memory": extra.get("memory") or None,
-                        "output_format": file_fmt or None, "files": files,
-                        "agent_mode": bool(use_agent),
-                        "agent_plan": extra.get("agent_plan") or None,
-                        "agent_trace": agent_trace,
-                        "file_error": file_error or None,
-                        "model_switch": extra.get("model_switch") or None,
-                        "auto": auto_info,
-                        "ttft_ms": ttft_ms, "total_ms": elapsed_ms,
-                        "tokens_in": ptok, "tokens_out": ctok,
-                        "tool_rounds": tool_rounds,
-                        "tool_images": [u for a in agent_trace for u in (a.get("images") or [])][:8],
-                        "tool_media": [m for a in agent_trace for m in (a.get("media") or [])][:8]}
-                msg_id = await execute(
-                    "INSERT INTO messages(conversation_id,role,content,reasoning,tokens,meta,created_at) "
-                    "VALUES(?,?,?,?,?,?,?)",
-                    (cid, "assistant", display, reason, ptok + ctok,
-                     json.dumps(meta, ensure_ascii=False), time.time()))
-                for f in files:
+                persist_error = ""
+                final_status = status
+                if full or reason or status in ("stopped", "error", "moderation_blocked") or running_msg_id:
+                    meta = {"model": model_name, "stopped": final_status == "stopped",
+                            "status": final_status, "error": err or None,
+                            "finish_reason": finish_reason or None,
+                            "truncated": bool(truncated),
+                            "stream_complete": bool(stream_complete),
+                            "kb": extra.get("kb", []), "trace_id": ctx["trace_id"],
+                            "provider": decision["provider"], "web": extra.get("web") or None,
+                            "agent": ({"id": agent["id"], "name": agent["name"],
+                                       "avatar": agent["avatar"]} if agent else None),
+                            "memory": extra.get("memory") or None,
+                            "output_format": file_fmt or None, "files": files,
+                            "agent_mode": bool(use_agent),
+                            "agent_plan": extra.get("agent_plan") or None,
+                            "agent_trace": agent_trace,
+                            "file_error": file_error or None,
+                            "model_switch": extra.get("model_switch") or None,
+                            "auto": auto_info,
+                            "ttft_ms": ttft_ms, "total_ms": elapsed_ms,
+                            "tokens_in": ptok, "tokens_out": ctok,
+                            "tool_rounds": tool_rounds,
+                            "tool_images": [u for a in agent_trace for u in (a.get("images") or [])][:8],
+                            "tool_media": [m for a in agent_trace for m in (a.get("media") or [])][:8]}
+                    msg_id, persist_error, final_status, meta = (
+                        await persist_with_terminal_compensation(
+                            cid=cid, display=display, reason=reason, tokens=ptok + ctok,
+                            meta=meta, files=files,
+                            message_id=running_msg_id or running_row_box["id"]))
+
+                hit_words = list(dict.fromkeys(output_filter.matched + reason_filter.matched))
+                if hit_words:
                     try:
-                        await execute("UPDATE generated_files SET message_id=? WHERE id=?",
-                                     (msg_id, f["id"]))
+                        await moderation.record_hit(
+                            user=user, direction="output",
+                            action=mod_cfg["output_action"] if mod_cfg["enabled"] else "warn",
+                            words=hit_words, text=full or reason, model=model_name,
+                            conversation_id=cid)
                     except Exception:
-                        pass
-                await execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), cid))
-            total_ms = int((time.monotonic() - upstream_started) * 1000)
-            ptok = int(usage.get("prompt_tokens") or 0)
-            ctok = int(usage.get("completion_tokens") or 0)
-            estimated = False
-            if not ptok:
-                ptok = pipeline.estimate_tokens(prompt_text)
-                estimated = True
-            if not ctok:
-                ctok = pipeline.estimate_tokens(full + reason)
-                estimated = True
-            price_in = float(decision.get("price_in") or 0)
-            price_out = float(decision.get("price_out") or 0)
-            cost = round((ptok * price_in + ctok * price_out) / 1_000_000, 6)
-            if assist_target and not (assist_info or {}).get("state") == "fallback" and (
-                    (assist_info or {}).get("state") == "assist"
-                    or (body.assist_reason and decision.get("provider_id") == assist_target.get("provider_id"))):
-                reason = ((assist_info or {}).get("reason") or body.assist_reason or "云端补强")
-                await assist.log(
-                    user_id=user["id"], provider=str(decision.get("provider") or ""),
-                    model=model_name, reason=reason, conversation_id=cid,
-                    prompt_chars=len(prompt_text), tokens_in=ptok, tokens_out=ctok,
-                    latency_ms=total_ms, status=status, error=err, task_id=body.task_id)
-            await pipeline.run("after_call", ctx)
-            tool_spans: list[dict[str, Any]] = []
-            tool_cursor = retrieve_ms
-            for action in agent_trace:
-                dur = int(action.get("dur_ms") or 0)
-                tool_spans.append({
-                    "kind": "tool", "name": str(action.get("tool") or ""),
-                    "start_ms": tool_cursor, "dur_ms": dur,
-                    "attrs": {
-                        "arguments": action.get("arguments") or {},
-                        "status": action.get("status") or "ok",
-                        "turn": action.get("turn") or 0,
-                        "count": action.get("count") or 0,
-                        "error": action.get("error") or "",
-                        "summary": str(action.get("summary") or "")[:220],
-                        "sources": [
-                            {"title": s.get("title") or "", "url": s.get("url") or ""}
-                            for s in (action.get("sources") or [])[:5]
-                        ],
+                        log.exception("记录内容安全命中失败")
+                if not body.regenerate:
+                    try:
+                        await memory.maybe_capture(user["id"], body.message, cid)
+                    except Exception:
+                        log.exception("捕获长期记忆失败")
+
+                if assist_target and not (assist_info or {}).get("state") == "fallback" and (
+                        (assist_info or {}).get("state") == "assist"
+                        or (body.assist_reason and decision.get("provider_id") == assist_target.get("provider_id"))):
+                    assist_reason = ((assist_info or {}).get("reason") or body.assist_reason or "云端补强")
+                    try:
+                        await assist.log(
+                            user_id=user["id"], provider=str(decision.get("provider") or ""),
+                            model=model_name, reason=assist_reason, conversation_id=cid,
+                            prompt_chars=len(prompt_text), tokens_in=ptok, tokens_out=ctok,
+                            latency_ms=elapsed_ms, status=status, error=err, task_id=body.task_id)
+                    except Exception:
+                        log.exception("写云端补强日志失败")
+
+                try:
+                    await pipeline.run("after_call", ctx)
+                except Exception:
+                    log.exception("after_call 钩子失败")
+
+                tool_spans: list[dict[str, Any]] = []
+                tool_cursor = retrieve_ms
+                for action in agent_trace:
+                    dur = int(action.get("dur_ms") or 0)
+                    tool_spans.append({
+                        "kind": "tool", "name": str(action.get("tool") or ""),
+                        "start_ms": tool_cursor, "dur_ms": dur,
+                        "attrs": {
+                            "arguments": action.get("arguments") or {},
+                            "status": action.get("status") or "ok",
+                            "turn": action.get("turn") or 0,
+                            "count": action.get("count") or 0,
+                            "error": action.get("error") or "",
+                            "summary": str(action.get("summary") or "")[:220],
+                            "sources": [
+                                {"title": s.get("title") or "", "url": s.get("url") or ""}
+                                for s in (action.get("sources") or [])[:5]
+                            ],
+                        },
+                    })
+                    tool_cursor += dur
+                event = {
+                    "request": {
+                        "trace_id": ctx["trace_id"], "user_id": user["id"], "conversation_id": cid,
+                        "route_id": decision.get("route_id"), "provider": decision["provider"],
+                        "provider_id": decision.get("provider_id"), "model": model_name, "stream": True,
+                        "status": final_status, "error": err or persist_error or None,
+                        "prompt_hash": ctx["prompt_hash"], "prompt_rendered": prompt_text,
+                        "params_json": json.dumps(params, ensure_ascii=False),
+                        "decision_json": json.dumps(
+                            {k: v for k, v in decision.items() if k != "key"}, ensure_ascii=False),
+                        "prompt_tokens": ptok, "completion_tokens": ctok,
+                        "total_tokens": ptok + ctok, "tokens_estimated": False,
+                        "cost": round((ptok * float(decision.get("price_in") or 0)
+                                       + ctok * float(decision.get("price_out") or 0)) / 1_000_000, 6),
+                        "price_in": float(decision.get("price_in") or 0),
+                        "price_out": float(decision.get("price_out") or 0),
+                        "ttft_ms": ttft_ms, "total_ms": elapsed_ms, "queue_ms": retrieve_ms,
+                        "retries": 0, "cache_hit": bool(ctx.get("cache_hit")),
+                        "cache_id": ctx.get("cache_id"), "experiment_id": ctx.get("experiment_id"),
+                        "bucket": int(ctx.get("bucket") or 0), "shadow_of": ctx.get("shadow_of"),
+                        "created_at": time.time(),
                     },
-                })
-                tool_cursor += dur
-            event = {
-                "request": {
-                    "trace_id": ctx["trace_id"], "user_id": user["id"], "conversation_id": cid,
-                    "route_id": decision.get("route_id"), "provider": decision["provider"],
-                    "provider_id": decision.get("provider_id"), "model": model_name, "stream": True,
-                    "status": status, "error": err or None,
-                    "prompt_hash": ctx["prompt_hash"], "prompt_rendered": prompt_text,
-                    "params_json": json.dumps(params, ensure_ascii=False),
-                    "decision_json": json.dumps(
-                        {k: v for k, v in decision.items() if k != "key"}, ensure_ascii=False),
-                    "prompt_tokens": ptok, "completion_tokens": ctok,
-                    "total_tokens": ptok + ctok, "tokens_estimated": estimated,
-                    "cost": cost, "price_in": price_in, "price_out": price_out,
-                    "ttft_ms": ttft_ms, "total_ms": total_ms, "queue_ms": retrieve_ms,
-                    "retries": 0, "cache_hit": bool(ctx.get("cache_hit")),
-                    "cache_id": ctx.get("cache_id"), "experiment_id": ctx.get("experiment_id"),
-                    "bucket": int(ctx.get("bucket") or 0), "shadow_of": ctx.get("shadow_of"),
-                    "created_at": time.time(),
-                },
-                "spans": [
-                    {"kind": "retrieval", "name": "kb.search", "start_ms": 0,
-                     "dur_ms": retrieve_ms,
-                     "attrs": {"kb": extra.get("kb", []), "top_k": cfg.get("kb_top_k")}},
-                    *tool_spans,
-                    {"kind": "llm", "name": model_name, "start_ms": tool_cursor,
-                     "dur_ms": total_ms,
-                     "attrs": {"provider": decision["provider"], "ttft_ms": ttft_ms,
-                               "tokens": ptok + ctok, "status": status,
-                               "agent_mode": bool(use_agent),
-                               "agent_plan": extra.get("agent_plan") or None,
-                               "agent_tools": extra.get("agent_tools") or [],
-                               "agent_turns": len({a.get("turn") for a in agent_trace}),
-                               "reasoning_chars": 0 if mod_blocked else len(reason),
-                               "reasoning_summary": "" if mod_blocked else str(reason)[:600]}},
-                ],
-            }
-            await logbus.put(event)
-            yield f"data: {json.dumps({'type':'done','message_id':msg_id,'stopped':status=='stopped','chars':len(full),'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':total_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':sum(1 for a in agent_trace if a.get('tool')),'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
+                    "spans": [
+                        {"kind": "retrieval", "name": "kb.search", "start_ms": 0,
+                         "dur_ms": retrieve_ms,
+                         "attrs": {"kb": extra.get("kb", []), "top_k": cfg.get("kb_top_k")}},
+                        *tool_spans,
+                        {"kind": "llm", "name": model_name, "start_ms": tool_cursor,
+                         "dur_ms": elapsed_ms,
+                         "attrs": {"provider": decision["provider"], "ttft_ms": ttft_ms,
+                                   "tokens": ptok + ctok, "status": final_status,
+                                   "agent_mode": bool(use_agent),
+                                   "agent_plan": extra.get("agent_plan") or None,
+                                   "agent_tools": extra.get("agent_tools") or [],
+                                   "agent_turns": len({a.get("turn") for a in agent_trace}),
+                                   "reasoning_chars": 0 if mod_blocked else len(reason),
+                                   "reasoning_summary": "" if mod_blocked else str(reason)[:600]}},
+                    ],
+                }
+                try:
+                    await logbus.put(event)
+                except Exception:
+                    log.exception("写请求日志失败")
+                return f"data: {json.dumps({'type':'done','message_id':msg_id,'status':final_status,'stopped':final_status=='stopped','error':err or persist_error or None,'persist_error':persist_error or None,'chars':len(full),'finish_reason':finish_reason or None,'truncated':bool(truncated),'stream_complete':bool(stream_complete),'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':elapsed_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':tool_rounds,'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
+
+            async def finalize_stream() -> bytes:
+                """单飞租约和并发名额必须覆盖助手消息真正落库，不能在收尾前提前放锁。"""
+                try:
+                    return await _finalize_stream_core()
+                finally:
+                    await release_run_resources_once()
+
+            # 请求被 anyio cancel scope 取消时，这个收尾任务本身仍可能被取消；
+            # 助手消息通过 asyncio.to_thread 在独立线程里提交，等待被取消也不影响
+            # 线程内的事务完成。其余钩子只在正常完成路径执行。
+            finalize_task = asyncio.create_task(finalize_stream())
+            try:
+                done_payload = await asyncio.shield(finalize_task)
+            except asyncio.CancelledError:
+                try:
+                    await finalize_task
+                except Exception:
+                    log.exception("请求取消后的流收尾失败")
+                raise
+            except Exception as exc:
+                err = f"生成收尾失败：{str(exc)[:200]}"
+                log.exception("流收尾失败")
+                yield f"data: {json.dumps({'type':'error','message':err}, ensure_ascii=False)}\n\n".encode()
+                yield f"data: {json.dumps({'type':'done','message_id':0,'status':'error','stopped':False,'error':err,'chars':len(''.join(content_buf))}, ensure_ascii=False)}\n\n".encode()
+            else:
+                yield done_payload
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+                             background=BackgroundTask(lease.release))

@@ -62,13 +62,81 @@
     return { kind: "server", message: `生成失败：${raw}`, toast: raw, retry: true };
   }
 
+  function currentMaxMessageId() {
+    let maxId = 0;
+    document.querySelectorAll("[data-message-id]").forEach((row) => {
+      const id = Number(row.dataset.messageId) || 0;
+      if (id > maxId) maxId = id;
+    });
+    return maxId;
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /* 停止后不能猜“350ms 一定写完”。轮询服务端消息，直到新助手消息真正落库。 */
+  async function waitForAssistantPersisted(cid, afterId, timeoutMs = 8000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetch(`/api/chat/conversations/${cid}/messages`, {
+          credentials: "same-origin",
+        });
+        if (!res.ok) return { ok: false, reason: `http_${res.status}` };
+        const data = await res.json();
+        const assistants = (data.items || []).filter((m) => m.role === "assistant");
+        const last = assistants[assistants.length - 1];
+        if (last && Number(last.id) > afterId) {
+          const meta = last.meta && typeof last.meta === "object" ? last.meta : {};
+          const status = String(meta.status || (meta.stopped ? "stopped" : "done"));
+          /* running 是流开始时创建的占位行，不能当成“已保存”提前重载。 */
+          if (status !== "running") {
+            return { ok: true, status, message: last };
+          }
+        }
+      } catch (e) {
+        if (Date.now() >= deadline) return { ok: false, reason: "network" };
+      }
+      await sleep(250);
+    }
+    return { ok: false, reason: "timeout" };
+  }
+
+  function markSaveUnconfirmed(assistant, text) {
+    if (!assistant || !assistant.parentNode) return;
+    let note = assistant.querySelector(".persist-note");
+    if (!note) {
+      note = document.createElement("div");
+      note.className = "file-note persist-note";
+      $(".body", assistant).appendChild(note);
+    }
+    note.textContent = text;
+  }
+
   function retryLastStream() {
     if (!S.lastUserMessage) return toast("没有可重试的消息");
+    if (S.stream || S.sending) return toast("正在生成，请先停止或等待完成后再重试");
     const replay = S.lastRequest ? { ...S.lastRequest } : null;
     sendMessage(S.lastUserMessage, replay ? { regenerate: true, replay } : { regenerate: true });
   }
 
-  async function sendMessage(text, opts = {}) {
+  function sendMessage(text, opts = {}) {
+    /* 入口同步占位：任何 await 之前就把本次发送标成 in-flight，避免快速双击
+       在 S.stream 建立前启动两个请求。真正状态在 finally 里按序号释放。 */
+    if (S.stream || S.sending) {
+      toast("正在生成，请先停止或等待完成后再发送");
+      return Promise.resolve(false);
+    }
+    const seq = (S.sendSeq || 0) + 1;
+    S.sendSeq = seq;
+    S.sending = true;
+    return sendMessageInner(text, opts, seq).finally(() => {
+      if (S.sendSeq === seq) S.sending = false;
+    });
+  }
+
+  async function sendMessageInner(text, opts = {}, sendSeq = 0) {
     if (S.stream) {
       return toast("正在生成，请先停止或等待完成后再发送");
     }
@@ -79,6 +147,10 @@
     if (!S.user) return showAuth();
     if (!S.models.length) return toast("当前账号没有可用模型，请联系管理员分配");
     const replay = (opts.replay && typeof opts.replay === "object") ? opts.replay : null;
+    if (replay && replay.conversationId != null
+        && Number(replay.conversationId) !== Number(S.cid || 0)) {
+      return toast("请求快照属于另一个会话，已阻止跨会话重试");
+    }
     let autoMode = (S.prefs && S.prefs.model) === AUTO_MODEL;
     if (replay && replay.modelKey) autoMode = replay.modelKey === AUTO_MODEL;
     const imageCount = (opts.regenerate ? [] : S.attachments).filter((f) => f.kind === "image").length;
@@ -124,6 +196,7 @@
       vision: (autoMode ? imageCount > 0 : !!model.vision) && !!model.vision,
       systemPrompt: S.cid ? S.convSystemPrompt : (S.prefs.systemPrompt || ""),
       message,
+      conversationId: S.cid || null,
     };
     if (!regen || !replay) S.lastRequest = { ...request };
     if (!message && attachments.length) message = "请阅读这些附件并总结要点。";
@@ -140,6 +213,7 @@
       toast("当前模型不能直接看图：本轮只带 OCR 文字，换视觉模型后可看原图");
     }
 
+    const beforeMessageId = currentMaxMessageId();
     if (!regen && !cont) {
       S.lastUserMessage = message;
       addUserMessage(message, true, { attachments, skill, web, agent, output_format: outFormat });
@@ -162,6 +236,11 @@
     let content = "";
     let reasoning = "";
     let done = false;
+    let doneStatus = "";
+    let doneFinish = "";
+    let doneTruncated = false;
+    let doneError = "";
+    let pendingError = null;
     let stopped = false;
     let fileMode = !!outFormat;
     let fileDone = false;
@@ -186,10 +265,14 @@
 
     streamingOn(true);
     const csrf = cookie("wb_csrf");
+    const clientRequestId = (typeof crypto !== "undefined" && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : `${Date.now()}-${sendSeq}-${Math.random().toString(16).slice(2)}`;
     const payload = {
       message,
       model: request.modelKey || null,
       conversation_id: S.cid || null,
+      client_request_id: clientRequestId,
       temperature: Number(request.temperature) || 0.7,
       max_tokens: Number(request.maxTokens) || 2048,
       use_kb: !!request.useKb,
@@ -291,6 +374,7 @@
             if (evt.conversation_id) {
               const wasNew = !S.cid;
               S.cid = evt.conversation_id;
+              if (S.lastRequest && !replay) S.lastRequest.conversationId = S.cid;
               syncChatUrl(S.cid);
               renderConversations();
               if (wasNew) {
@@ -371,10 +455,17 @@
               : code === "content_blocked" ? "content"
               : (/所有候选模型都失败|所有节点都失败|模型不可用|没有可用模型/.test(String(evt.message || ""))
                 ? "model" : "server");
-            throw streamError(evt.message || "生成失败", kind, code);
+            /* 先记住错误，继续读 done：终态以服务端 done.status 为准；
+               只有流结束仍没有 done 时才用 error 事件兜底。 */
+            pendingError = streamError(evt.message || "生成失败", kind, code);
           } else if (evt.type === "done") {
             done = true;
-            stopped = !!evt.stopped;
+            doneStatus = String(evt.status || (content ? "ok" : "error"));
+            doneFinish = String(evt.finish_reason || "");
+            doneTruncated = !!evt.truncated || doneFinish === "length";
+            doneError = String(evt.error || "服务端未能完成这次生成");
+            stopped = doneStatus === "stopped";
+            pendingError = null;
             if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
             const actionOpts = {
               messageId: evt.message_id,
@@ -404,6 +495,15 @@
               setAssistantText(assistant, content, false);
               renderActions(assistant, content, actionOpts);
             }
+            if (evt.persist_error) {
+              markSaveUnconfirmed(assistant, "服务端没有保存这条回答；当前内容只存在于页面。"
+                + "请复制留存，或稍后重试。");
+              S.lastErrorKind = "server";
+              toast("服务端未保存回答");
+            }
+            if (doneStatus !== "ok" && doneStatus !== "stopped") {
+              S.lastErrorKind = "server";
+            }
             if (evt.ttft_ms) {
               const tin = Number(evt.tokens_in || 0);
               const tout = Number(evt.tokens_out || 0);
@@ -418,6 +518,7 @@
             scrollBottom(fileDone);
           }
         }
+        if (!done && pendingError) throw pendingError;
       }
     } catch (e) {
       if (e.name === "AbortError" && idleKilled) {
@@ -463,7 +564,11 @@
         timeout: "上游超时",
       }[String(S.lastErrorKind || "")] || "生成中断";
       meta.textContent = done
-        ? `已完成 · 用时 ${Math.max(1, Math.round((Date.now() - waitStarted) / 1000))}s`
+        ? (doneStatus !== "ok" && doneStatus !== "stopped"
+          ? `${failLabel} · 可重试`
+          : doneStatus === "stopped" ? "已停止"
+          : doneTruncated ? "回答已截断 · 可继续"
+          : `已完成 · 用时 ${Math.max(1, Math.round((Date.now() - waitStarted) / 1000))}s`)
         : (stopped ? "已停止" : `${failLabel} · 可重试`);
       const resend = S.resendAfterStop || "";
       S.resendAfterStop = "";
@@ -478,13 +583,43 @@
       } else {
         setAssistantText(assistant, done ? "（没有返回内容）" : "（生成中断）", false);
       }
+      if (done && doneStatus !== "ok" && doneStatus !== "stopped") {
+        renderErrorCard(assistant, doneError, true, "server");
+        toast("生成未完成");
+      } else if (done && doneTruncated && !fileDone) {
+        const note = document.createElement("div");
+        note.className = "file-note";
+        note.textContent = "回答因长度限制被截断，内容可能不完整；可以点“继续”接着写。";
+        $(".body", assistant).appendChild(note);
+      }
       S.stream = null;
       S.abort = null;
       streamingOn(false);
       if (typeof updateAttachmentComposerState === "function") updateAttachmentComposerState();
       if (S.cid) {
         updateConversationLater();
-        if (stopped && !resend) setTimeout(() => openConversation(S.cid), 350);
+        if (stopped && !resend) {
+          const stopCid = S.cid;
+          const stopSeq = streamSeq;
+          if (meta) meta.textContent = "已停止 · 等待服务端确认保存";
+          waitForAssistantPersisted(stopCid, beforeMessageId, 8000).then((saved) => {
+            if (S.cid !== stopCid || S.stream || S.openedConversation !== stopSeq) return;
+            if (!saved.ok) {
+              if (meta) meta.textContent = "已停止 · 服务端未确认保存";
+              markSaveUnconfirmed(assistant, "服务端未确认保存。请稍后刷新会话；如果仍然看不到，"
+                + "说明上一轮没有落库，可直接重试。");
+              toast("服务端未确认保存，请刷新查看");
+              return;
+            }
+            if (saved.status === "error") {
+              markSaveUnconfirmed(assistant, "已停止，但服务端保存时发生错误；请刷新查看已保存的部分。");
+            }
+            openConversation(stopCid);
+          }).catch(() => {
+            if (meta) meta.textContent = "已停止 · 服务端未确认保存";
+            markSaveUnconfirmed(assistant, "查询保存状态失败，请刷新会话查看。");
+          });
+        }
       }
       if (resend) setTimeout(() => sendMessage(resend), 30);
     }
@@ -512,7 +647,7 @@
         box.remove();
         const row = assistant;
         const last = $$("#messages .msg-assistant").pop();
-        if (S.stream) return toast("正在生成，请稍候");
+        if (S.stream || S.sending) return toast("正在生成，请稍候");
         if (last && last === row) last.remove();
         retryLastStream();
       });
@@ -548,7 +683,7 @@
   }
 
   async function regenerate() {
-    if (S.stream) return toast("正在生成，请稍候");
+    if (S.stream || S.sending) return toast("正在生成，请稍候");
     let lastUser = S.lastUserMessage;
     if (!lastUser) {
       const rows = $$("#messages .msg-user .msg-text");
