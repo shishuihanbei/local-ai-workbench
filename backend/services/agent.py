@@ -18,12 +18,33 @@ import httpx
 
 from ..db import audit, fetch_one
 from . import (attachments, code_sandbox, custom_tools, executor, kb, library, mcp_client, media,
-               tts, upstream, video_gen, websearch)
+               stream_errors, tts, upstream, video_gen, websearch)
 
 log = logging.getLogger(__name__)
 
 MAX_TOOL_RESULT_CHARS = 3000
 MAX_TOOL_QUERY_CHARS = 180
+# 上游空闲读超时的兜底值，与 chat_run 的非 Agent 路径保持一致。
+DEFAULT_STREAM_IDLE_SECONDS = 180.0
+
+
+def _idle_read_timeout() -> float | None:
+    """Agent 流式也要遵守控制台的「上游空闲超时保护」。
+
+    以前这里写死 300 秒：控制台把保护关掉、或者把秒数调小，Agent 路径都不认，
+    用户看到的是「界面等 300 秒才报错」，与设置页说的行为不一致。
+    返回 None 表示按配置关闭保护，一直等。
+    """
+    try:
+        from ..config import load_config
+        cfg = load_config()
+        if not bool(cfg.get("stream_idle_guard", True)):
+            return None
+        configured = float(cfg.get("stream_idle_seconds") or 200)
+    except Exception:
+        return DEFAULT_STREAM_IDLE_SECONDS
+    # 前端比后端多留 20 秒，让后端先返回可读的错误，而不是前端先掐断。
+    return max(30.0, min(1800.0, configured - 20.0))
 
 ToolCaller = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 AgentDelta = Callable[[str, str], Awaitable[None]]
@@ -575,7 +596,9 @@ async def _consume_openai_stream(lines: Any,
             err = obj.get("error")
             if isinstance(err, dict):
                 err = err.get("message") or json.dumps(err, ensure_ascii=False)
-            raise RuntimeError(f"上游流式错误：{str(err)[:300]}")
+            # 上游在流里明确报错：归类为上游服务异常，保留原始说明便于排查。
+            raise stream_errors.StreamInterrupt.from_server_message(
+                "上游流式错误", str(err)[:300])
         if isinstance(obj.get("usage"), dict):
             usage = obj["usage"]
         choices = obj.get("choices") or []
@@ -684,7 +707,7 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
     async def default_stream_caller(payload: dict[str, Any],
                                     stream_reasoning: bool = False) -> dict[str, Any]:
         """真实流式调用：保留 429 原地重试，逐块回调正文。"""
-        timeout = httpx.Timeout(connect=10, read=300, write=10, pool=10)
+        timeout = httpx.Timeout(connect=10, read=_idle_read_timeout(), write=10, pool=10)
         headers = upstream.json_headers(key)
         rate_hits = 0
         while True:

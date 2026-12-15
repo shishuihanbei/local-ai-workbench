@@ -39,11 +39,26 @@
     return e;
   }
 
+  /* 服务端错误码 → 前端错误类别；认不出来的码保持空，交给文案规则判断。 */
+  function kindFromCode(code) {
+    const c = String(code || "");
+    if (c === "admission_limited") return "busy";
+    if (c === "content_blocked") return "content";
+    if (c === "upstream_network") return "network";
+    if (c === "upstream_timeout") return "timeout";
+    if (c === "upstream_server" || c === "upstream_interrupted") return "server";
+    if (c === "terminal_error") return "server";
+    return "";
+  }
+
   function classifyStreamFailure(e) {
     const kind = String((e && e.kind) || "");
     const code = String((e && e.code) || "");
     const raw = String((e && e.message) || "生成失败");
     if (kind === "network") return { kind, message: `网络连接中断：${raw}。请检查网络后重试。`, toast: "网络中断", retry: true };
+    if (kind === "timeout" || /超时|timed out|没有任何返回/i.test(raw)) {
+      return { kind: "timeout", message: `上游长时间没有响应：${raw}。模型可能卡住或过慢，可稍后重试或换更小的模型。`, toast: "上游超时", retry: true };
+    }
     if (kind === "busy" || code === "admission_limited") {
       return { kind: "busy", message: `服务繁忙：${raw}。稍等几秒再重试，或换一个模型。`, toast: "服务繁忙，请稍后重试", retry: true };
     }
@@ -240,6 +255,7 @@
     let doneFinish = "";
     let doneTruncated = false;
     let doneError = "";
+    let doneCode = "";
     let pendingError = null;
     let stopped = false;
     let fileMode = !!outFormat;
@@ -451,10 +467,8 @@
             }
           } else if (evt.type === "error") {
             const code = String(evt.code || "");
-            const kind = code === "admission_limited" ? "busy"
-              : code === "content_blocked" ? "content"
-              : (/所有候选模型都失败|所有节点都失败|模型不可用|没有可用模型/.test(String(evt.message || ""))
-                ? "model" : "server");
+            const kind = kindFromCode(code) || (/所有候选模型都失败|所有节点都失败|模型不可用|没有可用模型/.test(String(evt.message || ""))
+              ? "model" : "server");
             /* 先记住错误，继续读 done：终态以服务端 done.status 为准；
                只有流结束仍没有 done 时才用 error 事件兜底。 */
             pendingError = streamError(evt.message || "生成失败", kind, code);
@@ -464,6 +478,7 @@
             doneFinish = String(evt.finish_reason || "");
             doneTruncated = !!evt.truncated || doneFinish === "length";
             doneError = String(evt.error || "服务端未能完成这次生成");
+            doneCode = String(evt.error_code || "");
             stopped = doneStatus === "stopped";
             pendingError = null;
             if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
@@ -502,7 +517,8 @@
               toast("服务端未保存回答");
             }
             if (doneStatus !== "ok" && doneStatus !== "stopped") {
-              S.lastErrorKind = "server";
+              /* 终态类别以服务端 error_code 为准：截断/超时/断网不能被说成笼统的服务端错误。 */
+              S.lastErrorKind = kindFromCode(doneCode) || "server";
             }
             if (evt.ttft_ms) {
               const tin = Number(evt.tokens_in || 0);
@@ -584,7 +600,7 @@
         setAssistantText(assistant, done ? "（没有返回内容）" : "（生成中断）", false);
       }
       if (done && doneStatus !== "ok" && doneStatus !== "stopped") {
-        renderErrorCard(assistant, doneError, true, "server");
+        renderErrorCard(assistant, doneError, true, S.lastErrorKind || "server");
         toast("生成未完成");
       } else if (done && doneTruncated && !fileDone) {
         const note = document.createElement("div");

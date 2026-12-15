@@ -762,7 +762,13 @@
     const status = String(opts.status || "");
     if (status === "running") parts.push("上次生成未完成 · 已保存部分内容");
     else if (status === "stopped") parts.push("已停止");
-    else if (status === "error") parts.push("生成失败");
+    else if (status === "error") {
+      const code = String(opts.error_code || "");
+      parts.push(code === "upstream_timeout" ? "上游超时"
+        : code === "upstream_network" ? "网络中断"
+        : (code === "upstream_server" || code === "upstream_interrupted") ? "上游异常"
+        : "生成失败");
+    }
     if (opts.truncated || String(opts.finish_reason || "") === "length") {
       parts.push("回答已截断");
     }
