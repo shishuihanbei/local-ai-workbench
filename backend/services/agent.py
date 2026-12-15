@@ -548,6 +548,7 @@ async def _consume_openai_stream(lines: Any,
     tool_acc: dict[int, dict[str, str]] = {}
     usage: dict[str, Any] = {}
     finish_reason = ""
+    saw_done = False
     mode = "unknown"  # unknown | content | tool
     reasoning_emitted = False
 
@@ -562,6 +563,7 @@ async def _consume_openai_stream(lines: Any,
             continue
         data = line[5:].strip()
         if data == "[DONE]":
+            saw_done = True
             break
         try:
             obj = json.loads(data)
@@ -624,7 +626,8 @@ async def _consume_openai_stream(lines: Any,
         message["reasoning_content"] = "".join(reason_parts)
     if calls:
         message["tool_calls"] = calls
-    return {"message": message, "usage": usage, "finish_reason": finish_reason}
+    return {"message": message, "usage": usage, "finish_reason": finish_reason,
+            "stream_complete": saw_done}
 
 
 async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
@@ -646,6 +649,8 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
     fallback_result: dict[str, Any] | None = None
     final_content = ""
     final_reasoning = ""
+    final_finish_reason = ""
+    final_stream_complete = True
 
     async def default_caller(payload: dict[str, Any]) -> dict[str, Any]:
         timeout = httpx.Timeout(connect=10, read=300, write=10, pool=10)
@@ -709,6 +714,7 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
                         "choices": [{"message": data["message"],
                                      "finish_reason": data.get("finish_reason") or ""}],
                         "usage": data.get("usage") or {},
+                        "stream_complete": bool(data.get("stream_complete", True)),
                     }
 
     call_llm = caller or default_caller
@@ -759,17 +765,24 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
                 raise
         _add_usage(usage, data.get("usage") or {})
         choices = data.get("choices") or [{}]
-        message = (choices[0] or {}).get("message") or {}
+        choice = choices[0] or {}
+        message = choice.get("message") or {}
         content = str(message.get("content") or "")
         reasoning = str(message.get("reasoning_content") or message.get("reasoning") or "")
         calls = [_normalize_call(c, i) for i, c in enumerate(_tool_calls_of(message))]
         return {"message": message, "content": content, "reasoning": reasoning,
-                "calls": calls}
+                "calls": calls,
+                "finish_reason": str(choice.get("finish_reason")
+                                     or data.get("finish_reason") or ""),
+                "stream_complete": bool(data.get("stream_complete", True))}
 
     async def finish_with(result: dict[str, Any]) -> None:
         nonlocal final_content, final_reasoning
+        nonlocal final_finish_reason, final_stream_complete
         final_content = result["content"].strip()
         final_reasoning = result["reasoning"].strip()
+        final_finish_reason = str(result.get("finish_reason") or "")
+        final_stream_complete = bool(result.get("stream_complete", True))
         final_message: dict[str, Any] = {"role": "assistant", "content": final_content}
         if final_reasoning:
             final_message["reasoning_content"] = final_reasoning
@@ -861,4 +874,6 @@ async def run_agent(*, messages: list[dict[str, Any]], tools: list[dict[str, Any
         "used_tools": used_tools,
         "plan": plan,
         "fallback": fallback_result,
+        "finish_reason": final_finish_reason,
+        "stream_complete": final_stream_complete,
     }

@@ -13,6 +13,8 @@ import time
 from collections import deque
 from typing import Any
 
+import anyio
+
 
 class AdmissionRejected(Exception):
     """准入被拒绝：status 用 429，extra 带当前排队/在跑数量。"""
@@ -25,13 +27,25 @@ class AdmissionRejected(Exception):
 
 
 class _Token:
-    __slots__ = ("_adm",)
+    __slots__ = ("_adm", "_released", "_lock")
 
     def __init__(self, adm: "ChatAdmission"):
         self._adm = adm
+        self._released = False
+        self._lock = asyncio.Lock()
 
     async def release(self) -> None:
-        await self._adm.leave()
+        # 同一个 token 可能被正常收尾、取消收尾和响应背景任务并发调用。
+        # 锁把并发的 release 串行化，只有真正 leave 成功后才记为已释放；
+        # 若 leave 本身抛错，后续调用仍可重试，不会出现“标记已释放但名额没退”。
+        async with self._lock:
+            if self._released:
+                return
+            # 调用方可能正处在请求取消的 finally 里；名额必须真正退回，
+            # 不能因为再次收到取消而把 _active 永久留在 1。
+            with anyio.CancelScope(shield=True):
+                await self._adm.leave()
+            self._released = True
 
 
 class ChatAdmission:

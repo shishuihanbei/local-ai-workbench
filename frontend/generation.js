@@ -116,11 +116,27 @@
 
   function retryLastStream() {
     if (!S.lastUserMessage) return toast("没有可重试的消息");
+    if (S.stream || S.sending) return toast("正在生成，请先停止或等待完成后再重试");
     const replay = S.lastRequest ? { ...S.lastRequest } : null;
     sendMessage(S.lastUserMessage, replay ? { regenerate: true, replay } : { regenerate: true });
   }
 
-  async function sendMessage(text, opts = {}) {
+  function sendMessage(text, opts = {}) {
+    /* 入口同步占位：任何 await 之前就把本次发送标成 in-flight，避免快速双击
+       在 S.stream 建立前启动两个请求。真正状态在 finally 里按序号释放。 */
+    if (S.stream || S.sending) {
+      toast("正在生成，请先停止或等待完成后再发送");
+      return Promise.resolve(false);
+    }
+    const seq = (S.sendSeq || 0) + 1;
+    S.sendSeq = seq;
+    S.sending = true;
+    return sendMessageInner(text, opts, seq).finally(() => {
+      if (S.sendSeq === seq) S.sending = false;
+    });
+  }
+
+  async function sendMessageInner(text, opts = {}, sendSeq = 0) {
     if (S.stream) {
       return toast("正在生成，请先停止或等待完成后再发送");
     }
@@ -220,6 +236,11 @@
     let content = "";
     let reasoning = "";
     let done = false;
+    let doneStatus = "";
+    let doneFinish = "";
+    let doneTruncated = false;
+    let doneError = "";
+    let pendingError = null;
     let stopped = false;
     let fileMode = !!outFormat;
     let fileDone = false;
@@ -244,10 +265,14 @@
 
     streamingOn(true);
     const csrf = cookie("wb_csrf");
+    const clientRequestId = (typeof crypto !== "undefined" && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : `${Date.now()}-${sendSeq}-${Math.random().toString(16).slice(2)}`;
     const payload = {
       message,
       model: request.modelKey || null,
       conversation_id: S.cid || null,
+      client_request_id: clientRequestId,
       temperature: Number(request.temperature) || 0.7,
       max_tokens: Number(request.maxTokens) || 2048,
       use_kb: !!request.useKb,
@@ -430,10 +455,17 @@
               : code === "content_blocked" ? "content"
               : (/所有候选模型都失败|所有节点都失败|模型不可用|没有可用模型/.test(String(evt.message || ""))
                 ? "model" : "server");
-            throw streamError(evt.message || "生成失败", kind, code);
+            /* 先记住错误，继续读 done：终态以服务端 done.status 为准；
+               只有流结束仍没有 done 时才用 error 事件兜底。 */
+            pendingError = streamError(evt.message || "生成失败", kind, code);
           } else if (evt.type === "done") {
             done = true;
-            stopped = !!evt.stopped;
+            doneStatus = String(evt.status || (content ? "ok" : "error"));
+            doneFinish = String(evt.finish_reason || "");
+            doneTruncated = !!evt.truncated || doneFinish === "length";
+            doneError = String(evt.error || "服务端未能完成这次生成");
+            stopped = doneStatus === "stopped";
+            pendingError = null;
             if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
             const actionOpts = {
               messageId: evt.message_id,
@@ -469,6 +501,9 @@
               S.lastErrorKind = "server";
               toast("服务端未保存回答");
             }
+            if (doneStatus !== "ok" && doneStatus !== "stopped") {
+              S.lastErrorKind = "server";
+            }
             if (evt.ttft_ms) {
               const tin = Number(evt.tokens_in || 0);
               const tout = Number(evt.tokens_out || 0);
@@ -483,6 +518,7 @@
             scrollBottom(fileDone);
           }
         }
+        if (!done && pendingError) throw pendingError;
       }
     } catch (e) {
       if (e.name === "AbortError" && idleKilled) {
@@ -528,7 +564,11 @@
         timeout: "上游超时",
       }[String(S.lastErrorKind || "")] || "生成中断";
       meta.textContent = done
-        ? `已完成 · 用时 ${Math.max(1, Math.round((Date.now() - waitStarted) / 1000))}s`
+        ? (doneStatus !== "ok" && doneStatus !== "stopped"
+          ? `${failLabel} · 可重试`
+          : doneStatus === "stopped" ? "已停止"
+          : doneTruncated ? "回答已截断 · 可继续"
+          : `已完成 · 用时 ${Math.max(1, Math.round((Date.now() - waitStarted) / 1000))}s`)
         : (stopped ? "已停止" : `${failLabel} · 可重试`);
       const resend = S.resendAfterStop || "";
       S.resendAfterStop = "";
@@ -542,6 +582,15 @@
         setAssistantText(assistant, "（已停止）", false);
       } else {
         setAssistantText(assistant, done ? "（没有返回内容）" : "（生成中断）", false);
+      }
+      if (done && doneStatus !== "ok" && doneStatus !== "stopped") {
+        renderErrorCard(assistant, doneError, true, "server");
+        toast("生成未完成");
+      } else if (done && doneTruncated && !fileDone) {
+        const note = document.createElement("div");
+        note.className = "file-note";
+        note.textContent = "回答因长度限制被截断，内容可能不完整；可以点“继续”接着写。";
+        $(".body", assistant).appendChild(note);
       }
       S.stream = null;
       S.abort = null;
@@ -598,7 +647,7 @@
         box.remove();
         const row = assistant;
         const last = $$("#messages .msg-assistant").pop();
-        if (S.stream) return toast("正在生成，请稍候");
+        if (S.stream || S.sending) return toast("正在生成，请稍候");
         if (last && last === row) last.remove();
         retryLastStream();
       });
@@ -634,7 +683,7 @@
   }
 
   async function regenerate() {
-    if (S.stream) return toast("正在生成，请稍候");
+    if (S.stream || S.sending) return toast("正在生成，请稍候");
     let lastUser = S.lastUserMessage;
     if (!lastUser) {
       const rows = $$("#messages .msg-user .msg-text");

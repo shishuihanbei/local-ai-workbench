@@ -76,6 +76,11 @@ async def lifespan(app: FastAPI):
         log.exception("存储目录初始化失败，将使用配置里的原路径")
     await init_db()
     try:
+        from .application.chat_run import PROCESS_STARTED_AT, reconcile_stale_running_messages
+        await reconcile_stale_running_messages(PROCESS_STARTED_AT)
+    except Exception:
+        log.exception("收敛遗留 running 助手消息失败")
+    try:
         from .services import attachment_queue
         recovered_uploads = await attachment_queue.recover()
         if recovered_uploads:

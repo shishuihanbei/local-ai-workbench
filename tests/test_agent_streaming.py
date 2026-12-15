@@ -196,6 +196,26 @@ def test_stream_mid_error_raises():
     assert got == ["半句"]
 
 
+def test_stream_without_done_marks_incomplete():
+    async def lines():
+        yield 'data: {"choices":[{"delta":{"content":"半句"}}]}'
+        yield 'data: {"choices":[{"delta":{},"finish_reason":"length"}]}'
+
+    got = []
+
+    async def on_delta(kind, text):
+        got.append(text)
+
+    async def scenario():
+        return await agent._consume_openai_stream(lines(), on_delta)
+
+    result = asyncio.run(scenario())
+    assert result["message"]["content"] == "半句"
+    assert result["finish_reason"] == "length"
+    assert result["stream_complete"] is False
+    assert got == ["半句"]
+
+
 def test_stream_cancel_stops_upstream(monkeypatch):
     FakeClient.scripts = [[
         _chunk(content="一"), 0.01, _chunk(content="二"), 5.0, _chunk(content="三"),

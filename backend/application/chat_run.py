@@ -8,9 +8,11 @@ import re
 import time
 from typing import Any, AsyncIterator
 
+import anyio
 import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 
 from .. import logbus, pipeline
 from ..config import load_config
@@ -23,6 +25,7 @@ from ..services import (access, admission, attachments, cluster, collab, custom_
                         skills, upstream, websearch)
 from ..services import agent as agent_runtime
 from ..services import agent_semi, assist
+from . import run_guard
 from .schemas import ChatBody
 
 log = logging.getLogger(__name__)
@@ -66,6 +69,38 @@ def _upstream_error(status: int, detail: str, model: str | None = None) -> str:
 
 
 MAX_CONTEXT_CHARS = 24000
+PROCESS_STARTED_AT = time.time()
+
+_FILTERED_FINISH_REASONS = {"content_filter", "safety"}
+_LENGTH_FINISH_REASONS = {"length", "max_tokens", "token_limit"}
+
+
+def resolve_terminal_state(*, status: str, content: str, reasoning: str,
+                           finish_reason: str, stream_complete: bool) -> tuple[str, str, bool]:
+    """把上游结束方式映射成可持久化、可展示的终态。
+
+    返回 ``(status, error, truncated)``。空正文绝不允许沿用 ok；长度截断
+    保留 ok 但必须带 truncated，前端据此提示“已截断/可继续”，不能显示“已完成”。
+    """
+    if status != "ok":
+        return status, "", False
+    text = (content or "").strip()
+    reason_low = (finish_reason or "").strip().lower()
+    if not text:
+        if (reasoning or "").strip():
+            return ("error",
+                    f"上游只返回了思考内容，没有生成正文（finish_reason={finish_reason or 'unknown'}）",
+                    False)
+        return ("error",
+                f"上游没有返回任何正文（finish_reason={finish_reason or 'unknown'}）",
+                False)
+    if reason_low in _FILTERED_FINISH_REASONS:
+        return "error", f"上游因内容过滤停止（finish_reason={reason_low}）", True
+    if reason_low in _LENGTH_FINISH_REASONS:
+        return "ok", "", True
+    if not stream_complete:
+        return "ok", "", True
+    return "ok", "", False
 
 
 def _node_headers(candidate: dict) -> dict[str, str]:
@@ -460,10 +495,128 @@ async def persist_assistant_message(*, cid: int, display: str, reason: str,
     传入 ``message_id`` 时更新流式开始时创建的 running 占位行，避免刷新前后
     出现两条助手消息。
     """
-    return await asyncio.to_thread(
-        run_write_transaction_sync,
-        assistant_write_fn(cid=cid, display=display, reason=reason, tokens=tokens,
-                           meta=meta, files=files, message_id=message_id))
+    with anyio.CancelScope(shield=True):
+        return await asyncio.to_thread(
+            run_write_transaction_sync,
+            assistant_write_fn(cid=cid, display=display, reason=reason, tokens=tokens,
+                               meta=meta, files=files, message_id=message_id))
+
+
+async def snapshot_assistant_message(*, cid: int, display: str, reason: str,
+                                     tokens: int, meta: dict[str, Any],
+                                     message_id: int,
+                                     files: list[dict[str, Any]] | None = None) -> int:
+    """取消/异常收尾快照：在线程里提交，shield 保证等待期间不被打断。
+
+    ``run_write_transaction_sync`` 自带 15 秒 busy timeout；如果直接在当前
+    协程里调用，会卡住整个事件循环。这里只把等待放到线程池，事务语义不变。
+    """
+    with anyio.CancelScope(shield=True):
+        return await asyncio.to_thread(
+            run_write_transaction_sync,
+            assistant_write_fn(cid=cid, display=display, reason=reason, tokens=tokens,
+                               meta=meta, files=list(files or []), message_id=message_id))
+
+
+async def reconcile_stale_running_messages(process_started_at: float | None = None) -> int:
+    """启动时把上一个进程遗留的 running 助手行收敛成 error。
+
+    只处理 ``created_at`` 早于本进程启动时间的行，绝不碰当前进程正在生成的
+    记录，也不删除消息或改 ID。数据库持续不可用时只能等下次启动/恢复后再收敛。
+    """
+    cutoff = float(process_started_at or PROCESS_STARTED_AT)
+
+    def _reconcile(conn) -> int:
+        rows = conn.execute(
+            "SELECT id,meta FROM messages WHERE role='assistant' AND created_at < ? "
+            "AND meta LIKE ?", (cutoff, "%running%")).fetchall()
+        changed = 0
+        for row in rows:
+            try:
+                meta = json.loads(row[1] or "{}")
+            except Exception:
+                continue
+            if not isinstance(meta, dict) or meta.get("status") != "running":
+                continue
+            meta.update({
+                "status": "error",
+                "stopped": False,
+                "error": "服务在生成完成前退出，已标记为未完成；可重新生成。",
+                "reconciled_stale_running": True,
+            })
+            conn.execute("UPDATE messages SET meta=? WHERE id=?",
+                         (json.dumps(meta, ensure_ascii=False), row[0]))
+            changed += 1
+        return changed
+
+    try:
+        changed = await asyncio.to_thread(run_write_transaction_sync, _reconcile)
+    except Exception:
+        log.exception("启动时收敛遗留 running 消息失败")
+        return 0
+    if changed:
+        log.warning("启动时收敛了 %s 条遗留 running 助手消息", changed)
+    return int(changed or 0)
+
+
+async def _persist_with_terminal_compensation(*, cid: int, display: str, reason: str,
+                                              tokens: int, meta: dict[str, Any],
+                                              files: list[dict[str, Any]],
+                                              message_id: int) -> tuple[int, str, str, dict[str, Any]]:
+    """保存助手消息；首次失败时另起线程事务把占位行收敛为 error。
+
+    返回 ``(message_id, persist_error, final_status, effective_meta)``。补偿失败
+    不会伪装成成功：persist_error 同时记录首次和补偿失败，message_id 可能为 0，
+    由启动 reconciliation 在下次启动时收敛遗留 running 行。
+    """
+    try:
+        msg_id = await persist_assistant_message(
+            cid=cid, display=display, reason=reason, tokens=tokens,
+            meta=meta, files=files, message_id=message_id)
+        return int(msg_id or 0), "", str(meta.get("status") or "ok"), meta
+    except Exception as exc:
+        persist_error = f"助手消息保存失败：{str(exc)[:160]}"
+        log.exception("助手消息持久化失败：conversation_id=%s status=%s",
+                      cid, meta.get("status"))
+        compensate_meta = {
+            **meta,
+            "status": "error",
+            "stopped": False,
+            "error": persist_error,
+            "persist_error": persist_error,
+        }
+        comp_id = 0
+        comp_error = ""
+        # SQLite 短暂 BUSY/LOCKED 往往几秒内恢复。用短退避重试补偿，
+        # 但绝不把“没写进去”包装成成功；三次都失败就明确返回 persist_error。
+        for attempt, delay in enumerate((0.0, 0.2, 0.5), start=1):
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                comp_id = await snapshot_assistant_message(
+                    cid=cid, display=display, reason=reason, tokens=tokens,
+                    meta=compensate_meta, message_id=message_id, files=files)
+                if comp_id:
+                    break
+                comp_error = "补偿事务没有返回可用的消息 ID"
+            except Exception as exc2:
+                comp_error = str(exc2)[:160]
+                log.exception("助手消息终态补偿失败（第 %s/3 次）：conversation_id=%s message_id=%s",
+                              attempt, cid, message_id)
+        if not comp_id:
+            persist_error += f"；终态补偿写入失败（3 次）：{comp_error}"
+        return int(comp_id or 0), persist_error, "error", compensate_meta
+
+
+async def persist_with_terminal_compensation(*, cid: int, display: str, reason: str,
+                                             tokens: int, meta: dict[str, Any],
+                                             files: list[dict[str, Any]],
+                                             message_id: int) -> tuple[int, str, str, dict[str, Any]]:
+    """持久化/补偿必须完整跑完，客户端断开的取消不能跳过失败收敛。"""
+    with anyio.CancelScope(shield=True):
+        return await _persist_with_terminal_compensation(
+            cid=cid, display=display, reason=reason, tokens=tokens,
+            meta=meta, files=files, message_id=message_id)
 
 
 async def stream_chat(body: Any, request: Request, user: dict) -> StreamingResponse:
@@ -474,6 +627,21 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
     ok, reason = await quota.check(user)
     if not ok:
         raise APIError(429, reason, QUOTA_EXCEEDED)
+    lease = await run_guard.get_run_registry().acquire(
+        user_id=int(user["id"]), conversation_id=body.conversation_id,
+        client_request_id=body.client_request_id)
+    if lease is None:
+        raise HTTPException(409, "同一会话已有生成任务正在运行，请等待完成或先停止当前回答")
+    try:
+        return await _stream_chat_impl(body, request, user, lease)
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await lease.release()
+        raise
+
+
+async def _stream_chat_impl(body: Any, request: Request, user: dict,
+                            lease: run_guard.RunLease) -> StreamingResponse:
     cfg = load_config()
     body.model = (body.model or "").strip() or None
     # 「自动 · 按任务」是用户显式选的：只有他把选择器切到这个选项，才允许按任务换模型
@@ -808,10 +976,16 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
         agent_result: dict[str, Any] | None = None
         agent_trace: list[dict[str, Any]] = []
         last_checkpoint = 0.0
+        finish_reason = ""
+        saw_done = False
+        stream_complete = False
+        truncated = False
 
         async def checkpoint_assistant() -> None:
             """生成中把已收到的正文写进 running 占位行，刷新后能看到部分内容。"""
             nonlocal last_checkpoint
+            # 有真实输出就说明运行仍活着：顺手续期单飞租约，长回答不会被 TTL 误回收。
+            lease.touch()
             if not running_msg_id:
                 return
             if time.monotonic() - last_checkpoint < 2.0:
@@ -985,24 +1159,117 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                                + ("：" + "；".join(errors[-3:]) if errors else ""))
 
         # 全局并发上限 + 单账号限流：拿不到名额直接在流里返回错误事件，不占用模型。
+        admission_token = None
         try:
             admission_token = await admission.get_admission().enter(str(user["id"]))
         except admission.AdmissionRejected as e:
+            with anyio.CancelScope(shield=True):
+                await lease.release()
             yield f"data: {json.dumps({'type':'error','message':e.message,'code':'admission_limited'}, ensure_ascii=False)}\n\n".encode()
             return
+        except Exception as e:
+            # 准入实现出现非预期异常时同样不能把租约挂在内存里。
+            with anyio.CancelScope(shield=True):
+                await lease.release()
+            message = f"获取生成名额失败：{str(e)[:160]}"
+            log.exception("获取生成名额异常：conversation_id=%s", cid)
+            yield f"data: {json.dumps({'type':'error','message':message,'code':'admission_failed'}, ensure_ascii=False)}\n\n".encode()
+            yield f"data: {json.dumps({'type':'done','message_id':0,'status':'error','stopped':False,'error':message,'chars':0,'finish_reason':'','truncated':False,'stream_complete':False}, ensure_ascii=False)}\n\n".encode()
+            return
+
+        # 从这里开始名额和模型占用已经属于本次运行：所有退出路径都必须归还。
+        usage_model = ""
+        usage_begun = False
+        resources_released = False
+        running_row_box: dict[str, int] = {"id": 0}
+
+        async def release_run_resources_once() -> None:
+            nonlocal resources_released
+            if resources_released:
+                return
+            resources_released = True
+            with anyio.CancelScope(shield=True):
+                if admission_token is not None:
+                    try:
+                        await admission_token.release()
+                    except Exception:
+                        log.exception("释放并发名额失败：conversation_id=%s", cid)
+                if usage_begun and usage_model:
+                    try:
+                        model_usage.end(usage_model, str(user.get("username") or ""))
+                    except Exception:
+                        log.exception("释放本地模型占用失败：model=%s", usage_model)
+                try:
+                    await lease.release()
+                except Exception:
+                    log.exception("释放运行租约失败：conversation_id=%s", cid)
 
         # 本地 llama.cpp 是全局单模型：这里登记占用，切换模型前会检查。
-        usage_model = ""
         if decision.get("provider") == "local" and not is_pool:
             usage_model = str(getattr(llama.server, "model_key", "") or model_name)
             model_usage.begin(usage_model, str(user.get("username") or ""))
+            usage_begun = True
 
-        running_msg_id = await execute(
-            "INSERT INTO messages(conversation_id,role,content,reasoning,tokens,meta,created_at) "
-            "VALUES(?,?,?,?,?,?,?)",
-            (cid, "assistant", "", "", 0,
-             json.dumps({"status": "running", "model": model_name,
-                         "agent_mode": bool(use_agent)}, ensure_ascii=False), time.time()))
+        def _insert_running_message(conn) -> int:
+            cur = conn.execute(
+                "INSERT INTO messages(conversation_id,role,content,reasoning,tokens,meta,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (cid, "assistant", "", "", 0,
+                 json.dumps({"status": "running", "model": model_name,
+                             "agent_mode": bool(use_agent)}, ensure_ascii=False), time.time()))
+            row_id = int(cur.lastrowid or 0)
+            # 线程里先记住 ID：即使协程在 await 返回前被取消，收尾仍能更新这一行。
+            running_row_box["id"] = row_id
+            return row_id
+
+        try:
+            insert_task = asyncio.create_task(
+                asyncio.to_thread(run_write_transaction_sync, _insert_running_message))
+            try:
+                running_msg_id = await asyncio.shield(insert_task)
+            except asyncio.CancelledError:
+                # 等待被取消不代表线程没提交；等线程拿到结果后再进入 stopped 收尾。
+                with anyio.CancelScope(shield=True):
+                    try:
+                        await insert_task
+                    except BaseException:
+                        pass
+                raise
+            running_row_box["id"] = running_msg_id
+        except BaseException as exc:
+            if isinstance(exc, asyncio.CancelledError):
+                status = "stopped"
+                err = "stopped"
+            else:
+                status = "error"
+                err = f"创建回答占位行失败：{str(exc)[:200]}"
+            log.exception("运行初始化失败：conversation_id=%s", cid)
+            if running_row_box["id"]:
+                snap_meta = {
+                    "model": model_name,
+                    "stopped": status == "stopped",
+                    "status": status,
+                    "error": err,
+                    "trace_id": ctx["trace_id"],
+                    "provider": decision["provider"],
+                    "agent_mode": bool(use_agent),
+                    "agent_plan": extra.get("agent_plan") or None,
+                    "tokens_in": 0,
+                    "tokens_out": 0,
+                }
+                with anyio.CancelScope(shield=True):
+                    try:
+                        await persist_assistant_message(
+                            cid=cid, display="", reason="", tokens=0,
+                            meta=snap_meta, files=[], message_id=running_row_box["id"])
+                    except Exception:
+                        log.exception("运行初始化失败时收敛占位行失败：conversation_id=%s message_id=%s",
+                                      cid, running_row_box["id"])
+            await release_run_resources_once()
+            if not isinstance(exc, asyncio.CancelledError):
+                yield f"data: {json.dumps({'type':'error','message':err,'code':'run_init_failed'}, ensure_ascii=False)}\n\n".encode()
+                yield f"data: {json.dumps({'type':'done','message_id':running_row_box['id'],'status':'error','stopped':False,'error':err,'chars':0,'finish_reason':'','truncated':False,'stream_complete':False}, ensure_ascii=False)}\n\n".encode()
+            return
 
         try:
             yield f"data: {json.dumps({'type':'meta','conversation_id':cid,'kb':extra.get('kb',[]),'web':extra.get('web') or None,'memory':extra.get('memory') or None,'model':model_name,'provider':decision['provider'],'trace_id':ctx['trace_id'],'route':decision['strategy'],'file_mode':bool(extra.get('file_mode')),'output_format':extra.get('output_format') or None,'model_switch':extra.get('model_switch') or None,'auto':auto_info,'agent_mode':bool(use_agent),'agent_plan':extra.get('agent_plan') or None,'agent_tools':extra.get('agent_tools') or [],'assist':assist_info}, ensure_ascii=False)}\n\n".encode()
@@ -1104,6 +1371,8 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 extra["agent_plan"] = agent_result.get("plan") or "direct"
                 extra["agent_trace"] = agent_trace
                 usage = agent_result.get("usage") or {}
+                finish_reason = str(agent_result.get("finish_reason") or "")
+                stream_complete = bool(agent_result.get("stream_complete", True))
                 for action in agent_trace:
                     yield f"data: {json.dumps({'type':'agent_action','action':action}, ensure_ascii=False)}\n\n".encode()
                 agent_reason = str(agent_result.get("reasoning") or "")
@@ -1152,6 +1421,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
+                    saw_done = True
                     break
                 try:
                     obj = json.loads(data)
@@ -1163,6 +1433,8 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 if obj.get("usage"):
                     usage = obj["usage"]
                 choice = (obj.get("choices") or [{}])[0]
+                if choice and choice.get("finish_reason"):
+                    finish_reason = str(choice.get("finish_reason") or "")
                 delta = choice.get("delta") or {}
                 rc = delta.get("reasoning_content") or ""
                 if rc:
@@ -1206,6 +1478,18 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 if safe_reason:
                     reason_buf.append(safe_reason)
                     yield f"data: {json.dumps({'type':'reasoning','text':safe_reason}, ensure_ascii=False)}\n\n".encode()
+            # 正常走到流尾也必须做终态判定：只收到 [DONE]、只有 reasoning、
+            # 缺 [DONE] 或 finish_reason=length/content_filter 都不能沿用 ok。
+            if not use_agent:
+                stream_complete = saw_done
+            if status == "ok":
+                status, terminal_error, truncated = resolve_terminal_state(
+                    status=status, content="".join(content_buf),
+                    reasoning="".join(reason_buf), finish_reason=finish_reason,
+                    stream_complete=stream_complete)
+                if terminal_error:
+                    err = terminal_error
+                    yield f"data: {json.dumps({'type':'error','message':err,'code':'terminal_error'}, ensure_ascii=False)}\n\n".encode()
         except asyncio.CancelledError:
             err = "stopped"
             status = "stopped"
@@ -1246,6 +1530,8 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                         usage = res.get("usage") or {}
                         status = "ok"
                         err = ""
+                        finish_reason = "stop"
+                        stream_complete = True
                         ptok = int(usage.get("prompt_tokens") or 0) or len(prompt_text) // 2
                         ctok = int(usage.get("completion_tokens") or 0) or len(safe_c) // 2
                         await assist.log(
@@ -1262,6 +1548,15 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
             if fallback_reason and fallback_reason != "本地调用失败，云端补强" and "云端补强失败" not in err:
                 err = f"{err}（{fallback_reason}）"
             yield f"data: {json.dumps({'type':'error','message':err}, ensure_ascii=False)}\n\n".encode()
+            if status == "ok":
+                if not use_agent:
+                    stream_complete = saw_done
+                status, terminal_error, truncated = resolve_terminal_state(
+                    status=status, content="".join(content_buf),
+                    reasoning="".join(reason_buf), finish_reason=finish_reason,
+                    stream_complete=stream_complete)
+                if terminal_error:
+                    err = terminal_error
         finally:
             # 请求取消时收尾任务可能还没被调度就被 anyio 取消（刷新尤其常见）。
             # 先在当前栈里同步落一次快照，保证 running 占位行不会永久停在 running。
@@ -1283,23 +1578,16 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                              "tokens_in": int(usage.get("prompt_tokens") or 0),
                              "tokens_out": int(usage.get("completion_tokens") or 0)}
                 try:
-                    msg_id = run_write_transaction_sync(assistant_write_fn(
+                    await snapshot_assistant_message(
                         cid=cid, display=snap_full, reason=snap_reason,
-                        tokens=snap_tokens, meta=snap_meta, files=[],
-                        message_id=running_msg_id))
+                        tokens=snap_tokens, meta=snap_meta,
+                        message_id=running_msg_id)
                 except Exception:
                     log.exception("请求取消时的助手消息快照保存失败：conversation_id=%s", cid)
 
-            async def finalize_stream() -> bytes:
+            async def _finalize_stream_core() -> bytes:
                 """在独立任务里完成收尾；外层取消不会打断助手消息提交。"""
                 nonlocal msg_id
-                if admission_token:
-                    try:
-                        await admission_token.release()
-                    except Exception:
-                        log.exception("释放并发名额失败")
-                if usage_model:
-                    model_usage.end(usage_model, str(user.get("username") or ""))
                 full = "".join(content_buf)
                 reason = "".join(reason_buf)
                 display = full
@@ -1314,7 +1602,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                     except Exception as exc:
                         file_error = f"文件生成失败：{str(exc)[:160]}"
                         log.exception("生成 %s 失败", file_fmt)
-    
+
                 ptok = int(usage.get("prompt_tokens") or 0)
                 ctok = int(usage.get("completion_tokens") or 0)
                 if not ptok:
@@ -1326,8 +1614,11 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 persist_error = ""
                 final_status = status
                 if full or reason or status in ("stopped", "error", "moderation_blocked") or running_msg_id:
-                    meta = {"model": model_name, "stopped": status == "stopped",
-                            "status": status, "error": err or None,
+                    meta = {"model": model_name, "stopped": final_status == "stopped",
+                            "status": final_status, "error": err or None,
+                            "finish_reason": finish_reason or None,
+                            "truncated": bool(truncated),
+                            "stream_complete": bool(stream_complete),
                             "kb": extra.get("kb", []), "trace_id": ctx["trace_id"],
                             "provider": decision["provider"], "web": extra.get("web") or None,
                             "agent": ({"id": agent["id"], "name": agent["name"],
@@ -1345,15 +1636,12 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                             "tool_rounds": tool_rounds,
                             "tool_images": [u for a in agent_trace for u in (a.get("images") or [])][:8],
                             "tool_media": [m for a in agent_trace for m in (a.get("media") or [])][:8]}
-                    try:
-                        msg_id = await persist_assistant_message(
+                    msg_id, persist_error, final_status, meta = (
+                        await persist_with_terminal_compensation(
                             cid=cid, display=display, reason=reason, tokens=ptok + ctok,
-                            meta=meta, files=files, message_id=running_msg_id)
-                    except Exception as exc:
-                        persist_error = f"助手消息保存失败：{str(exc)[:160]}"
-                        final_status = "error"
-                        log.exception("助手消息持久化失败：conversation_id=%s status=%s", cid, status)
-    
+                            meta=meta, files=files,
+                            message_id=running_msg_id or running_row_box["id"]))
+
                 hit_words = list(dict.fromkeys(output_filter.matched + reason_filter.matched))
                 if hit_words:
                     try:
@@ -1369,7 +1657,7 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                         await memory.maybe_capture(user["id"], body.message, cid)
                     except Exception:
                         log.exception("捕获长期记忆失败")
-    
+
                 if assist_target and not (assist_info or {}).get("state") == "fallback" and (
                         (assist_info or {}).get("state") == "assist"
                         or (body.assist_reason and decision.get("provider_id") == assist_target.get("provider_id"))):
@@ -1382,12 +1670,12 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                             latency_ms=elapsed_ms, status=status, error=err, task_id=body.task_id)
                     except Exception:
                         log.exception("写云端补强日志失败")
-    
+
                 try:
                     await pipeline.run("after_call", ctx)
                 except Exception:
                     log.exception("after_call 钩子失败")
-    
+
                 tool_spans: list[dict[str, Any]] = []
                 tool_cursor = retrieve_ms
                 for action in agent_trace:
@@ -1452,7 +1740,14 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                     await logbus.put(event)
                 except Exception:
                     log.exception("写请求日志失败")
-                return f"data: {json.dumps({'type':'done','message_id':msg_id,'status':final_status,'stopped':status=='stopped','error':err or None,'persist_error':persist_error or None,'chars':len(full),'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':elapsed_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':tool_rounds,'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
+                return f"data: {json.dumps({'type':'done','message_id':msg_id,'status':final_status,'stopped':final_status=='stopped','error':err or persist_error or None,'persist_error':persist_error or None,'chars':len(full),'finish_reason':finish_reason or None,'truncated':bool(truncated),'stream_complete':bool(stream_complete),'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':elapsed_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':tool_rounds,'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
+
+            async def finalize_stream() -> bytes:
+                """单飞租约和并发名额必须覆盖助手消息真正落库，不能在收尾前提前放锁。"""
+                try:
+                    return await _finalize_stream_core()
+                finally:
+                    await release_run_resources_once()
 
             # 请求被 anyio cancel scope 取消时，这个收尾任务本身仍可能被取消；
             # 助手消息通过 asyncio.to_thread 在独立线程里提交，等待被取消也不影响
@@ -1475,4 +1770,5 @@ async def stream_chat(body: Any, request: Request, user: dict) -> StreamingRespo
                 yield done_payload
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+                             background=BackgroundTask(lease.release))
