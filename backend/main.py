@@ -336,7 +336,11 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "same-origin")
-    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    # 语音输入要用麦克风：策略写成 microphone=() 等于把自家页面的麦克风一路封死
+    # （getUserMedia 与 SpeechRecognition 都会直接 NotAllowedError）。这里只放行同源，
+    # 地理定位与摄像头仍然全禁。
+    response.headers.setdefault(
+        "Permissions-Policy", "geolocation=(), microphone=(self), camera=()")
     response.headers.setdefault("X-API-Version", VERSION)
     if request.url.path.startswith("/console") or request.url.path == "/api/docs":
         response.headers["Cache-Control"] = "no-store, max-age=0"

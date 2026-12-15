@@ -330,8 +330,10 @@
    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
    if (!SR) { toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge"); return; }
    const el = $("#messageInput");
-   const base = el.value && !/\s$/.test(el.value) ? el.value + " " : el.value;
-   let committed = base;
+   /* base 是原文，用来在没听到内容/出错时原样回滚；committed 是「原文 + 一个空格」，
+      避免新说的话粘在已有文字后面。两者分开，回滚才不会把多余空格留在草稿里。 */
+   const base = el.value;
+   let committed = base && !/\s$/.test(base) ? base + " " : base;
    let got = false;
    let rec;
    try { rec = new SR(); } catch { toast("语音输入初始化失败"); return; }
@@ -416,6 +418,9 @@
      renderMentionChips();
    });
 
+   /* 初始态显式写一次：按钮是 toggle，读屏和自动化都得能读到 aria-pressed=false，
+      否则「未在录音」这件事只能靠 class 缺失来推断。 */
+   ctSetMicState(false);
    $("#micBtn")?.addEventListener("click", ctToggleVoice);
 
    document.addEventListener("click", (ev) => {
