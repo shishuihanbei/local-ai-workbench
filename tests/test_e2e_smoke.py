@@ -540,7 +540,9 @@ def test_terminal_status_truncated_empty_and_missing_done(browser, e2e_server):
 
         page.fill("#messageInput", "无DONE测试")
         page.press("#messageInput", "Enter")
-        _wait_text(page, "#currentMeta", "回答已截断", timeout=25)
+        # 缺 [DONE] 且没有 finish_reason：要说“上游提前结束、内容可能不完整”，
+        # 不能再说成“回答已截断”（那是长度上限），更不能说成“服务端错误”。
+        _wait_text(page, "#currentMeta", "上游提前结束", timeout=25)
         assert "没有结束标记的正文" in page.inner_text("#messages")
 
         if "/chat/" in page.url:
@@ -557,8 +559,15 @@ def test_terminal_status_truncated_empty_and_missing_done(browser, e2e_server):
         metas = [json.loads(row[0] or "{}") for row in rows]
         assert [m.get("status") for m in metas] == ["ok", "error", "ok"], metas
         assert metas[0].get("finish_reason") == "length" and metas[0].get("truncated") is True
+        assert metas[0].get("stream_end") == "complete"
         assert metas[1].get("finish_reason") == "stop"
+        # 空正文这条上游是正常收尾（有 finish_reason 也有 [DONE]）：流是完整的，
+        # 错在没有正文，所以标签是 complete 而 status 是 error。
+        assert metas[1].get("stream_end") == "complete"
+        assert "没有返回任何正文" in str(metas[1].get("error") or "")
         assert metas[2].get("truncated") is True and metas[2].get("stream_complete") is False
+        # 缺 [DONE] 的协议事实必须落库，而不是只在界面上换一句话。
+        assert metas[2].get("stream_end") == "eof_without_done"
 
         assert errors == [], f"终态展示有 console 报错：{errors}"
     finally:

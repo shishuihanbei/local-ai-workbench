@@ -256,6 +256,7 @@
     let doneTruncated = false;
     let doneError = "";
     let doneCode = "";
+    let doneStreamEnd = "";
     let pendingError = null;
     let stopped = false;
     let fileMode = !!outFormat;
@@ -479,6 +480,7 @@
             doneTruncated = !!evt.truncated || doneFinish === "length";
             doneError = String(evt.error || "服务端未能完成这次生成");
             doneCode = String(evt.error_code || "");
+            doneStreamEnd = String(evt.stream_end || "");
             stopped = doneStatus === "stopped";
             pendingError = null;
             if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
@@ -583,6 +585,10 @@
         ? (doneStatus !== "ok" && doneStatus !== "stopped"
           ? `${failLabel} · 可重试`
           : doneStatus === "stopped" ? "已停止"
+          /* 缺 [DONE] 有三种事实：finish_reason 已收尾、连接提前结束、长度截断。
+             按服务端 stream_end 标签分开说，不能一律说成“已截断”或“服务端错误”。 */
+          : doneStreamEnd === "finish_without_done" ? "上游未发送结束标记 · 内容已收尾"
+          : doneStreamEnd === "eof_without_done" ? "上游提前结束 · 内容可能不完整"
           : doneTruncated ? "回答已截断 · 可继续"
           : `已完成 · 用时 ${Math.max(1, Math.round((Date.now() - waitStarted) / 1000))}s`)
         : (stopped ? "已停止" : `${failLabel} · 可重试`);
@@ -605,7 +611,11 @@
       } else if (done && doneTruncated && !fileDone) {
         const note = document.createElement("div");
         note.className = "file-note";
-        note.textContent = "回答因长度限制被截断，内容可能不完整；可以点“继续”接着写。";
+        note.textContent = doneStreamEnd === "eof_without_done"
+          ? "上游连接在结束标记前断开，已收到的内容可能不完整；可以重发或点“继续”补齐。"
+          : doneStreamEnd === "finish_without_done"
+          ? "上游没有发送结束标记，但已给出结束原因；内容按已收正文保存。"
+          : "回答因长度限制被截断，内容可能不完整；可以点“继续”接着写。";
         $(".body", assistant).appendChild(note);
       }
       S.stream = null;

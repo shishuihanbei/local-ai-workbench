@@ -1503,6 +1503,67 @@ html[data-theme="dark"] .mention-chip { background: color-mix(in srgb, var(--bra
   .cap-btn { width: 44px; padding: 0; justify-content: center; }
 }
 
+/* 横屏矮视口：把高度让给消息区。
+   触发条件「横向 + 视口高度 ≤ 560px」，覆盖手机横屏（844×390 / 800×360 / 932×430）
+   和桌面把窗口压扁的情况；竖屏完全不受影响，竖屏尺寸一律保持原样。
+   做法不是整体缩放，而是给「会长高的东西」各自封顶：输入框、附件条、能力标签条
+   按视口高度做 clamp 并内部滚动，按钮尺寸略收但全部保留；Composer 因此始终
+   低于 30% 视口高度，消息区拿到 ≥180px。
+   能力面板 / @ 提及弹层是 absolute 定位（锚在 Composer 上方），不参与高度计算，
+   也不会被裁剪 —— 所以这里没有给 .composer 加 overflow。 */
+@media (orientation: landscape) and (max-height: 560px) {
+  .composer-wrap { padding: 0 10px max(6px, env(safe-area-inset-bottom)); }
+  .composer { min-height: 0; padding: 7px 11px 5px; }
+  .composer-input-row { min-height: 32px; }
+  .composer textarea {
+    min-height: 32px;
+    max-height: clamp(30px, 9dvh, 54px);
+    padding: 1px 42px 3px 2px;
+    overflow-y: auto;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .mic-btn { right: -2px; bottom: 0; width: 32px; height: 32px; }
+  .mic-btn svg { width: 16px; height: 16px; }
+  .attach-list { max-height: clamp(24px, 7dvh, 44px); overflow-y: auto; padding: 1px 2px 3px; }
+  .attach-card { padding: 2px 22px 2px 4px; }
+  .attach-card img, .attach-file-ico { width: 24px; height: 24px; }
+  .attach-meta b, .attach-meta span { font-size: 10.5px; }
+  .cap-chips { flex-wrap: nowrap; overflow-x: auto; max-height: 26px; padding: 0 2px 2px; }
+  .cap-chip { height: 22px; font-size: 11px; }
+  .composer-state { margin: 0 2px 2px; padding: 2px 7px; font-size: 11px; line-height: 1.5; }
+  .composer-state em { display: none; }
+  .ctx-meter { gap: 6px; margin: 0 auto 2px; }
+  .ctx-text { font-size: 10px; }
+  .composer-actions { gap: 6px; padding: 3px 2px 0; }
+  .composer-left { gap: 6px; }
+  .composer .toolbtn.icon-only { width: 32px; height: 32px; flex-basis: 32px; }
+  .composer .model-pick { height: 32px; }
+  .composer .model-pick select { font-size: 11.5px; }
+  .composer .cap-btn { height: 32px; }
+  .composer .sendbtn { width: 36px; height: 36px; }
+  .composer .sendbtn svg { width: 17px; height: 17px; }
+  .composer-foot { margin: 3px auto 0; font-size: 10.5px; line-height: 1.3; }
+  .composer-foot .foot-hint svg { width: 12px; height: 12px; flex-basis: 12px; }
+}
+@media (orientation: landscape) and (max-height: 410px) {
+  /* 360～410 高：顶栏与键盘提示行收紧（提示行不是控件），按钮一个都不藏。 */
+  .topbar { min-height: 46px; padding: 5px 10px; }
+  .composer-foot { display: none; }
+  .composer { padding: 5px 10px 4px; }
+  .composer textarea { min-height: 28px; max-height: clamp(28px, 8dvh, 40px); }
+  .composer-state { padding: 1px 7px; font-size: 10.5px; line-height: 1.25; }
+  /* 附件态在 360 高视口还要再多让几像素：附件条压到 20px、状态行按 10px/1.25 收，
+     两行加起来仍可读，换来的是消息区别被挤到 150px 以下。 */
+  .attach-list { max-height: clamp(20px, 5.5dvh, 30px); }
+  .attach-card { padding: 1px 20px 1px 3px; }
+  .attach-card img, .attach-file-ico { width: 20px; height: 20px; }
+  .composer .toolbtn.icon-only { width: 30px; height: 30px; flex-basis: 30px; }
+  .composer .model-pick, .composer .cap-btn { height: 30px; }
+  .composer .sendbtn { width: 34px; height: 34px; }
+  .composer .sendbtn svg { width: 16px; height: 16px; }
+}
+
 /* 深色统一走语义 token；只补弹层边界，不重写颜色。 */
 html[data-theme="dark"] .cap-menu { border-color: var(--ui-border); }
 html[data-theme="dark"] .model-pick,

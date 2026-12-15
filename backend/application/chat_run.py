@@ -74,6 +74,17 @@ PROCESS_STARTED_AT = time.time()
 _FILTERED_FINISH_REASONS = {"content_filter", "safety"}
 _LENGTH_FINISH_REASONS = {"length", "max_tokens", "token_limit"}
 
+# 协议级「流怎么结束的」标签：完整收到 [DONE]、只收到 finish_reason、
+# 两者都没收到就断流，以及连接层四种失败。前端按这个标签决定提示语，
+# 不再用「服务端错误」一把覆盖所有缺 [DONE] 的情况。
+STREAM_END_COMPLETE = "complete"
+STREAM_END_FINISH_WITHOUT_DONE = "finish_without_done"
+STREAM_END_EOF_WITHOUT_DONE = "eof_without_done"
+STREAM_END_STOPPED = "stopped"
+STREAM_END_TIMEOUT = "timeout"
+STREAM_END_ABORTED = "aborted"
+STREAM_END_SERVER_ERROR = "server_error"
+
 
 def resolve_terminal_state(*, status: str, content: str, reasoning: str,
                            finish_reason: str, stream_complete: bool) -> tuple[str, str, bool]:
@@ -101,6 +112,31 @@ def resolve_terminal_state(*, status: str, content: str, reasoning: str,
     if not stream_complete:
         return "ok", "", True
     return "ok", "", False
+
+
+def stream_end_label(*, saw_done: bool, finish_reason: str, status: str,
+                     error_code: str = "", failed: bool = False) -> str:
+    """把「流是怎么结束的」记成一个协议级标签，供前端与审计区分终态。
+
+    缺 ``[DONE]`` 不是一种终态，而是三种不同事实之一：上游给了 finish_reason
+    后收尾（内容可信、协议收尾缺失）、上游没给 finish_reason 就断（内容可能不完整）、
+    上游异常关闭/超时（连接层面失败）。把三者混成一个「服务端错误」或混成一个
+    「已完成」都是错的，所以这里显式标注，由上层按真实事实展示。
+    """
+    if status == "stopped":
+        return STREAM_END_STOPPED
+    if failed:
+        code = str(error_code or "")
+        if code == stream_errors.UPSTREAM_TIMEOUT:
+            return STREAM_END_TIMEOUT
+        if code in (stream_errors.UPSTREAM_NETWORK, stream_errors.UPSTREAM_INTERRUPTED):
+            return STREAM_END_ABORTED
+        return STREAM_END_SERVER_ERROR
+    if saw_done:
+        return STREAM_END_COMPLETE
+    if (finish_reason or "").strip():
+        return STREAM_END_FINISH_WITHOUT_DONE
+    return STREAM_END_EOF_WITHOUT_DONE
 
 
 def _node_headers(candidate: dict) -> dict[str, str]:
@@ -981,6 +1017,10 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
         stream_complete = False
         truncated = False
         error_code = ""
+        stream_end = ""
+        # 只有“连接层抛异常”才算传输失败；空正文、内容过滤这类内容级判定
+        # 仍然属于“流正常结束但没有可用结果”，不能被标成服务端错误。
+        transport_failed = False
 
         async def checkpoint_assistant() -> None:
             """生成中把已收到的正文写进 running 占位行，刷新后能看到部分内容。"""
@@ -1022,6 +1062,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                     if item.get("model") and item.get("base"):
                         targets.append(item)
                 errors: list[str] = []
+                failed_excs: list[BaseException] = []
                 timeout = httpx.Timeout(connect=10, read=_stream_idle_seconds(), write=10, pool=10)
                 for idx, target in enumerate(targets):
                     tbase = str(target.get("base") or "").rstrip("/")
@@ -1093,6 +1134,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                         except Exception as exc:
                             if visible:
                                 raise stream_errors.StreamInterrupt(f"上游 {who}", exc)
+                            failed_excs.append(exc)
                             if isinstance(exc, httpx.TimeoutException):
                                 errors.append(_idle_timeout_error(who))
                             else:
@@ -1102,7 +1144,13 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                     if move_on:
                         continue
                 if errors:
-                    raise RuntimeError("所有候选模型都失败：" + "；".join(errors[-3:]))
+                    failure = RuntimeError("所有候选模型都失败：" + "；".join(errors[-3:]))
+                    # 失败原因在多次尝试里被折叠成一句话时，别把错误码也一起丢掉：
+                    # 只有底层异常类型能作证时才带码，认不出来仍保持“未分类”。
+                    code = stream_errors.classify_stream_failures(failed_excs)
+                    if code:
+                        failure.code = code  # type: ignore[attr-defined]
+                    raise failure
                 return
 
             attempts = pool_candidates[:max(
@@ -1424,6 +1472,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                 data = line[5:].strip()
                 if data == "[DONE]":
                     saw_done = True
+                    # 重复的结束标记一律幂等：第二个 [DONE] 不会再改变终态。
                     break
                 try:
                     obj = json.loads(data)
@@ -1492,12 +1541,18 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                 if terminal_error:
                     err = terminal_error
                     yield f"data: {json.dumps({'type':'error','message':err,'code':'terminal_error'}, ensure_ascii=False)}\n\n".encode()
+            stream_end = stream_end_label(
+                saw_done=saw_done or stream_complete, finish_reason=finish_reason,
+                status=status, error_code=error_code,
+                failed=transport_failed and status not in ("ok", "stopped"))
         except asyncio.CancelledError:
             err = "stopped"
             status = "stopped"
+            stream_end = STREAM_END_STOPPED
         except Exception as e:
             err = str(e)[:500]
             status = "error"
+            transport_failed = True
             error_code = str(getattr(e, "code", "") or "")
             if not error_code and isinstance(e, (httpx.HTTPError, OSError)):
                 # Agent 路径的流异常没有包一层 StreamInterrupt，这里补同样的分类与脱敏，
@@ -1567,6 +1622,10 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                 if terminal_error:
                     err = terminal_error
                     error_code = error_code or "terminal_error"
+            stream_end = stream_end_label(
+                saw_done=saw_done or stream_complete, finish_reason=finish_reason,
+                status=status, error_code=error_code,
+                failed=transport_failed and status not in ("ok", "stopped"))
         finally:
             # 请求取消时收尾任务可能还没被调度就被 anyio 取消（刷新尤其常见）。
             # 先在当前栈里同步落一次快照，保证 running 占位行不会永久停在 running。
@@ -1631,6 +1690,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                             "finish_reason": finish_reason or None,
                             "truncated": bool(truncated),
                             "stream_complete": bool(stream_complete),
+                            "stream_end": stream_end or None,
                             "kb": extra.get("kb", []), "trace_id": ctx["trace_id"],
                             "provider": decision["provider"], "web": extra.get("web") or None,
                             "agent": ({"id": agent["id"], "name": agent["name"],
@@ -1752,7 +1812,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                     await logbus.put(event)
                 except Exception:
                     log.exception("写请求日志失败")
-                return f"data: {json.dumps({'type':'done','message_id':msg_id,'status':final_status,'stopped':final_status=='stopped','error':err or persist_error or None,'error_code':error_code or None,'persist_error':persist_error or None,'chars':len(full),'finish_reason':finish_reason or None,'truncated':bool(truncated),'stream_complete':bool(stream_complete),'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':elapsed_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':tool_rounds,'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
+                return f"data: {json.dumps({'type':'done','message_id':msg_id,'status':final_status,'stopped':final_status=='stopped','error':err or persist_error or None,'error_code':error_code or None,'persist_error':persist_error or None,'chars':len(full),'finish_reason':finish_reason or None,'truncated':bool(truncated),'stream_complete':bool(stream_complete),'stream_end':stream_end or None,'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':elapsed_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':tool_rounds,'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
 
             async def finalize_stream() -> bytes:
                 """单飞租约和并发名额必须覆盖助手消息真正落库，不能在收尾前提前放锁。"""

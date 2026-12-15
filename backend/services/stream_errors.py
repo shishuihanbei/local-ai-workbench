@@ -55,6 +55,25 @@ def classify_stream_failure(exc: BaseException) -> str:
     return UPSTREAM_INTERRUPTED
 
 
+def classify_stream_failures(excs: "list[BaseException] | None") -> str:
+    """把多次尝试里攒下来的异常归纳成一个错误码；没有传输层证据就返回空串。
+
+    用途：所有候选地址都失败时，外层只能抛一句“都失败”，如果不把底层异常
+    带上来，前端就只能显示笼统的“服务端错误”。这里只按异常类型取证：
+    全是超时才叫超时，出现传输层错误才叫网络，其余一律不猜。
+    """
+    items = [e for e in (excs or []) if isinstance(e, BaseException)]
+    if not items:
+        return ""
+    codes = [classify_stream_failure(e) for e in items]
+    if all(c == UPSTREAM_TIMEOUT for c in codes):
+        return UPSTREAM_TIMEOUT
+    for code in (UPSTREAM_NETWORK, UPSTREAM_TIMEOUT, UPSTREAM_SERVER):
+        if code in codes:
+            return code
+    return ""
+
+
 def describe_interrupt(who: str, exc: BaseException) -> str:
     """拼一句人能看懂、又不泄露内部信息的说明。"""
     code = classify_stream_failure(exc)
