@@ -22,7 +22,7 @@ from ..errors import QUOTA_EXCEEDED, APIError
 from ..services import (access, admission, attachments, cluster, collab, custom_tools,
                         docgen, kb, library, llama, mcp_client, memory, model_fit,
                         model_usage, moderation, presets, prompts, quota, routing,
-                        skills, upstream, websearch)
+                        skills, stream_errors, upstream, websearch)
 from ..services import agent as agent_runtime
 from ..services import agent_semi, assist
 from . import run_guard
@@ -980,6 +980,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
         saw_done = False
         stream_complete = False
         truncated = False
+        error_code = ""
 
         async def checkpoint_assistant() -> None:
             """生成中把已收到的正文写进 running 占位行，刷新后能看到部分内容。"""
@@ -1091,7 +1092,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                             raise
                         except Exception as exc:
                             if visible:
-                                raise RuntimeError(f"上游 {who} 中断：{str(exc)[:160]}")
+                                raise stream_errors.StreamInterrupt(f"上游 {who}", exc)
                             if isinstance(exc, httpx.TimeoutException):
                                 errors.append(_idle_timeout_error(who))
                             else:
@@ -1143,7 +1144,8 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                     hung = isinstance(exc, httpx.TimeoutException)
                     if visible:
                         await cluster.record_failure(candidate["node_id"], str(exc), timeout=hung)
-                        raise RuntimeError(f"上游 {candidate['node_name']} 中断：{str(exc)[:160]}")
+                        raise stream_errors.StreamInterrupt(
+                            f"上游 {candidate['node_name']}", exc)
                     # 卡死的节点起步冷却 5 分钟：别让下一条消息又等满 180 秒。
                     await cluster.record_failure(candidate["node_id"], str(exc), timeout=hung)
                     if hung:
@@ -1496,6 +1498,12 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
         except Exception as e:
             err = str(e)[:500]
             status = "error"
+            error_code = str(getattr(e, "code", "") or "")
+            if not error_code and isinstance(e, (httpx.HTTPError, OSError)):
+                # Agent 路径的流异常没有包一层 StreamInterrupt，这里补同样的分类与脱敏，
+                # 保证两条路径的 done.error_code 与文案口径一致。
+                error_code = stream_errors.classify_stream_failure(e)
+                err = stream_errors.describe_interrupt("上游", e)
             fallback_reason = ""
             if (assist_target and not content_buf and not mod_blocked
                     and body.assist is not False):
@@ -1530,6 +1538,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                         usage = res.get("usage") or {}
                         status = "ok"
                         err = ""
+                        error_code = ""
                         finish_reason = "stop"
                         stream_complete = True
                         ptok = int(usage.get("prompt_tokens") or 0) or len(prompt_text) // 2
@@ -1547,7 +1556,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                     err = f"{err}；云端补强失败：{str(e2)[:160]}"
             if fallback_reason and fallback_reason != "本地调用失败，云端补强" and "云端补强失败" not in err:
                 err = f"{err}（{fallback_reason}）"
-            yield f"data: {json.dumps({'type':'error','message':err}, ensure_ascii=False)}\n\n".encode()
+            yield f"data: {json.dumps({'type':'error','message':err,'code':error_code}, ensure_ascii=False)}\n\n".encode()
             if status == "ok":
                 if not use_agent:
                     stream_complete = saw_done
@@ -1557,6 +1566,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                     stream_complete=stream_complete)
                 if terminal_error:
                     err = terminal_error
+                    error_code = error_code or "terminal_error"
         finally:
             # 请求取消时收尾任务可能还没被调度就被 anyio 取消（刷新尤其常见）。
             # 先在当前栈里同步落一次快照，保证 running 占位行不会永久停在 running。
@@ -1571,6 +1581,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                              "stopped": status in ("stopped", "ok"),
                              "status": "stopped" if status == "ok" else status,
                              "error": (err or None) if status != "ok" else "stopped",
+                             "error_code": (error_code or None) if status != "ok" else None,
                              "trace_id": ctx["trace_id"],
                              "provider": decision["provider"],
                              "agent_mode": bool(use_agent),
@@ -1616,6 +1627,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                 if full or reason or status in ("stopped", "error", "moderation_blocked") or running_msg_id:
                     meta = {"model": model_name, "stopped": final_status == "stopped",
                             "status": final_status, "error": err or None,
+                            "error_code": error_code or None,
                             "finish_reason": finish_reason or None,
                             "truncated": bool(truncated),
                             "stream_complete": bool(stream_complete),
@@ -1740,7 +1752,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                     await logbus.put(event)
                 except Exception:
                     log.exception("写请求日志失败")
-                return f"data: {json.dumps({'type':'done','message_id':msg_id,'status':final_status,'stopped':final_status=='stopped','error':err or persist_error or None,'persist_error':persist_error or None,'chars':len(full),'finish_reason':finish_reason or None,'truncated':bool(truncated),'stream_complete':bool(stream_complete),'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':elapsed_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':tool_rounds,'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
+                return f"data: {json.dumps({'type':'done','message_id':msg_id,'status':final_status,'stopped':final_status=='stopped','error':err or persist_error or None,'error_code':error_code or None,'persist_error':persist_error or None,'chars':len(full),'finish_reason':finish_reason or None,'truncated':bool(truncated),'stream_complete':bool(stream_complete),'trace_id':ctx['trace_id'],'ttft_ms':ttft_ms,'total_ms':elapsed_ms,'tokens':ptok+ctok,'tokens_in':ptok,'tokens_out':ctok,'tool_rounds':tool_rounds,'files':files,'file_error':file_error or None,'summary':display if files else ''}, ensure_ascii=False)}\n\n".encode()
 
             async def finalize_stream() -> bytes:
                 """单飞租约和并发名额必须覆盖助手消息真正落库，不能在收尾前提前放锁。"""

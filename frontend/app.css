@@ -432,10 +432,14 @@ html[data-theme="dark"] .avatar { background: linear-gradient(145deg, #253157, #
 .msg-user .bubble {
   max-width: min(78%, 700px); padding: 12px 15px;
   border-radius: 16px 16px 5px 16px;
-  background: linear-gradient(140deg, var(--brand), var(--brand-2)); color: #fff;
+  /* 白字要压在 4.5:1 上：--brand-2 (#6678EE) 对白字只有 3.83:1，
+     所以气泡渐变改用更深的 #5A68D8（4.77:1），不动其它地方的品牌色。 */
+  background: linear-gradient(140deg, var(--brand), #5A68D8); color: #fff;
   font-size: var(--chat-font); line-height: 1.7; white-space: pre-wrap; word-break: break-word;
 }
-.msg-user .bubble .msg-text { white-space: pre-wrap; }
+/* .msg-text 自带 color: var(--text)，会盖掉气泡的白字，必须显式继承 */
+.msg-user .bubble .msg-text { white-space: pre-wrap; color: inherit; }
+.msg-user .bubble a { color: inherit; }
 .msg-skill {
   display: inline-flex; align-items: center; gap: 4px; margin-bottom: 7px; padding: 3px 8px;
   border-radius: 999px; background: rgba(255,255,255,.18); font-size: 11.5px; font-weight: 600;
@@ -663,7 +667,8 @@ html[data-theme="dark"] .avatar { background: linear-gradient(145deg, #253157, #
 .msg-actions button:hover { background: var(--panel-soft); color: var(--text-2); }
 .msg-actions svg { width: 13px; height: 13px; }
 .msg-actions button.active { background: var(--brand-soft); color: var(--brand-ink); font-weight: 600; }
-.msg-meta { margin: 5px 0 0; color: var(--muted); font-size: 11.5px; opacity: .85; }
+.msg-meta { margin: 5px 0 0; color: var(--muted); font-size: 11.5px; }
+/* 原来这里还有 opacity: .85，把 --muted 压到 3.5:1（浅色主题），不满足 AA，去掉 */
 @media (hover: none) { .msg-actions { opacity: .55; } }
 .kb-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .kb-tags span { padding: 2px 7px; border-radius: 6px; background: var(--brand-soft); color: var(--brand-ink); font-size: 11.5px; }

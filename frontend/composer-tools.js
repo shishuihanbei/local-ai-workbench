@@ -371,11 +371,18 @@
    }
  }
 
+ function ctStopVoice() {
+   /* 停止并复位。页面隐藏/切走时必须调用：否则识别继续跑，麦克风一直处于使用状态。 */
+   if (!CT_ASR) return;
+   const rec = CT_ASR;
+   CT_ASR = null;
+   try { rec.stop(); } catch {}
+   ctSetMicState(false);
+ }
+
  function ctToggleVoice() {
    if (CT_ASR) {
-     try { CT_ASR.stop(); } catch {}
-     CT_ASR = null;
-     ctSetMicState(false);
+     ctStopVoice();
      return;
    }
    ctStartVoice();
@@ -417,8 +424,9 @@
      closeComposerPop();
    });
 
-   window.addEventListener("pagehide", saveComposerDraft);
+   window.addEventListener("pagehide", () => { ctStopVoice(); saveComposerDraft(); });
    document.addEventListener("visibilitychange", () => {
-     if (document.visibilityState === "hidden") saveComposerDraft();
+     /* 切到后台就停止识别：不占麦克风、不把后台噪音继续转成文字。 */
+     if (document.visibilityState === "hidden") { ctStopVoice(); saveComposerDraft(); }
    });
  }
