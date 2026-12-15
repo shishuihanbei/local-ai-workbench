@@ -255,6 +255,8 @@
             tool_rounds: meta.tool_rounds || 0,
             tokens: m.tokens || 0,
             status: meta.status || (meta.stopped ? "stopped" : "done"),
+            truncated: !!meta.truncated || String(meta.finish_reason || "") === "length",
+            finish_reason: meta.finish_reason || "",
             actions: true,
           });
         }
