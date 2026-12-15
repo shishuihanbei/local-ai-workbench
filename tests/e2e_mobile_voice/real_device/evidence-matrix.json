@@ -1,0 +1,110 @@
+{
+  "generated_for": "UI-04-08 任务 D：真实语音验收准备",
+  "generated_at": "2026-12-15",
+  "repo": "shishuihanbei/local-ai-workbench",
+  "status_vocabulary": ["PASS", "FAIL", "SKIPPED", "BLOCKED", "NOT_RUN", "NOT_TESTED"],
+  "rule": "BLOCKED / NOT_RUN / NOT_TESTED / SKIPPED 一律不得计入 PASS；PASS 必须附可复核证据路径。",
+  "implementation_facts": {
+    "frontend_speech_api": {
+      "file": "frontend/composer-tools.js",
+      "symbols": ["window.SpeechRecognition || window.webkitSpeechRecognition"],
+      "lang": "zh-CN",
+      "interim_results": true,
+      "continuous": false,
+      "release_paths": ["pagehide", "visibilitychange:hidden", "ctStopVoice()"],
+      "error_paths": ["not-allowed", "service-not-allowed", "no-speech"]
+    },
+    "frontend_media_capture": {
+      "uses_get_user_media": false,
+      "uses_media_recorder": false,
+      "uploads_audio": false,
+      "note": "前端没有音频上传路径，语音只走浏览器 Web Speech API，音频不出本机浏览器进程。"
+    },
+    "backend_transcription": {
+      "exists": false,
+      "searched": ["backend/routes/*.py", "backend/services/*.py"],
+      "note": "backend/services/tts.py 是语音合成；仓库中不存在 ASR / transcribe / whisper 路由，因此没有可测的服务端真实转写。"
+    }
+  },
+  "evidence_matrix": [
+    {
+      "id": "sim-device-layout",
+      "label": "移动端布局与横屏专项",
+      "device_mode": "SIMULATED_DEVICE",
+      "microphone_mode": "NOT_TESTED",
+      "service_mode": "NONE",
+      "status": "PASS",
+      "evidence": [
+        "tests/e2e_mobile_voice/test_ui04_07_landscape_layout.py",
+        "tests/e2e_mobile_voice/test_ui04_08_landscape_breakdown.py",
+        "reports/mobile-voice/ui0408-landscape-breakdown.json"
+      ],
+      "limitations": ["Playwright Chromium 视口模拟，不是真机", "safe-area 恒为 0，只用等效 padding 验证"]
+    },
+    {
+      "id": "sim-mic-state-machine",
+      "label": "语音状态机 / 权限 / 取消 / 页面隐藏 / 资源释放",
+      "device_mode": "SIMULATED_DEVICE",
+      "microphone_mode": "SIMULATED_MICROPHONE",
+      "service_mode": "STUB_ENGINE_OR_REAL_BROWSER_ENGINE",
+      "status": "PASS",
+      "evidence": [
+        "tests/e2e_mobile_voice/test_voice_states.py",
+        "tests/e2e_mobile_voice/test_voice_permissions.py",
+        "tests/e2e_mobile_voice/test_resource_release.py",
+        "tests/e2e_mobile_voice/test_simulated_microphone.py"
+      ],
+      "limitations": [
+        "虚拟音频设备 + 自备 WAV，不是真麦",
+        "permissions 由 --use-fake-ui-for-media-stream 自动放行，不是用户授权流程",
+        "STUB_ENGINE 只验证前端状态机与文案"
+      ]
+    },
+    {
+      "id": "real-device",
+      "label": "iOS Safari / Android Chrome 真机布局与语音",
+      "device_mode": "REAL_DEVICE",
+      "microphone_mode": "REAL_MICROPHONE",
+      "service_mode": "REAL_SERVICE",
+      "status": "NOT_RUN",
+      "status_code": "NOT_RUN_NO_REAL_DEVICE",
+      "evidence": [],
+      "blocking_precondition": "需要一台可连接的 iOS/Android 真机，并能通过 USB/ADB 或 Safari Web Inspector 控制。本机没有设备接入。",
+      "how_to_unblock": "按 real_device/README.md 第 2 节接入真机后运行 collect_evidence.py，逐项填写该文件生成的模板。"
+    },
+    {
+      "id": "real-microphone",
+      "label": "物理麦克风采集 + 浏览器识别",
+      "device_mode": "REAL_DEVICE",
+      "microphone_mode": "REAL_MICROPHONE",
+      "service_mode": "REAL_BROWSER_ENGINE",
+      "status": "NOT_RUN",
+      "status_code": "NOT_RUN_NO_REAL_MICROPHONE",
+      "evidence": [],
+      "blocking_precondition": "需要带物理麦克风的真机与真实用户授权；本机无物理输入设备，Chromium 只能用虚拟音频。",
+      "how_to_unblock": "真机上手动授权麦克风后说一句中文，确认 #messageInput 出现文字，并截图 + 导出 console 日志。"
+    },
+    {
+      "id": "real-service-transcription",
+      "label": "服务端真实转写（ASR）",
+      "device_mode": "REAL_DEVICE",
+      "microphone_mode": "REAL_MICROPHONE",
+      "service_mode": "REAL_SERVICE",
+      "status": "BLOCKED",
+      "status_code": "BLOCKED_NO_SERVER_ASR",
+      "evidence": [],
+      "blocking_precondition": "仓库内不存在任何服务端转写接口（无 /transcribe、无 ASR provider、无模型与密钥），因此没有可执行的真实转写目标。",
+      "how_to_unblock": "先实现服务端转写接口（含鉴权、审计、配额、密钥管理）并补确定性测试，再由本目录脚本跑真实服务验收。不得用浏览器识别结果冒充服务端转写。"
+    }
+  ],
+  "pending_real_device_checklist": [
+    "真机竖屏三个基准视口（390×844 / 360×800 / 320×568）高度实测",
+    "真机横屏四个视口（844×390 / 852×393 / 800×360 / 932×430）Composer 占比与消息区高度",
+    "真机软键盘弹出/收起时 visualViewport 高度与 Composer 位置",
+    "真机刘海 / 手势条 safe-area 是否产生空白或遮挡",
+    "真机语音授权弹窗文案与拒绝后恢复路径",
+    "真机说话→文字注入 #messageInput→可发送",
+    "真机切到后台 / 息屏后识别实例是否停止、回来是否恢复",
+    "真机弱网/断网下 SSE 终态与 error_code（对应 UI-04-08 的 stream_end 分类）"
+  ]
+}
