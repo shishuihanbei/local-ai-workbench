@@ -86,6 +86,12 @@
     if (opts.web) renderWebTags(row, opts.web);
     if (opts.files && opts.files.length) renderFiles(row, opts.files);
     if (opts.actions) renderActions(row, opts.content || "", opts);
+    if (opts.truncated && !(opts.files && opts.files.length)) {
+      const note = document.createElement("div");
+      note.className = "file-note";
+      note.textContent = "回答因长度限制被截断，内容可能不完整；可以点“继续”接着写。";
+      $(".body", row).appendChild(note);
+    }
     if (!opts.streaming) finishAssistantThinking(row, { seconds: 0 });
     $("#messages").appendChild(row);
     scrollBottom(true);
@@ -757,6 +763,9 @@
     if (status === "running") parts.push("上次生成未完成 · 已保存部分内容");
     else if (status === "stopped") parts.push("已停止");
     else if (status === "error") parts.push("生成失败");
+    if (opts.truncated || String(opts.finish_reason || "") === "length") {
+      parts.push("回答已截断");
+    }
     if (!parts.length) return;
     const line = document.createElement("div");
     line.className = "msg-meta";

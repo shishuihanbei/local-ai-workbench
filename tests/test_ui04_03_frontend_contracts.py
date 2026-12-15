@@ -51,3 +51,12 @@ def test_retry_and_regenerate_respect_sending_gate():
     text = _text()
     assert text.count("if (S.stream || S.sending)") >= 3
     assert text.count('if (S.stream || S.sending) return toast("正在生成，请稍候")') >= 2
+
+
+def test_persisted_truncated_answer_keeps_visible_warning():
+    conv = (ROOT / "frontend" / "conversations.js").read_text(encoding="utf-8")
+    messages = (ROOT / "frontend" / "messages.js").read_text(encoding="utf-8")
+    assert 'truncated: !!meta.truncated || String(meta.finish_reason || "") === "length"' in conv
+    assert "opts.truncated" in messages
+    assert "回答因长度限制被截断" in messages
+    assert "回答已截断" in messages
