@@ -1552,8 +1552,12 @@ html[data-theme="dark"] .mention-chip { background: color-mix(in srgb, var(--bra
   .composer-foot { display: none; }
   .composer { padding: 5px 10px 4px; }
   .composer textarea { min-height: 28px; max-height: clamp(28px, 8dvh, 40px); }
-  .attach-list { max-height: clamp(22px, 6dvh, 34px); }
-  .composer-state { padding: 1px 7px; font-size: 10.5px; }
+  .composer-state { padding: 1px 7px; font-size: 10.5px; line-height: 1.25; }
+  /* 附件态在 360 高视口还要再多让几像素：附件条压到 20px、状态行按 10px/1.25 收，
+     两行加起来仍可读，换来的是消息区别被挤到 150px 以下。 */
+  .attach-list { max-height: clamp(20px, 5.5dvh, 30px); }
+  .attach-card { padding: 1px 20px 1px 3px; }
+  .attach-card img, .attach-file-ico { width: 20px; height: 20px; }
   .composer .toolbtn.icon-only { width: 30px; height: 30px; flex-basis: 30px; }
   .composer .model-pick, .composer .cap-btn { height: 30px; }
   .composer .sendbtn { width: 34px; height: 34px; }
