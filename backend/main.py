@@ -450,6 +450,9 @@ async def meta():
             "max_bytes": ts.max_bytes,
             "max_seconds": ts.max_seconds,
             "default_language": ts.default_language,
+            # 只暴露供应商名称与是否真实供应商（UI-04-10），不含地址/密钥
+            "provider": ts.provider or "unknown",
+            "real_provider": bool(_tp.provider_info(ts)["real"]),
         },
     }
 
