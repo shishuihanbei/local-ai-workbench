@@ -323,6 +323,7 @@
  var CT_ASR = null;
  var CT_VOICE_EPOCH = 0;
  var CT_VOICE_PENDING = false;
+ var CT_VOICE_PENDING_EPOCH = 0;
  var CT_TRANSCRIBE_META = null;
  var CT_VOICE_MAX_WAIT_MS = 60000;
 
@@ -363,6 +364,38 @@
    for (const track of stream.getTracks()) { try { track.stop(); } catch {} }
  }
 
+ /* 语音错误码：写在 #micBtn[data-voice-error]，成功启动时清空，便于自动化与诊断区分失败原因。 */
+ function ctSetVoiceError(code) {
+   const btn = $("#micBtn");
+   if (!btn) return;
+   if (code) btn.dataset.voiceError = code;
+   else btn.removeAttribute("data-voice-error");
+ }
+
+ /* 把 getUserMedia / DOMException 的 name 映射成「独立错误码 + 面向用户的中文」。
+    NotAllowedError（权限拒绝）、NotFoundError（无采集设备）、NotSupportedError（环境不支持）、
+    NotReadableError（设备被占用/硬件读取失败）、AbortError（启动被中断）各自单独归类，
+    不再笼统合并成「没有可用设备或被浏览器禁用」。 */
+ function ctGumErrorInfo(err) {
+   const name = (err && err.name) || "";
+   if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") {
+     return { code: "mic_permission_denied", message: "需要麦克风权限：请在浏览器地址栏允许使用麦克风" };
+   }
+   if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+     return { code: "mic_not_found", message: "无法使用麦克风：未检测到可用的采集设备" };
+   }
+   if (name === "NotReadableError" || name === "TrackStartError") {
+     return { code: "mic_unreadable", message: "无法使用麦克风：设备被占用或硬件读取失败" };
+   }
+   if (name === "NotSupportedError") {
+     return { code: "mic_unsupported", message: "无法使用麦克风：当前浏览器或环境不支持麦克风录音" };
+   }
+   if (name === "AbortError") {
+     return { code: "mic_aborted", message: "无法使用麦克风：录音启动被中断，请重试" };
+   }
+   return { code: "mic_unknown", message: "麦克风打开失败：" + (name || "未知错误") };
+ }
+
  function ctRecorderOptions() {
    const MR = window.MediaRecorder;
    if (!MR || typeof MR.isTypeSupported !== "function") return {};
@@ -376,7 +409,8 @@
    const btn = $("#micBtn");
    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
    if (!SR) { ctStartVoiceFallback(); return; }
-   CT_VOICE_EPOCH++;
+   const epoch = ++CT_VOICE_EPOCH;
+   const cid = S.cid;
    const el = $("#messageInput");
    /* base 是原文，用来在没听到内容/出错时原样回滚；committed 是「原文 + 一个空格」，
       避免新说的话粘在已有文字后面。两者分开，回滚才不会把多余空格留在草稿里。 */
@@ -385,11 +419,26 @@
    let got = false;
    let rec;
    try { rec = new SR(); } catch { toast("语音输入初始化失败"); return; }
+   /* 旧识别的异步回调（onresult/onerror/onend）在停止、切换会话或重新开始识别后
+      仍可能到达：必须同时校验实例身份、epoch 与会话 id，过期回调不得产生任何副作用。 */
+   const isCurrentTask = () => CT_ASR === rec && epoch === CT_VOICE_EPOCH && S.cid === cid;
+   /* 结束/取消当前识别会话的 UI 收尾：只有仍属于同一会话时才写输入框/草稿，
+     避免切换会话后旧任务污染新会话。 */
+   const finishTask = () => {
+     CT_ASR = null;
+     ctSetMicState(false);
+     if (S.cid !== cid) return;
+     if (got) { saveComposerDraft(); el.focus(); } else { el.value = base; autoResizeInput(); }
+   };
+   /* 供 ctStopVoice 在作废旧任务后同步收尾：浏览器 onend 可能异步到达，
+     若只等 onend 会在 M-1 守卫下被丢弃，导致临时识别文本残留在输入框。 */
+   rec.__ctFinish = finishTask;
    rec.lang = "zh-CN";
    rec.interimResults = true;
    rec.continuous = false;
    rec.maxAlternatives = 1;
    rec.onresult = (ev) => {
+     if (!isCurrentTask()) return;
      let interim = "";
      for (let i = ev.resultIndex; i < ev.results.length; i++) {
        const res = ev.results[i];
@@ -400,15 +449,15 @@
      autoResizeInput();
    };
    rec.onerror = (ev) => {
+     if (!isCurrentTask()) return;
      const reason = ev.error === "not-allowed" || ev.error === "service-not-allowed"
        ? "需要麦克风权限：请在浏览器地址栏允许使用麦克风"
        : ev.error === "no-speech" ? "没听到声音，再点一次试试" : ("语音识别失败：" + ev.error);
      toast(reason);
    };
    rec.onend = () => {
-     CT_ASR = null;
-     ctSetMicState(false);
-     if (got) { saveComposerDraft(); el.focus(); } else { el.value = base; autoResizeInput(); }
+     if (!isCurrentTask()) return;
+     finishTask();
    };
    CT_ASR = rec;
    try {
@@ -423,14 +472,18 @@
 
  function ctStopVoice() {
    /* 停止并复位。页面隐藏/切走时必须调用：否则识别继续跑，麦克风一直处于使用状态。
-      服务端转写会话在这里按「取消」处理：不上传半截音频，直接释放麦克风与请求。 */
+      服务端转写会话在这里按「取消」处理：不上传半截音频，直接释放麦克风与请求。
+      CT_VOICE_EPOCH 无条件递增：即使语音还没建立（正在等 /api/meta 或 getUserMedia），
+      也要让正在进行的异步启动流程失效，避免页面隐藏/会话切换后又把麦克风打开。 */
+   if (CT_VOICE_PENDING) CT_VOICE_PENDING = false;
+   CT_VOICE_EPOCH++;
    if (!CT_ASR) return;
    const rec = CT_ASR;
    CT_ASR = null;
-   CT_VOICE_EPOCH++;
    if (rec && rec.kind === "server") { ctServerAbort(rec); return; }
    try { rec.stop(); } catch {}
-   ctSetMicState(false);
+   if (typeof rec.__ctFinish === "function") rec.__ctFinish();
+   else ctSetMicState(false);
  }
 
  function ctToggleVoice() {
@@ -446,34 +499,41 @@
  async function ctStartVoiceFallback() {
    if (CT_ASR || CT_VOICE_PENDING) return;
    CT_VOICE_PENDING = true;
+   const epoch = ++CT_VOICE_EPOCH;
+   CT_VOICE_PENDING_EPOCH = epoch;
    try {
      const meta = await ctLoadTranscribeMeta();
-     if (!meta || !meta.enabled) { toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge"); return; }
-     await ctStartServerVoice(meta);
+     if (epoch !== CT_VOICE_EPOCH) return;
+     if (!meta || !meta.enabled) { ctSetVoiceError("server_disabled"); toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge"); return; }
+     await ctStartServerVoice(meta, epoch);
+     if (epoch !== CT_VOICE_EPOCH) return;
    } finally {
-     CT_VOICE_PENDING = false;
+     /* 只清理属于本次启动流程的 pending 标记：若期间被停止又重新开始，
+        新的启动流程有自己的 epoch，旧任务收尾不得把它的 pending 清掉。 */
+     if (CT_VOICE_PENDING_EPOCH === epoch) {
+       CT_VOICE_PENDING = false;
+       CT_VOICE_PENDING_EPOCH = 0;
+     }
    }
  }
 
- async function ctStartServerVoice(meta) {
-   if (CT_ASR) return;
+ async function ctStartServerVoice(meta, startEpoch) {
+   const epoch = typeof startEpoch === "number" ? startEpoch : ++CT_VOICE_EPOCH;
+   if (CT_ASR || epoch !== CT_VOICE_EPOCH) return;
    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function"
        || typeof window.MediaRecorder !== "function") {
+     ctSetVoiceError("mic_unsupported");
      toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge");
      return;
    }
-   const epoch = ++CT_VOICE_EPOCH;
    let stream;
    try {
      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
    } catch (err) {
-     const name = (err && err.name) || "";
-     const denied = name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError";
-     const unavailable = name === "NotFoundError" || name === "NotReadableError"
-       || name === "NotSupportedError" || name === "AbortError";
-     toast(denied ? "需要麦克风权限：请在浏览器地址栏允许使用麦克风"
-       : unavailable ? "无法使用麦克风：没有可用的录音设备或被浏览器禁用"
-       : "麦克风打开失败：" + (name || "未知错误"));
+     if (epoch !== CT_VOICE_EPOCH) return;
+     const info = ctGumErrorInfo(err);
+     ctSetVoiceError(info.code);
+     toast(info.message);
      return;
    }
    if (epoch !== CT_VOICE_EPOCH || CT_ASR) { ctReleaseStream(stream); return; }
@@ -482,6 +542,16 @@
      kind: "server", phase: "recording", epoch, stream, recorder: null, chunks: [],
      abort: null, cancelled: false, base: el ? el.value : "", meta: meta || {},
    };
+   /* 录音过程中设备被拔出/驱动失效：轨道触发 ended，立刻终止并释放本次会话，不再上传半截音频。 */
+   const onTrackEnded = () => {
+     if (session.cancelled || CT_ASR !== session) return;
+     ctServerAbort(session);
+     ctSetVoiceError("mic_lost");
+     toast("麦克风已断开或不可用，请检查设备后重试");
+   };
+   for (const track of (typeof stream.getTracks === "function" ? stream.getTracks() : [])) {
+     try { track.addEventListener("ended", onTrackEnded); } catch {}
+   }
    let rec;
    try {
      rec = new window.MediaRecorder(stream, ctRecorderOptions());
@@ -500,9 +570,13 @@
    };
    rec.onerror = () => {
      if (CT_ASR === session) { CT_ASR = null; }
+     session.cancelled = true;
+     CT_VOICE_EPOCH++;
+     session.chunks = [];
      ctReleaseStream(session.stream);
      session.stream = null;
      ctSetMicState(false);
+     ctSetVoiceError("recorder_error");
      toast("录音失败：" + ((rec.error && rec.error.name) || "未知错误"));
    };
    CT_ASR = session;
@@ -513,9 +587,11 @@
      ctReleaseStream(stream);
      session.stream = null;
      ctSetMicState(false);
+     ctSetVoiceError("recorder_error");
      toast("语音输入启动失败，稍后再试");
      return;
    }
+   ctSetVoiceError("");
    ctSetMicState(true);
    ctSetVoicePhase("recording", "正在录音，再点一次结束并转写");
    toast("正在录音…再点一次结束并转写");
@@ -556,10 +632,11 @@
    session.chunks = [];
    const mime = (session.recorder && session.recorder.mimeType) || "audio/webm";
    const blob = new Blob(chunks, { type: mime });
-   if (!blob.size) { ctServerAbort(session); toast("没听到声音，再点一次试试"); return; }
+   if (!blob.size) { ctServerAbort(session); ctSetVoiceError("empty_audio"); toast("没听到声音，再点一次试试"); return; }
    const meta = session.meta || {};
    if (meta.max_bytes && blob.size > meta.max_bytes) {
      ctServerAbort(session);
+     ctSetVoiceError("too_long");
      toast("录音太长了，请缩短后再试");
      return;
    }
@@ -584,12 +661,14 @@
        if (session.cancelled || session.epoch !== CT_VOICE_EPOCH) { return; }
        const timedOut = err && err.name === "AbortError";
        ctServerAbort(session);
+       ctSetVoiceError(timedOut ? "transcribe_timeout" : "network_error");
        toast(timedOut ? "转写超时，请稍后重试" : "网络异常，转写失败，请检查网络后重试");
        return;
      }
      if (session.cancelled || session.epoch !== CT_VOICE_EPOCH || CT_ASR !== session) return;
      if (!res.ok) {
        ctServerAbort(session);
+       ctSetVoiceError("server_error_" + res.status);
        const msg = (data && typeof data.detail === "string" && data.detail) || "语音转写失败，请稍后再试";
        toast(msg);
        return;
@@ -597,12 +676,14 @@
      if (data && data.simulated) {
        /* 测试桩/模拟结果绝不写进输入框，避免把 stub 包装成真实转写 */
        ctServerAbort(session);
+       ctSetVoiceError("simulated_result");
        toast("转写服务返回的是测试桩结果，未写入输入框");
        return;
      }
      const text = String((data && data.text) || "").trim();
      ctServerAbort(session);
-     if (!text) { toast("没听到声音，再点一次试试"); return; }
+     if (!text) { ctSetVoiceError("empty_result"); toast("没听到声音，再点一次试试"); return; }
+     ctSetVoiceError("");
      if (el) {
        /* 只追加、不覆盖：转写期间用户新输入的内容必须保留 */
        const cur = el.value;

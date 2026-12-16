@@ -46,8 +46,11 @@ def build_template(device_model: str | None, os_version: str | None) -> dict:
             "browser_version": "",
             "viewport": "",
             "dpr": "",
+            "environment_tier": "",
         },
         "modes": matrix.get("evidence_mode_vocabulary", []),
+        "acceptance_tiers": device_matrix.get("acceptance_tiers", {}),
+        "desktop_browsers": device_matrix.get("desktop_browsers", []),
         "device_matrix": {
             "portrait": device_matrix.get("portrait", []),
             "landscape": device_matrix.get("landscape", []),

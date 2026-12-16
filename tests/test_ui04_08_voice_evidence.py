@@ -165,3 +165,72 @@ def test_collector_refuses_without_hardware_confirmation(tmp_path):
         capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert proc.returncode == 2, "缺 --confirm-real-hardware 时必须拒绝执行"
     assert not (tmp_path / "real-device-evidence.template.json").exists()
+
+
+# ---------------------------------------------------------------- UI-04-10 新增契约
+def test_ui04_10_acceptance_tiers_are_distinct(matrix):
+    """自动化浏览器 / 桌面真实设备 / iOS 真机 / Android 真机必须分属不同档位。"""
+    rd = matrix["real_device_matrix"]
+    tiers = rd["acceptance_tiers"]
+    for key in ("browser_automation", "desktop_real_device", "real_ios_safari", "real_android_chrome"):
+        assert key in tiers, f"缺少验收档位 {key}"
+    auto = tiers["browser_automation"]
+    assert auto["device_mode"] == "SIMULATED_DEVICE"
+    assert auto["may_be_called_real_device"] is False
+    assert set(rd["desktop_browsers"]) == {"Chrome", "Edge"}
+    for key in ("desktop_real_device", "real_ios_safari", "real_android_chrome"):
+        assert tiers[key]["device_mode"] == "REAL_DEVICE"
+        assert tiers[key]["status"] != "PASS"
+        assert tiers[key]["status_code"].startswith("NOT_RUN")
+    # 原有两档浏览器口径保持不变
+    assert set(rd["browsers"]) == {"iOS Safari", "Android Chrome"}
+
+
+def test_ui04_10_real_entries_are_not_passed(matrix):
+    ids = {i["id"]: i for i in matrix["evidence_matrix"]}
+    for rid, code in (
+        ("real-device-desktop-chrome-edge", "NOT_RUN_NO_REAL_MICROPHONE"),
+        ("real-ios-safari", "NOT_RUN_NO_REAL_DEVICE"),
+        ("real-android-chrome", "NOT_RUN_NO_REAL_DEVICE"),
+    ):
+        entry = ids.get(rid)
+        assert entry is not None, f"缺少真实设备条目 {rid}"
+        assert entry["device_mode"] == "REAL_DEVICE" and entry["microphone_mode"] == "REAL_MICROPHONE"
+        assert entry["status"] == "NOT_RUN", f"{rid}: 没有真机不得写成 {entry['status']}"
+        assert entry["status_code"] == code
+        assert entry["evidence"] == []
+        assert entry["blocking_precondition"] and entry["how_to_unblock"]
+    assert "real-microphone" in ids and ids["real-microphone"]["status"] == "NOT_RUN"
+
+
+def test_ui04_10_provider_probe_scaffold_is_not_real_service(matrix):
+    ids = {i["id"]: i for i in matrix["evidence_matrix"]}
+    probe = ids["sim-provider-registry-probe"]
+    assert probe["device_mode"] == "SIMULATED_DEVICE" and probe["service_mode"] == "STUB_PROVIDER"
+    assert (ROOT / "scripts" / "real_asr_probe.py").exists()
+    assert (ROOT / "tests" / "test_ui04_10_real_asr.py").exists()
+    assert (ROOT / "docs" / "ui04-10-provider-design.md").exists()
+    real = ids["real-service-transcription"]
+    assert real["service_mode"] == "REAL_SERVICE" and real["status"] == "BLOCKED"
+    facts = matrix["implementation_facts"]["backend_transcription"]
+    assert facts["provider_registry"]["specs"] == ["openai_compatible", "stub"]
+    assert facts["provider_registry"]["real_providers"] == ["openai_compatible"]
+    media = matrix["implementation_facts"]["frontend_media_capture"]
+    assert media["track_ended_handler"] is True
+    assert media["uses_object_url"] is False
+    assert "newChat" in media["conversation_switch_release"]
+    assert media["gum_error_taxonomy"]["NotFoundError|DevicesNotFoundError"] == "mic_not_found"
+    assert "NotSupportedError" in media["gum_error_taxonomy"]
+
+
+def test_ui04_10_collector_template_lists_tiers():
+    proc = subprocess.run([sys.executable, str(COLLECTOR), "--dry-run"],
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout.split("\n\n[dry-run]")[0])
+    assert "desktop_real_device" in payload["acceptance_tiers"]
+    assert "real_ios_safari" in payload["acceptance_tiers"]
+    assert "real_android_chrome" in payload["acceptance_tiers"]
+    assert payload["desktop_browsers"] == ["Chrome", "Edge"]
+    item_ids = {i["id"] for i in payload["items"]}
+    assert {"real-device-desktop-chrome-edge", "real-ios-safari", "real-android-chrome"} <= item_ids

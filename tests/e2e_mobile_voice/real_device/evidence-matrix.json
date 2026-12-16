@@ -1,8 +1,15 @@
 {
-  "generated_for": "UI-04-09：服务端转写接口与真实设备语音验收解锁",
+  "generated_for": "UI-04-10：真实语音链路接入与设备验收准备",
   "generated_at": "2026-12-16",
   "repo": "shishuihanbei/local-ai-workbench",
-  "status_vocabulary": ["PASS", "FAIL", "SKIPPED", "BLOCKED", "NOT_RUN", "NOT_TESTED"],
+  "status_vocabulary": [
+    "PASS",
+    "FAIL",
+    "SKIPPED",
+    "BLOCKED",
+    "NOT_RUN",
+    "NOT_TESTED"
+  ],
   "evidence_mode_vocabulary": [
     "SIMULATED_DEVICE",
     "SIMULATED_MICROPHONE",
@@ -14,12 +21,22 @@
   "implementation_facts": {
     "frontend_speech_api": {
       "file": "frontend/composer-tools.js",
-      "symbols": ["window.SpeechRecognition || window.webkitSpeechRecognition"],
+      "symbols": [
+        "window.SpeechRecognition || window.webkitSpeechRecognition"
+      ],
       "lang": "zh-CN",
       "interim_results": true,
       "continuous": false,
-      "release_paths": ["pagehide", "visibilitychange:hidden", "ctStopVoice()"],
-      "error_paths": ["not-allowed", "service-not-allowed", "no-speech"],
+      "release_paths": [
+        "pagehide",
+        "visibilitychange:hidden",
+        "ctStopVoice()"
+      ],
+      "error_paths": [
+        "not-allowed",
+        "service-not-allowed",
+        "no-speech"
+      ],
       "role": "主路径：SpeechRecognition 存在时行为不变"
     },
     "frontend_media_capture": {
@@ -29,37 +46,109 @@
       "uploads_audio": true,
       "upload_endpoint": "POST /api/transcribe",
       "server_path_gate": "SpeechRecognition 不存在 且 /api/meta 的 transcribe.enabled 为真 且 mediaDevices.getUserMedia 与 MediaRecorder 可用",
-      "symbols": ["ctStartVoiceFallback", "ctStartServerVoice", "ctServerUpload", "ctServerAbort", "ctStopVoice", "ctReleaseStream", "AbortController"],
-      "states": ["recording", "transcribing", "idle"],
+      "symbols": [
+        "ctStartVoiceFallback",
+        "ctStartServerVoice",
+        "ctServerUpload",
+        "ctServerAbort",
+        "ctStopVoice",
+        "ctReleaseStream",
+        "AbortController"
+      ],
+      "states": [
+        "recording",
+        "transcribing",
+        "idle"
+      ],
       "release_paths": [
         "ctServerAbort → recorder.stop() + abortController.abort() + stream.getTracks()[i].stop()",
         "pagehide → ctStopVoice()（服务端会话按取消处理，不上传半截录音）",
-        "visibilitychange:hidden → ctStopVoice()"
+        "visibilitychange:hidden → ctStopVoice()",
+        "track ended（设备拔出/失效）→ ctServerAbort + voice_error=mic_lost",
+        "newChat()/openConversation() → ctStopVoice()（取消录音、中止上传、释放轨道）"
       ],
       "guards": [
         "CT_ASR 单一互斥槽位（Web Speech 与 MediaRecorder 不会同时存在）",
         "CT_VOICE_EPOCH 作废旧会话的异步结果",
         "响应 simulated=true 不写入 #messageInput",
-        "转写结果只追加到当前输入，不覆盖转写期间的新输入"
+        "转写结果只追加到当前输入，不覆盖转写期间的新输入",
+        "重复点击开始由 CT_VOICE_PENDING 拦截，只调用一次 getUserMedia",
+        "getUserMedia 失败按 DOMException.name 细分错误码（mic_permission_denied / mic_not_found / mic_unreadable / mic_unsupported / mic_aborted / mic_unknown）",
+        "空录音（blob.size==0）不上传并提示「没听到声音」，失败后可重新开始录音"
       ],
-      "note": "服务端转写分支只在 SpeechRecognition 不可用时启用；启用后会调用 getUserMedia/MediaRecorder 并把音频上传到 POST /api/transcribe（带 X-CSRF-Token 与 client_request_id）。上传前需服务端开关 transcribe_enabled=true（默认 false）。"
+      "note": "服务端转写分支只在 SpeechRecognition 不可用时启用；启用后会调用 getUserMedia/MediaRecorder 并把音频上传到 POST /api/transcribe（带 X-CSRF-Token 与 client_request_id）。上传前需服务端开关 transcribe_enabled=true（默认 false）。",
+      "gum_error_taxonomy": {
+        "NotAllowedError|SecurityError|PermissionDeniedError": "mic_permission_denied",
+        "NotFoundError|DevicesNotFoundError": "mic_not_found",
+        "NotReadableError|TrackStartError": "mic_unreadable",
+        "NotSupportedError": "mic_unsupported",
+        "AbortError": "mic_aborted",
+        "other": "mic_unknown"
+      },
+      "track_ended_handler": true,
+      "voice_error_dataset": "#micBtn[data-voice-error]",
+      "conversation_switch_release": [
+        "newChat",
+        "openConversation"
+      ],
+      "uses_object_url": false
     },
     "backend_transcription": {
       "exists": true,
-      "routes": ["POST /api/transcribe", "POST /api/transcribe/{request_id}/cancel"],
+      "routes": [
+        "POST /api/transcribe",
+        "POST /api/transcribe/{request_id}/cancel"
+      ],
       "router": "backend/routers/transcribe.py",
-      "services": ["backend/services/transcribe.py", "backend/services/transcribe_provider.py"],
+      "services": [
+        "backend/services/transcribe.py",
+        "backend/services/transcribe_provider.py"
+      ],
       "default_enabled": false,
-      "providers": ["openai_compatible", "stub"],
+      "providers": [
+        "openai_compatible",
+        "stub"
+      ],
       "usage_table": "transcribe_usage（迁移 046）",
       "audit_action": "transcribe",
-      "note": "服务端转写接口与 provider 适配层已实现并经 stub 契约测试；本环境没有配置真实 ASR provider（transcribe_base_url / transcribe_api_key 为空、transcribe_enabled=false），因此 REAL_SERVICE 仍未验证。"
+      "note": "服务端转写接口与 provider 适配层已实现并经 stub 契约测试；UI-04-10 加固了 provider 注册表/配置校验并提供真实供应商探针（scripts/real_asr_probe.py）与 opt-in 测试（tests/test_ui04_10_real_asr.py，默认 SKIPPED）；本环境没有配置真实 ASR provider（transcribe_base_url / transcribe_api_key 为空、transcribe_enabled=false），因此 REAL_SERVICE 仍未验证。",
+      "provider_registry": {
+        "module": "backend/services/transcribe_provider.py",
+        "specs": [
+          "openai_compatible",
+          "stub"
+        ],
+        "real_providers": [
+          "openai_compatible"
+        ],
+        "unknown_provider": "fail closed → ProviderError(unavailable)",
+        "base_url_rules": "仅 http/https；非回环主机必须 https；禁止 userinfo/query/fragment；云端主机（key_required_hosts）缺 key → api_key_missing",
+        "meta_fields": [
+          "provider",
+          "real_provider"
+        ]
+      },
+      "probe": "scripts/real_asr_probe.py",
+      "real_service_tests": "tests/test_ui04_10_real_asr.py",
+      "design_doc": "docs/ui04-10-provider-design.md"
     }
   },
   "real_device_matrix": {
-    "portrait": ["390x844", "360x800", "320x568"],
-    "landscape": ["844x390", "852x393", "932x430", "800x360"],
-    "browsers": ["iOS Safari", "Android Chrome"],
+    "portrait": [
+      "390x844",
+      "360x800",
+      "320x568"
+    ],
+    "landscape": [
+      "844x390",
+      "852x393",
+      "932x430",
+      "800x360"
+    ],
+    "browsers": [
+      "iOS Safari",
+      "Android Chrome"
+    ],
     "required_fields": [
       "device_model",
       "os_version",
@@ -87,9 +176,93 @@
       "SSE 中断",
       "SSE 停止",
       "录音资源释放（MediaStreamTrack 全部 ended）",
-      "横竖屏切换"
+      "横竖屏切换",
+      "桌面 Chrome / Edge 真实设备（物理麦克风）",
+      "麦克风权限拒绝 / 无采集设备 / 设备被占用 / 环境不支持 的独立错误提示",
+      "录音中设备拔出（MediaStreamTrack ended）"
     ],
-    "privacy_rule": "只保存脱敏证据：设备/OS/浏览器版本、视口、DPR、safe-area 观察、权限与录音状态、服务端 request_id、provider 结果是否实际返回、失败原因。禁止记录真实音频或完整转写正文。"
+    "privacy_rule": "只保存脱敏证据：设备/OS/浏览器版本、视口、DPR、safe-area 观察、权限与录音状态、服务端 request_id、provider 结果是否实际返回、失败原因。禁止记录真实音频或完整转写正文。",
+    "desktop_browsers": [
+      "Chrome",
+      "Edge"
+    ],
+    "acceptance_tiers": {
+      "browser_automation": {
+        "label": "自动化浏览器测试（Playwright Chromium 视口模拟）",
+        "device_mode": "SIMULATED_DEVICE",
+        "microphone_mode": "SIMULATED_MICROPHONE",
+        "service_mode": "STUB_HTTP_FULFILL",
+        "may_be_called_real_device": false,
+        "note": "只能证明前端逻辑、状态机与文案；不得写成桌面真实设备 / iOS / Android 真机验收。"
+      },
+      "desktop_real_device": {
+        "label": "桌面真实设备（Windows/macOS + 实体麦克风 + Chrome / Edge）",
+        "device_mode": "REAL_DEVICE",
+        "microphone_mode": "REAL_MICROPHONE",
+        "browsers": [
+          "Chrome",
+          "Edge"
+        ],
+        "requires": [
+          "实体麦克风",
+          "手动授权弹窗",
+          "HTTPS 或 localhost 安全上下文",
+          "可选：真实 ASR provider 配置"
+        ],
+        "status": "NOT_RUN",
+        "status_code": "NOT_RUN_NO_REAL_MICROPHONE"
+      },
+      "real_ios_safari": {
+        "label": "iOS 真机 Safari",
+        "device_mode": "REAL_DEVICE",
+        "microphone_mode": "REAL_MICROPHONE",
+        "browsers": [
+          "iOS Safari"
+        ],
+        "requires": [
+          "iPhone/iPad 真机",
+          "HTTPS（getUserMedia 需安全上下文；局域网 IP http 不可用）",
+          "iOS 14.3+ MediaRecorder（audio/mp4）"
+        ],
+        "status": "NOT_RUN",
+        "status_code": "NOT_RUN_NO_REAL_DEVICE"
+      },
+      "real_android_chrome": {
+        "label": "Android 真机 Chrome",
+        "device_mode": "REAL_DEVICE",
+        "microphone_mode": "REAL_MICROPHONE",
+        "browsers": [
+          "Android Chrome"
+        ],
+        "requires": [
+          "Android 真机",
+          "HTTPS 或 localhost 安全上下文",
+          "Chrome 支持 audio/webm;codecs=opus 或 audio/mp4"
+        ],
+        "status": "NOT_RUN",
+        "status_code": "NOT_RUN_NO_REAL_DEVICE"
+      }
+    },
+    "lifecycle_notes": {
+      "ios_safari": [
+        "getUserMedia 仅在安全上下文（HTTPS）可用；首次调用弹系统权限框，拒绝后需在 设置→Safari→麦克风 恢复",
+        "iOS 14.3+ 支持 MediaRecorder，但 MIME 为 audio/mp4，不支持 audio/webm；前端 ctRecorderOptions 已按 audio/mp4 兜底，上传文件名为 voice.m4a",
+        "切后台/锁屏可能挂起页面与 MediaRecorder：visibilitychange:hidden / pagehide 触发 ctStopVoice 取消会话并释放轨道",
+        "录音过程中来电/控制中心占用麦克风会使轨道 ended 或 recorder error，前端提示 mic_lost/recorder_error 并允许重试"
+      ],
+      "android_chrome": [
+        "getUserMedia 需 HTTPS 或 localhost；权限拒绝后浏览器记住选择，需在站点设置里重置",
+        "MediaRecorder 优先 audio/webm;codecs=opus；部分 OEM 浏览器可能只支持 audio/mp4",
+        "切后台/锁屏仍可能继续录音（取决于系统省电策略），visibilitychange:hidden 主动取消并释放",
+        "蓝牙耳机断开/麦克风被其他 App 占用会触发 track ended 或 NotReadableError，前端区分 mic_lost / mic_unreadable"
+      ],
+      "desktop_chrome_edge": [
+        "localhost 或 HTTPS 为安全上下文；http://<局域网IP> 下 navigator.mediaDevices 为 undefined → 前端提示 mic_unsupported",
+        "权限被拒为 NotAllowedError（或 Edge 的 PermissionDeniedError），提示需要麦克风权限；需在地址栏站点设置恢复",
+        "无采集设备为 NotFoundError（mic_not_found）；设备被独占为 NotReadableError（mic_unreadable）",
+        "拔掉 USB 麦克风/禁用设备触发 track ended → mic_lost 并释放轨道"
+      ]
+    }
   },
   "evidence_matrix": [
     {
@@ -104,7 +277,10 @@
         "tests/e2e_mobile_voice/test_ui04_08_landscape_breakdown.py",
         "reports/mobile-voice/ui0408-landscape-breakdown.json"
       ],
-      "limitations": ["Playwright Chromium 视口模拟，不是真机", "safe-area 恒为 0，只用等效 padding 验证"]
+      "limitations": [
+        "Playwright Chromium 视口模拟，不是真机",
+        "safe-area 恒为 0，只用等效 padding 验证"
+      ]
     },
     {
       "id": "sim-mic-state-machine",
@@ -139,7 +315,9 @@
         "backend/services/transcribe_provider.py",
         "docs/ui04-09-design-record.md"
       ],
-      "limitations": ["stub 供应商只验证接口契约、鉴权、配额、取消与审计，不代表真实 ASR 可用"]
+      "limitations": [
+        "stub 供应商只验证接口契约、鉴权、配额、取消与审计，不代表真实 ASR 可用"
+      ]
     },
     {
       "id": "sim-server-transcription-ui",
@@ -156,6 +334,42 @@
         "Chromium 假音频输入（SIMULATED_MICROPHONE），不是真麦",
         "/api/transcribe 响应由 Playwright 路由桩返回，不是 REAL_SERVICE",
         "--use-fake-ui-for-media-stream / --deny-permission-prompts 不等同真机权限流程"
+      ]
+    },
+    {
+      "id": "sim-provider-registry-probe",
+      "label": "真实 ASR Provider 注册表 / 配置校验 / 探针脚本（无真实网络）",
+      "device_mode": "SIMULATED_DEVICE",
+      "microphone_mode": "NOT_TESTED",
+      "service_mode": "STUB_PROVIDER",
+      "status": "PASS",
+      "evidence": [
+        "tests/test_ui04_10_provider.py",
+        "scripts/real_asr_probe.py",
+        "backend/services/transcribe_provider.py",
+        "docs/ui04-10-provider-design.md"
+      ],
+      "limitations": [
+        "仅验证注册表、base_url/密钥校验、/api/meta 暴露字段与探针的脱敏输出，未发出任何真实上游请求",
+        "真实供应商成功/鉴权/限流/超时等路径仍为 BLOCKED（无凭据），tests/test_ui04_10_real_asr.py 默认 SKIPPED"
+      ]
+    },
+    {
+      "id": "sim-mic-error-and-lifecycle",
+      "label": "前端录音健壮性：DOMException 分类 / 轨道 ended / 重复点击 / 空录音 / 会话切换释放（桩 HTTP 响应）",
+      "device_mode": "SIMULATED_DEVICE",
+      "microphone_mode": "SIMULATED_MICROPHONE",
+      "service_mode": "STUB_HTTP_FULFILL",
+      "status": "PASS",
+      "evidence": [
+        "tests/e2e_mobile_voice/test_ui04_10_device_prep.py",
+        "tests/test_ui04_10_frontend_contracts.py",
+        "frontend/composer-tools.js",
+        "frontend/conversations.js"
+      ],
+      "limitations": [
+        "Chromium 假音频 / 注入 DOMException / 注入假 MediaRecorder，不是真麦",
+        "track ended 由 dispatchEvent 模拟设备拔出，未验证真实物理拔插"
       ]
     },
     {
@@ -191,8 +405,44 @@
       "status": "BLOCKED",
       "status_code": "BLOCKED_NO_ASR_PROVIDER_CONFIG",
       "evidence": [],
-      "blocking_precondition": "POST /api/transcribe 已实现且 stub 契约测试通过，但本环境未配置真实 ASR 供应商（WORKBENCH_TRANSCRIBE_ENABLED=false、transcribe_base_url/transcribe_api_key 为空），也没有真机与真麦，无法产生 simulated=false 的真实服务端转写证据。",
-      "how_to_unblock": "在受测实例的服务端配置中设置 WORKBENCH_TRANSCRIBE_ENABLED=1、WORKBENCH_TRANSCRIBE_BASE_URL、WORKBENCH_TRANSCRIBE_API_KEY（或写入加密配置），在真机上录音并确认响应 simulated=false 且带 request_id、审计表 transcribe_usage 有记录；不得用 stub 或浏览器识别结果冒充 REAL_SERVICE。"
+      "blocking_precondition": "POST /api/transcribe 已实现且 stub 契约测试通过；UI-04-10 已提供 provider 注册表/配置校验、探针 scripts/real_asr_probe.py 与 opt-in 测试 tests/test_ui04_10_real_asr.py（默认 SKIPPED），但本环境未配置真实 ASR 供应商（WORKBENCH_TRANSCRIBE_ENABLED=false、base_url/api_key 为空），也没有真机与真麦，无法产生 simulated=false 的真实服务端转写证据。",
+      "how_to_unblock": "先在服务端配置 WORKBENCH_TRANSCRIBE_ENABLED=1、WORKBENCH_TRANSCRIBE_PROVIDER=openai_compatible、WORKBENCH_TRANSCRIBE_BASE_URL（https，或回环 http）、WORKBENCH_TRANSCRIBE_API_KEY（云端主机必填，可用 enc:v1: 密文）、WORKBENCH_TRANSCRIBE_MODEL；用 python scripts/real_asr_probe.py 确认 status=READY，再按 README 第 9 节在隔离环境执行 python scripts/real_asr_probe.py --run --confirm-cost N（1<=N<=4）或 opt-in pytest；在真机上录音并确认响应 simulated=false 且带 request_id、transcribe_usage 有审计记录；不得用 stub 或浏览器识别结果冒充 REAL_SERVICE。"
+    },
+    {
+      "id": "real-device-desktop-chrome-edge",
+      "label": "桌面 Chrome / Edge 真实设备（实体麦克风 + 手动授权）",
+      "device_mode": "REAL_DEVICE",
+      "microphone_mode": "REAL_MICROPHONE",
+      "service_mode": "REAL_BROWSER_ENGINE_OR_REAL_SERVICE",
+      "status": "NOT_RUN",
+      "status_code": "NOT_RUN_NO_REAL_MICROPHONE",
+      "evidence": [],
+      "blocking_precondition": "需要一台带实体麦克风的桌面设备，并由真人在 Chrome / Edge 中手动处理权限弹窗；当前执行机无物理输入设备，自动化只能用 Chromium 虚拟音频（SIMULATED_MICROPHONE）。",
+      "how_to_unblock": "在桌面 Chrome / Edge 打开 HTTPS 或 localhost 的被测实例，按 real_device/README.md 第 6 节步骤手动授权、录音、取消、拔插设备并保存脱敏截图与日志。"
+    },
+    {
+      "id": "real-ios-safari",
+      "label": "iOS 真机 Safari（getUserMedia / MediaRecorder audio/mp4 / 生命周期）",
+      "device_mode": "REAL_DEVICE",
+      "microphone_mode": "REAL_MICROPHONE",
+      "service_mode": "REAL_BROWSER_ENGINE_OR_REAL_SERVICE",
+      "status": "NOT_RUN",
+      "status_code": "NOT_RUN_NO_REAL_DEVICE",
+      "evidence": [],
+      "blocking_precondition": "需要一台可连接的 iPhone/iPad 真机，并通过 HTTPS 访问被测实例；本机没有 iOS 设备，也没有受信任 HTTPS 入口。",
+      "how_to_unblock": "按 real_device/README.md 第 7 节：准备 HTTPS 入口（自签证书需在 iOS 安装并信任描述文件），用 Safari 打开后逐项采集并填写模板。"
+    },
+    {
+      "id": "real-android-chrome",
+      "label": "Android 真机 Chrome（getUserMedia / MediaRecorder / 后台与锁屏）",
+      "device_mode": "REAL_DEVICE",
+      "microphone_mode": "REAL_MICROPHONE",
+      "service_mode": "REAL_BROWSER_ENGINE_OR_REAL_SERVICE",
+      "status": "NOT_RUN",
+      "status_code": "NOT_RUN_NO_REAL_DEVICE",
+      "evidence": [],
+      "blocking_precondition": "需要一台可连接的 Android 真机（USB/ADB 或 chrome://inspect），并通过 HTTPS 或 localhost 访问被测实例；本机没有 Android 设备。",
+      "how_to_unblock": "按 real_device/README.md 第 8 节：启用 USB 调试，用 Chrome 打开 HTTPS 被测实例，逐项采集并填写模板。"
     }
   ],
   "pending_real_device_checklist": [
@@ -208,6 +458,11 @@
     "真机弱网 / 断网下语音上传超时提示与 SSE 终态与 error_code（对应 UI-04-08 的 stream_end 分类）",
     "真机 SSE 中断 / SSE 停止按钮行为",
     "真机真实转写服务：配置真实 provider 后确认响应 simulated=false、记录服务端 request_id 与 transcribe_usage 审计记录",
-    "真机语音结果只追加不覆盖转写期间的新输入"
+    "真机语音结果只追加不覆盖转写期间的新输入",
+    "桌面 Chrome / Edge：权限允许 / 拒绝 / 站点设置恢复后的提示与恢复路径",
+    "桌面 Chrome / Edge：无采集设备、设备被占用、非安全上下文（http 局域网 IP）的独立提示",
+    "桌面 Chrome / Edge：录音中拔出 USB 麦克风 → track ended → 提示麦克风已断开且轨道全部 ended",
+    "录音中切换会话（新建/打开其它会话）→ 取消录音、不上传、释放轨道",
+    "真实 provider 配置后用 scripts/real_asr_probe.py 验证 success/bad_key/bad_audio/timeout/cancel 并记录调用次数"
   ]
 }

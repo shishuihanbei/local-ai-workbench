@@ -26,12 +26,64 @@ from ..config import load_config
 from .secrets_store import decrypt
 from .upstream import auth_header
 
-SUPPORTED_PROVIDERS = ("openai_compatible", "stub")
+@dataclass(frozen=True)
+class ProviderSpec:
+    """供应商元信息：业务层只看 registry，不绑定到某个厂商实现。
 
-PROVIDER_LABELS = {
-    "openai_compatible": "OpenAI 兼容转写接口",
-    "stub": "测试桩（不产生真实转写）",
+    - ``real`` 为假的是测试用 stub（绝不产生真实转写）；
+    - ``requires_base_url`` 为真时 base_url 必填且必须过 ``validate_base_url``；
+    - ``key_required_hosts`` 里列出的云端主机必须配置密钥（本地/自建 OpenAI 兼容服务允许无鉴权）。
+    """
+
+    id: str
+    label: str
+    real: bool
+    requires_base_url: bool
+    key_required_hosts: tuple[str, ...] = ()
+    default_base_url: str = ""
+    protocol: str = ""
+
+
+# 已知的 OpenAI 兼容转写服务示例（只做文档与密钥必填判断，不会自动选用或改写配置）。
+PROVIDER_PRESETS: tuple[dict[str, str], ...] = (
+    {"id": "openai", "label": "OpenAI Audio Transcriptions", "base_url": "https://api.openai.com/v1",
+     "model": "whisper-1"},
+    {"id": "groq", "label": "Groq Whisper", "base_url": "https://api.groq.com/openai/v1",
+     "model": "whisper-large-v3-turbo"},
+    {"id": "siliconflow", "label": "SiliconFlow 语音转写", "base_url": "https://api.siliconflow.cn/v1",
+     "model": "FunAudioLLM/SenseVoiceSmall"},
+    {"id": "local", "label": "自建 OpenAI 兼容 ASR（如 faster-whisper-server / whisper.cpp server）",
+     "base_url": "http://127.0.0.1:8000/v1", "model": "whisper-1"},
+)
+
+PROVIDER_SPECS: dict[str, ProviderSpec] = {
+    "openai_compatible": ProviderSpec(
+        id="openai_compatible",
+        label="OpenAI 兼容转写接口",
+        real=True,
+        requires_base_url=True,
+        key_required_hosts=(
+            "api.openai.com", "api.groq.com", "api.siliconflow.cn",
+            "api.deepseek.com", "api.moonshot.cn", "dashscope.aliyuncs.com",
+            "open.bigmodel.cn",
+        ),
+        default_base_url="https://api.openai.com/v1",
+        protocol="POST {base_url}/audio/transcriptions (multipart: file/model/response_format/language), Bearer auth",
+    ),
+    "stub": ProviderSpec(
+        id="stub",
+        label="测试桩（不产生真实转写）",
+        real=False,
+        requires_base_url=False,
+        protocol="in-process test handler only",
+    ),
 }
+
+SUPPORTED_PROVIDERS = tuple(PROVIDER_SPECS)
+
+PROVIDER_LABELS = {pid: spec.label for pid, spec in PROVIDER_SPECS.items()}
+
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "0.0.0.0")
 
 # 允许的音频魔数类型 -> (扩展名集合, MIME 集合)
 AUDIO_TYPES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -147,8 +199,27 @@ def current_settings(cfg: dict[str, Any] | None = None) -> TranscribeSettings:
     )
 
 
+def get_spec(provider_id: str) -> ProviderSpec | None:
+    return PROVIDER_SPECS.get((provider_id or "").strip().lower())
+
+
+def provider_info(settings: TranscribeSettings) -> dict[str, Any]:
+    """给诊断/探针用的供应商摘要（只有名称与能力，不含地址、密钥或路径）。"""
+    spec = get_spec(settings.provider)
+    return {
+        "provider": settings.provider or "unknown",
+        "label": spec.label if spec else "",
+        "real": bool(spec and spec.real),
+        "model": settings.model,
+    }
+
+
 def validate_base_url(url: str) -> str:
-    """校验上游地址。返回空串表示可信，否则返回固定原因码（不含 URL 原文）。"""
+    """校验上游地址。返回空串表示可信，否则返回固定原因码（不含 URL 原文）。
+
+    规则：只允许 http/https；非回环主机必须 https（避免密钥/音频明文出网）；
+    禁止内嵌 userinfo；禁止 query/fragment（避免把凭证参数塞进地址）。
+    """
     raw = (url or "").strip()
     if not raw:
         return "empty"
@@ -158,10 +229,15 @@ def validate_base_url(url: str) -> str:
         return "unparsable"
     if parsed.scheme not in ("http", "https"):
         return "scheme"
-    if not parsed.hostname:
+    host = (parsed.hostname or "").lower()
+    if not host:
         return "host"
     if parsed.username or parsed.password:
         return "credentials"
+    if parsed.query or parsed.fragment:
+        return "query"
+    if parsed.scheme == "http" and host not in _LOOPBACK_HOSTS:
+        return "insecure_http"
     return ""
 
 
@@ -180,13 +256,22 @@ def resolve_api_key(raw: str) -> str:
 
 def provider_ready(settings: TranscribeSettings) -> tuple[bool, str]:
     """当前配置是否具备调用条件。返回 (可用, 原因码)。"""
-    if not settings.provider:
+    spec = get_spec(settings.provider)
+    if spec is None:
         return False, "unknown_provider"
     if settings.provider == "stub":
         return (bool(_STUB_HANDLER), "") if _STUB_HANDLER else (False, "stub_not_armed")
-    reason = validate_base_url(settings.base_url)
-    if reason:
-        return False, f"base_url_{reason}"
+    if spec.requires_base_url:
+        reason = validate_base_url(settings.base_url)
+        if reason:
+            return False, f"base_url_{reason}"
+        host = (urlparse(settings.base_url).hostname or "").lower()
+        if host in spec.key_required_hosts and not resolve_api_key(settings.api_key):
+            return False, "api_key_missing"
+    elif not spec.real:
+        return False, "stub_not_armed"
+    if not settings.model:
+        return False, "model_missing"
     return True, ""
 
 
@@ -338,6 +423,13 @@ async def transcribe_stub(
     return result
 
 
+# 注册表：新增供应商只需实现一个同签名适配器并在这里登记，业务编排层不变。
+Adapters: dict[str, Callable[..., Awaitable[ProviderResult]]] = {
+    "openai_compatible": transcribe_openai_compatible,
+    "stub": transcribe_stub,
+}
+
+
 async def call_provider(
     settings: TranscribeSettings,
     path: Path,
@@ -346,9 +438,7 @@ async def call_provider(
     mime: str,
     language: str,
 ) -> ProviderResult:
-    if settings.provider == "openai_compatible":
-        return await transcribe_openai_compatible(
-            settings, path, filename=filename, mime=mime, language=language)
-    if settings.provider == "stub":
-        return await transcribe_stub(settings, path, filename=filename, mime=mime, language=language)
-    raise ProviderError("unavailable", "尚未配置转写服务，请联系管理员", raw="unknown_provider")
+    adapter = Adapters.get(settings.provider)
+    if adapter is None:
+        raise ProviderError("unavailable", "尚未配置转写服务，请联系管理员", raw="unknown_provider")
+    return await adapter(settings, path, filename=filename, mime=mime, language=language)
