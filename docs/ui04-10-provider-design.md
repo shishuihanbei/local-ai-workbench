@@ -36,7 +36,7 @@ Provider 抽象现状、真实供应商选型、配置项、凭据安全边界�
 
 | `kind` | 触发条件 | 对外 HTTP / 错误码 | 用户提示 |
 | --- | --- | --- | --- |
-| `rejected_auth` | 上游 401 / 403 | 503 `provider_unavailable` | 转写服务鉴权失败，请联系管理员检查配置 |
+| `rejected_auth` | 上游 401 / 403 | 502 `provider_rejected` | 转写服务鉴权失败，请联系管理员检查配置 |
 | `unavailable` | 429、5xx、连接/池超时、其它 `httpx.HTTPError`、未知 provider | 503 `provider_unavailable`（429 透传 `retry_after` 供审计） | 繁忙/暂不可用/暂时出错，稍后重试 |
 | `rejected` | 上游其它 4xx | 502 `provider_rejected` | 转写服务拒绝了该音频，请检查音频内容后重试 |
 | `timeout` | 上游读写超时或请求级总超时 | 504 `transcription_timeout` | 转写服务响应超时，请稍后重试 |
@@ -120,11 +120,12 @@ Provider 抽象现状、真实供应商选型、配置项、凭据安全边界�
 
 ## 5. 真实请求验证路径（无凭据时保持 BLOCKED）
 
-1. **只读配置检查（不联网）**：`python scripts/real_asr_probe.py` → 输出脱敏 JSON，`status=READY` 或 `BLOCKED`（`blocking_reason` 如 `base_url_empty`、`api_key_missing`、`base_url_insecure_http`、`worker_disabled` 等）。
+1. **只读配置检查（不联网）**：`python scripts/real_asr_probe.py` → 输出脱敏 JSON，`status=READY` 或 `BLOCKED`（`blocking_reason` 如 `base_url_empty`、`api_key_missing`、`base_url_insecure_http`、`not_enabled` 等；带 `--run` 时未启用返回 `transcribe_enabled_false`）。
 2. **最小真实请求（需显式确认费用）**：`python scripts/real_asr_probe.py --run --confirm-cost N`（`1<=N<=4`，缺少确认码以退出码 2 拒绝）；
    覆盖 `success`（现场生成 1.0 s 16 kHz 单声道静音 WAV，不含私人录音）、`bad_key`、`bad_audio`、`timeout`、`cancel`；
    `empty_text` / `invalid_response` / 上游 429 / 5xx 标记为 `NOT_FORCEABLE_REAL_PROVIDER`（由确定性测试覆盖，不在真实环境强制造错）。
 3. **可选 pytest**：`WORKBENCH_REAL_ASR=1 WORKBENCH_REAL_ASR_CONFIRM=I_UNDERSTAND_COST pytest -m real_asr tests/test_ui04_10_real_asr.py`。
+   除上述两个 opt-in 变量外，还要求服务端配置 `transcribe_enabled=true` 且真实 provider 已就绪；即使已配置 base_url/API Key，只要 `transcribe_enabled=false` 也整模块 SKIPPED。
    普通 CI 不设置这些变量，默认整模块 SKIPPED，不需要也不应持有真实 API Key。
 
 本机当前未配置任何真实凭据，因此真实请求验证结论为 **BLOCKED（`BLOCKED_NO_ASR_PROVIDER_CONFIG`）**，未产生也不存在任何 `REAL_SERVICE` 通过证据。
