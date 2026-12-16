@@ -363,6 +363,38 @@
    for (const track of stream.getTracks()) { try { track.stop(); } catch {} }
  }
 
+ /* 语音错误码：写在 #micBtn[data-voice-error]，成功启动时清空，便于自动化与诊断区分失败原因。 */
+ function ctSetVoiceError(code) {
+   const btn = $("#micBtn");
+   if (!btn) return;
+   if (code) btn.dataset.voiceError = code;
+   else btn.removeAttribute("data-voice-error");
+ }
+
+ /* 把 getUserMedia / DOMException 的 name 映射成「独立错误码 + 面向用户的中文」。
+    NotAllowedError（权限拒绝）、NotFoundError（无采集设备）、NotSupportedError（环境不支持）、
+    NotReadableError（设备被占用/硬件读取失败）、AbortError（启动被中断）各自单独归类，
+    不再笼统合并成「没有可用设备或被浏览器禁用」。 */
+ function ctGumErrorInfo(err) {
+   const name = (err && err.name) || "";
+   if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") {
+     return { code: "mic_permission_denied", message: "需要麦克风权限：请在浏览器地址栏允许使用麦克风" };
+   }
+   if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+     return { code: "mic_not_found", message: "无法使用麦克风：未检测到可用的采集设备" };
+   }
+   if (name === "NotReadableError" || name === "TrackStartError") {
+     return { code: "mic_unreadable", message: "无法使用麦克风：设备被占用或硬件读取失败" };
+   }
+   if (name === "NotSupportedError") {
+     return { code: "mic_unsupported", message: "无法使用麦克风：当前浏览器或环境不支持麦克风录音" };
+   }
+   if (name === "AbortError") {
+     return { code: "mic_aborted", message: "无法使用麦克风：录音启动被中断，请重试" };
+   }
+   return { code: "mic_unknown", message: "麦克风打开失败：" + (name || "未知错误") };
+ }
+
  function ctRecorderOptions() {
    const MR = window.MediaRecorder;
    if (!MR || typeof MR.isTypeSupported !== "function") return {};
@@ -448,7 +480,7 @@
    CT_VOICE_PENDING = true;
    try {
      const meta = await ctLoadTranscribeMeta();
-     if (!meta || !meta.enabled) { toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge"); return; }
+     if (!meta || !meta.enabled) { ctSetVoiceError("server_disabled"); toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge"); return; }
      await ctStartServerVoice(meta);
    } finally {
      CT_VOICE_PENDING = false;
@@ -459,6 +491,7 @@
    if (CT_ASR) return;
    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function"
        || typeof window.MediaRecorder !== "function") {
+     ctSetVoiceError("mic_unsupported");
      toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge");
      return;
    }
@@ -467,13 +500,9 @@
    try {
      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
    } catch (err) {
-     const name = (err && err.name) || "";
-     const denied = name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError";
-     const unavailable = name === "NotFoundError" || name === "NotReadableError"
-       || name === "NotSupportedError" || name === "AbortError";
-     toast(denied ? "需要麦克风权限：请在浏览器地址栏允许使用麦克风"
-       : unavailable ? "无法使用麦克风：没有可用的录音设备或被浏览器禁用"
-       : "麦克风打开失败：" + (name || "未知错误"));
+     const info = ctGumErrorInfo(err);
+     ctSetVoiceError(info.code);
+     toast(info.message);
      return;
    }
    if (epoch !== CT_VOICE_EPOCH || CT_ASR) { ctReleaseStream(stream); return; }
@@ -482,6 +511,16 @@
      kind: "server", phase: "recording", epoch, stream, recorder: null, chunks: [],
      abort: null, cancelled: false, base: el ? el.value : "", meta: meta || {},
    };
+   /* 录音过程中设备被拔出/驱动失效：轨道触发 ended，立刻终止并释放本次会话，不再上传半截音频。 */
+   const onTrackEnded = () => {
+     if (session.cancelled || CT_ASR !== session) return;
+     ctServerAbort(session);
+     ctSetVoiceError("mic_lost");
+     toast("麦克风已断开或不可用，请检查设备后重试");
+   };
+   for (const track of (typeof stream.getTracks === "function" ? stream.getTracks() : [])) {
+     try { track.addEventListener("ended", onTrackEnded); } catch {}
+   }
    let rec;
    try {
      rec = new window.MediaRecorder(stream, ctRecorderOptions());
@@ -500,9 +539,13 @@
    };
    rec.onerror = () => {
      if (CT_ASR === session) { CT_ASR = null; }
+     session.cancelled = true;
+     CT_VOICE_EPOCH++;
+     session.chunks = [];
      ctReleaseStream(session.stream);
      session.stream = null;
      ctSetMicState(false);
+     ctSetVoiceError("recorder_error");
      toast("录音失败：" + ((rec.error && rec.error.name) || "未知错误"));
    };
    CT_ASR = session;
@@ -513,9 +556,11 @@
      ctReleaseStream(stream);
      session.stream = null;
      ctSetMicState(false);
+     ctSetVoiceError("recorder_error");
      toast("语音输入启动失败，稍后再试");
      return;
    }
+   ctSetVoiceError("");
    ctSetMicState(true);
    ctSetVoicePhase("recording", "正在录音，再点一次结束并转写");
    toast("正在录音…再点一次结束并转写");
@@ -556,10 +601,11 @@
    session.chunks = [];
    const mime = (session.recorder && session.recorder.mimeType) || "audio/webm";
    const blob = new Blob(chunks, { type: mime });
-   if (!blob.size) { ctServerAbort(session); toast("没听到声音，再点一次试试"); return; }
+   if (!blob.size) { ctServerAbort(session); ctSetVoiceError("empty_audio"); toast("没听到声音，再点一次试试"); return; }
    const meta = session.meta || {};
    if (meta.max_bytes && blob.size > meta.max_bytes) {
      ctServerAbort(session);
+     ctSetVoiceError("too_long");
      toast("录音太长了，请缩短后再试");
      return;
    }
@@ -584,12 +630,14 @@
        if (session.cancelled || session.epoch !== CT_VOICE_EPOCH) { return; }
        const timedOut = err && err.name === "AbortError";
        ctServerAbort(session);
+       ctSetVoiceError(timedOut ? "transcribe_timeout" : "network_error");
        toast(timedOut ? "转写超时，请稍后重试" : "网络异常，转写失败，请检查网络后重试");
        return;
      }
      if (session.cancelled || session.epoch !== CT_VOICE_EPOCH || CT_ASR !== session) return;
      if (!res.ok) {
        ctServerAbort(session);
+       ctSetVoiceError("server_error_" + res.status);
        const msg = (data && typeof data.detail === "string" && data.detail) || "语音转写失败，请稍后再试";
        toast(msg);
        return;
@@ -597,12 +645,14 @@
      if (data && data.simulated) {
        /* 测试桩/模拟结果绝不写进输入框，避免把 stub 包装成真实转写 */
        ctServerAbort(session);
+       ctSetVoiceError("simulated_result");
        toast("转写服务返回的是测试桩结果，未写入输入框");
        return;
      }
      const text = String((data && data.text) || "").trim();
      ctServerAbort(session);
-     if (!text) { toast("没听到声音，再点一次试试"); return; }
+     if (!text) { ctSetVoiceError("empty_result"); toast("没听到声音，再点一次试试"); return; }
+     ctSetVoiceError("");
      if (el) {
        /* 只追加、不覆盖：转写期间用户新输入的内容必须保留 */
        const cur = el.value;

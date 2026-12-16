@@ -158,6 +158,7 @@
   }
 
   function newChat(syncUrl = true) {
+    if (typeof ctStopVoice === "function") ctStopVoice();
     if (S.stream && S.abort) S.abort.abort();
     saveComposerDraft();
     clearKbMentions();
@@ -191,6 +192,7 @@
 
   async function openConversation(id, syncUrl = true) {
     if (!id) return;
+    if (typeof ctStopVoice === "function") ctStopVoice();
     if (S.stream && S.abort) S.abort.abort();
     saveComposerDraft();
     clearKbMentions();
