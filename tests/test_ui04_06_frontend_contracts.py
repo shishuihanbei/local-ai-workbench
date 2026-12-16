@@ -44,15 +44,20 @@ def test_stop_voice_is_idempotent():
     assert "CT_ASR = null;" in body
 
 
-def test_voice_path_does_not_open_media_streams():
-    """代码事实：语音走 SpeechRecognition，全程不调用 getUserMedia/MediaRecorder。
-
-    因此「资源释放」只能按识别实例停止与状态复位来验，不能编造 MediaStreamTrack 结论。
-    """
+def test_voice_paths_keep_web_speech_primary_and_server_path_explicit():
+    """代码事实（UI-04-09 更新）：UI-04-06 时语音只有 Web Speech API 一条路径；
+    UI-04-09 增加了服务端转写分支：SpeechRecognition 仍为主路径，只有浏览器不支持且
+    `/api/meta` 的 `transcribe.enabled` 为真时才用 MediaRecorder 录音上传 `POST /api/transcribe`。
+    服务端分支必须显式释放麦克风轨道、支持取消（AbortController）、并拒绝把 simulated 结果写入输入框。"""
     code = _code(TOOLS)
-    assert "SpeechRecognition" in code
-    for forbidden in ("getUserMedia", "MediaRecorder", "AudioContext", "mediaDevices"):
-        assert forbidden not in code, f"语音链路里出现了 {forbidden}，资源释放结论需要重写"
+    assert "SpeechRecognition" in code, "Web Speech 主路径不该被移除"
+    assert "if (!SR) { ctStartVoiceFallback(); return; }" in code, "只有不支持 SpeechRecognition 才走服务端分支"
+    for token in ("getUserMedia", "MediaRecorder", "/api/transcribe", "ctStartVoiceFallback",
+                  "ctReleaseStream", "track.stop()", "AbortController", "simulated",
+                  "if (!meta || !meta.enabled)"):
+        assert token in code, f"服务端转写链路缺少 {token}"
+    # 服务端转写只在一个函数里发起上传，避免散落出第二套状态机
+    assert code.count('fetch("/api/transcribe"') == 1
 
 
 def test_error_codes_have_user_facing_text():
