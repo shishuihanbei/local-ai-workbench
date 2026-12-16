@@ -37,9 +37,24 @@ STATUSES = {"PASS", "FAIL", "SKIPPED", "BLOCKED", "NOT_RUN", "NOT_TESTED"}
 def build_template(device_model: str | None, os_version: str | None) -> dict:
     matrix = json.loads(MATRIX.read_text(encoding="utf-8"))
     real_items = [e for e in matrix["evidence_matrix"] if e["device_mode"] == "REAL_DEVICE"]
+    device_matrix = matrix.get("real_device_matrix", {})
     return {
         "source_matrix": str(MATRIX.name),
-        "device": {"model": device_model or "", "os": os_version or ""},
+        "device": {
+            "model": device_model or "",
+            "os": os_version or "",
+            "browser_version": "",
+            "viewport": "",
+            "dpr": "",
+        },
+        "modes": matrix.get("evidence_mode_vocabulary", []),
+        "device_matrix": {
+            "portrait": device_matrix.get("portrait", []),
+            "landscape": device_matrix.get("landscape", []),
+            "browsers": device_matrix.get("browsers", []),
+            "scenarios": device_matrix.get("scenarios", []),
+            "required_fields": device_matrix.get("required_fields", []),
+        },
         "collected_at": "",
         "operator": "",
         "rule": matrix["rule"],
@@ -47,8 +62,18 @@ def build_template(device_model: str | None, os_version: str | None) -> dict:
             {
                 "id": item["id"],
                 "label": item["label"],
+                "device_mode": item["device_mode"],
+                "microphone_mode": item["microphone_mode"],
+                "service_mode": item.get("service_mode", ""),
                 "status": "NOT_TESTED",
                 "evidence": [],
+                "server_request_id": "",
+                "provider_result_used": None,
+                "simulated": None,
+                "safe_area_observation": "",
+                "microphone_permission_state": "",
+                "recording_state": "",
+                "failure_reason": "",
                 "notes": "",
                 "blocking_precondition": item.get("blocking_precondition", ""),
             }
@@ -59,6 +84,11 @@ def build_template(device_model: str | None, os_version: str | None) -> dict:
             "status": "只允许 PASS / FAIL / SKIPPED / BLOCKED / NOT_RUN / NOT_TESTED",
             "PASS": "必须附真实截图/录屏路径 + 导出日志路径，且执行人签名",
             "BLOCKED": "写明外部前置条件（缺设备、缺服务、缺权限），不得折算为 PASS",
+            "privacy": device_matrix.get(
+                "privacy_rule",
+                "不得记录真实音频或完整转写正文；只记录脱敏元数据与 request_id。",
+            ),
+            "provider_result_used": "仅当 /api/transcribe 响应 simulated=false 且来自服务端配置的 provider 时才可为 true；stub 必须写 false",
         },
     }
 

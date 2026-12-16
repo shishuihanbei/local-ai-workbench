@@ -314,8 +314,29 @@
    CT_DRAFT_TIMER = setTimeout(saveComposerDraft, 400);
  }
 
- /* ---------------------------------------------------------------- 语音 */
+ /* ---------------------------------------------------------------- 语音
+    两条路径共用同一个互斥槽位 CT_ASR：
+    - 浏览器支持 Web Speech API 时走原有 SpeechRecognition（行为不变）；
+    - 不支持 SpeechRecognition 且 /api/meta 的 transcribe.enabled 为真时，用 MediaRecorder
+      录一段音频 POST /api/transcribe（服务端转写，UI-04-09）；两条路径不会同时存在。
+    CT_VOICE_EPOCH 用来作废旧会话的异步结果，避免旧转写覆盖新输入。 */
  var CT_ASR = null;
+ var CT_VOICE_EPOCH = 0;
+ var CT_VOICE_PENDING = false;
+ var CT_TRANSCRIBE_META = null;
+ var CT_VOICE_MAX_WAIT_MS = 60000;
+
+ async function ctLoadTranscribeMeta() {
+   if (CT_TRANSCRIBE_META) return CT_TRANSCRIBE_META;
+   try {
+     const res = await fetch("/api/meta", { credentials: "same-origin" });
+     if (res.ok) {
+       const data = await res.json();
+       if (data && data.transcribe) CT_TRANSCRIBE_META = data.transcribe;
+     }
+   } catch {}
+   return CT_TRANSCRIBE_META || { enabled: false };
+ }
 
  function ctSetMicState(on) {
    const btn = $("#micBtn");
@@ -323,12 +344,39 @@
    btn.classList.toggle("listening", !!on);
    btn.setAttribute("aria-pressed", on ? "true" : "false");
    btn.title = on ? "正在听，说完再点一次结束" : "语音输入：说完自动转成文字";
+   /* 显式语音状态：idle / listening（Web Speech 识别中）/ recording / transcribing（服务端转写） */
+   btn.dataset.voiceState = on ? "listening" : "idle";
+   if (!on) btn.removeAttribute("aria-busy");
+ }
+
+ function ctSetVoicePhase(phase, title) {
+   const btn = $("#micBtn");
+   if (!btn) return;
+   btn.dataset.voiceState = phase;
+   if (phase === "transcribing") btn.setAttribute("aria-busy", "true");
+   else btn.removeAttribute("aria-busy");
+   if (title) btn.title = title;
+ }
+
+ function ctReleaseStream(stream) {
+   if (!stream || typeof stream.getTracks !== "function") return;
+   for (const track of stream.getTracks()) { try { track.stop(); } catch {} }
+ }
+
+ function ctRecorderOptions() {
+   const MR = window.MediaRecorder;
+   if (!MR || typeof MR.isTypeSupported !== "function") return {};
+   for (const mime of ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"]) {
+     if (MR.isTypeSupported(mime)) return { mimeType: mime };
+   }
+   return {};
  }
 
  function ctStartVoice() {
    const btn = $("#micBtn");
    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-   if (!SR) { toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge"); return; }
+   if (!SR) { ctStartVoiceFallback(); return; }
+   CT_VOICE_EPOCH++;
    const el = $("#messageInput");
    /* base 是原文，用来在没听到内容/出错时原样回滚；committed 是「原文 + 一个空格」，
       避免新说的话粘在已有文字后面。两者分开，回滚才不会把多余空格留在草稿里。 */
@@ -374,20 +422,201 @@
  }
 
  function ctStopVoice() {
-   /* 停止并复位。页面隐藏/切走时必须调用：否则识别继续跑，麦克风一直处于使用状态。 */
+   /* 停止并复位。页面隐藏/切走时必须调用：否则识别继续跑，麦克风一直处于使用状态。
+      服务端转写会话在这里按「取消」处理：不上传半截音频，直接释放麦克风与请求。 */
    if (!CT_ASR) return;
    const rec = CT_ASR;
    CT_ASR = null;
+   CT_VOICE_EPOCH++;
+   if (rec && rec.kind === "server") { ctServerAbort(rec); return; }
    try { rec.stop(); } catch {}
    ctSetMicState(false);
  }
 
  function ctToggleVoice() {
    if (CT_ASR) {
+     if (CT_ASR.kind === "server") { ctServerTap(CT_ASR); return; }
      ctStopVoice();
      return;
    }
    ctStartVoice();
+ }
+
+ /* ---- 服务端转写（POST /api/transcribe）---- */
+ async function ctStartVoiceFallback() {
+   if (CT_ASR || CT_VOICE_PENDING) return;
+   CT_VOICE_PENDING = true;
+   try {
+     const meta = await ctLoadTranscribeMeta();
+     if (!meta || !meta.enabled) { toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge"); return; }
+     await ctStartServerVoice(meta);
+   } finally {
+     CT_VOICE_PENDING = false;
+   }
+ }
+
+ async function ctStartServerVoice(meta) {
+   if (CT_ASR) return;
+   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function"
+       || typeof window.MediaRecorder !== "function") {
+     toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge");
+     return;
+   }
+   const epoch = ++CT_VOICE_EPOCH;
+   let stream;
+   try {
+     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+   } catch (err) {
+     const name = (err && err.name) || "";
+     const denied = name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError";
+     const unavailable = name === "NotFoundError" || name === "NotReadableError"
+       || name === "NotSupportedError" || name === "AbortError";
+     toast(denied ? "需要麦克风权限：请在浏览器地址栏允许使用麦克风"
+       : unavailable ? "无法使用麦克风：没有可用的录音设备或被浏览器禁用"
+       : "麦克风打开失败：" + (name || "未知错误"));
+     return;
+   }
+   if (epoch !== CT_VOICE_EPOCH || CT_ASR) { ctReleaseStream(stream); return; }
+   const el = $("#messageInput");
+   const session = {
+     kind: "server", phase: "recording", epoch, stream, recorder: null, chunks: [],
+     abort: null, cancelled: false, base: el ? el.value : "", meta: meta || {},
+   };
+   let rec;
+   try {
+     rec = new window.MediaRecorder(stream, ctRecorderOptions());
+   } catch {
+     ctReleaseStream(stream);
+     toast("语音输入启动失败，稍后再试");
+     return;
+   }
+   session.recorder = rec;
+   rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) session.chunks.push(ev.data); };
+   rec.onstop = () => {
+     ctReleaseStream(session.stream);
+     session.stream = null;
+     if (session.cancelled || CT_ASR !== session) return;
+     ctServerUpload(session);
+   };
+   rec.onerror = () => {
+     if (CT_ASR === session) { CT_ASR = null; }
+     ctReleaseStream(session.stream);
+     session.stream = null;
+     ctSetMicState(false);
+     toast("录音失败：" + ((rec.error && rec.error.name) || "未知错误"));
+   };
+   CT_ASR = session;
+   try {
+     rec.start();
+   } catch {
+     CT_ASR = null;
+     ctReleaseStream(stream);
+     session.stream = null;
+     ctSetMicState(false);
+     toast("语音输入启动失败，稍后再试");
+     return;
+   }
+   ctSetMicState(true);
+   ctSetVoicePhase("recording", "正在录音，再点一次结束并转写");
+   toast("正在录音…再点一次结束并转写");
+ }
+
+ function ctServerTap(session) {
+   /* 录音中再点：结束录音并上传转写；转写中再点：取消上传并释放资源。 */
+   if (session.phase === "recording") {
+     session.phase = "stopping";
+     try { if (session.recorder && session.recorder.state !== "inactive") session.recorder.stop(); } catch {}
+     return;
+   }
+   if (session.phase === "transcribing" || session.phase === "stopping") {
+     ctServerAbort(session);
+     toast("已取消语音转写");
+   }
+ }
+
+ function ctServerAbort(session) {
+   /* 取消/释放：作废旧会话、停止录音、中止上传、释放麦克风轨道。幂等。 */
+   session.cancelled = true;
+   CT_VOICE_EPOCH++;
+   if (CT_ASR === session) CT_ASR = null;
+   try { if (session.recorder && session.recorder.state !== "inactive") session.recorder.stop(); } catch {}
+   if (session.abort) { try { session.abort.abort(); } catch {} session.abort = null; }
+   ctReleaseStream(session.stream);
+   session.stream = null;
+   ctSetMicState(false);
+ }
+
+ async function ctServerUpload(session) {
+   const el = $("#messageInput");
+   if (session.cancelled || session.epoch !== CT_VOICE_EPOCH) { ctServerAbort(session); return; }
+   session.phase = "transcribing";
+   ctSetVoicePhase("transcribing", "正在转写，再点一次取消");
+   toast("正在转写…");
+   const chunks = session.chunks;
+   session.chunks = [];
+   const mime = (session.recorder && session.recorder.mimeType) || "audio/webm";
+   const blob = new Blob(chunks, { type: mime });
+   if (!blob.size) { ctServerAbort(session); toast("没听到声音，再点一次试试"); return; }
+   const meta = session.meta || {};
+   if (meta.max_bytes && blob.size > meta.max_bytes) {
+     ctServerAbort(session);
+     toast("录音太长了，请缩短后再试");
+     return;
+   }
+   const ext = /\/(mp4|m4a)/i.test(mime) ? "m4a" : /\/(ogg|opus)/i.test(mime) ? "ogg" : "webm";
+   const form = new FormData();
+   form.append("file", blob, "voice." + ext);
+   form.append("language", meta.default_language || "zh");
+   form.append("client_request_id", "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+   const abort = new AbortController();
+   session.abort = abort;
+   let timer = 0;
+   try {
+     timer = setTimeout(() => { try { abort.abort(); } catch {} }, CT_VOICE_MAX_WAIT_MS);
+     let res, data;
+     try {
+       res = await fetch("/api/transcribe", {
+         method: "POST", body: form, signal: abort.signal, credentials: "same-origin",
+         headers: { "X-CSRF-Token": cookie("wb_csrf") },
+       });
+       data = await res.json().catch(() => ({}));
+     } catch (err) {
+       if (session.cancelled || session.epoch !== CT_VOICE_EPOCH) { return; }
+       const timedOut = err && err.name === "AbortError";
+       ctServerAbort(session);
+       toast(timedOut ? "转写超时，请稍后重试" : "网络异常，转写失败，请检查网络后重试");
+       return;
+     }
+     if (session.cancelled || session.epoch !== CT_VOICE_EPOCH || CT_ASR !== session) return;
+     if (!res.ok) {
+       ctServerAbort(session);
+       const msg = (data && typeof data.detail === "string" && data.detail) || "语音转写失败，请稍后再试";
+       toast(msg);
+       return;
+     }
+     if (data && data.simulated) {
+       /* 测试桩/模拟结果绝不写进输入框，避免把 stub 包装成真实转写 */
+       ctServerAbort(session);
+       toast("转写服务返回的是测试桩结果，未写入输入框");
+       return;
+     }
+     const text = String((data && data.text) || "").trim();
+     ctServerAbort(session);
+     if (!text) { toast("没听到声音，再点一次试试"); return; }
+     if (el) {
+       /* 只追加、不覆盖：转写期间用户新输入的内容必须保留 */
+       const cur = el.value;
+       const glue = cur && !/\s$/.test(cur) ? " " : "";
+       el.value = cur + glue + text;
+       autoResizeInput();
+       saveComposerDraft();
+       el.focus();
+     }
+     toast("已转成文字");
+   } finally {
+     clearTimeout(timer);
+     if (session.abort === abort) session.abort = null;
+   }
  }
 
  /* ---------------------------------------------------------------- 初始化 */

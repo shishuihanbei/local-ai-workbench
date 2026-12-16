@@ -179,6 +179,27 @@ DEFAULTS: dict[str, Any] = {
     "image_gen": {},
     "video_gen": {},
     "media_tools": {},
+    # ---- 服务端语音转写（UI-04-09）：只读服务端配置，客户端不能指定供应商或地址 ----
+    "transcribe_enabled": False,             # 总开关；关闭时 /api/transcribe 一律 403 forbidden
+    "transcribe_admin_only": False,          # 仅管理员可调用
+    "transcribe_provider": "openai_compatible",  # openai_compatible | stub（仅测试）
+    "transcribe_base_url": "",               # 供应商地址（到 /v1 为止）；仅服务端配置
+    "transcribe_api_key": "",                # 供应商密钥；enc: 前缀表示 secrets_store 密文
+    "transcribe_model": "whisper-1",
+    "transcribe_language": "zh",             # 未显式传 language 时的默认语言
+    "transcribe_max_bytes": 10 * 1024 * 1024,   # 单文件上限 10 MiB
+    "transcribe_max_seconds": 120.0,         # 单次音频时长上限（秒）
+    "transcribe_max_chars": 20000,           # 上游返回文本长度上限，超出视为无效响应
+    "transcribe_max_concurrent_user": 1,     # 每用户并发转写数
+    "transcribe_max_concurrent_global": 4,   # 全局并发转写数
+    "transcribe_rpm": 10,                    # 每用户每分钟请求数
+    "transcribe_daily_seconds": 600.0,       # 每用户每日音频秒数配额（0=不限）
+    "transcribe_daily_requests": 200,        # 每用户每日请求次数上限（0=不限）
+    "transcribe_connect_timeout": 5.0,       # 上游连接超时（秒）
+    "transcribe_read_timeout": 45.0,         # 上游读取超时（秒）
+    "transcribe_write_timeout": 15.0,        # 上游发送超时（秒）
+    "transcribe_pool_timeout": 5.0,          # 连接池等待超时（秒）
+    "transcribe_request_timeout": 60.0,      # 请求级总超时（秒）
 }
 
 _SECRET_FILE = DATA_DIR / "secret.key"
