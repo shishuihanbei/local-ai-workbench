@@ -80,12 +80,52 @@ def test_real_device_and_mic_are_not_passed(matrix):
 def test_real_service_status_matches_repo_reality(matrix):
     entry = next(i for i in matrix["evidence_matrix"] if i["id"] == "real-service-transcription")
     if _backend_has_asr_route():
+        # UI-04-09：转写路由已实现，但本环境没有真实 ASR provider 配置，REAL_SERVICE 仍不能算通过
+        assert entry["status"] == "BLOCKED", (
+            "没有真实 provider 配置与真机证据时 REAL_SERVICE 只能是 BLOCKED")
         assert entry["status_code"] != "BLOCKED_NO_SERVER_ASR", (
-            "后端已经出现转写路由，证据矩阵还写着 BLOCKED_NO_SERVER_ASR："
-            "请更新 tests/e2e_mobile_voice/real_device/evidence-matrix.json 并补真实服务考核")
+            "后端已经有转写路由，status_code 不能再写 BLOCKED_NO_SERVER_ASR")
+        assert "PROVIDER" in entry["status_code"] or "REAL" in entry["status_code"], entry["status_code"]
+        assert entry.get("blocking_precondition")
+        assert matrix["implementation_facts"]["backend_transcription"]["exists"] is True
+        assert "POST /api/transcribe" in matrix["implementation_facts"]["backend_transcription"]["routes"]
     else:
         assert entry["status"] == "BLOCKED", "没有转写接口时 REAL_SERVICE 只能是 BLOCKED"
         assert entry["status_code"] == "BLOCKED_NO_SERVER_ASR"
+
+
+def test_simulated_server_transcription_entries_are_not_real_modes(matrix):
+    for item in matrix["evidence_matrix"]:
+        if item["id"].startswith("sim-"):
+            assert item["device_mode"] == "SIMULATED_DEVICE", item["id"]
+            assert item["microphone_mode"] != "REAL_MICROPHONE", item["id"]
+            assert item.get("service_mode") != "REAL_SERVICE", item["id"]
+    ids = {i["id"] for i in matrix["evidence_matrix"]}
+    assert "sim-server-transcription-contract" in ids
+    assert "sim-server-transcription-ui" in ids
+
+
+def test_real_device_matrix_covers_required_viewports_and_scenarios(matrix):
+    rd = matrix["real_device_matrix"]
+    assert rd["portrait"] == ["390x844", "360x800", "320x568"]
+    assert rd["landscape"] == ["844x390", "852x393", "932x430", "800x360"]
+    assert set(rd["browsers"]) == {"iOS Safari", "Android Chrome"}
+    scenarios = " ".join(rd["scenarios"])
+    for needle in ("真实软键盘", "safe-area", "首次授权", "拒绝", "撤销", "真实录音",
+                   "真实转写服务", "用户取消", "页面隐藏", "弱网", "SSE 中断", "SSE 停止",
+                   "录音资源释放", "横竖屏切换"):
+        assert needle in scenarios, f"真机场景缺少 {needle}"
+    for field in ("device_model", "os_version", "browser_version", "viewport", "dpr",
+                  "safe_area_observation", "microphone_permission_state", "recording_state",
+                  "server_request_id", "provider_result_used", "failure_reason"):
+        assert field in rd["required_fields"], f"真机证据字段缺少 {field}"
+    assert set(rd["required_fields"]) >= set(RD_REQUIRED_FIELDS)
+    assert "不得记录真实音频" in rd.get("privacy_rule", "") or "禁止记录真实音频" in rd.get("privacy_rule", "")
+
+
+RD_REQUIRED_FIELDS = ("device_model", "os_version", "browser_version", "viewport", "dpr",
+                      "safe_area_observation", "microphone_permission_state", "recording_state",
+                      "server_request_id", "provider_result_used", "failure_reason")
 
 
 def test_implementation_facts_match_code(matrix):
@@ -94,9 +134,18 @@ def test_implementation_facts_match_code(matrix):
     assert composer_tools.exists()
     text = composer_tools.read_text(encoding="utf-8", errors="ignore")
     assert "SpeechRecognition" in text, "前端已不再使用 Web Speech API？请更新矩阵"
-    assert "getUserMedia" not in text, "前端开始用 getUserMedia 了？请更新矩阵与 README"
-    assert "MediaRecorder" not in text, "前端开始用 MediaRecorder 了？请更新矩阵与 README"
-    assert facts["backend_transcription"]["exists"] is False
+    # UI-04-09：服务端转写分支在 SpeechRecognition 不可用且 transcribe.enabled 为真时启用
+    assert "getUserMedia" in text, "矩阵声称有服务端转写分支，但代码里没有 getUserMedia"
+    assert "MediaRecorder" in text, "矩阵声称有服务端转写分支，但代码里没有 MediaRecorder"
+    assert '"/api/transcribe"' in text
+    media = facts["frontend_media_capture"]
+    assert media["uses_get_user_media"] is True
+    assert media["uses_media_recorder"] is True
+    assert media["uploads_audio"] is True
+    assert "/api/transcribe" in media["upload_endpoint"]
+    assert "transcribe.enabled" in media["server_path_gate"]
+    assert facts["backend_transcription"]["exists"] is True
+    assert _backend_has_asr_route(), "矩阵声称后端已有转写路由，但扫描 backend 没找到"
 
 
 def test_collector_dry_run_never_reports_pass():
