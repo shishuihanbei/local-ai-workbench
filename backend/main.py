@@ -40,7 +40,7 @@ from .routers import (admin, agent_skills as agent_skills_api, agent_templates a
                       files, front as front_admin, kb,
                       library, media as media_api, memory,
                       models, my_memory, onboarding, openai_api, ops, plugins, prompts as prompt_admin, system,
-                      telemetry as telemetry_api,
+                      telemetry as telemetry_api, transcribe as transcribe_api,
                       update, upload_admin, users, workbench)
 
 LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -108,6 +108,13 @@ async def lifespan(app: FastAPI):
             log.info("提示词中心已同步 %s 个内置资产", seeded)
     except Exception:
         log.exception("提示词中心种子写入失败，将使用代码默认值")
+    try:
+        from .services import transcribe as transcribe_service
+        removed = transcribe_service.cleanup_stale()
+        if removed:
+            log.info("已清理 %s 个上次残留的转写临时文件", removed)
+    except Exception:
+        log.exception("转写临时文件清理失败，不影响其它功能")
     try:
         from .services import front_features
         created = await front_features.seed_defaults(load_config())
@@ -407,7 +414,7 @@ for r in (auth.router, auth_admin.router, branding.router, users.router, chat.ro
           telemetry_api.router, downloads.router, agent_skills_api.router,
           agent_templates_api.router, marketplace_api.router, media_manifests_api.router,
         media_center_api.router, media_curated_api.router, media_comfy_api.router,
-          gpu_policy_api.router):
+          gpu_policy_api.router, transcribe_api.router):
     app.include_router(r)
 
 
@@ -420,6 +427,9 @@ async def health():
 @app.get("/api/meta")
 async def meta():
     cfg = load_config()
+    from .services import transcribe_provider as _tp
+    ts = _tp.current_settings(cfg)
+    t_ready, _ = _tp.provider_ready(ts)
     return {
         "name": "本地 AI 工作台",
         "version": VERSION,
@@ -428,12 +438,19 @@ async def meta():
         "api_version": API_VERSION,
         "api_prefixes": ["/api", f"/api/{API_VERSION}"],
         "error_codes": f"/api/{API_VERSION}/errors/codes",
-        "features": ["chat", "models", "kb", "memory", "tts", "tunnel", "users", "audit",
+        "features": ["chat", "models", "kb", "memory", "tts", "transcribe", "tunnel", "users", "audit",
                      "api_keys", "openai_api", "cluster", "workbench", "scheduled_tasks",
                      "generated_files", "plugins"],
         "token_auth": True,
         "stream_idle_guard": bool(cfg.get("stream_idle_guard", True)),
         "stream_idle_seconds": int(cfg.get("stream_idle_seconds") or 200),
+        # 服务端语音转写：只告诉前端「能不能用 + 大小/时长上限」，不暴露供应商地址与密钥
+        "transcribe": {
+            "enabled": bool(ts.enabled and t_ready),
+            "max_bytes": ts.max_bytes,
+            "max_seconds": ts.max_seconds,
+            "default_language": ts.default_language,
+        },
     }
 
 

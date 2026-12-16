@@ -1979,6 +1979,43 @@ async def _migration_044_admin_role_hardening(db: aiosqlite.Connection) -> None:
         raise
 
 
+async def _migration_046_transcribe_usage(db: aiosqlite.Connection) -> None:
+    """服务端语音转写用量账本（UI-04-09）。
+
+    只记用量与终态，不存任何音频或转写正文；每次请求一行，
+    ``charged_seconds`` 仅在成功时大于 0，用来做每日配额与重复扣减校验。
+    """
+    await db.execute(
+        "CREATE TABLE IF NOT EXISTS transcribe_usage ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "request_id TEXT NOT NULL UNIQUE,"
+        "user_id INTEGER NOT NULL,"
+        "group_id INTEGER,"
+        "day TEXT NOT NULL,"
+        "status TEXT NOT NULL DEFAULT 'running',"
+        "provider TEXT NOT NULL DEFAULT '',"
+        "audio_bytes INTEGER NOT NULL DEFAULT 0,"
+        "audio_seconds REAL NOT NULL DEFAULT 0,"
+        "charged_seconds REAL NOT NULL DEFAULT 0,"
+        "result_code TEXT NOT NULL DEFAULT '',"
+        "retryable INTEGER NOT NULL DEFAULT 0,"
+        "cancellation_reason TEXT NOT NULL DEFAULT '',"
+        "client_request_id TEXT NOT NULL DEFAULT '',"
+        "elapsed_ms INTEGER NOT NULL DEFAULT 0,"
+        "created_at REAL NOT NULL,"
+        "finished_at REAL)")
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_transcribe_usage_user_day "
+        "ON transcribe_usage(user_id, day)")
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_transcribe_usage_created "
+        "ON transcribe_usage(created_at)")
+    # 上次进程异常退出时停在 running 的行：标成 interrupted（不扣费），避免永远占着账
+    await db.execute(
+        "UPDATE transcribe_usage SET status='interrupted', result_code='interrupted', "
+        "charged_seconds=0, finished_at=? WHERE status='running'", (time.time(),))
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -2025,6 +2062,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (43, "media_manifests", _migration_043_media_manifests),
     (44, "admin_role_hardening", _migration_044_admin_role_hardening),
     (45, "attachment_parse_queue", _migration_045_attachment_parse_queue),
+    (46, "transcribe_usage", _migration_046_transcribe_usage),
 ]
 
 

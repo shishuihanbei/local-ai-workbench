@@ -74,6 +74,19 @@ FEEDBACK_TARGET_INVALID = "feedback_target_invalid"
 TTS_FAILED = "tts_failed"
 AUDIO_NOT_FOUND = "audio_not_found"
 
+# 服务端语音转写（POST /api/transcribe）
+INVALID_AUDIO = "invalid_audio"
+INVALID_LANGUAGE = "invalid_language"
+UNSUPPORTED_FORMAT = "unsupported_format"
+AUDIO_TOO_LARGE = "audio_too_large"
+AUDIO_TOO_LONG = "audio_too_long"
+DUPLICATE_SUBMISSION = "duplicate_submission"
+PROVIDER_UNAVAILABLE = "provider_unavailable"
+PROVIDER_REJECTED = "provider_rejected"
+PROVIDER_INVALID_RESPONSE = "provider_invalid_response"
+TRANSCRIPTION_TIMEOUT = "transcription_timeout"
+TRANSCRIPTION_CANCELLED = "transcription_cancelled"
+
 # 媒体生成（图片 / 视频 / 音频 / 文件统一层）
 MEDIA_JOB_NOT_FOUND = "media_job_not_found"
 MEDIA_JOB_NOT_RETRYABLE = "media_job_not_retryable"
@@ -403,6 +416,17 @@ CODE_LABELS: dict[str, str] = {
     "feedback_target_invalid": "只能对助手回答反馈",
     "tts_failed": "语音合成失败",
     "audio_not_found": "音频不存在",
+    "invalid_audio": "音频文件无效或已损坏",
+    "invalid_language": "语言参数不合法",
+    "unsupported_format": "不支持的音频格式",
+    "audio_too_large": "音频文件过大",
+    "audio_too_long": "音频时长超出上限",
+    "duplicate_submission": "相同音频正在转写中",
+    "provider_unavailable": "转写服务暂不可用",
+    "provider_rejected": "转写服务拒绝了该请求",
+    "provider_invalid_response": "转写服务返回了无法识别的内容",
+    "transcription_timeout": "转写超时",
+    "transcription_cancelled": "转写已取消",
     "media_job_not_found": "生成任务不存在或已被清理",
     "media_job_not_retryable": "只有失败或已取消的任务可以重试",
     "media_asset_not_found": "素材不存在",
@@ -629,6 +653,9 @@ BUSINESS_CODES = (
     FILE_PROCESS_FAILED, FILE_NOT_FOUND, FILE_CLEANED, FILE_EXPIRED, IMAGE_NOT_FOUND,
     CONVERSATION_NOT_FOUND, MESSAGE_NOT_FOUND, MESSAGE_ROLE_INVALID,
     FEEDBACK_TARGET_INVALID, TTS_FAILED, AUDIO_NOT_FOUND,
+    INVALID_AUDIO, INVALID_LANGUAGE, UNSUPPORTED_FORMAT, AUDIO_TOO_LARGE, AUDIO_TOO_LONG,
+    DUPLICATE_SUBMISSION, PROVIDER_UNAVAILABLE, PROVIDER_REJECTED, PROVIDER_INVALID_RESPONSE,
+    TRANSCRIPTION_TIMEOUT, TRANSCRIPTION_CANCELLED,
     MEDIA_JOB_NOT_FOUND, MEDIA_JOB_NOT_RETRYABLE, MEDIA_ASSET_NOT_FOUND,
     MEDIA_FILE_NOT_FOUND, MEDIA_KIND_UNSUPPORTED, VIDEO_CONFIG_INVALID, MEDIA_GENERATE_FAILED,
     MEDIA_CENTER_DISABLED, MEDIA_COMFY_FAILED, MEDIA_MODEL_NOT_FIT, MEDIA_MODEL_MISSING,
