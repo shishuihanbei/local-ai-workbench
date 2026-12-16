@@ -344,10 +344,9 @@
    btn.classList.toggle("listening", !!on);
    btn.setAttribute("aria-pressed", on ? "true" : "false");
    btn.title = on ? "正在听，说完再点一次结束" : "语音输入：说完自动转成文字";
-   if (!on) {
-     btn.dataset.voiceState = "idle";
-     btn.removeAttribute("aria-busy");
-   }
+   /* 显式语音状态：idle / listening（Web Speech 识别中）/ recording / transcribing（服务端转写） */
+   btn.dataset.voiceState = on ? "listening" : "idle";
+   if (!on) btn.removeAttribute("aria-busy");
  }
 
  function ctSetVoicePhase(phase, title) {

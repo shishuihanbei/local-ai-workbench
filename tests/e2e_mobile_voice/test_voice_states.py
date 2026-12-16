@@ -216,9 +216,11 @@ def test_error_code_mapping(mv_browser, mv_server, mv_evidence, code, needle):
 
 
 def test_no_transcribing_state_exposed(mv_browser, mv_server, mv_evidence):
-    """代码事实：实现里没有独立的「转写中」状态可断言，这里把它记成限制而不是编造。
+    """代码事实（UI-04-09 更新）：语音状态由 #micBtn 的 data-voice-state 显式暴露：
+    idle / listening（Web Speech 识别中）/ recording / transcribing（服务端转写分支）。
 
-    recording 之后由 onend 收尾；中间没有 UI 状态，也没有对应 DOM/属性。
+    Web Speech 主路径录音中只有 aria-pressed=true + data-voice-state="listening"；
+    页面上不出现「转写中」字样（服务端转写分支使用 toast「正在转写…」并置 transcribing）。
     """
     ctx, page = _open(mv_browser, mv_server, FAKE_REC_JS)
     try:
@@ -230,18 +232,20 @@ def test_no_transcribing_state_exposed(mv_browser, mv_server, mv_evidence):
                   aria: btn.getAttribute('aria-pressed'),
                   cls: btn.className,
                   dataAttrs: Array.from(btn.attributes).map(a => a.name).filter(n => n.startsWith('data-')),
+                  voiceState: btn.dataset.voiceState || '',
                   text: document.body.innerText.includes('转写中'),
                 };
             })()""")
             assert probes["aria"] == "true"
-            assert probes["dataAttrs"] == [], f"意外出现了 data-* 状态属性：{probes['dataAttrs']}"
-            assert probes["text"] is False, "页面出现了不存在的「转写中」状态"
+            assert probes["dataAttrs"] == ["data-voice-state"], f"意外出现了 data-* 状态属性：{probes['dataAttrs']}"
+            assert probes["voiceState"] == "listening", probes
+            assert probes["text"] is False, "Web Speech 路径页面不应出现「转写中」状态"
         mv_evidence.add(
             test_id="voice-state-007", device_mode="SIMULATED_DEVICE", microphone_mode="NOT_TESTED",
-            engine_mode="STUB_ENGINE", scenario="transcribing_state_absent", status="PASS",
+            engine_mode="STUB_ENGINE", scenario="voice_state_attribute_explicit", status="PASS",
             evidence=[probes],
-            limitations=LIMIT + ["实现中没有 transcribing 状态，任务书里的状态名已按实际代码映射为"
-                                 " idle / listening(recording) / ended 三态"],
+            limitations=LIMIT + ["UI-04-09 起 #micBtn 显式暴露 data-voice-state：idle / listening / "
+                                 "recording / transcribing；Web Speech 路径只有 listening"],
         )
     finally:
         close_context(ctx, "voice-no-transcribing")
