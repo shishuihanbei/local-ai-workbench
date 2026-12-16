@@ -3,13 +3,15 @@
 本目录只解决一件事：把「真机 / 真麦 / 真实转写服务」这三件**需要外部硬件与供应商配置**的事，
 落成可执行的清单、可填的证据结构和明确的阻断原因，防止它们被模拟结果顶替。
 
-当前状态（UI-04-09 结束时）：
+当前状态（UI-04-10 更新）：
 
 | 项 | 状态 | 原因 |
 | --- | --- | --- |
+| 自动化浏览器测试（Playwright Chromium 模拟） | `PASS`（仅 `SIMULATED_DEVICE`） | 见 `test_ui04_10_device_prep.py` 等；**不得**描述为真实设备验收 |
+| 桌面真实设备（桌面 Chrome / Edge + 物理麦克风） | `NOT_RUN` / `NOT_RUN_NO_REAL_MICROPHONE` | 执行机无物理输入设备，无法手动处理真实权限弹窗 |
 | 真实设备（iOS Safari / Android Chrome） | `NOT_RUN` / `NOT_RUN_NO_REAL_DEVICE` | 没有真机接入本机 |
 | 物理麦克风 | `NOT_RUN` / `NOT_RUN_NO_REAL_MICROPHONE` | 没有物理输入设备，Chromium 只能虚拟音频 |
-| 服务端真实转写（REAL_SERVICE） | `BLOCKED` / `BLOCKED_NO_ASR_PROVIDER_CONFIG` | `POST /api/transcribe` 已实现且 stub 契约通过，但本环境未配置真实 ASR 供应商（`transcribe_enabled=false`、无 base_url / api_key），也没有真机与真麦 |
+| 服务端真实转写（REAL_SERVICE） | `BLOCKED` / `BLOCKED_NO_ASR_PROVIDER_CONFIG` | `POST /api/transcribe` 已实现且 stub 契约通过，UI-04-10 已补 provider 注册表/探针/opt-in 测试，但本环境未配置真实 ASR 供应商（`transcribe_enabled=false`、无 base_url / api_key），也没有真机与真麦 |
 
 机器可读版本见 `evidence-matrix.json`，由 `tests/test_ui04_08_voice_evidence.py`
 做契约校验：任何一项被改成 `PASS` 却没有证据路径，测试就会失败；REAL_DEVICE 项不允许出现 PASS。
@@ -98,3 +100,88 @@
   1. 真实 ASR 供应商配置（base_url / api_key）→ `REAL_SERVICE`；
   2. 真机（iOS Safari / Android Chrome）→ `REAL_DEVICE`；
   3. 物理麦克风与真实用户授权 → `REAL_MICROPHONE`。
+
+## 6. 桌面 Chrome / Edge 真实设备验收步骤（UI-04-10）
+
+前置：一台带实体麦克风的 Windows/macOS 桌面机；被测实例运行在 `http://127.0.0.1:<port>` 或 HTTPS 上（**不要**用 `http://<局域网IP>`，非安全上下文下 `navigator.mediaDevices` 为空）。
+
+1. 在 Chrome 与 Edge 中分别打开被测实例并登录；先在浏览器地址栏站点设置里把麦克风设为「询问」。
+2. **权限允许**：点击 `#micBtn` → 选「允许」→ 确认按钮 `aria-pressed=true`、`data-voice-state=recording`、标题变为「正在录音，再点一次结束并转写」→ 说一句中文 → 再点结束 → 验证 `#messageInput` 出现文字（Web Speech 路径）或收到 `POST /api/transcribe` 响应（服务端路径，需 `transcribe.enabled=true`）。
+3. **权限拒绝**：站点设置改为「阻止」→ 点击 `#micBtn` → 期望 toast「需要麦克风权限：请在浏览器地址栏允许使用麦克风」，`#micBtn[data-voice-error=mic_permission_denied]`，按钮复位、无上传请求；再改回「询问」确认可恢复。
+4. **无采集设备**：系统声音设置中禁用全部输入设备 → 期望「无法使用麦克风：未检测到可用的采集设备」（`mic_not_found`）。
+5. **设备被占用**：用其它程序独占麦克风 → 期望「无法使用麦克风：设备被占用或硬件读取失败」（`mic_unreadable`）。
+6. **环境不支持**：用 `http://<局域网IP>` 打开模拟无媒体栈环境 → 期望「当前浏览器不支持语音输入，请用 Chrome 或 Edge」（`mic_unsupported`）。
+7. **录音中设备拔出**：开始录音后拔掉 USB 麦克风 → 期望 toast「麦克风已断开或不可用，请检查设备后重试」（`mic_lost`），`aria-pressed=false`，录音停止且不上传。
+8. **空录音/极短录音**：开始后立刻停止（<100 ms）→ 期望「没听到声音，再点一次试试」或服务端返回的 400 detail；失败后可再次点击开始并成功录音。
+9. **重复点击**：快速连点两次开始 → 只弹出一次权限请求/只进入一次录音态；录音中再点结束，转写中再点取消。
+10. **会话切换/页面生命周期**：录音中点击新建对话或切换到其它会话 → 录音取消、不上传、麦克风指示消失；录音中关闭/刷新标签页或最小化到后台 → 麦克风释放。
+11. 每项记录：设备型号、OS 版本、Chrome/Edge 版本、视口、DPR、权限状态、录音状态、服务端 `request_id`（如有）、provider 结果是否实际来自供应商、失败原因、截图路径；**不得记录真实音频或完整转写正文**。
+
+## 7. iOS Safari 真机验收步骤（UI-04-10）
+
+前置：iPhone/iPad 真机（iOS 14.3+ 才支持 MediaRecorder），**HTTPS 入口**（`getUserMedia` 仅在安全上下文可用；局域网 IP + http 会直接失败/无 `mediaDevices`）。自签证书需在 iOS 安装描述文件并在「设置 → 通用 → 关于本机 → 证书信任设置」中启用完全信任。
+
+1. 用 Safari 打开 HTTPS 被测实例并登录；确认页面 `navigator.mediaDevices` 存在、`typeof MediaRecorder === "function"`。
+2. **首次授权**：点击 `#micBtn` → 系统弹「“Safari”想访问麦克风」→ 允许 → 确认录音态；拒绝分支：设置 → Safari → 麦克风改为「拒绝」或在弹窗点不允许 → 期望「需要麦克风权限…」（`mic_permission_denied`）。
+3. **格式验证**：服务端分支下确认 `ctRecorderOptions` 选到 `audio/mp4`，上传文件名 `voice.m4a`，服务端接受该 MIME；若 Safari 不支持 MediaRecorder（<14.3）应提示不支持（`mic_unsupported`）。
+4. **生命周期**：录音中按 Home 键/锁屏/切换 App → `visibilitychange:hidden` / `pagehide` 应触发取消并释放麦克风；回到 Safari 后按钮处于 idle，可重新开始。
+5. **网络中断**：录音结束转写中开启飞行模式 → 期望「网络异常，转写失败，请检查网络后重试」（`network_error`），恢复网络后可重试成功。
+6. **权限撤销**：设置中撤销 Safari 麦克风权限后再次点击 → 期望权限提示，不崩溃、按钮复位。
+7. 记录并填写证据模板（字段同第 3 节第 6 条），标明 `environment_tier=real_ios_safari`、iOS 版本、Safari 版本、视口、DPR、safe-area 观察。
+
+## 8. Android Chrome 真机验收步骤（UI-04-10）
+
+前置：Android 真机，Chrome，HTTPS 或 localhost 被测实例（USB 端口转发 `adb reverse tcp:<port> tcp:<port>` 可用 `http://localhost:<port>`）。
+
+1. 用 Chrome 打开被测实例并登录；在 `chrome://inspect` 中确认可远程调试。
+2. **权限允许/拒绝**：点击 `#micBtn` → Chrome 权限框 → 允许 → 进入录音态并转写；在站点设置中改为阻止 → 期望「需要麦克风权限…」（`mic_permission_denied`）。
+3. **格式验证**：确认优先使用 `audio/webm;codecs=opus`（上传 `voice.webm`）；部分 OEM 浏览器只支持 `audio/mp4` 时上传 `voice.m4a`，服务端均应接受。
+4. **页面生命周期**：录音中切到桌面/锁屏/切换 App → `visibilitychange:hidden` 应取消并释放轨道；返回后处于 idle。
+5. **设备中断**：连接/断开蓝牙耳机或让其它 App 占用麦克风 → 期望 `mic_lost` 或 `mic_unreadable` 提示且不残留录音态。
+6. **弱网/断网**：转写中断网 → 期望 `network_error` 提示；恢复后可重试。
+7. 记录并填写证据模板，标明 `environment_tier=real_android_chrome`、机型、Android 版本、Chrome 版本、视口、DPR。
+
+## 9. 真实 ASR Provider 验证步骤（隔离环境，UI-04-10）
+
+> 无凭据时只运行第 1 步并保持 `BLOCKED_NO_ASR_PROVIDER_CONFIG`；**不得**伪造成功响应，也不得把 stub 结果写成真实供应商结果。
+
+1. 只读配置检查（不联网、不产生费用）：
+
+   ```bash
+   python scripts/real_asr_probe.py
+   ```
+
+   输出脱敏 JSON：`status` 为 `READY` 或 `BLOCKED`，`config` 只含 `provider/provider_label/real_provider/model/base_url_host/has_api_key/ready/reason`。常见阻断：`base_url_empty`、`base_url_insecure_http`（非回环必须 https）、`base_url_credentials`、`api_key_missing`（云端主机缺 Key）、`model_missing`；配置就绪但总开关关闭时 `blocking_reason=not_enabled`。
+2. 在隔离实例（勿连生产）配置服务端环境变量：`WORKBENCH_TRANSCRIBE_ENABLED=1`、`WORKBENCH_TRANSCRIBE_PROVIDER=openai_compatible`、`WORKBENCH_TRANSCRIBE_BASE_URL`、`WORKBENCH_TRANSCRIBE_API_KEY`（可用 `enc:v1:` 密文）、`WORKBENCH_TRANSCRIBE_MODEL`；可选自建 OpenAI 兼容 ASR（`http://127.0.0.1:<port>/v1`，无需 Key）。
+3. 重新运行第 1 步确认 `status=READY`。
+4. 最小真实请求（需支付/额度确认码，单次最多 4 次调用）：
+
+   ```bash
+   python scripts/real_asr_probe.py --run --confirm-cost 4
+   ```
+
+   场景：`success`（现场生成 1.0 s / 16 kHz / 单声道静音 WAV，约 32 KB）、`bad_key`（故意无效 Key，期望 `rejected_auth`）、`bad_audio`（文本冒充 wav，期望拒绝）、`timeout`（极短读超时）、`cancel`（客户端取消）。缺少 `--confirm-cost` 或超出预算时退出码 2 / 标记 SKIPPED。
+   `empty_text`、`invalid_response`、`rate_limited_429`、`server_error_5xx` 无法在真实供应商上安全强制造错，探针会标记 `NOT_FORCEABLE_REAL_PROVIDER`，由 `tests/test_ui04_09_transcribe.py` / `tests/test_ui04_10_provider.py` 的确定性 stub 测试覆盖；报告中必须写清来源是 stub 还是真实请求。
+5. 可选 opt-in pytest（普通 CI 不设置这些变量，默认整模块 SKIPPED）：
+
+   ```bash
+   WORKBENCH_REAL_ASR=1 WORKBENCH_REAL_ASR_CONFIRM=I_UNDERSTAND_COST \
+     pytest -m real_asr tests/test_ui04_10_real_asr.py
+   ```
+
+6. 记录：调用次数、模型名、每次场景的 `kind/upstream_status/retry_after/elapsed_ms`、服务端审计 `transcribe_usage` 行、是否产生费用；**不记录**密钥、Authorization 头、音频正文或转写全文。
+
+## 10. UI-04-10 前端录音健壮性更新与证据口径
+
+- `getUserMedia` 失败按 `DOMException.name` 细分，写入 `#micBtn[data-voice-error]`；成功启动或转写成功时清空：
+  - `NotAllowedError` / `SecurityError` / `PermissionDeniedError` → `mic_permission_denied`（「需要麦克风权限：请在浏览器地址栏允许使用麦克风」）
+  - `NotFoundError` / `DevicesNotFoundError` → `mic_not_found`（「无法使用麦克风：未检测到可用的采集设备」）
+  - `NotReadableError` / `TrackStartError` → `mic_unreadable`（「无法使用麦克风：设备被占用或硬件读取失败」）
+  - `NotSupportedError` → `mic_unsupported`（「无法使用麦克风：当前浏览器或环境不支持麦克风录音」）
+  - `AbortError` → `mic_aborted`（「无法使用麦克风：录音启动被中断，请重试」）
+  - 其它 → `mic_unknown`（「麦克风打开失败：<name>」）
+- 录音中所有轨道监听 `ended`：设备拔出/失效时立即 `ctServerAbort`（停止录制、中止上传、释放全部轨道）并提示「麦克风已断开或不可用，请检查设备后重试」，错误码 `mic_lost`。
+- 其它错误码：`recorder_error`（MediaRecorder 启动/运行失败，清空已录数据块）、`empty_audio`（0 字节不上传）、`too_long`（超过 `max_bytes`）、`transcribe_timeout`、`network_error`、`server_error_<status>`（展示服务端 `detail`，如极短音频的 400 提示）、`simulated_result`、`empty_result`、`server_disabled`。
+- 会话切换：`newChat()` 与 `openConversation()` 开头调用 `ctStopVoice()`，录音/转写中切换会话会取消并释放麦克风与上传。
+- 资源释放：`MediaStreamTrack.stop()` 全部轨道、`MediaRecorder.stop()`、`AbortController.abort()`；不使用 `URL.createObjectURL`（录音 Blob 直接进 `FormData`，不存在对象 URL 泄漏）。
+- 对应自动化用例：`tests/e2e_mobile_voice/test_ui04_10_device_prep.py`（8 条，SIMULATED_DEVICE + 注入 DOMException/假 MediaRecorder/桩 HTTP）、`tests/test_ui04_10_frontend_contracts.py`（3 条静态契约）。这些**只属于自动化浏览器测试**，不改变第 6–8 节的 `NOT_RUN`。
