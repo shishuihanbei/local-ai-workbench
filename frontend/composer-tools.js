@@ -323,6 +323,7 @@
  var CT_ASR = null;
  var CT_VOICE_EPOCH = 0;
  var CT_VOICE_PENDING = false;
+ var CT_VOICE_PENDING_EPOCH = 0;
  var CT_TRANSCRIBE_META = null;
  var CT_VOICE_MAX_WAIT_MS = 60000;
 
@@ -408,7 +409,8 @@
    const btn = $("#micBtn");
    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
    if (!SR) { ctStartVoiceFallback(); return; }
-   CT_VOICE_EPOCH++;
+   const epoch = ++CT_VOICE_EPOCH;
+   const cid = S.cid;
    const el = $("#messageInput");
    /* base 是原文，用来在没听到内容/出错时原样回滚；committed 是「原文 + 一个空格」，
       避免新说的话粘在已有文字后面。两者分开，回滚才不会把多余空格留在草稿里。 */
@@ -417,11 +419,26 @@
    let got = false;
    let rec;
    try { rec = new SR(); } catch { toast("语音输入初始化失败"); return; }
+   /* 旧识别的异步回调（onresult/onerror/onend）在停止、切换会话或重新开始识别后
+      仍可能到达：必须同时校验实例身份、epoch 与会话 id，过期回调不得产生任何副作用。 */
+   const isCurrentTask = () => CT_ASR === rec && epoch === CT_VOICE_EPOCH && S.cid === cid;
+   /* 结束/取消当前识别会话的 UI 收尾：只有仍属于同一会话时才写输入框/草稿，
+     避免切换会话后旧任务污染新会话。 */
+   const finishTask = () => {
+     CT_ASR = null;
+     ctSetMicState(false);
+     if (S.cid !== cid) return;
+     if (got) { saveComposerDraft(); el.focus(); } else { el.value = base; autoResizeInput(); }
+   };
+   /* 供 ctStopVoice 在作废旧任务后同步收尾：浏览器 onend 可能异步到达，
+     若只等 onend 会在 M-1 守卫下被丢弃，导致临时识别文本残留在输入框。 */
+   rec.__ctFinish = finishTask;
    rec.lang = "zh-CN";
    rec.interimResults = true;
    rec.continuous = false;
    rec.maxAlternatives = 1;
    rec.onresult = (ev) => {
+     if (!isCurrentTask()) return;
      let interim = "";
      for (let i = ev.resultIndex; i < ev.results.length; i++) {
        const res = ev.results[i];
@@ -432,15 +449,15 @@
      autoResizeInput();
    };
    rec.onerror = (ev) => {
+     if (!isCurrentTask()) return;
      const reason = ev.error === "not-allowed" || ev.error === "service-not-allowed"
        ? "需要麦克风权限：请在浏览器地址栏允许使用麦克风"
        : ev.error === "no-speech" ? "没听到声音，再点一次试试" : ("语音识别失败：" + ev.error);
      toast(reason);
    };
    rec.onend = () => {
-     CT_ASR = null;
-     ctSetMicState(false);
-     if (got) { saveComposerDraft(); el.focus(); } else { el.value = base; autoResizeInput(); }
+     if (!isCurrentTask()) return;
+     finishTask();
    };
    CT_ASR = rec;
    try {
@@ -455,14 +472,18 @@
 
  function ctStopVoice() {
    /* 停止并复位。页面隐藏/切走时必须调用：否则识别继续跑，麦克风一直处于使用状态。
-      服务端转写会话在这里按「取消」处理：不上传半截音频，直接释放麦克风与请求。 */
+      服务端转写会话在这里按「取消」处理：不上传半截音频，直接释放麦克风与请求。
+      CT_VOICE_EPOCH 无条件递增：即使语音还没建立（正在等 /api/meta 或 getUserMedia），
+      也要让正在进行的异步启动流程失效，避免页面隐藏/会话切换后又把麦克风打开。 */
+   if (CT_VOICE_PENDING) CT_VOICE_PENDING = false;
+   CT_VOICE_EPOCH++;
    if (!CT_ASR) return;
    const rec = CT_ASR;
    CT_ASR = null;
-   CT_VOICE_EPOCH++;
    if (rec && rec.kind === "server") { ctServerAbort(rec); return; }
    try { rec.stop(); } catch {}
-   ctSetMicState(false);
+   if (typeof rec.__ctFinish === "function") rec.__ctFinish();
+   else ctSetMicState(false);
  }
 
  function ctToggleVoice() {
@@ -478,28 +499,38 @@
  async function ctStartVoiceFallback() {
    if (CT_ASR || CT_VOICE_PENDING) return;
    CT_VOICE_PENDING = true;
+   const epoch = ++CT_VOICE_EPOCH;
+   CT_VOICE_PENDING_EPOCH = epoch;
    try {
      const meta = await ctLoadTranscribeMeta();
+     if (epoch !== CT_VOICE_EPOCH) return;
      if (!meta || !meta.enabled) { ctSetVoiceError("server_disabled"); toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge"); return; }
-     await ctStartServerVoice(meta);
+     await ctStartServerVoice(meta, epoch);
+     if (epoch !== CT_VOICE_EPOCH) return;
    } finally {
-     CT_VOICE_PENDING = false;
+     /* 只清理属于本次启动流程的 pending 标记：若期间被停止又重新开始，
+        新的启动流程有自己的 epoch，旧任务收尾不得把它的 pending 清掉。 */
+     if (CT_VOICE_PENDING_EPOCH === epoch) {
+       CT_VOICE_PENDING = false;
+       CT_VOICE_PENDING_EPOCH = 0;
+     }
    }
  }
 
- async function ctStartServerVoice(meta) {
-   if (CT_ASR) return;
+ async function ctStartServerVoice(meta, startEpoch) {
+   const epoch = typeof startEpoch === "number" ? startEpoch : ++CT_VOICE_EPOCH;
+   if (CT_ASR || epoch !== CT_VOICE_EPOCH) return;
    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function"
        || typeof window.MediaRecorder !== "function") {
      ctSetVoiceError("mic_unsupported");
      toast("当前浏览器不支持语音输入，请用 Chrome 或 Edge");
      return;
    }
-   const epoch = ++CT_VOICE_EPOCH;
    let stream;
    try {
      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
    } catch (err) {
+     if (epoch !== CT_VOICE_EPOCH) return;
      const info = ctGumErrorInfo(err);
      ctSetVoiceError(info.code);
      toast(info.message);

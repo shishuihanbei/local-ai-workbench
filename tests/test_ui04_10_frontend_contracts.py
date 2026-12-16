@@ -48,3 +48,26 @@ def test_conversation_switch_stops_voice():
         assert fn in code
         body = code.split(fn, 1)[1].split(nxt, 1)[0]
         assert 'if (typeof ctStopVoice === "function") ctStopVoice();' in body, f"{fn} 未在切换前停止录音"
+
+
+def test_voice_epoch_invalidates_pending_startup_and_web_speech_callbacks():
+    """H-1 / M-1 静态契约：停止必须先递增 epoch 再早退；Web Speech 三个回调都要校验任务身份。"""
+    code = _code(TOOLS)
+    stop = code.split("function ctStopVoice()", 1)[1].split("function ctToggleVoice", 1)[0]
+    assert "CT_VOICE_PENDING = false;" in stop
+    before_early_return = stop.split("if (!CT_ASR) return;", 1)[0]
+    assert "CT_VOICE_EPOCH++;" in before_early_return, "停止时必须在 CT_ASR 为空早退前递增 epoch"
+    # pending 启动流程：每个 await 之后都要校验 epoch；finally 只能清理属于自己 epoch 的 pending 标记
+    fallback = code.split("async function ctStartVoiceFallback()", 1)[1].split("async function ctStartServerVoice", 1)[0]
+    assert "CT_VOICE_PENDING_EPOCH" in fallback
+    assert fallback.count("epoch !== CT_VOICE_EPOCH") >= 2, "元数据等待与启动调用前后都要校验 epoch"
+    server = code.split("async function ctStartServerVoice", 1)[1].split("function ctServerTap", 1)[0]
+    assert "if (epoch !== CT_VOICE_EPOCH) return;" in server, "getUserMedia 失败路径也要丢弃过期任务"
+    assert "if (epoch !== CT_VOICE_EPOCH || CT_ASR) { ctReleaseStream(stream); return; }" in server
+    # Web Speech 旧回调隔离：onresult / onerror / onend 都必须检查任务身份
+    ws = code.split("function ctStartVoice()", 1)[1].split("function ctStopVoice()", 1)[0]
+    assert "isCurrentTask" in ws
+    assert "CT_ASR === rec && epoch === CT_VOICE_EPOCH && S.cid === cid" in ws
+    for handler in ("rec.onresult = (ev) => {", "rec.onerror = (ev) => {", "rec.onend = () => {"):
+        body = ws.split(handler, 1)[1][:220]
+        assert "if (!isCurrentTask()) return;" in body, f"{handler} 缺少过期回调守卫"
