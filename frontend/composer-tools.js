@@ -468,8 +468,11 @@
      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
    } catch (err) {
      const name = (err && err.name) || "";
-     toast(name === "NotAllowedError" || name === "SecurityError"
-       ? "需要麦克风权限：请在浏览器地址栏允许使用麦克风"
+     const denied = name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError";
+     const unavailable = name === "NotFoundError" || name === "NotReadableError"
+       || name === "NotSupportedError" || name === "AbortError";
+     toast(denied ? "需要麦克风权限：请在浏览器地址栏允许使用麦克风"
+       : unavailable ? "无法使用麦克风：没有可用的录音设备或被浏览器禁用"
        : "麦克风打开失败：" + (name || "未知错误"));
      return;
    }

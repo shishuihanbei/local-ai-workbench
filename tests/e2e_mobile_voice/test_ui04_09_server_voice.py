@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -296,6 +297,9 @@ def test_server_transcription_user_cancel_during_upload(mv_audio_browser, mv_ser
 
 
 def test_server_transcription_microphone_permission_denied(mv_audio_denied_browser, mv_server, mv_evidence):
+    """--deny-permission-prompts 下 getUserMedia 被拒：真实权限拒绝（NotAllowedError）提示
+    「需要麦克风权限」；无采集设备的 CI Linux 上 Chromium 会报 NotSupportedError，
+    提示「无法使用麦克风」。两种都必须复位状态、不发起转写请求，证据里如实记录实际文案。"""
     ctx = mobile_context(mv_audio_denied_browser, PROFILE)
     calls: list = []
     _route_meta(ctx, STUB_META, enabled=True)
@@ -306,7 +310,16 @@ def test_server_transcription_microphone_permission_denied(mv_audio_denied_brows
         with page_guard(page, "ui04_09_denied"):
             clear_toast(page)
             _press(page)
-            toast = wait_toast(page, "需要麦克风权限", timeout=10)
+            deadline = time.time() + 10
+            toast = ""
+            while time.time() < deadline:
+                st = voice_state(page)
+                last = st.get("toast_text") or ""
+                if st.get("toast_visible") and ("需要麦克风权限" in last or "无法使用麦克风" in last):
+                    toast = last
+                    break
+                page.wait_for_timeout(100)
+            assert toast, f"未出现权限拒绝/麦克风不可用提示，最后文本 {last!r}"
             assert calls == [], "权限被拒时不应发起转写请求"
             st = voice_state(page)
             assert st["pressed"] == "false"
@@ -325,6 +338,8 @@ def test_server_transcription_microphone_permission_denied(mv_audio_denied_brows
         evidence=["toast=" + toast, "transcribe_calls=0"],
         limitations=SIM_DEVICE_LIMITS + SIM_MIC_LIMITS + [
             "--deny-permission-prompts 模拟拒绝，不等同于真机浏览器上的手动授权/拒绝流程",
+            "拒绝原因随运行环境而异：真实拒绝是 NotAllowedError→「需要麦克风权限」，"
+            "无采集设备的 CI Linux 是 NotSupportedError→「无法使用麦克风」",
         ],
     )
 
