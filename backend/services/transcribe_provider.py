@@ -24,6 +24,7 @@ import httpx
 
 from ..config import load_config
 from .secrets_store import decrypt
+from .upstream import auth_header
 
 SUPPORTED_PROVIDERS = ("openai_compatible", "stub")
 
@@ -237,8 +238,8 @@ async def transcribe_openai_compatible(
     endpoint = settings.base_url.rstrip("/") + "/audio/transcriptions"
     headers: dict[str, str] = {"Accept": "application/json"}
     key = resolve_api_key(settings.api_key)
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
+    # 统一走 upstream.auth_header：空 Key 不发 Authorization，避免空 Bearer 被 httpcore 判死
+    headers.update(auth_header(key))
     data: dict[str, str] = {"model": settings.model, "response_format": "json"}
     if language and language != "auto":
         data["language"] = language
