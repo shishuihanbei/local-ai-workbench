@@ -43,6 +43,33 @@ MAX_CALLS_PER_RUN = 4
 NOT_FORCEABLE = ("empty_text", "invalid_response", "rate_limited_429", "server_error_5xx")
 
 
+def classify_bad_audio_error(kind: str, upstream_status: int = 0) -> dict:
+    """bad_audio 场景的错误归因（纯函数，可 mock 测试）。
+
+    只有上游正常处理并明确拒绝该音频（非鉴权的 4xx → ``rejected``）才允许 PASS；
+    鉴权失败、限流/上游 5xx/网络不可用、超时、协议异常（invalid_response）均判 FAIL，
+    并保留固定 ``detail`` 便于区分原因，绝不能被误记为 bad_audio 拒绝成功。
+    """
+    if kind == "rejected":
+        return {"status": "PASS", "detail": "bad_audio_rejected"}
+    if kind == "rejected_auth":
+        detail = "auth_rejected"
+    elif kind == "timeout":
+        detail = "timeout"
+    elif kind == "unavailable":
+        if upstream_status == 429:
+            detail = "rate_limited"
+        elif upstream_status and upstream_status >= 500:
+            detail = "upstream_error"
+        else:
+            detail = "provider_unavailable"
+    elif kind == "invalid_response":
+        detail = "malformed_response"
+    else:
+        detail = "unexpected_error_kind"
+    return {"status": "FAIL", "detail": f"bad_audio_{detail}"}
+
+
 def _host_only(url: str) -> str:
     try:
         parsed = urlparse(url or "")
@@ -114,9 +141,9 @@ def _run_scenario(name: str, cfg: dict, workdir: Path) -> dict:
                 asyncio.run(_call(settings, bad_path, filename="probe-not-audio.wav"))
                 row.update({"status": "FAIL", "detail": "bad_audio_unexpectedly_succeeded"})
             except provider.ProviderError as err:
-                ok = err.kind in ("rejected", "invalid_response", "unavailable")
-                row.update({"status": "PASS" if ok else "FAIL", "kind": err.kind,
-                            "upstream_status": err.upstream_status, "raw": redact(err.raw)})
+                row.update(classify_bad_audio_error(err.kind, err.upstream_status or 0))
+                row.update({"kind": err.kind, "upstream_status": err.upstream_status,
+                            "raw": redact(err.raw)})
         elif name == "timeout":
             tiny = provider.TranscribeSettings(**{**settings.__dict__, "read_timeout": 0.05, "connect_timeout": 0.05})
             try:

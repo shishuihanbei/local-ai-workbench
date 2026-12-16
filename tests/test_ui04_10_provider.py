@@ -220,3 +220,132 @@ def test_real_provider_tests_are_skipped_by_default():
     out = proc.stdout
     assert "skipped" in out and "passed" not in out.splitlines()[-1], out
     assert "BLOCKED_NO_REAL_ASR_OPT_IN" in out or "BLOCKED_NO_ASR_PROVIDER_CONFIG" in out
+
+
+# ---------------------------------------------------------------- UI-04-10-R1：门禁与 bad_audio 归因
+def _load_module(path: Path, name: str):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_real_asr_gate_skips_when_disabled_even_with_credentials(monkeypatch):
+    """M-2：配置了 base_url/api_key 但 transcribe_enabled=false 时，即使 opt-in 也必须 SKIP。"""
+    real_mod = _load_module(REAL_TEST, "ui04_10_real_asr_gate_disabled")
+    s = _settings(enabled=False, base_url="https://api.openai.com/v1",
+                  api_key="sk-dummy-gate-disabled-123456", model="whisper-1")
+    reason = real_mod._gate_reason(s)
+    assert "BLOCKED_NO_ASR_PROVIDER_CONFIG" in reason and "transcribe_enabled=false" in reason
+    monkeypatch.setattr(real_mod, "OPT_IN", True)
+    monkeypatch.setattr(real_mod, "CONFIRM", True)
+    monkeypatch.setattr(real_mod, "_real_settings", lambda: s)
+    with pytest.raises(pytest.skip.Exception, match="transcribe_enabled=false"):
+        real_mod._gate_or_skip()
+
+
+@pytest.mark.parametrize("overrides,needle", [
+    ({"enabled": True, "base_url": "", "api_key": ""}, "base_url_empty"),
+    ({"enabled": True, "base_url": "https://api.openai.com/v1", "api_key": ""}, "api_key_missing"),
+    ({"enabled": True, "base_url": "https://asr.example.test/v1", "model": ""}, "model_missing"),
+    ({"enabled": True, "base_url": "https://asr.example.test/v1", "provider": "stub"}, "stub"),
+])
+def test_real_asr_gate_skips_missing_or_incomplete_config(overrides, needle):
+    real_mod = _load_module(REAL_TEST, "ui04_10_real_asr_gate_missing")
+    s = _settings(**overrides)
+    reason = real_mod._gate_reason(s)
+    assert "BLOCKED_NO_ASR_PROVIDER_CONFIG" in reason and needle in reason
+
+
+def test_real_asr_gate_allows_enabled_ready_config_without_network(monkeypatch):
+    """enabled=true 且配置齐全时门禁放行；门禁本身只做本地配置校验，不访问 Provider。"""
+    real_mod = _load_module(REAL_TEST, "ui04_10_real_asr_gate_ready")
+    s = _settings(enabled=True, base_url="https://api.openai.com/v1",
+                  api_key="sk-dummy-gate-ready-123456", model="whisper-1")
+
+    async def no_network(*args, **kwargs):  # pragma: no cover - 门禁不得调用
+        raise AssertionError("门禁逻辑不得发起真实 Provider 请求")
+
+    monkeypatch.setattr(real_mod.provider, "transcribe_openai_compatible", no_network)
+    monkeypatch.setattr(real_mod, "OPT_IN", True)
+    monkeypatch.setattr(real_mod, "CONFIRM", True)
+    monkeypatch.setattr(real_mod, "_real_settings", lambda: s)
+    assert real_mod._gate_reason(s) == ""
+    got = real_mod._gate_or_skip()
+    assert got is s and got.enabled is True
+
+
+def test_real_asr_module_still_skips_with_opt_in_when_enabled_false(tmp_path):
+    """M-2 回归：即使 shell 设置了 opt-in 且配置了 URL/Key，enabled=false 时整模块 SKIP、0 请求。"""
+    env = dict(os.environ)
+    for k in list(env):
+        if k.startswith("WORKBENCH_TRANSCRIBE_") or k == "WORKBENCH_REAL_ASR" or k == "WORKBENCH_REAL_ASR_CONFIRM":
+            env.pop(k, None)
+    env.update({
+        "PYTHONIOENCODING": "utf-8",
+        "WORKBENCH_DATA": str(tmp_path),
+        "WORKBENCH_REAL_ASR": "1",
+        "WORKBENCH_REAL_ASR_CONFIRM": "I_UNDERSTAND_COST",
+        "WORKBENCH_TRANSCRIBE_ENABLED": "0",
+        "WORKBENCH_TRANSCRIBE_PROVIDER": "openai_compatible",
+        "WORKBENCH_TRANSCRIBE_BASE_URL": "https://api.openai.com/v1",
+        "WORKBENCH_TRANSCRIBE_API_KEY": "sk-dummy-must-not-be-used-999999",
+        "WORKBENCH_TRANSCRIBE_MODEL": "whisper-1",
+    })
+    proc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs", str(REAL_TEST)],
+                          capture_output=True, text=True, encoding="utf-8", env=env,
+                          timeout=120, cwd=str(ROOT))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    out = proc.stdout
+    assert "skipped" in out and "passed" not in out.splitlines()[-1], out
+    assert "transcribe_enabled=false" in out, out
+    assert "sk-dummy-must-not-be-used" not in out
+
+
+def _load_probe_module():
+    return _load_module(PROBE, "ui04_10_real_asr_probe_under_test")
+
+
+@pytest.mark.parametrize("kind,status,expected_status,detail", [
+    ("rejected", 400, "PASS", "bad_audio_rejected"),
+    ("unavailable", 0, "FAIL", "bad_audio_provider_unavailable"),
+    ("unavailable", 429, "FAIL", "bad_audio_rate_limited"),
+    ("unavailable", 503, "FAIL", "bad_audio_upstream_error"),
+    ("timeout", 0, "FAIL", "bad_audio_timeout"),
+    ("rejected_auth", 401, "FAIL", "bad_audio_auth_rejected"),
+    ("invalid_response", 200, "FAIL", "bad_audio_malformed_response"),
+    ("something_else", 0, "FAIL", "bad_audio_unexpected_error_kind"),
+])
+def test_bad_audio_error_classification_only_passes_expected_rejection(kind, status, expected_status, detail):
+    """M-3：只有上游明确拒绝音频（rejected）才能 PASS；其它一律 FAIL 且原因可区分。"""
+    probe = _load_probe_module()
+    verdict = probe.classify_bad_audio_error(kind, status)
+    assert verdict["status"] == expected_status, verdict
+    assert verdict["detail"] == detail, verdict
+
+
+@pytest.mark.parametrize("kind,status,expected_status", [
+    ("rejected", 400, "PASS"),
+    ("unavailable", 0, "FAIL"),
+    ("unavailable", 503, "FAIL"),
+    ("timeout", 0, "FAIL"),
+    ("rejected_auth", 401, "FAIL"),
+    ("invalid_response", 200, "FAIL"),
+])
+def test_probe_bad_audio_scenario_never_passes_unavailable(monkeypatch, tmp_path, kind, status, expected_status):
+    """M-3：mock 驱动探针 _run_scenario('bad_audio')，不访问真实网络。"""
+    probe = _load_probe_module()
+    s = _settings(enabled=True, base_url="https://api.openai.com/v1",
+                  api_key="sk-dummy-probe-bad-audio-123456", model="whisper-1")
+
+    async def fake_transcribe(*args, **kwargs):
+        raise provider.ProviderError(kind, "mock upstream error", upstream_status=status,
+                                     raw="upstream said sk-dummy-probe-bad-audio-123456")
+
+    monkeypatch.setattr(provider, "transcribe_openai_compatible", fake_transcribe)
+    row = probe._run_scenario("bad_audio", {"settings": s}, tmp_path)
+    assert row["status"] == expected_status, row
+    assert row["kind"] == kind and row["upstream_status"] == status
+    blob = json.dumps(row, ensure_ascii=False)
+    assert "sk-dummy-probe-bad-audio" not in blob, blob

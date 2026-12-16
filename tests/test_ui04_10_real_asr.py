@@ -2,8 +2,9 @@
 
 硬规则：
 - 只有 ``WORKBENCH_REAL_ASR=1`` 且 ``WORKBENCH_REAL_ASR_CONFIRM=I_UNDERSTAND_COST``
-  且服务端配置具备真实 provider（``transcribe_provider=openai_compatible``、合法
-  ``transcribe_base_url``、云端主机还需 ``transcribe_api_key``）时才执行；
+  且服务端配置已显式启用（``transcribe_enabled=true``）并具备真实 provider
+  （``transcribe_provider=openai_compatible``、合法 ``transcribe_base_url``、
+  云端主机还需 ``transcribe_api_key``）时才执行；
 - 否则整模块 SKIPPED（记录原因码：``BLOCKED_NO_REAL_ASR_OPT_IN`` / ``BLOCKED_NO_ASR_PROVIDER_CONFIG``），
   SKIPPED 绝不计入 PASS；
 - 测试音频只用本模块自己生成的标准库 WAV 静音片段（1.0s，16kHz，单声道），不上传任何私人录音；
@@ -34,17 +35,32 @@ def _real_settings():
     return provider.current_settings(load_config())
 
 
+def _gate_reason(settings) -> str:
+    """返回空串表示允许进入真实测试；否则返回 SKIP 原因（不发起任何网络请求）。
+
+    即使已配置 base_url / api_key / model，只要 ``transcribe_enabled`` 未显式启用，
+    也绝不发起真实请求（与 ``scripts/real_asr_probe.py`` 的 enabled 闸门保持一致）。
+    """
+    if not settings.enabled:
+        return "BLOCKED_NO_ASR_PROVIDER_CONFIG：transcribe_enabled=false，未显式启用真实转写服务，拒绝发起真实请求"
+    ready, why = provider.provider_ready(settings)
+    if not ready:
+        return f"BLOCKED_NO_ASR_PROVIDER_CONFIG：真实 provider 未就绪（{why}）"
+    spec = provider.get_spec(settings.provider)
+    if spec is None or not spec.real:
+        return "BLOCKED_NO_ASR_PROVIDER_CONFIG：当前配置是 stub，不是真实供应商"
+    return ""
+
+
 def _gate_or_skip():
     if not OPT_IN:
         pytest.skip("BLOCKED_NO_REAL_ASR_OPT_IN：未设置 WORKBENCH_REAL_ASR=1，真实供应商测试默认不执行")
     if not CONFIRM:
         pytest.skip("BLOCKED_NO_REAL_ASR_OPT_IN：未设置 WORKBENCH_REAL_ASR_CONFIRM=I_UNDERSTAND_COST，拒绝产生真实费用")
     settings = _real_settings()
-    ready, why = provider.provider_ready(settings)
-    if not ready:
-        pytest.skip(f"BLOCKED_NO_ASR_PROVIDER_CONFIG：真实 provider 未就绪（{why}）")
-    if settings.provider == "stub":
-        pytest.skip("BLOCKED_NO_ASR_PROVIDER_CONFIG：当前配置是 stub，不是真实供应商")
+    reason = _gate_reason(settings)
+    if reason:
+        pytest.skip(reason)
     return settings
 
 
@@ -96,14 +112,22 @@ def test_real_provider_auth_failure_is_classified(tmp_path):
 
 
 def test_real_provider_bad_audio_is_rejected(tmp_path):
-    """异常音频：文本冒充 audio/wav，真实供应商应拒绝（4xx）或返回无效响应，不得当成功。"""
+    """异常音频：文本冒充 audio/wav，真实供应商必须明确拒绝（4xx 非鉴权 → rejected）才通过。
+
+    unavailable（不可达/429/5xx）、timeout、rejected_auth、invalid_response 均不得 PASS。
+    """
+    from scripts.real_asr_probe import classify_bad_audio_error
+
     settings = _gate_or_skip()
     p = _write(tmp_path, "not-audio.wav", b"this is definitely not an audio file\n" * 8)
     try:
         asyncio.run(provider.transcribe_openai_compatible(
             settings, p, filename="not-audio.wav", mime="audio/wav", language="zh"))
     except provider.ProviderError as err:
-        assert err.kind in ("rejected", "invalid_response", "unavailable"), (err.kind, err.upstream_status)
+        verdict = classify_bad_audio_error(err.kind, err.upstream_status or 0)
+        assert verdict["status"] == "PASS", (
+            f"bad_audio 不得误判：{verdict['detail']} (kind={err.kind}, status={err.upstream_status})")
+        assert err.kind == "rejected", (err.kind, err.upstream_status)
         print("REAL_ASR_EVIDENCE " + redact(
             f"scenario=bad_audio kind={err.kind} upstream_status={err.upstream_status}"))
     else:
