@@ -69,13 +69,17 @@
 
 ## 5. CSRF 现状与 IMP-01
 
-已核对：
+**状态：IMP-01 已实现（2026-12-17，T1）。**
 
-- `check_csrf()` 在 `auth.py` 的 `/logout` 和 `/password` 被显式调用。
-- 其他管理/用户写路由没有找到统一的 `check_csrf` 调用。
-- 登录 cookie 设置 `SameSite=Lax`，能降低跨站 POST，但不能替代服务端 CSRF 校验；同站子域/浏览器差异仍需防护。
+实现方式：
 
-**IMP-01（实施必做）**：在服务端增加统一写请求 CSRF 门禁（session cookie 路径），覆盖所有非 GET/HEAD/OPTIONS 的用户/管理写 API；Bearer 请求按现有规则豁免。前端统一发送 `X-CSRF-Token`；失败返回 403 结构化错误。未完成前，不开放新的 cookie 鉴权写操作 UI。
+- `backend/main.py` 的 `csrf_gate` 中间件与 `backend/security.py` 的 `csrf_required()` 统一拦截所有非 GET/HEAD/OPTIONS/TRACE 请求。
+- 只要请求携带 `wb_session` Cookie，且不是 Bearer 令牌、登录/注册/OTP/初始化/OAuth 回调、公开节点代理端点或 `/v1/*` 兼容接口，就必须携带与 `wb_csrf` Cookie 匹配的 `X-CSRF-Token`；否则返回 403 `csrf_invalid` 并写应用日志。
+- `/api/v1` 前缀先归一化为 `/api` 再判断，不能通过版本别名绕过。
+- 前端 `core.js`、`shared/api.js`、`session.js`、`attachments.js` 等现有请求层已统一发送 `X-CSRF-Token`。
+- 确定性测试：`tests/test_security_csrf_gate.py` 覆盖 Cookie 写请求无头/错头/正确头、PATCH/DELETE、Bearer 豁免、登录入口豁免、`/api/v1` 别名与公开代理端点；原 `test_ui04_09_transcribe.py::test_12_csrf_required_for_cookie_session` 保持通过。
+
+历史背景（已修复）：此前 `check_csrf()` 只在 `/logout`、`/password` 与 `/api/transcribe` 显式调用，其他 Cookie 写接口可被跨站请求借用会话执行写操作。该缺口已按 IMP-01 关闭；未登记的 `admin_user()` 路径仍保持 fail-closed 403。
 
 ## 6. 审计要求
 

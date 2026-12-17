@@ -17,7 +17,7 @@
 ## 认证与会话
 
 - 密码用 scrypt 加盐哈希，不存明文。
-- 会话 Cookie 为 HttpOnly；写操作校验 CSRF。
+- 会话 Cookie 为 HttpOnly；**所有**使用 Cookie 会话的写操作（POST/PUT/PATCH/DELETE）统一经过 CSRF 中间件，必须携带与 `wb_csrf` Cookie 匹配的 `X-CSRF-Token`，失败返回 403 `csrf_invalid`；Bearer 令牌、登录/注册/初始化/OAuth 回调与公开代理端点按规则豁免。
 - 登录失败有限流，防止暴力猜解。
 - 首次启动没有默认账号，必须在本机初始化管理员。
 - 可关闭注册；管理员可在控制台停用账号、重置密码、调整角色。

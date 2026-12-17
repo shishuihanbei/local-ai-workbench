@@ -121,7 +121,7 @@
 
 ## 7. 未完成事项与风险
 
-- IMP-01：统一 CSRF 门禁尚未在服务端实现；当前只有 logout/password 显式调用 `check_csrf()`。
+- IMP-01：统一 CSRF 门禁尚未在服务端实现；当前只有 logout/password 显式调用 `check_csrf()`。（**2026-12-17 已修复**：统一 `csrf_gate` 中间件，详见 `ui-redesign-permission-audit-matrix.md` 第 5 节与 `tests/test_security_csrf_gate.py`。）
 - 32/39 后台子页以工作区首页为设计锚点，不是独立 SVG；实施时必须按 39 页矩阵逐项补字段、操作和状态。
 - 后台只有 `admin-overview-dark.svg` 是完整深色稿；其他后台页深色需按 Token 附录派生，尚无逐页深色稿。
 - 移动端只有用户对话页有 390×844 稿；后台移动端按“桌面优先/敏感操作禁用”的规则实施，尚无逐页移动稿。

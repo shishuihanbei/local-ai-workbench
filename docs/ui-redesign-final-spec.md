@@ -164,7 +164,7 @@ Composer 是用户端唯一输入入口，必须覆盖以下真实控件，不�
 - 未登记管理路径一律 403，不用 `overview` 兜底。
 - 超级管理员只由 `is_super=1` 授予全部模块；仍需路径已登记。
 - 不因 UI 合并扩大权限模块，不合并不同权限域。
-- CSRF 现状只在 logout/password 处显式校验；其他 cookie 写请求必须补统一 CSRF 门禁。该缺口记为 IMP-01，实施阶段必须先修。
+- CSRF 现状只在 logout/password 处显式校验；其他 cookie 写请求必须补统一 CSRF 门禁。该缺口记为 IMP-01，实施阶段必须先修。（**2026-12-17 实施状态：已由 `main.py` 的 `csrf_gate` 中间件与 `security.csrf_required()` 修复，测试见 `tests/test_security_csrf_gate.py`。**）
 - 完整矩阵见 `ui-redesign-permission-audit-matrix.md`。
 
 ### 8.3 危险操作
