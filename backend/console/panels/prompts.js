@@ -640,11 +640,11 @@ async function approveAgentSkill() {
 
 async function rejectAgentSkill() {
   if (!S.asOpen) return;
-  if (!(await confirmInline(`拒绝「${S.asOpen}」？拒绝后不会出现在用户端，文件仍保留可复查。`, "拒绝"))) return;
   try {
-    await api(`/api/admin/agent-skills/${encodeURIComponent(S.asOpen)}/reject`, {
-      method: "POST", body: JSON.stringify({ note: "" }),
+    const res = await confirmDanger({
+      operation: "admin.agent_skill.reject", target_id: String(S.asOpen), payload: { note: "" },
     });
+    if (!res.confirmed) return;
     uiToast("已拒绝");
     $("asDetail").hidden = true;
     await loadAgentSkills();
@@ -662,9 +662,9 @@ async function toggleAgentSkill(slug, enabled) {
 }
 
 async function deleteAgentSkill(slug) {
-  if (!(await confirmInline(`删除 Agent Skill「${slug}」？导入的副本会被删掉，原始目录不受影响。`, "删除"))) return;
   try {
-    await api(`/api/admin/agent-skills/${encodeURIComponent(slug)}`, { method: "DELETE" });
+    const res = await confirmDanger({ operation: "admin.agent_skill.delete", target_id: String(slug) });
+    if (!res.confirmed) return;
     uiToast("已删除");
     $("asDetail").hidden = true;
     await loadAgentSkills();

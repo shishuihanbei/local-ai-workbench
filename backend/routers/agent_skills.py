@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from ..db import audit
@@ -16,6 +16,7 @@ from ..errors import (AGENT_SKILL_EXISTS, AGENT_SKILL_IMPORT_FAILED, AGENT_SKILL
                       error)
 from ..security import admin_user
 from ..services import agent_skills, skills
+from .danger import reject_legacy_danger
 
 router = APIRouter(prefix="/api/admin/agent-skills", tags=["agent-skills"])
 
@@ -107,8 +108,9 @@ async def approve_agent_skill(slug: str, body: ApproveBody,
 
 
 @router.post("/{slug}/reject")
-async def reject_agent_skill(slug: str, body: RejectBody,
+async def reject_agent_skill(slug: str, body: RejectBody, request: Request,
                              user: dict = Depends(admin_user)) -> dict[str, Any]:
+    reject_legacy_danger("admin.agent_skill.reject")
     try:
         agent_skills.reject(slug, body.note)
     except KeyError as exc:
@@ -136,7 +138,9 @@ async def toggle_agent_skill(slug: str, body: ToggleBody,
 
 
 @router.delete("/{slug}")
-async def delete_agent_skill(slug: str, user: dict = Depends(admin_user)) -> dict[str, Any]:
+async def delete_agent_skill(slug: str, request: Request,
+                             user: dict = Depends(admin_user)) -> dict[str, Any]:
+    reject_legacy_danger("admin.agent_skill.delete")
     item = agent_skills.get(slug)
     if not item:
         raise error(404, "Agent Skill 不存在", AGENT_SKILL_NOT_FOUND)

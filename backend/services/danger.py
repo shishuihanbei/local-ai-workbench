@@ -1708,7 +1708,94 @@ async def _execute_prompt_restore(user, target_id, payload, fresh, preview):
     return result
 
 
+async def _preview_agent_skill_delete(user, target_id, payload):
+    await _require_admin(user, "skills")
+    slug = target_id.strip()
+    from . import agent_skills as asvc
+    try:
+        item = asvc.get(slug)
+    except Exception:
+        item = None
+    if not item:
+        raise APIError(404, "Agent Skill 不存在", DANGER_TARGET_MISSING)
+    name = str(item.get("name") or slug)
+    return {
+        "title": "删除 Agent Skill",
+        "object_name": name,
+        "impact_count": 1,
+        "impact_scope": [f"删除已导入的 Agent Skill「{name}」副本", "原始目录不受影响，删除后无法在用户端使用"],
+        "summary": f"将删除 Agent Skill「{name}」的导入副本。",
+        "irreversible_consequence": "删除后需要重新导入才能恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除 Agent Skill",
+        "confirm_hint": "请输入「删除 Agent Skill」以确认",
+        "object_version": _ver({"slug": slug, "name": name, "path": item.get("path"),
+                                "status": item.get("status")}),
+    }
+
+
+async def _execute_agent_skill_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "skills")
+    slug = target_id.strip()
+    from . import agent_skills as asvc, skills as skill_registry
+    try:
+        asvc.delete(slug)
+    except KeyError as exc:
+        raise APIError(404, "Agent Skill 不存在", DANGER_TARGET_MISSING) from exc
+    skill_registry.reload_agent_skills()
+    return {"deleted": slug}
+
+
+async def _preview_agent_skill_reject(user, target_id, payload):
+    await _require_admin(user, "skills")
+    slug = target_id.strip()
+    from . import agent_skills as asvc
+    try:
+        item = asvc.get(slug)
+    except Exception:
+        item = None
+    if not item:
+        raise APIError(404, "Agent Skill 不存在", DANGER_TARGET_MISSING)
+    name = str(item.get("name") or slug)
+    note = str(payload.get("note") or "")
+    return {
+        "title": "拒绝 Agent Skill",
+        "object_name": name,
+        "impact_count": 1,
+        "impact_scope": [f"拒绝 Agent Skill「{name}」使其不会出现在用户端", "导入文件仍保留，可复查后重新批准"],
+        "summary": f"将拒绝 Agent Skill「{name}」，用户端不可见。",
+        "irreversible_consequence": "需要管理员重新批准才能恢复使用。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "拒绝 Agent Skill",
+        "confirm_hint": "请输入「拒绝 Agent Skill」以确认",
+        "object_version": _ver({"slug": slug, "name": name, "status": item.get("status"),
+                                "path": item.get("path"), "note": note}),
+    }
+
+
+async def _execute_agent_skill_reject(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "skills")
+    slug = target_id.strip()
+    note = str(payload.get("note") or "")
+    from . import agent_skills as asvc, skills as skill_registry
+    try:
+        asvc.reject(slug, note)
+    except KeyError as exc:
+        raise APIError(404, "Agent Skill 不存在", DANGER_TARGET_MISSING) from exc
+    skill_registry.reload_agent_skills()
+    item = asvc.get(slug) or {}
+    return item
+
+
 OPS: dict[str, OpSpec] = {
+    "admin.agent_skill.delete": OpSpec(
+        "admin.agent_skill.delete", "medium", "skills",
+        _preview_agent_skill_delete, _execute_agent_skill_delete),
+    "admin.agent_skill.reject": OpSpec(
+        "admin.agent_skill.reject", "medium", "skills",
+        _preview_agent_skill_reject, _execute_agent_skill_reject),
     "admin.prompt.reset": OpSpec(
         "admin.prompt.reset", "medium", "prompts", _preview_prompt_reset, _execute_prompt_reset),
     "admin.prompt.restore": OpSpec(
