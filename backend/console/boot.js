@@ -36,7 +36,7 @@ if (!st || st.initialized) {
           const la = await api("/api/system/local-access");
           S.localClient = !!la.local;
         } catch { S.localClient = true; }
-        await switchTab(initialTab());
+        await switchTab(initialTab(), { replaceHistory: true });
         if (window.initHeaderUpdate) window.initHeaderUpdate();
       }
     } catch (e) {

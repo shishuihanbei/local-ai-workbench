@@ -206,12 +206,16 @@ async function loadHomeControl() {
     return;
   }
   const safe = (p) => p.catch((e) => ({ __error: e }));
+  const allowed = (tab) => typeof window.tabAllowed !== "function" || window.tabAllowed(tab);
+  const canDeploy = allowed("deploy");
+  const canModels = allowed("models");
+  const skip = () => Promise.resolve({ __error: "forbidden", __skipped: true });
   const [infoR, telemetryR, deployR, jobsR, downloadsR, dashboardR, accessR] = await Promise.all([
     api("/api/system/info"),
     api("/api/admin/telemetry/now"),
-    api("/api/system/local-deploy"),
+    canDeploy ? api("/api/system/local-deploy") : skip(),
     api("/api/media/jobs?limit=12"),
-    api("/api/admin/downloads"),
+    canModels ? api("/api/admin/downloads") : skip(),
     api("/api/admin/dashboard?days=7"),
     api("/api/system/local-access"),
   ].map(safe));
@@ -222,7 +226,8 @@ async function loadHomeControl() {
   const downloads = !downloadsR.__error ? downloadsR : null;
   const dashboard = !dashboardR.__error ? dashboardR : null;
   const access = !accessR.__error ? accessR : null;
-  const failed = [info, telemetry, deploy, jobs, downloads, dashboard, access].filter((v) => !v).length;
+  const skippedCount = (canDeploy ? 0 : 1) + (canModels ? 0 : 1);
+  const failed = Math.max(0, [info, telemetry, deploy, jobs, downloads, dashboard, access].filter((v) => !v).length - skippedCount);
   renderHomeStatus({ info, telemetry, deploy, jobs, downloads, dashboard, access, failed });
   renderHomeHardware(telemetry);
   renderHomeWork({ deploy, jobs, downloads, dashboard });
