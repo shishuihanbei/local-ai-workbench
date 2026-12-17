@@ -71,6 +71,16 @@ async def result(preview_id: str, user: dict = Depends(current_user)):
     return await danger.get_result(user, preview_id)
 
 
+def reject_legacy_danger(operation: str) -> None:
+    """已迁移的高危接口彻底关闭直调入口（Cookie 与 Bearer 都必须走 ConfirmDanger）。"""
+    raise APIError(
+        409,
+        "该危险操作必须通过确认流程执行",
+        DANGER_CONFIRMATION_REQUIRED,
+        extra={"operation": operation},
+    )
+
+
 def require_confirmed_session(request: Request, operation: str) -> None:
     """浏览器 Cookie 会话调用旧的危险接口时必须走确认流程。
 

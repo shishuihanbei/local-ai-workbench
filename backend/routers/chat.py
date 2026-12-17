@@ -10,7 +10,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger, require_confirmed_session
 from ..errors import (
     error, AUDIO_NOT_FOUND, CONVERSATION_NOT_FOUND, FEEDBACK_TARGET_INVALID,
     MESSAGE_NOT_FOUND, MESSAGE_ROLE_INVALID, TTS_FAILED,
@@ -169,7 +169,7 @@ async def messages(cid: int, user: dict = Depends(current_user)):
 
 @router.post("/chat/conversations/{cid}/clear")
 async def clear_messages(cid: int, request: Request, user: dict = Depends(current_user)):
-    require_confirmed_session(request, "chat.message.truncate")
+    reject_legacy_danger("chat.messages.clear")
     row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
         raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)

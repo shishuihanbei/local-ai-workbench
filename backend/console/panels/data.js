@@ -937,10 +937,14 @@ async function dbLoadHealth() {
 
 async function dbRepairForeignKey() {
   const d = dbState();
-  const ok = await confirmInline("将删除指向已删除用户的孤儿记录，父表数据不动，修复前会自动生成一份数据库快照。", "确认清理");
-  if (!ok) return;
   try {
-    const r = await api("/api/admin/database/repair-foreign-keys?connection=" + encodeURIComponent(d.conn), { method: "POST" });
+    const res = await confirmDanger({
+      operation: "admin.database.repair_foreign_keys",
+      target_id: String(d.conn),
+      toast: false,
+    });
+    if (!res.confirmed) return;
+    const r = res.result || {};
     uiToast(`已清理 ${r.total} 条孤儿记录 · 快照 ${r.backup}`, "info");
   } catch (e) {
     uiToast("修复失败：" + e.message, "bad");
@@ -994,25 +998,37 @@ async function dbSubmitTableAction() {
   $("dbTableActionConfirm").disabled = true;
   dbSetStatus("dbTableActionStatus", "正在执行…");
   try {
+    const target = `${d.conn}::${table}`;
     if (mode === "rename") {
-      await api(`/api/admin/database/table/${encodeURIComponent(table)}/rename?connection=${encodeURIComponent(d.conn)}`, {
-        method: "POST", body: JSON.stringify({ new_name: value }),
+      const res = await confirmDanger({
+        operation: "admin.database.table.rename",
+        target_id: target,
+        payload: { new_name: value },
+        toast: false,
       });
+      if (!res.confirmed) { $("dbTableActionConfirm").disabled = false; dbSetStatus("dbTableActionStatus", "已取消", ""); return; }
       d.table = value;
     } else if (mode === "truncate") {
-      const res = await api(`/api/admin/database/table/${encodeURIComponent(table)}/truncate?connection=${encodeURIComponent(d.conn)}`, {
-        method: "POST", body: JSON.stringify({ confirm: value }),
+      const res = await confirmDanger({
+        operation: "admin.database.table.truncate",
+        target_id: target,
+        toast: false,
       });
+      if (!res.confirmed) { $("dbTableActionConfirm").disabled = false; dbSetStatus("dbTableActionStatus", "已取消", ""); return; }
+      const rr = res.result || {};
       dbCloseTableAction();
-      uiToast(`已清空 ${table}${res.affected ? `，删除 ${dbNum(res.affected)} 行` : ""}`, "ok");
+      uiToast(`已清空 ${table}${rr.affected ? `，删除 ${dbNum(rr.affected)} 行` : ""}`, "ok");
       d.page = 0;
       await dbLoadBrowse();
       dbLoadOverview().catch(() => {});
       return;
     } else {
-      await api(`/api/admin/database/table/${encodeURIComponent(table)}?connection=${encodeURIComponent(d.conn)}`, {
-        method: "DELETE", body: JSON.stringify({ confirm: value }),
+      const res = await confirmDanger({
+        operation: "admin.database.table.drop",
+        target_id: target,
+        toast: false,
       });
+      if (!res.confirmed) { $("dbTableActionConfirm").disabled = false; dbSetStatus("dbTableActionStatus", "已取消", ""); return; }
       d.table = "";
     }
     dbCloseTableAction();
@@ -1199,12 +1215,14 @@ async function dbSaveRow() {
 async function dbDeleteRow(key) {
   const d = dbState();
   if (!d.table) return;
-  const ok = await confirmInline(`确定删除 ${d.table} 的这一行？删除后不能撤销，建议先备份。`, "确认删除");
-  if (!ok) return;
   try {
-    await api(`/api/admin/database/table/${encodeURIComponent(d.table)}/row?connection=${encodeURIComponent(d.conn)}`, {
-      method: "DELETE", body: JSON.stringify({ key }),
+    const res = await confirmDanger({
+      operation: "admin.database.row.delete",
+      target_id: `${d.conn}::${d.table}`,
+      payload: { key },
+      toast: false,
     });
+    if (!res.confirmed) return;
     uiToast("已删除这一行", "ok");
     if (d.modal) dbCloseRowModal();
     await dbLoadRows();
@@ -1230,20 +1248,31 @@ async function dbRunSql() {
   const sql = $("dbSqlText").value.trim();
   if (!sql) { $("dbSqlError").hidden = false; $("dbSqlError").textContent = "请先输入 SQL。"; return; }
   const allow = $("dbAllowWrite").checked;
-  if (allow) {
-    const ok = await confirmInline("写操作会直接修改数据库，可能删改真实数据。确认执行这条 SQL？", "确认执行");
-    if (!ok) return;
-  }
   const btn = $("dbRunSql");
   btn.disabled = true;
   $("dbSqlError").hidden = true;
   $("dbSqlMeta").textContent = "执行中…";
   $("dbSqlWrap").hidden = true;
   try {
-    const res = await api("/api/admin/database/query", {
-      method: "POST",
-      body: JSON.stringify({ connection: d.sqlConn, sql, allow_write: allow, limit: Number($("dbSqlLimit").value) || 100 }),
-    });
+    let res;
+    if (allow) {
+      const confirmed = await confirmDanger({
+        operation: "admin.database.query.write",
+        target_id: String(d.sqlConn),
+        payload: { sql },
+        toast: false,
+      });
+      if (!confirmed.confirmed) {
+        $("dbSqlMeta").textContent = "已取消";
+        return;
+      }
+      res = confirmed.result || {};
+    } else {
+      res = await api("/api/admin/database/query", {
+        method: "POST",
+        body: JSON.stringify({ connection: d.sqlConn, sql, allow_write: false, limit: Number($("dbSqlLimit").value) || 100 }),
+      });
+    }
     const cols = res.columns || [];
     const rows = res.rows || [];
     const meta = [`耗时 ${res.elapsed_ms} ms`, `返回 ${rows.length} 行`];
@@ -1443,11 +1472,13 @@ async function dbTestConn(id, quiet = false) {
 
 async function dbDeleteConn(id) {
   const d = dbState();
-  const c = d.connections.find((x) => x.id === id);
-  const ok = await confirmInline(`确定删除连接“${c ? c.name : id}”？这不会删除目标数据库里的数据，只是从本机移除记录。`, "删除连接");
-  if (!ok) return;
   try {
-    await api("/api/admin/database/connections/" + encodeURIComponent(id), { method: "DELETE" });
+    const res = await confirmDanger({
+      operation: "admin.database.connection.delete",
+      target_id: String(id),
+      toast: false,
+    });
+    if (!res.confirmed) return;
     if (d.conn === id) d.conn = "local";
     if (d.sqlConn === id) d.sqlConn = "local";
     if (d.editing === id) dbResetConnForm();
@@ -1535,10 +1566,14 @@ async function dbExportCsv() {
 async function dbVacuum() {
   const d = dbState();
   if (d.conn !== "local") { uiToast("空间整理只对 SQLite 开放。", "warn"); return; }
-  const ok = await confirmInline("VACUUM 会重建 SQLite 文件并释放空闲页，期间不要关闭工作台。继续？", "开始整理");
-  if (!ok) return;
   try {
-    const res = await api("/api/admin/database/vacuum", { method: "POST" });
+    const confirmed = await confirmDanger({
+      operation: "admin.database.vacuum",
+      target_id: String(d.conn),
+      toast: false,
+    });
+    if (!confirmed.confirmed) return;
+    const res = confirmed.result || {};
     dbSetStatus("dbOpsHint", `整理完成：${dbFmtBytes(res.before)} → ${dbFmtBytes(res.after)}，释放 ${dbFmtBytes(res.saved)}。`, "ok");
     uiToast("空间整理完成", "ok");
     dbLoadOverview().catch(() => {});
@@ -1604,8 +1639,29 @@ async function dbStartMigrate() {
   if (!id) { dbSetStatus("dbMigrateStatus", "先在“外部连接”里添加目标数据库。", "bad"); return; }
   const overwrite = $("dbMigrateOverwrite").checked;
   if (overwrite) {
-    const ok = await confirmInline("覆盖会先清理目标库里的同名表，再写入当前数据。确认继续？", "确认覆盖迁移");
-    if (!ok) return;
+    $("dbStartMigrate").disabled = true;
+    try {
+      const confirmed = await confirmDanger({
+        operation: "admin.database.migrate.overwrite",
+        target_id: String(id),
+        payload: { create_database: $("dbMigrateCreate").checked },
+        toast: false,
+      });
+      if (!confirmed.confirmed) {
+        dbSetStatus("dbMigrateStatus", "已取消覆盖迁移。", "");
+        return;
+      }
+      const r = confirmed.result || {};
+      dbSetStatus("dbMigrateStatus",
+        `覆盖迁移完成：${r.tables || 0} 张表 / ${r.rows || 0} 行${r.ok ? "" : "（行数校验未通过）"}`,
+        r.ok ? "ok" : "bad");
+      uiToast(r.ok ? "覆盖迁移完成" : "迁移完成但行数校验未通过", r.ok ? "ok" : "bad");
+    } catch (e) {
+      dbSetStatus("dbMigrateStatus", "覆盖迁移失败：" + e.message, "bad");
+    } finally {
+      $("dbStartMigrate").disabled = false;
+    }
+    return;
   }
   d.migrateConn = id;
   $("dbStartMigrate").disabled = true;
@@ -1791,8 +1847,6 @@ document.addEventListener("click", async (ev) => {
   if (el.id === "dbModalSave") { await dbSaveRow(); return; }
   if (el.id === "dbModalDelete") {
     if (!d.modal) return;
-    const ok = await confirmInline("确定删除这一行？删除后不能撤销。", "确认删除");
-    if (!ok) return;
     await dbDeleteRow(d.modal.key);
     return;
   }

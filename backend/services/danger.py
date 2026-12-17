@@ -20,6 +20,7 @@ import secrets
 import sqlite3
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from starlette.concurrency import run_in_threadpool
@@ -49,7 +50,7 @@ from ..errors import (
     WORKBENCH_NOT_FOUND,
 )
 from ..security import resolve_admin_role_context
-from . import apikeys, backup, kb, memory
+from . import apikeys, backup, database_admin as dba, kb, memory
 
 log = logging.getLogger("workbench.danger")
 
@@ -765,6 +766,49 @@ async def _execute_message_truncate(user: dict, target_id: str, payload: dict,
     return {"ok": True, "deleted_from": mid, "deleted_count": deleted}
 
 
+async def _preview_messages_clear(user: dict, target_id: str, payload: dict) -> dict:
+    try:
+        cid = int(target_id)
+    except Exception:
+        raise APIError(404, "对话不存在", CONVERSATION_NOT_FOUND)
+    conv = await fetch_one("SELECT id,user_id,title FROM conversations WHERE id=? AND user_id=?",
+                           (cid, int(user["id"])))
+    if not conv:
+        raise APIError(404, "对话不存在", CONVERSATION_NOT_FOUND)
+    cnt = await fetch_one("SELECT COUNT(*) c, COALESCE(MAX(id),0) mx FROM messages WHERE conversation_id=?",
+                          (cid,))
+    count = int((cnt or {}).get("c") or 0)
+    version = _ver({"cid": cid, "count": count, "max": int((cnt or {}).get("mx") or 0)})
+    return {
+        "title": "清空会话消息",
+        "object_name": conv.get("title") or "未命名对话",
+        "impact_count": count,
+        "impact_scope": [f"删除会话内的全部 {count} 条消息", "会话本身保留在对话列表中"],
+        "summary": f"将永久清空该会话中的 {count} 条消息。",
+        "irreversible_consequence": "清空后消息内容无法恢复。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "清空会话消息",
+        "confirm_hint": "请输入「清空会话消息」以确认",
+        "object_version": version,
+    }
+
+
+async def _execute_messages_clear(user: dict, target_id: str, payload: dict,
+                                  fresh: dict, preview: dict) -> dict:
+    cid = int(target_id)
+    conv = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?",
+                           (cid, int(user["id"])))
+    if not conv:
+        raise APIError(409, "对话已不存在", CONVERSATION_NOT_FOUND)
+    async with write_transaction() as conn:
+        cur = await conn.execute("SELECT COUNT(*) c FROM messages WHERE conversation_id=?", (cid,))
+        row = await cur.fetchone()
+        deleted = int(row["c"] if row else 0)
+        await conn.execute("DELETE FROM messages WHERE conversation_id=?", (cid,))
+    return {"ok": True, "cleared": "messages", "deleted_count": deleted}
+
+
 async def _preview_revoke_others(user: dict, target_id: str, payload: dict) -> dict:
     row = await fetch_one(
         "SELECT COUNT(*) c FROM sessions WHERE user_id=? AND revoked=0 AND id<>?",
@@ -1028,6 +1072,403 @@ async def _execute_user_delete(user: dict, target_id: str, payload: dict,
     return {"ok": True, "deleted": "user", "id": uid}
 
 
+def _db_error(exc: Exception, *, missing: bool = False) -> APIError:
+    if isinstance(exc, APIError):
+        return exc
+    code = "danger_target_missing" if missing else "danger_target_missing"
+    return APIError(404 if missing else 400, str(exc), code)
+
+
+async def _db_conn_info(conn_id: str) -> dict:
+    try:
+        rec = await run_in_threadpool(dba._connection, conn_id)
+    except Exception as exc:
+        raise APIError(404, str(exc), DANGER_TARGET_MISSING) from exc
+    return {k: rec.get(k) for k in ("id", "name", "engine", "path", "database")}
+
+
+async def _db_table_info(conn_id: str, table: str) -> dict:
+    try:
+        schema = await run_in_threadpool(dba.table_schema, conn_id, table)
+        tables = await run_in_threadpool(dba.list_tables, conn_id)
+    except Exception as exc:
+        raise APIError(404, str(exc), DANGER_TARGET_MISSING) from exc
+    for item in tables:
+        if item.get("name") == table:
+            if item.get("kind") == "view":
+                raise APIError(400, "视图不能执行这个操作", DANGER_TARGET_MISSING)
+            return {"schema": schema, "table": item, "tables": tables}
+    raise APIError(404, f"表 {table} 不存在", DANGER_TARGET_MISSING)
+
+
+def _db_split_target(target_id: str) -> tuple[str, str]:
+    if "::" not in target_id:
+        raise APIError(400, "数据库目标不合法", DANGER_TARGET_MISSING)
+    conn_id, table = target_id.split("::", 1)
+    if not conn_id or not table:
+        raise APIError(400, "数据库目标不合法", DANGER_TARGET_MISSING)
+    return conn_id, table
+
+
+async def _preview_db_truncate(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "database")
+    conn_id, table = _db_split_target(target_id)
+    info = await _db_conn_info(conn_id)
+    tbl = await _db_table_info(conn_id, table)
+    rows = int(tbl["table"].get("rows") or 0)
+    cols = [c.get("name") for c in (tbl["schema"].get("columns") or [])]
+    return {
+        "title": "清空数据表",
+        "object_name": f"{info.get('name')} / {table}",
+        "impact_count": rows,
+        "impact_scope": [f"目标数据库：{info.get('name')}（{info.get('engine')}）",
+                         f"清空数据表 {table} 的全部 {rows} 行数据", "表结构与索引保留；自增序列会重置",
+                         "本地 SQLite 会先自动生成安全快照"],
+        "summary": f"将清空表 {table} 中的 {rows} 行数据。",
+        "irreversible_consequence": "表数据被清空后无法撤销，只能尝试从自动安全快照恢复。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": table,
+        "confirm_hint": f"请输入完整表名「{table}」以确认",
+        "object_version": _ver({"conn": info, "table": table, "rows": rows, "cols": cols}),
+    }
+
+
+async def _execute_db_truncate(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "database")
+    conn_id, table = _db_split_target(target_id)
+    try:
+        result = await run_in_threadpool(dba.truncate_table, conn_id, table, table)
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    return result
+
+
+async def _preview_db_drop(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "database")
+    conn_id, table = _db_split_target(target_id)
+    try:
+        await run_in_threadpool(dba._guard_local_table, conn_id, table)
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    info = await _db_conn_info(conn_id)
+    tbl = await _db_table_info(conn_id, table)
+    rows = int(tbl["table"].get("rows") or 0)
+    return {
+        "title": "删除数据表",
+        "object_name": f"{info.get('name')} / {table}",
+        "impact_count": rows,
+        "impact_scope": [f"目标数据库：{info.get('name')}（{info.get('engine')}）",
+                         f"删除表 {table} 及其中 {rows} 行数据", "表结构与索引一并删除",
+                         "本地 SQLite 会先自动生成安全快照"],
+        "summary": f"将永久删除表 {table}（含 {rows} 行）。",
+        "irreversible_consequence": "表结构及数据删除后无法通过界面撤销。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": table,
+        "confirm_hint": f"请输入完整表名「{table}」以确认",
+        "object_version": _ver({"conn": info, "table": table, "rows": rows,
+                                "schema": tbl["schema"]}),
+    }
+
+
+async def _execute_db_drop(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "database")
+    conn_id, table = _db_split_target(target_id)
+    try:
+        result = await run_in_threadpool(dba.drop_table, conn_id, table, table)
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    return result
+
+
+async def _preview_db_rename(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "database")
+    conn_id, table = _db_split_target(target_id)
+    new_name = str(payload.get("new_name") or "").strip()
+    if not new_name:
+        raise APIError(400, "请填写新表名", DANGER_TARGET_MISSING)
+    info = await _db_conn_info(conn_id)
+    tbl = await _db_table_info(conn_id, table)
+    try:
+        dba._admin_table_name(new_name)
+        await run_in_threadpool(dba._guard_local_table, conn_id, table)
+        existing = await run_in_threadpool(dba.list_tables, conn_id)
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    if any(x.get("name") == new_name for x in existing):
+        raise APIError(409, f"目标表名 {new_name} 已存在", DANGER_TARGET_MISSING)
+    rows = int(tbl["table"].get("rows") or 0)
+    return {
+        "title": "重命名数据表",
+        "object_name": f"{info.get('name')} / {table} → {new_name}",
+        "impact_count": rows,
+        "impact_scope": [f"将表 {table} 重命名为 {new_name}", "表数据保留，但依赖旧表名的代码/查询会失效"],
+        "summary": f"将表 {table} 重命名为 {new_name}。",
+        "irreversible_consequence": "改名会影响依赖旧表名的程序与查询，需再次改名才能恢复。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "重命名数据表",
+        "confirm_hint": "请输入「重命名数据表」以确认",
+        "object_version": _ver({"conn": info, "table": table, "new_name": new_name,
+                                "rows": rows, "schema": tbl["schema"]}),
+    }
+
+
+async def _execute_db_rename(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "database")
+    conn_id, table = _db_split_target(target_id)
+    new_name = str(payload.get("new_name") or "").strip()
+    try:
+        return await run_in_threadpool(dba.rename_table, conn_id, table, new_name)
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+
+
+async def _preview_db_row_delete(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "database")
+    conn_id, table = _db_split_target(target_id)
+    key = str(payload.get("key") or "")
+    if not key:
+        raise APIError(400, "缺少要删除的行主键", DANGER_TARGET_MISSING)
+    info = await _db_conn_info(conn_id)
+    try:
+        got = await run_in_threadpool(dba.get_row, conn_id, table, key)
+    except Exception as exc:
+        raise APIError(404, str(exc), DANGER_TARGET_MISSING) from exc
+    row = got.get("row") or {}
+    safe_row = {k: v for k, v in row.items() if k != "_key"}
+    return {
+        "title": "删除数据行",
+        "object_name": f"{info.get('name')} / {table} 主键={key[:80]}",
+        "impact_count": 1,
+        "impact_scope": [f"目标数据库：{info.get('name')}（{info.get('engine')}）",
+                         f"从表 {table} 中删除 1 行", f"主键：{key[:160]}"],
+        "summary": f"将从表 {table} 删除 1 行数据（主键 {key[:80]}）。",
+        "irreversible_consequence": "删除后该行数据无法通过界面恢复。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除数据行",
+        "confirm_hint": "请输入「删除数据行」以确认",
+        "object_version": _ver({"conn": info, "table": table, "key": key, "row": safe_row}),
+    }
+
+
+async def _execute_db_row_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "database")
+    conn_id, table = _db_split_target(target_id)
+    key = str(payload.get("key") or "")
+    try:
+        result = await run_in_threadpool(dba.delete_row, conn_id, table, key)
+    except Exception as exc:
+        raise APIError(409, str(exc), DANGER_TARGET_MISSING) from exc
+    return {**result, "table": table, "key": key[:80]}
+
+
+async def _preview_db_query_write(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "database")
+    conn_id = target_id.strip() or "local"
+    info = await _db_conn_info(conn_id)
+    sql = str(payload.get("sql") or "").strip()
+    if not sql:
+        raise APIError(400, "请输入 SQL", DANGER_TARGET_MISSING)
+    if ";" in sql.rstrip(";"):
+        raise APIError(400, "一次只执行一条 SQL；请删掉多余的分号后再试", DANGER_TARGET_MISSING)
+    tables = await run_in_threadpool(dba.list_tables, conn_id)
+    schema_sig = [{"name": t.get("name"), "kind": t.get("kind"), "rows": t.get("rows")}
+                  for t in tables]
+    return {
+        "title": "执行写 SQL",
+        "object_name": f"{info.get('name')}（{info.get('engine')}）",
+        "impact_count": 0,
+        "impact_scope": [f"目标数据库：{info.get('name')}（{info.get('engine')}）",
+                         "直接执行一条可写 SQL，可能修改/删除/清空任意表数据或结构",
+                         "影响行数/对象无法可靠预估，以实际执行结果为准"],
+        "summary": "将直接在目标数据库执行一条写 SQL；影响范围不可预估。",
+        "irreversible_consequence": "SQL 可能造成不可逆的数据或结构变化，执行前请确认已有备份。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "执行写操作",
+        "confirm_hint": "请输入「执行写操作」以确认",
+        "object_version": _ver({"conn": info, "sql": sql, "schema": schema_sig}),
+    }
+
+
+async def _execute_db_query_write(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "database")
+    conn_id = target_id.strip() or "local"
+    sql = str(payload.get("sql") or "").strip()
+    try:
+        return await run_in_threadpool(dba.run_query, conn_id, sql, True, 100)
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+
+
+async def _preview_db_vacuum(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "database")
+    conn_id = target_id.strip() or "local"
+    info = await _db_conn_info(conn_id)
+    if info.get("engine") != "sqlite":
+        raise APIError(400, "空间整理目前只对 SQLite 开放", DANGER_TARGET_MISSING)
+    try:
+        path = Path(str(info.get("path") or ""))
+        st = path.stat()
+    except Exception as exc:
+        raise APIError(404, "数据库文件不可访问", DANGER_TARGET_MISSING) from exc
+    size = int(st.st_size)
+    return {
+        "title": "整理 SQLite 数据库（VACUUM）",
+        "object_name": f"{info.get('name')}（{path.name}）",
+        "impact_count": 0,
+        "impact_scope": [f"重建数据库文件 {path.name}，当前大小 {size} 字节",
+                         "期间会锁定数据库，不要同时写入或关闭服务",
+                         "释放空闲页，不改变业务数据"],
+        "summary": "将执行 VACUUM 重建 SQLite 文件并释放空闲空间。",
+        "irreversible_consequence": "VACUUM 本身不删除业务数据，但重建期间中断可能影响可用性，请先备份。",
+        "risk": "medium",
+        "confirm_mode": "ack",
+        "confirm_phrase": "",
+        "confirm_hint": "请勾选“我已了解后果”后确认",
+        "object_version": _ver({"conn": info, "size": size, "mtime": st.st_mtime}),
+    }
+
+
+async def _execute_db_vacuum(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "database")
+    conn_id = target_id.strip() or "local"
+    try:
+        return await run_in_threadpool(dba.vacuum, conn_id)
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+
+
+async def _preview_db_repair_fk(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "database")
+    conn_id = target_id.strip() or "local"
+    info = await _db_conn_info(conn_id)
+    if info.get("engine") != "sqlite":
+        raise APIError(400, "外键修复只针对本机 SQLite", DANGER_TARGET_MISSING)
+    try:
+        def _fk_scan():
+            con = sqlite3.connect(f"file:{info.get('path')}?mode=ro", uri=True)
+            try:
+                orphan_n = int(con.execute(
+                    "SELECT COUNT(*) FROM pragma_foreign_key_check").fetchone()[0])
+                sample_rows = con.execute(
+                    'SELECT "table", rowid FROM pragma_foreign_key_check ORDER BY 1,2 LIMIT 500'
+                ).fetchall()
+                return orphan_n, sample_rows
+            finally:
+                con.close()
+        orphan, raw_sample = await run_in_threadpool(_fk_scan)
+        sample_rows = [list(r) for r in raw_sample]
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    return {
+        "title": "清理孤儿外键记录",
+        "object_name": f"{info.get('name')}",
+        "impact_count": orphan,
+        "impact_scope": [f"扫描本机 SQLite 外键异常，发现 {orphan} 条孤儿记录",
+                         "按 rowid 精确删除孤儿记录，父表数据保持不变",
+                         "修复前自动生成数据库快照"],
+        "summary": f"将删除 {orphan} 条指向不存在父行的孤儿记录。",
+        "irreversible_consequence": "孤儿记录删除后只能从自动快照恢复。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "清理孤儿记录",
+        "confirm_hint": "请输入「清理孤儿记录」以确认",
+        "object_version": _ver({"conn": info, "orphan": orphan, "sample": sample_rows}),
+    }
+
+
+async def _execute_db_repair_fk(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "database")
+    conn_id = target_id.strip() or "local"
+    try:
+        return await run_in_threadpool(dba.repair_foreign_keys, conn_id)
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+
+
+async def _preview_db_connection_delete(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "database")
+    conn_id = target_id.strip()
+    if not conn_id or conn_id == "local":
+        raise APIError(400, "当前工作台数据库不能在这里删除", DANGER_TARGET_MISSING)
+    conns = await run_in_threadpool(dba.list_connections)
+    rec = next((x for x in conns if x.get("id") == conn_id), None)
+    if not rec:
+        raise APIError(404, "连接不存在", DANGER_TARGET_MISSING)
+    return {
+        "title": "删除数据库连接",
+        "object_name": rec.get("name") or conn_id,
+        "impact_count": 1,
+        "impact_scope": [f"从本机移除连接「{rec.get('name')}」（{rec.get('engine')}）",
+                         "不会删除目标数据库里的数据，但后续无法再通过该连接操作"],
+        "summary": f"将删除数据库连接「{rec.get('name')}」。",
+        "irreversible_consequence": "连接配置删除后需要重新填写连接信息；目标数据库数据不受影响。",
+        "risk": "medium",
+        "confirm_mode": "ack",
+        "confirm_phrase": "",
+        "confirm_hint": "请勾选“我已了解后果”后确认",
+        "object_version": _ver(rec),
+    }
+
+
+async def _execute_db_connection_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "database")
+    try:
+        await run_in_threadpool(dba.delete_connection, target_id.strip())
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    return {"ok": True, "deleted": "database_connection", "id": target_id.strip()}
+
+
+async def _preview_db_migrate_overwrite(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "database")
+    conn_id = target_id.strip()
+    create_db = bool(payload.get("create_database", True))
+    try:
+        pre = await run_in_threadpool(dba.preflight_migration, conn_id, create_db, True)
+        info = await _db_conn_info(conn_id)
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    if not pre.get("ok"):
+        raise APIError(400, pre.get("error") or "迁移检查未通过", DANGER_TARGET_MISSING)
+    conflicts = pre.get("conflicts") or []
+    return {
+        "title": "覆盖迁移到目标数据库",
+        "object_name": f"{info.get('name')}（{info.get('database') or info.get('path')}）",
+        "impact_count": int(pre.get("rows") or 0),
+        "impact_scope": [f"源：当前工作台数据库，{pre.get('tables')} 张表 / {pre.get('rows')} 行",
+                         f"目标：{info.get('name')}（{pre.get('engine_label')} / {pre.get('database')}）",
+                         f"覆盖目标库中 {len(conflicts)} 张同名表：{', '.join(conflicts[:20]) or '无'}",
+                         "目标库同名表会先被清理再写入当前数据；目标库其他表不受影响"],
+        "summary": f"将覆盖写入目标库的 {pre.get('tables')} 张表，并先清理 {len(conflicts)} 张同名表。",
+        "irreversible_consequence": "目标库被覆盖的同名表原数据会被替换，无法通过本操作回滚；请先备份目标库。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "覆盖目标数据库",
+        "confirm_hint": "请输入「覆盖目标数据库」以确认",
+        "object_version": _ver({"conn": [info.get("id"), info.get("name"), info.get("engine"),
+                                        info.get("path"), info.get("database")],
+                                "tables": pre.get("tables"),
+                                "target_table_count": pre.get("target_table_count"),
+                                "conflicts": sorted(conflicts)}),
+    }
+
+
+async def _execute_db_migrate_overwrite(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "database")
+    conn_id = target_id.strip()
+    create_db = bool(payload.get("create_database", True))
+    try:
+        result = await run_in_threadpool(dba.migrate_to, conn_id, create_db, True, None)
+    except Exception as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    return result
+
+
 OPS: dict[str, OpSpec] = {
     "workbench.template.delete": OpSpec(
         "workbench.template.delete", "high", "user", _preview_workbench_template, _execute_workbench_template),
@@ -1061,6 +1502,8 @@ OPS: dict[str, OpSpec] = {
         "system.restore", "high", "backup", _preview_restore, _execute_restore),
     "chat.message.truncate": OpSpec(
         "chat.message.truncate", "medium", "user", _preview_message_truncate, _execute_message_truncate),
+    "chat.messages.clear": OpSpec(
+        "chat.messages.clear", "high", "user", _preview_messages_clear, _execute_messages_clear),
     "auth.sessions.revoke_others": OpSpec(
         "auth.sessions.revoke_others", "medium", "user", _preview_revoke_others, _execute_revoke_others),
     "admin.provider.delete": OpSpec(
@@ -1075,6 +1518,33 @@ OPS: dict[str, OpSpec] = {
         "admin.role.delete", "high", "users", _preview_role_delete, _execute_role_delete),
     "admin.user.delete": OpSpec(
         "admin.user.delete", "high", "users", _preview_user_delete, _execute_user_delete),
+    "admin.database.table.truncate": OpSpec(
+        "admin.database.table.truncate", "high", "database",
+        _preview_db_truncate, _execute_db_truncate),
+    "admin.database.table.drop": OpSpec(
+        "admin.database.table.drop", "high", "database",
+        _preview_db_drop, _execute_db_drop),
+    "admin.database.table.rename": OpSpec(
+        "admin.database.table.rename", "high", "database",
+        _preview_db_rename, _execute_db_rename),
+    "admin.database.row.delete": OpSpec(
+        "admin.database.row.delete", "high", "database",
+        _preview_db_row_delete, _execute_db_row_delete),
+    "admin.database.query.write": OpSpec(
+        "admin.database.query.write", "high", "database",
+        _preview_db_query_write, _execute_db_query_write),
+    "admin.database.vacuum": OpSpec(
+        "admin.database.vacuum", "medium", "database",
+        _preview_db_vacuum, _execute_db_vacuum),
+    "admin.database.repair_foreign_keys": OpSpec(
+        "admin.database.repair_foreign_keys", "high", "database",
+        _preview_db_repair_fk, _execute_db_repair_fk),
+    "admin.database.connection.delete": OpSpec(
+        "admin.database.connection.delete", "medium", "database",
+        _preview_db_connection_delete, _execute_db_connection_delete),
+    "admin.database.migrate.overwrite": OpSpec(
+        "admin.database.migrate.overwrite", "high", "database",
+        _preview_db_migrate_overwrite, _execute_db_migrate_overwrite),
 }
 
 
