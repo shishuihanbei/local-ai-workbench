@@ -190,15 +190,13 @@
   }
 
   async function deleteMyKb(id, btn) {
-    if (btn.dataset.armed !== "1") {
-      btn.dataset.armed = "1";
-      btn.classList.add("warn");
-      toast("再点一次确认删除这篇文档");
-      setTimeout(() => { btn.dataset.armed = ""; btn.classList.remove("warn"); }, 3000);
-      return;
-    }
     try {
-      await api(`/api/my/kb/${id}`, { method: "DELETE" });
+      const res = await ConfirmDanger.open({
+        operation: "my.kb.delete",
+        target_id: String(id),
+        toast: false,
+      });
+      if (!res.confirmed) return;
       toast("文档已删除");
       $("#myKbResults").innerHTML = "";
       await loadMyKb();
@@ -450,15 +448,13 @@
   }
 
   async function deleteMyLib(id, btn) {
-    if (btn.dataset.armed !== "1") {
-      btn.dataset.armed = "1";
-      btn.classList.add("warn");
-      toast("再点一次确认删除这篇资料");
-      setTimeout(() => { btn.dataset.armed = ""; btn.classList.remove("warn"); }, 3000);
-      return;
-    }
     try {
-      await api(`/api/my/library/${id}`, { method: "DELETE" });
+      const res = await ConfirmDanger.open({
+        operation: "my.library.delete",
+        target_id: String(id),
+        toast: false,
+      });
+      if (!res.confirmed) return;
       toast("资料已删除");
       S.librarySelected = S.librarySelected.filter((x) => String(x) !== String(id));
       S.libraryLoadedAt = 0;
@@ -662,34 +658,27 @@
   }
 
   async function clearMyMemory(btn) {
-    if (btn.dataset.armed !== "1") {
-      btn.dataset.armed = "1";
-      btn.textContent = "再点一次确认清空";
-      setTimeout(() => {
-        btn.dataset.armed = "";
-        btn.textContent = "清空我的记忆";
-      }, 3000);
-      return;
-    }
     try {
-      await api("/api/my/memory/clear", { method: "POST", body: {} });
-      btn.dataset.armed = "";
-      btn.textContent = "清空我的记忆";
+      const res = await ConfirmDanger.open({
+        operation: "my.memory.clear",
+        target_id: "all",
+        toast: false,
+      });
+      if (!res.confirmed) return;
+      if (btn) btn.textContent = "清空我的记忆";
       toast("我的记忆已清空");
       await loadMyMemory();
     } catch (e) { myMemError(e.message); }
   }
 
   async function deleteMyMemory(id, btn) {
-    if (btn.dataset.armed !== "1") {
-      btn.dataset.armed = "1";
-      btn.classList.add("warn");
-      toast("再点一次确认删除这条记忆");
-      setTimeout(() => { btn.dataset.armed = ""; btn.classList.remove("warn"); }, 3000);
-      return;
-    }
     try {
-      await api(`/api/my/memory/items/${id}`, { method: "DELETE" });
+      const res = await ConfirmDanger.open({
+        operation: "my.memory.delete",
+        target_id: String(id),
+        toast: false,
+      });
+      if (!res.confirmed) return;
       toast("记忆已删除");
       await loadMyMemory();
     } catch (e) { toast(e.message); }
@@ -991,29 +980,17 @@
 
   async function revokeKey(id, btn) {
     if (!btn) return;
-    if (btn.dataset.armed !== "1") {
-      const old = btn.innerHTML;
-      btn.dataset.armed = "1";
-      btn.classList.add("armed");
-      btn.textContent = "再点一次撤销";
-      clearTimeout(revokeKey._t);
-      revokeKey._t = setTimeout(() => {
-        btn.dataset.armed = "";
-        btn.classList.remove("armed");
-        btn.innerHTML = old;
-      }, 3200);
-      return;
-    }
-    btn.dataset.armed = "";
-    btn.classList.remove("armed");
-    btn.disabled = true;
     try {
-      await api(`/api/api-keys/${id}`, { method: "DELETE" });
+      const res = await ConfirmDanger.open({
+        operation: "api_key.revoke",
+        target_id: String(id),
+        toast: false,
+      });
+      if (!res.confirmed) return;
       toast("Key 已撤销");
       await loadApi();
     } catch (e) {
       toast(e.message);
-      btn.disabled = false;
     }
   }
 
@@ -1113,7 +1090,12 @@
 
   async function clearAllConversations() {
     try {
-      await api("/api/chat/conversations/clear-all", { method: "POST" });
+      const res = await ConfirmDanger.open({
+        operation: "chat.conversations.clear_all",
+        target_id: "all",
+        toast: false,
+      });
+      if (!res.confirmed) return;
       newChat();
       await loadConversations();
       toast("所有对话已清空");

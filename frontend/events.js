@@ -268,7 +268,7 @@
       const del = ev.target.closest("[data-delcid]");
       if (del) {
         ev.stopPropagation();
-        if (armDeleteButton(del)) deleteConversation(del.dataset.delcid);
+        deleteConversation(del.dataset.delcid);
         return;
       }
       const item = ev.target.closest("[data-cid]");
@@ -549,24 +549,8 @@
     });
 
     $("#exportData").addEventListener("click", exportData);
-    $("#clearAllData").addEventListener("click", (ev) => {
-      const btn = ev.currentTarget;
-      if (btn.dataset.armed === "1") {
-        btn.dataset.armed = "";
-        btn.classList.remove("armed");
-        btn.innerHTML = `<svg><use href="#i-trash"/></svg>清空`;
-        clearAllConversations();
-        return;
-      }
-      btn.dataset.armed = "1";
-      btn.classList.add("armed");
-      btn.textContent = "再点一次清空全部";
-      clearTimeout(clearAllConversations._t);
-      clearAllConversations._t = setTimeout(() => {
-        btn.dataset.armed = "";
-        btn.classList.remove("armed");
-        btn.innerHTML = `<svg><use href="#i-trash"/></svg>清空`;
-      }, 3200);
+    $("#clearAllData").addEventListener("click", () => {
+      clearAllConversations();
     });
 
     document.addEventListener("keydown", (ev) => {
