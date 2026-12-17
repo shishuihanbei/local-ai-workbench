@@ -3,6 +3,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api, token, TOKEN_KEY } from "../shared/api.js";
 import { esc, uiToast, confirmInline, $ } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && document.body.classList.contains("nav-open")) {
@@ -283,8 +284,8 @@ document.addEventListener("click", async (ev) => {
     }
     else if (t.dataset.gdel) {
       const g = (S.groups || []).find((x) => String(x.id) === String(t.dataset.gdel));
-      if (!(await confirmInline(`删除用户组 ${g ? g.name : ""}？成员会改为未分组。`, "确认删除"))) return;
-      await api("/api/users/groups/" + t.dataset.gdel, { method: "DELETE" });
+      const res = await confirmDanger({ operation: "admin.group.delete", target_id: String(t.dataset.gdel) });
+      if (!res.confirmed) return;
       await loadUsers();
     }
     else if (t.id === "newRoleBtn") openRoleEditor(null);
@@ -298,8 +299,8 @@ document.addEventListener("click", async (ev) => {
     else if (t.dataset.rdel) {
       const r = (S.roles || []).find((x) => String(x.id) === String(t.dataset.rdel));
       if (r && r.is_super) throw new Error("系统超级角色只能通过本机 CLI 维护");
-      if (!(await confirmInline(`删除管理员角色 ${r ? r.name : ""}？`, "确认删除"))) return;
-      await api("/api/users/roles/" + t.dataset.rdel, { method: "DELETE" });
+      const res = await confirmDanger({ operation: "admin.role.delete", target_id: String(t.dataset.rdel) });
+      if (!res.confirmed) return;
       await loadUsers();
     }
     else if (t.dataset.uedit) {
@@ -308,8 +309,8 @@ document.addEventListener("click", async (ev) => {
     }
     else if (t.dataset.udel) {
       const u = S.users.find((x) => String(x.id) === String(t.dataset.udel));
-      if (!(await confirmInline(`删除用户 ${u ? u.username : ""}？该用户的会话与记录会一并删除。`, "确认删除"))) return;
-      await api("/api/users/" + t.dataset.udel, { method: "DELETE" });
+      const res = await confirmDanger({ operation: "admin.user.delete", target_id: String(t.dataset.udel) });
+      if (!res.confirmed) return;
       await loadUsers();
     }
     else if (t.id === "addProvider") {
@@ -379,9 +380,13 @@ document.addEventListener("click", async (ev) => {
       const p = (S.providers || []).find((x) => String(x.id) === String(t.dataset.ptoggle));
       if (!p) return;
       const next = !p.enabled;
-      if (!next && !(await confirmInline(
-        `停用供应商 ${p.name}？停用后不再参与路由和云端补强，配置与 Key 仍然保留。`,
-        "确认停用"))) return;
+      if (!next) {
+        const res = await confirmDanger({ operation: "admin.provider.disable", target_id: String(p.id) });
+        if (!res.confirmed) return;
+        await loadProviders();
+        uiToast(`已停用 ${p.name}`, "good");
+        return;
+      }
       t.disabled = true;
       await api(`/api/admin/providers/${p.id}`, {
         method: "PATCH", body: JSON.stringify({ enabled: next }),
@@ -400,8 +405,8 @@ document.addEventListener("click", async (ev) => {
     else if (t.dataset.pmnone) setAllProviderModels(false);
     else if (t.dataset.pmadd) addProviderModelToSelection();
     else if (t.dataset.pdel) {
-      if (!(await confirmInline("删除该供应商？", "确认删除"))) return;
-      await api("/api/admin/providers/" + t.dataset.pdel, { method: "DELETE" });
+      const res = await confirmDanger({ operation: "admin.provider.delete", target_id: String(t.dataset.pdel) });
+      if (!res.confirmed) return;
       await loadProviders();
     }
     else if (t.id === "smartPreviewBtn") await runSmartPreview();
@@ -422,9 +427,8 @@ document.addEventListener("click", async (ev) => {
       await loadRoutes();
     }
     else if (t.dataset.rtdel) {
-      const route = (S.routes || []).find((x) => String(x.id) === String(t.dataset.rtdel));
-      if (!(await confirmInline(`删除路由 ${route ? route.name : ""}？删除后该条自动转发规则会立即失效。`, "确认删除"))) return;
-      await api("/api/admin/routes/" + t.dataset.rtdel, { method: "DELETE" });
+      const res = await confirmDanger({ operation: "admin.route.delete", target_id: String(t.dataset.rtdel) });
+      if (!res.confirmed) return;
       await loadRoutes();
       uiToast("路由已删除");
     }

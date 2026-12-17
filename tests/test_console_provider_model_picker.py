@@ -32,7 +32,9 @@ def test_route_delete_does_not_reuse_role_delete_handler():
     data = (CONSOLE / "panels" / "data.js").read_text(encoding="utf-8")
     assert 'data-rtdel="${r.id}"' in observe
     assert "t.dataset.rtdel" in data
-    assert 'api("/api/admin/routes/" + t.dataset.rtdel, { method: "DELETE" })' in data
+    assert 'operation: "admin.route.delete"' in data
+    assert "/api/admin/routes/" not in data or "t.dataset.rtdel" not in data
+    assert 'api("/api/admin/routes/" + t.dataset.rtdel' not in data
 
 
 def test_route_model_picker_uses_provider_models():

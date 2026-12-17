@@ -880,7 +880,12 @@
 
   async function revokeOthers() {
     try {
-      await api("/api/auth/sessions/revoke-others", { method: "POST" });
+      const res = await ConfirmDanger.open({
+        operation: "auth.sessions.revoke_others",
+        target_id: String(S.user && S.user.id || "self"),
+        toast: false,
+      });
+      if (!res.confirmed) return;
       toast("已退出其他设备");
       await loadSessions();
     } catch (e) { toast(e.message); }

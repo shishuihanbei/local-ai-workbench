@@ -674,6 +674,360 @@ async def _execute_share_delete(user: dict, target_id: str, payload: dict,
     return {"ok": True, "deleted": "share_package", "name": name}
 
 
+async def _preview_restore(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "backup")
+    meta = await run_in_threadpool(backup.get_staged_restore, target_id)
+    if not meta:
+        raise APIError(404, "恢复暂存包不存在、已过期或内容已变化", DANGER_TARGET_MISSING)
+    manifest = meta.get("manifest") or {}
+    version = str(meta.get("sha256") or "")
+    return {
+        "title": "恢复备份并覆盖当前数据",
+        "object_name": meta.get("filename") or target_id,
+        "impact_count": int(meta.get("size") or 0),
+        "impact_scope": [
+            f"用备份包 {meta.get('filename')} 覆盖当前工作台数据库",
+            "同时替换 secret.key、config.json 等配置文件（如备份中包含）",
+            f"备份格式版本 {manifest.get('format_version')}，应用版本 {manifest.get('app_version') or '未知'}",
+            "恢复前自动创建安全备份；恢复后需要重启服务",
+        ],
+        "summary": "将把当前数据库和配置文件替换为该备份包内容，当前业务数据会被覆盖。",
+        "irreversible_consequence": "覆盖完成后当前数据只能从恢复前安全备份中找回；恢复中断时会自动回滚到安全备份。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "恢复数据",
+        "confirm_hint": "请输入「恢复数据」以确认",
+        "object_version": version,
+    }
+
+
+async def _execute_restore(user: dict, target_id: str, payload: dict,
+                           fresh: dict, preview: dict) -> dict:
+    await _require_admin(user, "backup")
+    try:
+        result = await run_in_threadpool(backup.restore_staged_backup, target_id)
+    except backup.BackupError as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    await run_in_threadpool(backup.discard_staged_restore, target_id)
+    await db.audit(user, "system.restore", target_id, str(result.get("safety_backup") or ""))
+    return {**result, "stage_id": target_id}
+
+
+async def _preview_message_truncate(user: dict, target_id: str, payload: dict) -> dict:
+    try:
+        cid_s, mid_s = target_id.split(":", 1)
+        cid, mid = int(cid_s), int(mid_s)
+    except Exception:
+        raise APIError(400, "消息截断目标不合法", DANGER_TARGET_MISSING)
+    conv = await fetch_one("SELECT id,user_id,title FROM conversations WHERE id=? AND user_id=?",
+                           (cid, int(user["id"])))
+    if not conv:
+        raise APIError(404, "对话不存在", CONVERSATION_NOT_FOUND)
+    hit = await fetch_one("SELECT id,role FROM messages WHERE id=? AND conversation_id=?", (mid, cid))
+    if not hit:
+        raise APIError(404, "消息不存在", DANGER_TARGET_MISSING)
+    if hit["role"] != "user":
+        raise APIError(400, "只能从用户消息处重发", DANGER_TARGET_MISSING)
+    cnt = await fetch_one(
+        "SELECT COUNT(*) c, COALESCE(MAX(id),0) mx FROM messages WHERE conversation_id=? AND id>=?",
+        (cid, mid))
+    count = int((cnt or {}).get("c") or 0)
+    version = _ver({"cid": cid, "mid": mid, "count": count, "max": int((cnt or {}).get("mx") or 0)})
+    return {
+        "title": "截断消息并重发",
+        "object_name": f"{conv.get('title') or '未命名对话'} / 消息 #{mid}",
+        "impact_count": count,
+        "impact_scope": [f"删除消息 #{mid} 及其后共 {count} 条消息", "随后由前端重新发送编辑后的内容"],
+        "summary": f"将永久删除该会话从消息 #{mid} 起的 {count} 条消息。",
+        "irreversible_consequence": "被删除的消息内容无法恢复。",
+        "risk": "medium",
+        "confirm_mode": "ack",
+        "confirm_phrase": "",
+        "confirm_hint": "请勾选“我已了解后果”后确认",
+        "object_version": version,
+    }
+
+
+async def _execute_message_truncate(user: dict, target_id: str, payload: dict,
+                                    fresh: dict, preview: dict) -> dict:
+    cid_s, mid_s = target_id.split(":", 1)
+    cid, mid = int(cid_s), int(mid_s)
+    conv = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?",
+                           (cid, int(user["id"])))
+    if not conv:
+        raise APIError(409, "对话已不存在", CONVERSATION_NOT_FOUND)
+    async with write_transaction() as conn:
+        cur = await conn.execute(
+            "SELECT COUNT(*) c FROM messages WHERE conversation_id=? AND id>=?", (cid, mid))
+        row = await cur.fetchone()
+        deleted = int(row["c"] if row else 0)
+        await conn.execute("DELETE FROM messages WHERE conversation_id=? AND id>=?", (cid, mid))
+    return {"ok": True, "deleted_from": mid, "deleted_count": deleted}
+
+
+async def _preview_revoke_others(user: dict, target_id: str, payload: dict) -> dict:
+    row = await fetch_one(
+        "SELECT COUNT(*) c FROM sessions WHERE user_id=? AND revoked=0 AND id<>?",
+        (int(user["id"]), int(user.get("sid") or 0)))
+    count = int((row or {}).get("c") or 0)
+    version = _ver({"uid": int(user["id"]), "sid": int(user.get("sid") or 0), "count": count})
+    return {
+        "title": "退出其他设备",
+        "object_name": user.get("username") or "当前账号",
+        "impact_count": count,
+        "impact_scope": [f"撤销当前账号其他设备上的 {count} 个登录会话", "当前设备会话保持登录"],
+        "summary": f"将退出其他设备上的 {count} 个登录会话。",
+        "irreversible_consequence": "其他设备需要重新登录；未保存的临时页面状态可能丢失。",
+        "risk": "medium",
+        "confirm_mode": "ack",
+        "confirm_phrase": "",
+        "confirm_hint": "请勾选“我已了解后果”后确认",
+        "object_version": version,
+    }
+
+
+async def _execute_revoke_others(user: dict, target_id: str, payload: dict,
+                                 fresh: dict, preview: dict) -> dict:
+    from ..security import revoke_user_sessions
+    await revoke_user_sessions(int(user["id"]), keep_sid=user.get("sid"))
+    return {"ok": True, "revoked": "other_sessions"}
+
+
+async def _preview_admin_delete_generic(user: dict, target_id: str, payload: dict,
+                                        *, module: str, table: str, title: str, name_col: str) -> dict:
+    await _require_admin(user, module)
+    try:
+        rid = int(target_id)
+    except Exception:
+        raise APIError(404, f"{title}不存在", DANGER_TARGET_MISSING)
+    row = await fetch_one(f"SELECT * FROM {table} WHERE id=?", (rid,))
+    if not row:
+        raise APIError(404, f"{title}不存在", DANGER_TARGET_MISSING)
+    name = str(row.get(name_col) or rid)
+    return {
+        "title": f"删除{title}",
+        "object_name": name,
+        "impact_count": 1,
+        "impact_scope": [f"永久删除{title}「{name}」", "删除后无法恢复"],
+        "summary": f"将永久删除{title}「{name}」。",
+        "irreversible_consequence": f"{title}删除后无法恢复，相关引用可能失效。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": f"删除{title}",
+        "confirm_hint": f"请输入「删除{title}」以确认",
+        "object_version": _ver(row),
+    }
+
+
+async def _execute_admin_delete_generic(user: dict, target_id: str, payload: dict,
+                                        *, module: str, table: str, title: str) -> dict:
+    await _require_admin(user, module)
+    rid = int(target_id)
+    await execute(f"DELETE FROM {table} WHERE id=?", (rid,))
+    return {"ok": True, "deleted": table, "id": rid}
+
+
+async def _preview_provider_delete(user, target_id, payload):
+    return await _preview_admin_delete_generic(
+        user, target_id, payload, module="providers", table="providers",
+        title="供应商", name_col="name")
+
+
+async def _execute_provider_delete(user, target_id, payload, fresh, preview):
+    return await _execute_admin_delete_generic(
+        user, target_id, payload, module="providers", table="providers", title="供应商")
+
+
+async def _preview_provider_disable(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "providers")
+    try:
+        rid = int(target_id)
+    except Exception:
+        raise APIError(404, "供应商不存在", DANGER_TARGET_MISSING)
+    row = await fetch_one("SELECT * FROM providers WHERE id=?", (rid,))
+    if not row:
+        raise APIError(404, "供应商不存在", DANGER_TARGET_MISSING)
+    if not int(row.get("enabled") or 0):
+        raise APIError(409, "供应商已处于停用状态", DANGER_TARGET_MISSING)
+    name = str(row.get("name") or rid)
+    return {
+        "title": "停用供应商",
+        "object_name": name,
+        "impact_count": 1,
+        "impact_scope": [f"停用供应商「{name}」", "依赖该供应商的模型调用将不可用"],
+        "summary": f"将停用供应商「{name}」，其模型调用会失败，直到重新启用。",
+        "irreversible_consequence": "停用后需人工重新启用才能恢复该供应商调用。",
+        "risk": "medium",
+        "confirm_mode": "ack",
+        "confirm_phrase": "",
+        "confirm_hint": "请勾选“我已了解后果”后确认",
+        "object_version": _ver(row),
+    }
+
+
+async def _execute_provider_disable(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "providers")
+    rid = int(target_id)
+    await execute("UPDATE providers SET enabled=0 WHERE id=?", (rid,))
+    return {"ok": True, "disabled": "provider", "id": rid}
+
+
+async def _preview_route_delete(user, target_id, payload):
+    return await _preview_admin_delete_generic(
+        user, target_id, payload, module="routes", table="routes",
+        title="路由规则", name_col="name")
+
+
+async def _execute_route_delete(user, target_id, payload, fresh, preview):
+    return await _execute_admin_delete_generic(
+        user, target_id, payload, module="routes", table="routes", title="路由规则")
+
+
+async def _preview_group_delete(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "users")
+    try:
+        gid = int(target_id)
+    except Exception:
+        raise APIError(404, "用户组不存在", DANGER_TARGET_MISSING)
+    row = await fetch_one("SELECT * FROM user_groups WHERE id=?", (gid,))
+    if not row:
+        raise APIError(404, "用户组不存在", DANGER_TARGET_MISSING)
+    members = await fetch_one("SELECT COUNT(*) c FROM users WHERE group_id=?", (gid,))
+    children = await fetch_one("SELECT COUNT(*) c FROM user_groups WHERE parent_id=?", (gid,))
+    mc, cc = int((members or {}).get("c") or 0), int((children or {}).get("c") or 0)
+    return {
+        "title": "删除用户组",
+        "object_name": row.get("name") or gid,
+        "impact_count": 1 + mc + cc,
+        "impact_scope": [f"删除用户组「{row.get('name')}」", f"{mc} 个用户将变为未分组",
+                         f"{cc} 个子组的上级关系将清空"],
+        "summary": f"将删除用户组「{row.get('name')}」，影响 {mc} 个用户和 {cc} 个子组。",
+        "irreversible_consequence": "用户组删除后无法恢复。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除用户组",
+        "confirm_hint": "请输入「删除用户组」以确认",
+        "object_version": _ver({"row": row, "members": mc, "children": cc}),
+    }
+
+
+async def _execute_group_delete(user: dict, target_id: str, payload: dict,
+                                fresh: dict, preview: dict) -> dict:
+    await _require_admin(user, "users")
+    gid = int(target_id)
+    async with write_transaction() as conn:
+        await conn.execute("UPDATE users SET group_id=NULL WHERE group_id=?", (gid,))
+        await conn.execute("UPDATE user_groups SET parent_id=NULL WHERE parent_id=?", (gid,))
+        await conn.execute("DELETE FROM user_groups WHERE id=?", (gid,))
+    return {"ok": True, "deleted": "group", "id": gid}
+
+
+async def _preview_role_delete(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "users")
+    try:
+        rid = int(target_id)
+    except Exception:
+        raise APIError(404, "管理员角色不存在", DANGER_TARGET_MISSING)
+    row = await fetch_one("SELECT * FROM admin_roles WHERE id=?", (rid,))
+    if not row:
+        raise APIError(404, "管理员角色不存在", DANGER_TARGET_MISSING)
+    if row.get("is_super"):
+        raise APIError(403, "系统超级角色只能通过本机 CLI 维护", DANGER_FORBIDDEN)
+    ctx = await resolve_admin_role_context(user)
+    if not ctx.is_super:
+        from ..security import effective_role_permissions
+        if not set(effective_role_permissions(row)).issubset(set(ctx.permissions or [])):
+            raise APIError(403, "不能修改权限高于自己的管理员角色", DANGER_FORBIDDEN)
+    members = await fetch_one("SELECT COUNT(*) c FROM users WHERE admin_role_id=?", (rid,))
+    mc = int((members or {}).get("c") or 0)
+    if mc:
+        raise APIError(409, f"还有 {mc} 名管理员绑定该角色，请先移除绑定", DANGER_TARGET_MISSING)
+    return {
+        "title": "删除管理员角色",
+        "object_name": row.get("name") or rid,
+        "impact_count": 1,
+        "impact_scope": [f"删除管理员角色「{row.get('name')}」", "当前没有管理员绑定该角色"],
+        "summary": f"将永久删除管理员角色「{row.get('name')}」。",
+        "irreversible_consequence": "角色删除后无法恢复，需要重新创建并分配权限。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除管理员角色",
+        "confirm_hint": "请输入「删除管理员角色」以确认",
+        "object_version": _ver(row),
+    }
+
+
+async def _execute_role_delete(user: dict, target_id: str, payload: dict,
+                               fresh: dict, preview: dict) -> dict:
+    await _require_admin(user, "users")
+    rid = int(target_id)
+    async with write_transaction() as conn:
+        cur = await conn.execute("SELECT COUNT(*) c FROM users WHERE admin_role_id=?", (rid,))
+        row = await cur.fetchone()
+        if int(row["c"] if row else 0):
+            raise APIError(409, "还有管理员绑定该角色", DANGER_TARGET_MISSING)
+        await conn.execute("DELETE FROM admin_roles WHERE id=?", (rid,))
+    return {"ok": True, "deleted": "admin_role", "id": rid}
+
+
+async def _preview_user_delete(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "users")
+    try:
+        uid = int(target_id)
+    except Exception:
+        raise APIError(404, "用户不存在", DANGER_TARGET_MISSING)
+    if uid == int(user["id"]):
+        raise APIError(400, "不能删除自己的账号", DANGER_TARGET_MISSING)
+    target = await fetch_one("SELECT * FROM users WHERE id=?", (uid,))
+    if not target:
+        raise APIError(404, "用户不存在", DANGER_TARGET_MISSING)
+    ctx = await resolve_admin_role_context(user)
+    if target.get("role") == "admin":
+        if not ctx.is_super:
+            raise APIError(403, "普通管理员不能删除管理员账号", DANGER_FORBIDDEN)
+    if target.get("role") == "admin":
+        role = await fetch_one("SELECT * FROM admin_roles WHERE id=?",
+                               (target.get("admin_role_id") or 0,))
+        if role and role.get("is_super"):
+            last = await fetch_one(
+                "SELECT COUNT(*) c FROM users u JOIN admin_roles r ON u.admin_role_id=r.id "
+                "WHERE u.role='admin' AND u.id<>? AND COALESCE(u.disabled,0)=0 AND r.is_super=1",
+                (uid,))
+            if int((last or {}).get("c") or 0) == 0:
+                raise APIError(409, "不能删除最后一个启用的超级管理员", DANGER_TARGET_MISSING)
+    convs = await fetch_one("SELECT COUNT(*) c FROM conversations WHERE user_id=?", (uid,))
+    keys = await fetch_one("SELECT COUNT(*) c FROM api_keys WHERE user_id=?", (uid,))
+    cc, kc = int((convs or {}).get("c") or 0), int((keys or {}).get("c") or 0)
+    return {
+        "title": "删除用户",
+        "object_name": target.get("username") or uid,
+        "impact_count": 1 + cc + kc,
+        "impact_scope": [f"删除用户「{target.get('username')}」", f"同时删除 {cc} 个对话和 {kc} 个 API Key",
+                         "撤销该用户的全部登录会话"],
+        "summary": f"将永久删除用户「{target.get('username')}」及其会话、API Key。",
+        "irreversible_consequence": "用户及其个人数据删除后无法恢复。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除用户",
+        "confirm_hint": "请输入「删除用户」以确认",
+        "object_version": _ver({"row": target, "convs": cc, "keys": kc}),
+    }
+
+
+async def _execute_user_delete(user: dict, target_id: str, payload: dict,
+                               fresh: dict, preview: dict) -> dict:
+    await _require_admin(user, "users")
+    uid = int(target_id)
+    if uid == int(user["id"]):
+        raise APIError(400, "不能删除自己的账号", DANGER_TARGET_MISSING)
+    async with write_transaction() as conn:
+        await conn.execute("UPDATE api_keys SET revoked=1 WHERE user_id=?", (uid,))
+        await conn.execute("UPDATE sessions SET revoked=1 WHERE user_id=?", (uid,))
+        await conn.execute("UPDATE user_groups SET leader_id=NULL WHERE leader_id=?", (uid,))
+        await conn.execute("DELETE FROM users WHERE id=?", (uid,))
+    return {"ok": True, "deleted": "user", "id": uid}
+
+
 OPS: dict[str, OpSpec] = {
     "workbench.template.delete": OpSpec(
         "workbench.template.delete", "high", "user", _preview_workbench_template, _execute_workbench_template),
@@ -703,6 +1057,24 @@ OPS: dict[str, OpSpec] = {
         "system.backup.delete", "high", "backup", _preview_backup_delete, _execute_backup_delete),
     "system.share.delete": OpSpec(
         "system.share.delete", "high", "share", _preview_share_delete, _execute_share_delete),
+    "system.restore": OpSpec(
+        "system.restore", "high", "backup", _preview_restore, _execute_restore),
+    "chat.message.truncate": OpSpec(
+        "chat.message.truncate", "medium", "user", _preview_message_truncate, _execute_message_truncate),
+    "auth.sessions.revoke_others": OpSpec(
+        "auth.sessions.revoke_others", "medium", "user", _preview_revoke_others, _execute_revoke_others),
+    "admin.provider.delete": OpSpec(
+        "admin.provider.delete", "high", "providers", _preview_provider_delete, _execute_provider_delete),
+    "admin.provider.disable": OpSpec(
+        "admin.provider.disable", "medium", "providers", _preview_provider_disable, _execute_provider_disable),
+    "admin.route.delete": OpSpec(
+        "admin.route.delete", "high", "routes", _preview_route_delete, _execute_route_delete),
+    "admin.group.delete": OpSpec(
+        "admin.group.delete", "high", "users", _preview_group_delete, _execute_group_delete),
+    "admin.role.delete": OpSpec(
+        "admin.role.delete", "high", "users", _preview_role_delete, _execute_role_delete),
+    "admin.user.delete": OpSpec(
+        "admin.user.delete", "high", "users", _preview_user_delete, _execute_user_delete),
 }
 
 

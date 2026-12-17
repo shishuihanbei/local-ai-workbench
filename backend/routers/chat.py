@@ -168,7 +168,8 @@ async def messages(cid: int, user: dict = Depends(current_user)):
 
 
 @router.post("/chat/conversations/{cid}/clear")
-async def clear_messages(cid: int, user: dict = Depends(current_user)):
+async def clear_messages(cid: int, request: Request, user: dict = Depends(current_user)):
+    require_confirmed_session(request, "chat.message.truncate")
     row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
         raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)
@@ -177,8 +178,10 @@ async def clear_messages(cid: int, user: dict = Depends(current_user)):
 
 
 @router.post("/chat/conversations/{cid}/truncate")
-async def truncate_messages(cid: int, body: TruncateBody, user: dict = Depends(current_user)):
+async def truncate_messages(cid: int, body: TruncateBody, request: Request,
+                            user: dict = Depends(current_user)):
     """编辑重发：删掉这条消息以及它后面的全部内容，再由前端重新发送。"""
+    require_confirmed_session(request, "chat.message.truncate")
     row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
         raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)

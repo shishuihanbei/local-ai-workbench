@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import platform
+import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -621,32 +623,152 @@ def _replace_db(src: Path) -> None:
         source.close()
 
 
-def restore_backup(zip_path: Path) -> dict[str, Any]:
-    manifest = _inspect(zip_path)
-    tmp = Path(tempfile.mkdtemp(prefix="workbench-restore-", dir=str(DATA_DIR)))
+def _restore_stage_dir() -> Path:
+    path = DATA_DIR / "restore-staged"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _stage_meta_path(stage_id: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{32}", stage_id or ""):
+        raise BackupError("恢复暂存编号不合法")
+    return _restore_stage_dir() / f"{stage_id}.json"
+
+
+def stage_restore_upload(src: Path, filename: str = "") -> dict[str, Any]:
+    """校验并暂存上传的备份包；真正恢复必须再经过 ConfirmDanger 确认。"""
+    name = os.path.basename(filename or "")
+    if not name.lower().endswith(".zip"):
+        raise BackupError("只支持 .zip 备份包")
+    stage_id = secrets.token_hex(16)
+    zip_path = _restore_stage_dir() / f"{stage_id}.zip"
+    shutil.copy2(src, zip_path)
     try:
-        with zipfile.ZipFile(zip_path) as z:
-            z.extractall(tmp)
-        for name, meta in (manifest.get("files") or {}).items():
-            path = tmp / name
-            if not path.exists() or _sha256(path) != meta.get("sha256"):
-                raise BackupError(f"文件校验失败：{name}")
+        manifest = _inspect(zip_path)
+        tmp = Path(tempfile.mkdtemp(prefix="workbench-restore-inspect-", dir=str(DATA_DIR)))
+        try:
+            _extract_verified(zip_path, manifest, tmp)
+            _validate_db(tmp / "workbench.db")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception:
+        zip_path.unlink(missing_ok=True)
+        raise
+    meta = {
+        "stage_id": stage_id,
+        "filename": name,
+        "size": zip_path.stat().st_size,
+        "sha256": _sha256(zip_path),
+        "staged_at": time.time(),
+        "manifest": manifest,
+    }
+    _stage_meta_path(stage_id).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    _cleanup_expired_stages()
+    return meta
 
-        _validate_db(tmp / "workbench.db")
-        safety = create_backup("pre-restore")
 
+def _cleanup_expired_stages(max_age: int = 3600) -> None:
+    cutoff = time.time() - max_age
+    for meta_path in _restore_stage_dir().glob("*.json"):
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if float(meta.get("staged_at") or 0) < cutoff:
+                meta_path.unlink(missing_ok=True)
+                _restore_stage_dir().joinpath(f"{meta.get('stage_id')}.zip").unlink(missing_ok=True)
+        except Exception:
+            continue
+
+
+def get_staged_restore(stage_id: str) -> dict[str, Any] | None:
+    try:
+        meta_path = _stage_meta_path(stage_id)
+    except BackupError:
+        return None
+    if not meta_path.exists():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    zip_path = _restore_stage_dir() / f"{stage_id}.zip"
+    if not zip_path.exists() or _sha256(zip_path) != meta.get("sha256"):
+        return None
+    meta["zip_path"] = str(zip_path)
+    return meta
+
+
+def discard_staged_restore(stage_id: str) -> bool:
+    try:
+        meta_path = _stage_meta_path(stage_id)
+    except BackupError:
+        return False
+    zip_path = _restore_stage_dir() / f"{stage_id}.zip"
+    existed = meta_path.exists() or zip_path.exists()
+    meta_path.unlink(missing_ok=True)
+    zip_path.unlink(missing_ok=True)
+    return existed
+
+
+def _extract_verified(zip_path: Path, manifest: dict[str, Any], tmp: Path) -> None:
+    with zipfile.ZipFile(zip_path) as z:
+        z.extractall(tmp)
+    for name, meta in (manifest.get("files") or {}).items():
+        path = tmp / name
+        if not path.exists() or _sha256(path) != meta.get("sha256"):
+            raise BackupError(f"文件校验失败：{name}")
+
+
+def _apply_restore_dir(tmp: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    _validate_db(tmp / "workbench.db")
+    safety = create_backup("pre-restore")
+    try:
         _replace_db(tmp / "workbench.db")
         for name in ("secret.key", "config.json", "auth_providers.json"):
             src = tmp / name
             if src.exists():
                 shutil.copy2(src, DATA_DIR / name)
         _strip_legacy_config(DATA_DIR / "config.json")
-        return {
-            "ok": True,
-            "restored_at": time.time(),
-            "safety_backup": safety.name,
-            "schema_version": manifest.get("app_schema"),
-            "restart_required": True,
-        }
+    except Exception as exc:
+        rollback_dir = Path(tempfile.mkdtemp(prefix="workbench-rollback-", dir=str(DATA_DIR)))
+        try:
+            safety_manifest = _inspect(safety)
+            _extract_verified(safety, safety_manifest, rollback_dir)
+            _validate_db(rollback_dir / "workbench.db")
+            _replace_db(rollback_dir / "workbench.db")
+            for name in ("secret.key", "config.json", "auth_providers.json"):
+                src = rollback_dir / name
+                if src.exists():
+                    shutil.copy2(src, DATA_DIR / name)
+            raise BackupError(f"恢复失败，已回滚到恢复前安全备份：{exc}") from exc
+        except BackupError:
+            raise
+        except Exception as rollback_exc:
+            raise BackupError(
+                f"恢复失败且自动回滚失败（安全备份 {safety.name}）：{exc}; rollback={rollback_exc}"
+            ) from exc
+        finally:
+            shutil.rmtree(rollback_dir, ignore_errors=True)
+    return {
+        "ok": True,
+        "restored_at": time.time(),
+        "safety_backup": safety.name,
+        "schema_version": manifest.get("app_schema"),
+        "restart_required": True,
+    }
+
+
+def restore_backup(zip_path: Path) -> dict[str, Any]:
+    manifest = _inspect(zip_path)
+    tmp = Path(tempfile.mkdtemp(prefix="workbench-restore-", dir=str(DATA_DIR)))
+    try:
+        _extract_verified(zip_path, manifest, tmp)
+        return _apply_restore_dir(tmp, manifest)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def restore_staged_backup(stage_id: str) -> dict[str, Any]:
+    meta = get_staged_restore(stage_id)
+    if not meta:
+        raise BackupError("恢复暂存包不存在、已过期或内容已变化")
+    return restore_backup(Path(meta["zip_path"]))

@@ -15,9 +15,9 @@ from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from .danger import require_confirmed_session
 from ..errors import (
     APIError, AUTOSTART_FAILED, BACKUP_FILE_INVALID, BACKUP_NOT_FOUND, BACKUP_PACKAGE_FAILED,
-    BACKUP_TOO_LARGE, CONFIG_INVALID, FORBIDDEN, LOG_NOT_FOUND, NOT_LOCAL, PLATFORM_UNKNOWN,
-    SHORTCUT_FAILED, UNAUTHORIZED, WEBSEARCH_DISABLED, WEBSEARCH_FAILED,
-    WEBSEARCH_PARAM_INVALID, error,
+    BACKUP_TOO_LARGE, CONFIG_INVALID, DANGER_CONFIRMATION_REQUIRED, FORBIDDEN, LOG_NOT_FOUND,
+    NOT_LOCAL, PLATFORM_UNKNOWN, SHORTCUT_FAILED, UNAUTHORIZED, WEBSEARCH_DISABLED,
+    WEBSEARCH_FAILED, WEBSEARCH_PARAM_INVALID, error,
 )
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
@@ -572,12 +572,13 @@ async def delete_backup_file(name: str, request: Request, user: dict = Depends(a
     return {"ok": True}
 
 
-@router.post("/restore")
-async def restore_backup(
+@router.post("/restore/stage")
+async def stage_restore_backup(
     request: Request,
     file: UploadFile = File(...),
     user: dict = Depends(admin_user),
 ):
+    """暂存并校验备份包，返回 stage_id 供 ConfirmDanger 预览/确认执行。"""
     if not (file.filename or "").lower().endswith(".zip"):
         raise error(400, "只支持备份 zip 文件", BACKUP_FILE_INVALID)
     tmp = DATA_DIR / f"restore-upload-{int(time.time() * 1000)}.zip"
@@ -589,13 +590,43 @@ async def restore_backup(
                 if total > backup.MAX_RESTORE_BYTES:
                     raise error(413, "备份文件超过 1GB", BACKUP_TOO_LARGE)
                 out.write(chunk)
-        result = await run_in_threadpool(backup.restore_backup, tmp)
+        meta = await run_in_threadpool(backup.stage_restore_upload, tmp, file.filename or "")
     except backup.BackupError as exc:
         raise error(400, str(exc), BACKUP_FILE_INVALID) from exc
     finally:
         tmp.unlink(missing_ok=True)
-    await audit(user, "system.restore", file.filename or "", str(result.get("safety_backup") or ""))
-    return result
+    await audit(user, "system.restore.stage", meta["filename"], meta["stage_id"])
+    return {
+        "ok": True,
+        "stage_id": meta["stage_id"],
+        "filename": meta["filename"],
+        "size": meta["size"],
+        "staged_at": meta["staged_at"],
+    }
+
+
+@router.delete("/restore/stage/{stage_id}")
+async def discard_restore_stage(stage_id: str, request: Request,
+                                user: dict = Depends(admin_user)):
+    removed = await run_in_threadpool(backup.discard_staged_restore, stage_id)
+    if removed:
+        await audit(user, "system.restore.discard", stage_id)
+    return {"ok": True, "discarded": bool(removed)}
+
+
+@router.post("/restore")
+async def restore_backup(
+    request: Request,
+    file: UploadFile | None = File(None),
+    user: dict = Depends(admin_user),
+):
+    """旧恢复接口已关闭直调入口，必须走暂存 → ConfirmDanger 预览 → 确认执行。"""
+    raise APIError(
+        409,
+        "恢复操作必须通过确认流程执行：请先上传到 /api/system/restore/stage，再经 /api/danger/preview 与 /api/danger/execute 确认",
+        DANGER_CONFIRMATION_REQUIRED,
+        extra={"operation": "system.restore"},
+    )
 
 
 @router.post("/restart-hint")

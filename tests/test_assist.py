@@ -78,7 +78,7 @@ def test_provider_status_has_disable_action():
     assert "data-ptoggle" in js
     assert "停用" in js and "启用" in js
     assert "t.dataset.ptoggle" in data_js
-    assert "确认停用" in data_js
+    assert 'operation: "admin.provider.disable"' in data_js
 
 
 def test_assist_ui_defaults_to_doubao_but_keeps_all_providers():

@@ -121,7 +121,9 @@ def test_user_message_resend_uses_current_conversation():
     """编辑重发必须用 S.cid；曾误写成不存在的 S.conversationId，导致 404 后按钮像失效。"""
     root = Path(__file__).resolve().parents[1]
     src = (root / "frontend" / "messages.js").read_text(encoding="utf-8")
-    assert "/api/chat/conversations/${S.cid}/truncate" in src
+    assert 'operation: "chat.message.truncate"' in src
+    assert "target_id: `${S.cid}:${mid}`" in src
+    assert "/truncate" not in src
     assert "S.conversationId" not in src
     # 内容没改也可以重发，不能静默关闭弹窗
     assert "text === original.trim()" not in src
