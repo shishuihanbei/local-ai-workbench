@@ -1789,7 +1789,43 @@ async def _execute_agent_skill_reject(user, target_id, payload, fresh, preview):
     return item
 
 
+async def _preview_download_delete(user, target_id, payload):
+    await _require_admin(user, "downloads")
+    tid = target_id.strip()
+    from . import downloader
+    task = downloader.get(tid)
+    if not task:
+        raise APIError(404, "下载任务不存在", DANGER_TARGET_MISSING)
+    name = str(task.get("filename") or tid)
+    return {
+        "title": "删除下载任务记录",
+        "object_name": name,
+        "impact_count": 1,
+        "impact_scope": [f"删除下载任务「{name}」的记录", "未完成的临时分片会一并清理，已下载完成的文件不会自动删除"],
+        "summary": f"将删除下载任务「{name}」记录并清理临时分片。",
+        "irreversible_consequence": "任务记录删除后无法继续续传或查看进度。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除下载记录",
+        "confirm_hint": "请输入「删除下载记录」以确认",
+        "object_version": _ver({"id": tid, "filename": name, "state": task.get("state"),
+                                "created": task.get("created"), "dest": task.get("dest")}),
+    }
+
+
+async def _execute_download_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "downloads")
+    tid = target_id.strip()
+    from . import downloader
+    if not downloader.remove(tid):
+        raise APIError(404, "下载任务不存在", DANGER_TARGET_MISSING)
+    return {"ok": True, "deleted": "download_task", "id": tid}
+
+
 OPS: dict[str, OpSpec] = {
+    "admin.download.delete": OpSpec(
+        "admin.download.delete", "medium", "downloads",
+        _preview_download_delete, _execute_download_delete),
     "admin.agent_skill.delete": OpSpec(
         "admin.agent_skill.delete", "medium", "skills",
         _preview_agent_skill_delete, _execute_agent_skill_delete),

@@ -3,6 +3,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "../shared/api.js";
 import { esc, uiToast, confirmInline, $ } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 const PROMPT_GROUP_ORDER = ["core", "skill", "plugin", "format", "workbench", "agent"];
 const PROMPT_GROUP_LABEL = {

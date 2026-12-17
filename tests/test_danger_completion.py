@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 import time
+from pathlib import Path
 import uuid
 import zipfile
 
@@ -363,3 +364,24 @@ def test_conversation_clear_requires_danger_and_only_own_messages(client, admin_
     left = asyncio.run(dbmod.fetch_one(
         "SELECT COUNT(*) c FROM messages WHERE conversation_id=?", (cid,)))
     assert int(left["c"]) == 0
+
+def test_download_delete_requires_danger(client, admin_token, tmp_path):
+    h = auth(admin_token)
+    from backend.services import downloader
+    r = client.post("/api/admin/downloads", headers=h, json={
+        "source": {"url": "https://example.com/pytest-danger.bin"},
+        "filename": "pytest-danger.bin"})
+    assert r.status_code == 200, r.text
+    tid = r.json()["id"]
+    legacy = client.delete(f"/api/admin/downloads/{tid}", headers=h)
+    assert legacy.status_code == 409, legacy.text
+    assert legacy.json()["code"] == "danger_confirmation_required"
+    pv = client.post("/api/danger/preview", headers=h, json={
+        "operation": "admin.download.delete", "target_id": tid, "payload": {}})
+    assert pv.status_code == 200, pv.text
+    p = pv.json()
+    assert p["confirm_phrase"] == "删除下载记录"
+    ex = client.post("/api/danger/execute", headers=h, json={
+        "preview_id": p["preview_id"], "idempotency_key": "dl-del-1", "confirm_text": "删除下载记录"})
+    assert ex.status_code == 200, ex.text
+    assert downloader.get(tid) is None
