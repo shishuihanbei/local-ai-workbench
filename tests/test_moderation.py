@@ -226,8 +226,15 @@ def test_openai_pool_output_replace_nonstream_and_stream(client, admin_token, mo
 
         asyncio.run(execute("DELETE FROM requests"))
         asyncio.run(execute("DELETE FROM spans"))
-        client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
-        client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        from tests.conftest import run_danger
+        r = client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+        assert r.status_code == 409
+        r = run_danger(client, headers, "cluster.pool.delete", str(pool["id"]))
+        assert r.status_code == 200, r.text
+        r = client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        assert r.status_code == 409
+        r = run_danger(client, headers, "cluster.node.delete", str(node["id"]))
+        assert r.status_code == 200, r.text
         server.shutdown()
         thread.join(timeout=2)
 

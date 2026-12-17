@@ -2173,36 +2173,34 @@ async def _execute_admin_kb_rechunk(user, target_id, payload, fresh, preview):
     from ..config import load_config
     cfg = load_config()
     size = kb.chunk_size(cfg)
-    docs = await fetch_all("SELECT id,title FROM kb_docs ORDER BY id")
-    plans: list[tuple[int, str, list[str], list[str]]] = []
-    for doc in docs:
-        rows = await fetch_all(
-            "SELECT content FROM kb_fts WHERE doc_id=? ORDER BY rowid", (doc["id"],))
-        old = [str(r.get("content") or "") for r in rows]
-        text = "\n\n".join(old).strip()
-        pieces = kb.split_text(text, size) if text else []
-        plans.append((int(doc["id"]), str(doc.get("title") or ""), old, pieces))
-    applied: list[tuple[int, str, list[str], list[str]]] = []
     rebuilt = 0
     chunks_total = 0
-    try:
-        for doc_id, title, old, pieces in plans:
+    # 整库重切块放在一个 BEGIN IMMEDIATE 写事务里：任何一篇删除或重新写入失败都会
+    # 整体回滚，旧分块保持原样；事务内重新核对签名，执行期间知识库变化则拒绝执行。
+    async with write_transaction() as conn:
+        cur = await conn.execute("SELECT id,title FROM kb_docs ORDER BY id")
+        docs = [dict(r) for r in await cur.fetchall()]
+        cur = await conn.execute("SELECT doc_id, COUNT(*) AS c FROM kb_fts GROUP BY doc_id")
+        counts = {int(r["doc_id"]): int(r["c"] or 0) for r in await cur.fetchall()}
+        sig = _ver({"size": size, "docs": [(int(d["id"]), d.get("title"),
+                                            counts.get(int(d["id"]), 0)) for d in docs]})
+        if fresh is not None and str(fresh.get("object_version") or "") != sig:
+            raise APIError(409, "知识库在执行期间发生变化，请重新确认", DANGER_VERSION_CONFLICT)
+        for doc in docs:
+            doc_id = int(doc["id"])
+            cur = await conn.execute(
+                "SELECT content FROM kb_fts WHERE doc_id=? ORDER BY rowid", (doc_id,))
+            old = [str(r["content"] or "") for r in await cur.fetchall()]
+            text = "\n\n".join(old).strip()
+            pieces = kb.split_text(text, size) if text else []
             if not pieces:
                 continue
-            await execute("DELETE FROM kb_fts WHERE doc_id=?", (doc_id,))
-            await kb.insert_chunks(doc_id, title, pieces)
-            applied.append((doc_id, title, old, pieces))
+            await conn.execute("DELETE FROM kb_fts WHERE doc_id=?", (doc_id,))
+            await conn.executemany(
+                "INSERT INTO kb_fts(doc_id,title,content) VALUES(?,?,?)",
+                [(doc_id, str(doc.get("title") or ""), c) for c in pieces])
             rebuilt += 1
             chunks_total += len(pieces)
-    except Exception as exc:
-        for doc_id, title, old, _ in reversed(applied):
-            try:
-                await execute("DELETE FROM kb_fts WHERE doc_id=?", (doc_id,))
-                if old:
-                    await kb.insert_chunks(doc_id, title, old)
-            except Exception:
-                log.exception("知识库重切块回滚失败 doc=%s", doc_id)
-        raise APIError(500, f"知识库重切块失败，已尝试恢复原分块：{exc}", DANGER_TARGET_MISSING) from exc
     await db.audit(user, "kb.rechunk", f"{rebuilt} 篇", f"chunk_size={size}, chunks={chunks_total}")
     return {"ok": True, "docs": rebuilt, "chunks": chunks_total, "size": size}
 
@@ -2285,7 +2283,327 @@ async def _execute_media_manifest_delete(user, target_id, payload, fresh, previe
     return {"ok": True}
 
 
+UPDATE_BUSY_STATES = ("downloading", "checking", "backup", "applying", "restarting", "restoring", "cancelling")
+
+
+async def _preview_update_apply(user, target_id, payload):
+    await _require_admin(user, "deploy")
+    from . import updater
+    runtime = updater.runtime_support()
+    if not runtime.get("supported"):
+        raise APIError(400, str(runtime.get("reason") or "当前环境不支持在线更新"), DANGER_TARGET_MISSING)
+    status = updater.get_status()
+    if status.get("busy") or status.get("state") in UPDATE_BUSY_STATES:
+        raise APIError(409, "已有更新/回滚正在进行，请稍候", DANGER_TARGET_MISSING)
+    try:
+        chk = await updater.check_for_update(force=False)
+    except Exception as exc:
+        raise APIError(502, f"检查更新失败：{exc}", DANGER_TARGET_MISSING) from exc
+    latest = chk.get("latest") or updater._LATEST
+    if not latest:
+        raise APIError(404, "没有可用的 Release", DANGER_TARGET_MISSING)
+    want = str(payload.get("tag") or "").strip()
+    if want and want != latest.get("tag"):
+        raise APIError(409, "目标版本和当前最新版本不一致，请重新检查更新", DANGER_TARGET_MISSING)
+    if not chk.get("has_update") and not chk.get("skipped"):
+        raise APIError(400, "当前已经是最新版本", DANGER_TARGET_MISSING)
+    current = chk.get("current") or updater.VERSION
+    tag = str(latest.get("tag") or "")
+    return {
+        "title": "应用程序更新",
+        "object_name": f"{current} → {latest.get('version') or tag}",
+        "impact_count": 1,
+        "impact_scope": [f"从当前版本 {current} 更新到 {tag}",
+                         "更新会下载并替换程序代码，服务停止约 10–30 秒后重启",
+                         "更新前自动生成程序代码备份，可用于回滚",
+                         "models/platforms/账号与数据库数据保留"],
+        "summary": f"将把程序更新到 {tag}，服务会短暂停止并重启。",
+        "irreversible_consequence": "更新会替换当前程序代码；失败时保留更新前备份可回滚。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "应用更新",
+        "confirm_hint": "请输入「应用更新」以确认",
+        "object_version": _ver({"current": current, "latest": latest, "skipped": bool(chk.get("skipped")),
+                                "state": status.get("state")}),
+    }
+
+
+async def _execute_update_apply(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "deploy")
+    from . import updater
+    info = updater._LATEST
+    want = str(payload.get("tag") or "").strip()
+    if not info or (want and want != info.get("tag")):
+        try:
+            info = (await updater.check_for_update(force=False)).get("latest")
+        except Exception as exc:
+            raise APIError(502, f"检查更新失败：{exc}", DANGER_TARGET_MISSING) from exc
+    if not info:
+        raise APIError(404, "没有可用的 Release", DANGER_TARGET_MISSING)
+    result = await updater.check_for_update(force=False)
+    if not result.get("has_update") and result.get("skipped"):
+        updater.clear_skip()
+        result = await updater.check_for_update(force=False)
+    if not result.get("has_update"):
+        return {"ok": False, "msg": "当前已经是最新版本", "current": result.get("current")}
+    if want and want != info.get("tag"):
+        raise APIError(409, "目标版本和当前最新版本不一致，请重新检查更新", DANGER_TARGET_MISSING)
+    ok, msg = updater.start_update(info["tag"])
+    if not ok:
+        raise APIError(409, msg, DANGER_TARGET_MISSING)
+    await db.audit(user, "system.update.apply", str(info["tag"]), f"from={updater.VERSION}")
+    return {"ok": True, "msg": msg, "target": info["tag"]}
+
+
+async def _preview_update_rollback(user, target_id, payload):
+    await _require_admin(user, "deploy")
+    from . import updater
+    runtime = updater.runtime_support()
+    if not runtime.get("supported"):
+        raise APIError(400, str(runtime.get("reason") or "当前环境不支持在线回滚"), DANGER_TARGET_MISSING)
+    status = updater.get_status()
+    if status.get("busy") or status.get("state") in UPDATE_BUSY_STATES:
+        raise APIError(409, "已有更新/回滚正在进行，请稍候", DANGER_TARGET_MISSING)
+    name = str(payload.get("backup") or target_id or "").strip()
+    path = updater._resolve_backup(name)
+    if not path:
+        raise APIError(404, "没有找到可用的更新前备份；只有成功更新过才会生成备份", DANGER_TARGET_MISSING)
+    tag = updater._backup_version(path)
+    if not tag:
+        raise APIError(400, "备份文件名里没有版本号，无法回滚", DANGER_TARGET_MISSING)
+    try:
+        st = path.stat()
+    except OSError as exc:
+        raise APIError(404, "备份文件不可读", DANGER_TARGET_MISSING) from exc
+    return {
+        "title": "回滚程序版本",
+        "object_name": f"{updater.VERSION} → {tag}",
+        "impact_count": 1,
+        "impact_scope": [f"使用备份 {path.name} 将程序代码回滚到 {tag}",
+                         "回滚会停止服务、替换程序代码并重启（约 10–30 秒）",
+                         "models/platforms/账号与数据库数据保留",
+                         "备份文件本身会保留，不会被删除"],
+        "summary": f"将从当前版本 {updater.VERSION} 回滚到备份版本 {tag}。",
+        "irreversible_consequence": "回滚会替换当前程序代码；备份文件保留但当前未备份的代码修改可能丢失。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "回滚版本",
+        "confirm_hint": "请输入「回滚版本」以确认",
+        "object_version": _ver({"current": updater.VERSION, "backup": path.name, "version": tag,
+                                "bytes": st.st_size, "mtime": st.st_mtime}),
+    }
+
+
+async def _execute_update_rollback(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "deploy")
+    from . import updater
+    name = str(payload.get("backup") or target_id or "").strip()
+    ok, msg, info = updater.start_rollback(name)
+    if not ok:
+        raise APIError(409, msg, DANGER_TARGET_MISSING)
+    await db.audit(user, "system.update.rollback", name,
+                   f"target={info.get('version') or ''}")
+    return {"ok": True, "msg": msg, **info}
+
+
+async def _preview_cluster_node_delete(user, target_id, payload):
+    await _require_admin(user, "cluster")
+    try:
+        nid = int(target_id)
+    except Exception:
+        raise APIError(404, "节点不存在", DANGER_TARGET_MISSING)
+    node = await fetch_one("SELECT * FROM cluster_nodes WHERE id=?", (nid,))
+    if not node:
+        raise APIError(404, "节点不存在", DANGER_TARGET_MISSING)
+    pools = await fetch_all(
+        "SELECT p.id,p.name FROM cluster_members m JOIN cluster_pools p ON p.id=m.pool_id "
+        "WHERE m.node_id=? ORDER BY p.id", (nid,))
+    pool_names = [str(p.get("name") or p.get("id")) for p in pools]
+    scope = [f"永久删除节点「{node.get('name') or nid}」（{node.get('base_url') or ''}）",
+             "节点证书、代理令牌与调度记录随节点一起移除"]
+    if pools:
+        scope.append(f"将从 {len(pools)} 个模型池中移除该节点：" + "、".join(pool_names[:5]) +
+                     (" 等" if len(pool_names) > 5 else ""))
+    scope.append("不会删除其他节点的数据")
+    return {
+        "title": "删除集群节点",
+        "object_name": str(node.get("name") or nid),
+        "impact_count": 1 + len(pools),
+        "impact_scope": scope,
+        "summary": f"将永久删除集群节点「{node.get('name') or nid}」。",
+        "irreversible_consequence": "节点删除后需重新配对/注册才能恢复。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除节点",
+        "confirm_hint": "请输入「删除节点」以确认",
+        "object_version": _ver({"node": node, "pools": pools}),
+    }
+
+
+async def _execute_cluster_node_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "cluster")
+    nid = int(target_id)
+    from . import cluster
+    node = await fetch_one("SELECT * FROM cluster_nodes WHERE id=?", (nid,))
+    if not node:
+        raise APIError(404, "节点不存在", DANGER_TARGET_MISSING)
+    await cluster.delete_node(nid)
+    await db.audit(user, "cluster.node.delete", target=str(nid),
+                   detail=str(node.get("name") or ""))
+    return {"ok": True}
+
+
+async def _preview_cluster_pool_delete(user, target_id, payload):
+    await _require_admin(user, "cluster")
+    try:
+        pid = int(target_id)
+    except Exception:
+        raise APIError(404, "模型池不存在", DANGER_TARGET_MISSING)
+    row = await fetch_one("SELECT * FROM cluster_pools WHERE id=?", (pid,))
+    if not row:
+        raise APIError(404, "模型池不存在", DANGER_TARGET_MISSING)
+    members = await fetch_all("SELECT node_id,remote_model FROM cluster_members WHERE pool_id=?", (pid,))
+    return {
+        "title": "删除模型池",
+        "object_name": str(row.get("name") or pid),
+        "impact_count": 1 + len(members),
+        "impact_scope": [f"永久删除模型池「{row.get('name') or pid}」",
+                         f"移除 {len(members)} 个成员映射；节点本身和其他模型池不受影响",
+                         "池名会从 /v1/models 和路由候选里消失"],
+        "summary": f"将永久删除模型池「{row.get('name') or pid}」。",
+        "irreversible_consequence": "模型池删除后需要重新创建并配置成员。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除模型池",
+        "confirm_hint": "请输入「删除模型池」以确认",
+        "object_version": _ver({"pool": row, "members": members}),
+    }
+
+
+async def _execute_cluster_pool_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "cluster")
+    pid = int(target_id)
+    from . import cluster
+    row = await fetch_one("SELECT * FROM cluster_pools WHERE id=?", (pid,))
+    if not row:
+        raise APIError(404, "模型池不存在", DANGER_TARGET_MISSING)
+    await cluster.delete_pool(pid)
+    await db.audit(user, "cluster.pool.delete", target=str(pid),
+                   detail=str(row.get("name") or ""))
+    return {"ok": True}
+
+
+async def _preview_platform_uninstall(user, target_id, payload):
+    await _require_admin(user, "deploy")
+    key = target_id.strip()
+    from . import platforms, platform_deploy
+    if key not in platforms.PLATFORMS:
+        raise APIError(404, "未知平台", DANGER_TARGET_MISSING)
+    if key == "custom":
+        raise APIError(400, "自定义平台是外部服务，工作台不接管卸载", DANGER_TARGET_MISSING)
+    st = platform_deploy.get_state(key) or {}
+    if st.get("running"):
+        raise APIError(409, "这个平台正在部署，等它跑完再卸载", DANGER_TARGET_MISSING)
+    if key == "ollama" and getattr(platform_deploy, "PULL", {}).get("running"):
+        raise APIError(409, "正在拉取模型，等拉完再卸载", DANGER_TARGET_MISSING)
+    info = platform_deploy.detect(key) or {}
+    if key == "llama.cpp":
+        cfg = load_config()
+        d = Path(str(cfg.get("llama_dir") or "")).expanduser()
+        root = platform_deploy._platforms_root(cfg)
+        if not str(cfg.get("llama_dir") or "") or not d.exists() or not platform_deploy._is_under(d, root):
+            raise APIError(400, "llama.cpp 不在工作台目录里，工作台没有可删的东西，请手动删除",
+                           DANGER_TARGET_MISSING)
+    if key == "ollama" and not info.get("managed"):
+        raise APIError(400, "Ollama 装在系统目录或不是工作台安装的，工作台没有可删的内容", DANGER_TARGET_MISSING)
+    if key in ("lmstudio", "vllm") and not info.get("managed"):
+        raise APIError(400, "这个平台不是工作台安装的，请到系统程序列表里手动处理", DANGER_TARGET_MISSING)
+    if not info.get("installed"):
+        raise APIError(404, "工作台没有检测到已安装的该平台", DANGER_TARGET_MISSING)
+    name = str((platforms.PLATFORMS.get(key) or {}).get("name") or key)
+    return {
+        "title": "卸载本地平台",
+        "object_name": name,
+        "impact_count": 1,
+        "impact_scope": [f"停止工作台拉起的 {name} 进程并关闭相关端口",
+                         "删除工作台 platforms 目录下的程序与下载缓存",
+                         "保留用户自己的模型目录与 data/installers 安装包",
+                         "不会删除工作台之外系统安装的程序"],
+        "summary": f"将卸载工作台安装的本地平台「{name}」。",
+        "irreversible_consequence": "平台程序与下载缓存删除后需要重新部署下载。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "卸载平台",
+        "confirm_hint": "请输入「卸载平台」以确认",
+        "object_version": _ver({"key": key, "detect": info, "state": st}),
+    }
+
+
+async def _execute_platform_uninstall(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "deploy")
+    key = target_id.strip()
+    from . import platform_deploy, platform_models
+    from ..routers import system as system_router
+    result = await platform_deploy.uninstall(key)
+    system_router._invalidate_local_deploy_cache()
+    platform_models.invalidate()
+    await db.audit(user, "system.platform.uninstall", key,
+                   detail=str(result.get("msg", ""))[:300])
+    if not result.get("ok"):
+        raise APIError(409, str(result.get("msg") or "卸载失败"), DANGER_TARGET_MISSING)
+    return result
+
+
+async def _preview_platform_cleanup(user, target_id, payload):
+    await _require_admin(user, "deploy")
+    from . import platform_deploy
+    result = await run_in_threadpool(platform_deploy.cleanup_orphan_partials, False, True)
+    if not result.get("ok"):
+        raise APIError(409, str(result.get("msg") or "当前无法清理"), DANGER_TARGET_MISSING)
+    files = list(result.get("files") or [])
+    return {
+        "title": "清理 Ollama 孤儿下载分片",
+        "object_name": "旧下载分片",
+        "impact_count": int(result.get("count") or 0),
+        "impact_scope": [f"删除 {int(result.get('count') or 0)} 个未被引用的分片，释放约 "
+                         f"{int(result.get('bytes') or 0) / 2**20:.1f} MB",
+                         "只删除 blobs 中无引用的 *-partial* 文件，不动完整模型与可续传分片",
+                         "示例：" + "、".join(files[:5]) if files else "当前没有可清理的孤儿分片"],
+        "summary": str(result.get("msg") or "将清理孤儿下载分片。"),
+        "irreversible_consequence": "分片删除后无法恢复，但不会被任何模型引用。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "清理下载分片",
+        "confirm_hint": "请输入「清理下载分片」以确认",
+        "object_version": _ver({"count": result.get("count"), "bytes": result.get("bytes"), "files": files}),
+    }
+
+
+async def _execute_platform_cleanup(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "deploy")
+    from . import platform_deploy
+    result = await run_in_threadpool(platform_deploy.cleanup_orphan_partials, False, False)
+    if not result.get("ok"):
+        raise APIError(409, str(result.get("msg") or "清理失败"), DANGER_TARGET_MISSING)
+    await db.audit(user, "system.platform.ollama.cleanup",
+                   detail=f"{result.get('count', 0)} 个 / {result.get('bytes', 0)} bytes")
+    return result
+
+
 OPS: dict[str, OpSpec] = {
+    "system.update.apply": OpSpec(
+        "system.update.apply", "high", "deploy", _preview_update_apply, _execute_update_apply),
+    "system.update.rollback": OpSpec(
+        "system.update.rollback", "high", "deploy", _preview_update_rollback, _execute_update_rollback),
+    "cluster.node.delete": OpSpec(
+        "cluster.node.delete", "high", "cluster", _preview_cluster_node_delete, _execute_cluster_node_delete),
+    "cluster.pool.delete": OpSpec(
+        "cluster.pool.delete", "medium", "cluster", _preview_cluster_pool_delete, _execute_cluster_pool_delete),
+    "system.platform.uninstall": OpSpec(
+        "system.platform.uninstall", "high", "deploy", _preview_platform_uninstall, _execute_platform_uninstall),
+    "system.platform.ollama.cleanup": OpSpec(
+        "system.platform.ollama.cleanup", "medium", "deploy",
+        _preview_platform_cleanup, _execute_platform_cleanup),
     "admin.agent_template.delete": OpSpec(
         "admin.agent_template.delete", "medium", "agents",
         _preview_agent_template_delete, _execute_agent_template_delete),

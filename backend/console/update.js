@@ -2,6 +2,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "./shared/api.js";
 import { uiToast, confirmInline, $ } from "./shared/dom.js";
+import { confirmDanger } from "./shared/danger.js";
 const UPDATE_BUSY_STATES = new Set(["downloading", "checking", "backup", "applying", "restarting", "restoring", "cancelling"]);
 const UPDATE_CANCELLABLE_STATES = new Set(["downloading", "checking", "backup"]);
 
@@ -328,14 +329,19 @@ async function applyUpdate() {
   if (!info || !info.latest) { uiToast("请先检查更新", "bad"); return; }
   if (runtimeBlocked(info)) { uiToast(info.runtime.reason, "warn"); return; }
   const tag = info.latest.tag;
-  const ok = await confirmInline(
-    `更新到 ${tag}？更新过程中服务会停止约 10–30 秒，完成后自动重启。模型、平台、账号数据都会保留。`,
-    "开始更新");
-  if (!ok) return;
   const btn = $("updateApplyBtn");
   if (btn) { btn.disabled = true; btn.textContent = "正在准备…"; }
   try {
-    const r = await api("/api/system/update/apply", { method: "POST", body: { tag } });
+    const res = await confirmDanger({
+      operation: "system.update.apply",
+      target_id: String(tag),
+      payload: { tag },
+    });
+    if (!res.confirmed) {
+      if (btn) { btn.disabled = false; btn.textContent = `立即更新到 ${tag}`; }
+      return;
+    }
+    const r = res.result || {};
     if (!r.ok) {
       uiToast(r.msg || "无法开始更新", "bad");
       if (btn) { btn.disabled = false; btn.textContent = `立即更新到 ${tag}`; }
@@ -437,14 +443,19 @@ async function rollbackCurrent() {
   const b = S.rollbackBackup;
   if (!b) { uiToast("没有可用的更新前备份", "bad"); return; }
   if (S.updateBusy) { uiToast("更新/回滚正在进行，请稍候", "warn"); return; }
-  const ok = await confirmInline(
-    `回滚到 ${b.version || "备份版本"}？服务会停止约 10–30 秒后重启。模型、平台、账号和数据库都会保留。`,
-    "开始回滚");
-  if (!ok) return;
   const btn = $("updateRollbackBtn");
   if (btn) { btn.disabled = true; btn.textContent = "正在准备…"; }
   try {
-    const r = await api("/api/system/update/rollback", { method: "POST", body: { backup: b.name } });
+    const res = await confirmDanger({
+      operation: "system.update.rollback",
+      target_id: String(b.name),
+      payload: { backup: b.name },
+    });
+    if (!res.confirmed) {
+      if (btn) { btn.disabled = false; btn.textContent = "回滚到这个备份"; }
+      return;
+    }
+    const r = res.result || {};
     if (!r.ok) {
       uiToast(r.msg || "无法开始回滚", "bad");
       if (btn) { btn.disabled = false; btn.textContent = "回滚到这个备份"; }

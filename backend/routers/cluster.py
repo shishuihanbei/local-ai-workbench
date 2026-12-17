@@ -4,9 +4,10 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
+from .danger import reject_legacy_danger
 from ..config import load_config, save_config
 from ..errors import (
     CLUSTER_NODE_INVALID, CLUSTER_NODE_NOT_FOUND, CLUSTER_BAD_REQUEST, error,
@@ -320,7 +321,8 @@ async def edit_node(node_id: int, body: NodePatch, user: dict = Depends(admin_us
 
 
 @router.delete("/nodes/{node_id}")
-async def remove_node(node_id: int, user: dict = Depends(admin_user)):
+async def remove_node(node_id: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("cluster.node.delete")
     await cluster.delete_node(node_id)
     await audit(user, "cluster.node.delete", target=str(node_id))
     return {"ok": True}
@@ -372,7 +374,8 @@ async def edit_pool(pool_id: int, body: PoolPatch, user: dict = Depends(admin_us
 
 
 @router.delete("/pools/{pool_id}")
-async def remove_pool(pool_id: int, user: dict = Depends(admin_user)):
+async def remove_pool(pool_id: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("cluster.pool.delete")
     await cluster.delete_pool(pool_id)
     await audit(user, "cluster.pool.delete", target=str(pool_id))
     return {"ok": True}

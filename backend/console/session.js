@@ -1,6 +1,7 @@
 /* 控制台 · loadAll / switchTab、全局事件入口、登录提交 | 已迁到 ES Module，直接从 shared 模块取请求层与 DOM 工具 */
 import { api, cookieValue, errorMessage, token } from "./shared/api.js";
 import { $, confirmInline, esc, uiToast } from "./shared/dom.js";
+import { confirmDanger } from "./shared/danger.js";
 /* ---------------------------------------------------------------- 事件 */
 document.addEventListener("input", (ev) => {
   const t = ev.target;
@@ -98,8 +99,8 @@ document.addEventListener("click", async (ev) => {
       return;
     }
     if (t.dataset.clusterNodeDel) {
-      if (!await confirmInline("删除这个节点？模型池里引用它的成员会一起失效。", "删除")) return;
-      await api(`/api/admin/cluster/nodes/${t.dataset.clusterNodeDel}`, { method: "DELETE" });
+      const res = await confirmDanger({ operation: "cluster.node.delete", target_id: String(t.dataset.clusterNodeDel) });
+      if (!res.confirmed) return;
       await loadClusterPage();
       uiToast("节点已删除");
       return;
@@ -110,8 +111,8 @@ document.addEventListener("click", async (ev) => {
       return;
     }
     if (t.dataset.clusterPoolDel) {
-      if (!await confirmInline("删除这个模型池？节点本身不会被删除。", "删除")) return;
-      await api(`/api/admin/cluster/pools/${t.dataset.clusterPoolDel}`, { method: "DELETE" });
+      const res = await confirmDanger({ operation: "cluster.pool.delete", target_id: String(t.dataset.clusterPoolDel) });
+      if (!res.confirmed) return;
       await loadClusterPage();
       uiToast("模型池已删除");
       return;
@@ -363,16 +364,13 @@ document.addEventListener("click", async (ev) => {
     else if (t.dataset.puninstall) {
       const key = t.dataset.puninstall;
       if (S.platformPolling[key]) return;
-      const ok = await confirmInline(
-        `卸载 ${key}？会先停掉工作台拉起的进程和相关端口，再删掉工作台装进 platforms 的程序与下载缓存；`
-        + "你自己下载的模型和 data\\installers 里的安装包会保留。",
-        "卸载");
-      if (!ok) return;
       const old = t.textContent;
       t.disabled = true;
       t.textContent = "卸载中…";
       try {
-        const r = await api(`/api/system/local-platforms/${encodeURIComponent(key)}/uninstall`, { method: "POST" });
+        const res = await confirmDanger({ operation: "system.platform.uninstall", target_id: String(key) });
+        if (!res.confirmed) { t.textContent = old; t.disabled = false; return; }
+        const r = res.result || {};
         uiToast(r.msg || (r.ok ? "已卸载" : "卸载失败"));
         if (!r.ok) { t.textContent = old; t.disabled = false; return; }
         const data = await api("/api/system/local-deploy?scan=1");
@@ -435,7 +433,9 @@ document.addEventListener("click", async (ev) => {
       t.disabled = true;
       t.textContent = "清理中…";
       try {
-        const r = await api("/api/system/local-platforms/ollama/cleanup", { method: "POST" });
+        const res = await confirmDanger({ operation: "system.platform.ollama.cleanup", target_id: "orphan" });
+        if (!res.confirmed) { t.textContent = old; t.disabled = false; return; }
+        const r = res.result || {};
         uiToast(r.msg || "已清理", r.ok ? "good" : "bad");
         await loadAll();
       } catch (e) {

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import psutil
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger, require_confirmed_session
 from ..errors import (
     APIError, AUTOSTART_FAILED, BACKUP_FILE_INVALID, BACKUP_NOT_FOUND, BACKUP_PACKAGE_FAILED,
     BACKUP_TOO_LARGE, CONFIG_INVALID, DANGER_CONFIRMATION_REQUIRED, FORBIDDEN, LOG_NOT_FOUND,
@@ -998,9 +998,10 @@ async def adopt_ollama_models(user: dict = Depends(admin_user)):
 
 
 @router.post("/local-platforms/{key}/uninstall")
-async def uninstall_platform(key: str, user: dict = Depends(admin_user)):
+async def uninstall_platform(key: str, request: Request, user: dict = Depends(admin_user)):
     """卸载工作台装进 platforms/ 的程序：停进程、关端口、删程序与下载缓存，
     保留 Ollama 的 models 目录和 data/installers 里的安装包。"""
+    reject_legacy_danger("system.platform.uninstall")
     if key not in platforms.PLATFORMS:
         raise error(404, "未知平台", PLATFORM_UNKNOWN)
     result = await platform_deploy.uninstall(key)
@@ -1042,8 +1043,9 @@ async def cancel_ollama_pull(body: OllamaPullBody | None = None, user: dict = De
 
 
 @router.post("/local-platforms/ollama/cleanup")
-async def cleanup_ollama_partials(user: dict = Depends(admin_user)):
+async def cleanup_ollama_partials(request: Request, user: dict = Depends(admin_user)):
     """清理没有被任何 manifest 引用的旧下载分片，给模型盘腾空间。"""
+    reject_legacy_danger("system.platform.ollama.cleanup")
     result = platform_deploy.cleanup_orphan_partials()
     await audit(user, "system.platform.ollama.cleanup",
                 detail=f"{result.get('count', 0)} 个 / {result.get('bytes', 0)} bytes")
