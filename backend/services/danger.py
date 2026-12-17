@@ -1618,7 +1618,98 @@ async def _execute_admin_skill_delete(user, target_id, payload, fresh, preview):
     return {"ok": True, "deleted": "custom_skills", "id": rid}
 
 
+async def _preview_prompt_reset(user, target_id, payload):
+    await _require_admin(user, "prompts")
+    key = target_id.strip()
+    if not key or key.startswith(("custom_skill.", "agent.")):
+        raise APIError(400, "该资产没有可恢复的默认值", DANGER_TARGET_MISSING)
+    row = await fetch_one("SELECT * FROM prompt_templates WHERE key=?", (key,))
+    if not row:
+        raise APIError(404, "提示词不存在", DANGER_TARGET_MISSING)
+    return {
+        "title": "恢复默认提示词",
+        "object_name": key,
+        "impact_count": 1,
+        "impact_scope": [f"将提示词 {key} 恢复为默认内容并生成新版本", "当前自定义内容会被新版本覆盖（历史版本仍保留）"],
+        "summary": f"将提示词 {key} 恢复为默认内容，写入一个新版本。",
+        "irreversible_consequence": "当前内容会被默认内容替换，需要到历史版本中才能找回。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "恢复默认提示词",
+        "confirm_hint": "请输入「恢复默认提示词」以确认",
+        "object_version": _ver(row),
+    }
+
+
+async def _execute_prompt_reset(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "prompts")
+    key = target_id.strip()
+    from . import prompts as prompt_svc
+    try:
+        result = await prompt_svc.reset_asset(key, user)
+    except KeyError as exc:
+        raise APIError(404, "提示词不存在", DANGER_TARGET_MISSING) from exc
+    if key == "core.system":
+        from ..config import load_config, save_config
+        cfg = load_config()
+        cfg["system_prompt"] = result["asset"]["content"]
+        save_config(cfg)
+    return result
+
+
+async def _preview_prompt_restore(user, target_id, payload):
+    await _require_admin(user, "prompts")
+    key = target_id.strip()
+    try:
+        version = int(payload.get("version") or 0)
+    except Exception:
+        version = 0
+    if not key or key.startswith(("custom_skill.", "agent.")) or version <= 0:
+        raise APIError(400, "该资产暂不支持版本恢复", DANGER_TARGET_MISSING)
+    row = await fetch_one(
+        "SELECT v.id, v.version, v.content FROM prompt_versions v "
+        "JOIN prompt_templates t ON t.id=v.template_id WHERE t.key=? AND v.version=?",
+        (key, version))
+    if not row:
+        raise APIError(404, "版本不存在", DANGER_TARGET_MISSING)
+    return {
+        "title": "恢复提示词历史版本",
+        "object_name": f"{key} v{version}",
+        "impact_count": 1,
+        "impact_scope": [f"以历史版本 v{version} 的内容生成新版本", "当前内容会被新版本替换（历史版本仍保留）"],
+        "summary": f"将提示词 {key} 恢复为 v{version} 的内容并生成新版本。",
+        "irreversible_consequence": "当前内容会被历史版本内容替换。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "恢复历史版本",
+        "confirm_hint": "请输入「恢复历史版本」以确认",
+        "object_version": _ver({"key": key, "version": version,
+                                "content": str(row.get("content") or "")}),
+    }
+
+
+async def _execute_prompt_restore(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "prompts")
+    key = target_id.strip()
+    version = int(payload.get("version") or 0)
+    from . import prompts as prompt_svc
+    try:
+        result = await prompt_svc.restore_version(key, version, user)
+    except KeyError as exc:
+        raise APIError(404, "版本不存在", DANGER_TARGET_MISSING) from exc
+    if key == "core.system":
+        from ..config import load_config, save_config
+        cfg = load_config()
+        cfg["system_prompt"] = result["asset"]["content"]
+        save_config(cfg)
+    return result
+
+
 OPS: dict[str, OpSpec] = {
+    "admin.prompt.reset": OpSpec(
+        "admin.prompt.reset", "medium", "prompts", _preview_prompt_reset, _execute_prompt_reset),
+    "admin.prompt.restore": OpSpec(
+        "admin.prompt.restore", "medium", "prompts", _preview_prompt_restore, _execute_prompt_restore),
     "admin.agent.delete": OpSpec(
         "admin.agent.delete", "medium", "agents", _preview_agent_delete, _execute_agent_delete),
     "admin.squad.delete": OpSpec(

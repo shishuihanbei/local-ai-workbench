@@ -363,11 +363,10 @@ async function savePromptDraft() {
 async function resetPromptDraft() {
   const item = S.promptDetail;
   if (!item || item.external) return;
-  const ok = await confirmInline("恢复默认会写入默认内容并生成一个新版本，确定继续吗？", "恢复默认");
-  if (!ok) return;
   try {
-    const res = await api("/api/admin/prompts/" + encodeURIComponent(item.key) + "/reset", { method: "POST" });
-    uiToast(`已恢复默认，修订 #${res.revision}`);
+    const res = await confirmDanger({ operation: "admin.prompt.reset", target_id: String(item.key) });
+    if (!res.confirmed) return;
+    uiToast(`已恢复默认，修订 #${res.result.revision}`);
     await loadPromptsPage();
   } catch (e) { uiToast(e.message, "bad"); }
 }
@@ -375,11 +374,12 @@ async function resetPromptDraft() {
 async function restorePromptVersion(version) {
   const item = S.promptDetail;
   if (!item) return;
-  const ok = await confirmInline(`恢复 v${version} 会以该版本内容生成一个新版本，确定继续吗？`, "恢复");
-  if (!ok) return;
   try {
-    const res = await api(`/api/admin/prompts/${encodeURIComponent(item.key)}/restore/${version}`, { method: "POST" });
-    uiToast(`已恢复到 v${version}，修订 #${res.revision}`);
+    const res = await confirmDanger({
+      operation: "admin.prompt.restore", target_id: String(item.key), payload: { version },
+    });
+    if (!res.confirmed) return;
+    uiToast(`已恢复到 v${version}，修订 #${res.result.revision}`);
     await loadPromptsPage();
   } catch (e) { uiToast(e.message, "bad"); }
 }
