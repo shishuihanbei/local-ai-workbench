@@ -26,8 +26,9 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import BASE_DIR, FRONTEND_DIR, LOG_DIR, load_config
 from .services import platform_store
-from .errors import DEFAULT_CODE_BY_STATUS, API_VERSION, catalog, error_body
+from .errors import DEFAULT_CODE_BY_STATUS, API_VERSION, CSRF_INVALID, catalog, error_body
 from .version import ASSET_VERSION, VERSION
+from .security import csrf_required
 from . import logbus
 from .db import init_db, close_shared
 from .routers import (admin, agent_skills as agent_skills_api, agent_templates as agent_templates_api,
@@ -312,6 +313,23 @@ async def api_version_alias(request: Request, call_next):
     path = request.scope.get("path", "")
     if path == "/api/v1" or path.startswith("/api/v1/"):
         request.scope["path"] = "/api" + path[len("/api/v1"):]
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def csrf_gate(request: Request, call_next):
+    """统一 Cookie 写请求 CSRF 门禁（IMP-01）。
+
+    检查放在独立中间件里，新增路由不会因为忘记显式调用 check_csrf 而裸奔；
+    登录/注册、Bearer 令牌与 /v1 兼容接口按规则豁免。
+    """
+    if csrf_required(request):
+        client = request.client.host if request.client else "-"
+        log.warning("CSRF 校验失败：%s %s ip=%s", request.method, request.url.path, client)
+        return JSONResponse(
+            {"detail": "CSRF 校验失败，请刷新页面重试", "code": CSRF_INVALID},
+            status_code=403,
+        )
     return await call_next(request)
 
 

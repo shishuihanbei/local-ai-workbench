@@ -169,6 +169,55 @@ def check_csrf(request: Request, csrf_cookie: str | None, csrf_header: str | Non
     return auth.lower().startswith("bearer ") and len(auth) > 20
 
 
+# 统一 CSRF 门禁（IMP-01）：
+# - Cookie 会话的非安全方法请求必须同时带 wb_csrf Cookie 与匹配的 X-CSRF-Token；
+# - Bearer 令牌、无会话 Cookie 的公开入口与登录/注册类入口不受影响；
+# - 路径先按 /api/v1 -> /api 归一化，避免通过版本别名绕过。
+CSRF_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
+CSRF_EXEMPT_PATHS = frozenset({
+    "/api/auth/setup",
+    "/api/auth/login",
+    "/api/auth/register",
+    "/api/auth/otp/send",
+    "/api/auth/otp/login",
+    "/api/auth/otp/register",
+})
+CSRF_EXEMPT_PREFIXES = (
+    "/api/auth/oauth/",
+    "/api/cluster/agent/",
+    "/v1/",
+)
+
+
+def normalize_api_path(path: str) -> str:
+    """把 /api/v1/... 归一化成内部路由使用的 /api/...。"""
+    if path == "/api/v1":
+        return "/api"
+    if path.startswith("/api/v1/"):
+        return "/api" + path[len("/api/v1"):]
+    return path
+
+
+def csrf_required(request: Request, path: str | None = None) -> bool:
+    """判断当前请求是否必须通过统一 CSRF 校验。"""
+    if request.method.upper() in CSRF_SAFE_METHODS:
+        return False
+    actual = normalize_api_path(path if path is not None else request.scope.get("path", ""))
+    normalized = actual.rstrip("/") or "/"
+    if normalized in CSRF_EXEMPT_PATHS:
+        return False
+    if any(actual.startswith(prefix) for prefix in CSRF_EXEMPT_PREFIXES):
+        return False
+    # 只有浏览器 Cookie 会话需要 CSRF；没有会话 Cookie 时交给鉴权层返回 401
+    if not request.cookies.get(SESSION_COOKIE):
+        return False
+    return not check_csrf(
+        request,
+        request.cookies.get(CSRF_COOKIE),
+        request.headers.get("x-csrf-token"),
+    )
+
+
 async def current_user(request: Request,
                        wb_session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
                        ) -> dict[str, Any]:

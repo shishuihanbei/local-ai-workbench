@@ -332,6 +332,23 @@
 - 数据库迁移 45 只新增列和索引，旧代码读取原字段不受影响；回滚代码后新列可保留，不需要删表或清库。
 - 若需彻底撤销迁移，只能人工备份后删除新列/索引；本批次不自动执行任何数据库回滚。
 
+## IMP-01 统一 CSRF 门禁（2026-12-17）
+
+状态：**已实现并通过定向测试**。
+
+### 已完成
+
+1. `backend/security.py` 新增 `normalize_api_path()`、`csrf_required()`：安全方法（GET/HEAD/OPTIONS/TRACE）放行；登录/初始化/注册/OTP/OAuth 回调、公开节点代理端点与 `/v1/*` 豁免；其余携带 `wb_session` Cookie 的请求必须通过 `check_csrf()`（匹配 `wb_csrf` 与 `X-CSRF-Token`，Bearer 令牌按现有规则豁免）。
+2. `backend/main.py` 新增 `csrf_gate` 中间件：统一拦截所有 Cookie 鉴权写请求，失败返回 403 `{"detail": "CSRF 校验失败，请刷新页面重试", "code": "csrf_invalid"}` 并写应用日志；`/api/v1` 别名先归一化，不能绕过。
+3. 前端现有请求层（`core.js`、`shared/api.js`、`session.js`、`attachments.js` 等）已发送 `X-CSRF-Token`，无需改业务页面。
+4. 新增 `tests/test_security_csrf_gate.py` 7 条：无头/错头拒绝且不落库、PATCH/DELETE 拒绝、正确头放行、Bearer 豁免、登录入口豁免、`/api/v1` 别名、公开代理端点；并复跑 `test_ui04_09_transcribe.py::test_12_csrf_required_for_cookie_session`。
+5. 文档同步：`docs/security.md`、`docs/architecture-handbook.md`、`docs/ui-redesign-permission-audit-matrix.md`、`docs/ui-redesign-final-acceptance-checklist.md`、`docs/ui-redesign-final-spec.md`、`docs/ui-redesign-design-change-log.md`。
+
+### 已执行检查
+
+- `pytest -q tests/test_security_csrf_gate.py tests/test_ui04_09_transcribe.py::test_12_csrf_required_for_cookie_session`：**8 passed**（2026-12-17）。
+- 回归测试另记于交付报告。
+
 ## 下一批次
 
-UI-04：后台 8 工作区与 39 页签运行时回归，危险操作服务端预览/版本/幂等/审计，以及 AA 对比度和真机移动端验收。
+UI-04 剩余：后台 8 工作区与 39 页签运行时回归、ConfirmDanger 危险操作服务端预览/版本/幂等/审计，以及剩余 AA 对比度和真机移动端验收。

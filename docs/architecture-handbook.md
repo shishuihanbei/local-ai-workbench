@@ -371,7 +371,7 @@ POST /api/auth/login
 给 API/脚本用；user_from_any_token 让两条通道在同一个 Depends 里共存。
 ```
 
-要点：会话 72 小时（`session_hours`）、令牌 24 小时（`token_hours`）；踢人 = `revoke_session` / `revoke_user_sessions`；Cookie 缺失但 Bearer 存在时不强制 CSRF。
+要点：会话 72 小时（`session_hours`）、令牌 24 小时（`token_hours`）；踢人 = `revoke_session` / `revoke_user_sessions`；Cookie 缺失但 Bearer 存在时不强制 CSRF。所有 Cookie 会话写请求由 `main.py` 的 `csrf_gate` 中间件统一校验（`security.csrf_required()`），前端现有请求层已带 `X-CSRF-Token`；`/api/v1` 别名与 `/api` 共用同一门禁。
 
 "记住账号"只写 `localStorage`（用户端 `wb_last_username` / `wb_remember_username`，控制台 `wb_console_username` / `wb_console_remember`），不存密码；`showAuth()` / `showLogin()` 先 `reset()` 再回填，所以密码永远是空的。控制台只有在 `setupMode`（库里还没有管理员）才预填 `admin`，并在描述里写明"这是即将创建的第一个管理员"。
 
