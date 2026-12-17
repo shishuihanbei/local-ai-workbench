@@ -96,8 +96,14 @@
     const ids = [...S.convPick].map(Number).filter(Boolean);
     if (!ids.length) return toast("先勾选要删除的对话");
     try {
-      const d = await api("/api/chat/conversations/batch-delete",
-        { method: "POST", body: { ids } });
+      const res = await ConfirmDanger.open({
+        operation: "chat.conversations.batch_delete",
+        target_id: ids.join(","),
+        payload: { ids },
+        toast: false,
+      });
+      if (!res.confirmed) return;
+      const d = res.result || {};
       if (ids.includes(Number(S.cid))) newChat();
       S.convPick.clear();
       S.convManage = false;
@@ -329,7 +335,12 @@
   async function deleteConversation(id) {
     if (!id) return;
     try {
-      await api(`/api/chat/conversations/${id}`, { method: "DELETE" });
+      const res = await ConfirmDanger.open({
+        operation: "chat.conversation.delete",
+        target_id: String(id),
+        toast: false,
+      });
+      if (!res.confirmed) return;
       if (Number(id) === Number(S.cid)) newChat();
       await loadConversations($("#convSearch").value.trim());
       toast("对话已删除");

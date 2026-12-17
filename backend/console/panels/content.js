@@ -3,6 +3,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api, token, TOKEN_KEY } from "../shared/api.js";
 import { esc, uiToast, $ } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 async function loadFrontendSettings() {
   const st = await api("/api/system/settings");
@@ -920,13 +921,12 @@ async function searchKb() {
 }
 
 async function deleteKbDocument(id) {
-  if (String(S.kbPendingDelete) !== String(id)) {
-    S.kbPendingDelete = String(id);
-    renderKbRows();
-    $("kbDocHint").textContent = "再点一次“确认删除”才会真正删除该文档和索引。";
-    return;
-  }
-  await api("/api/kb/" + encodeURIComponent(id), { method: "DELETE" });
+  const res = await confirmDanger({
+    operation: "admin.kb.delete",
+    target_id: String(id),
+    toast: false,
+  });
+  if (!res.confirmed) return;
   S.kbPendingDelete = null;
   if (String(S.kbViewing) === String(id)) closeKbDocument();
   await loadKbPage();
@@ -1183,13 +1183,12 @@ async function saveLibOrganize() {
 }
 
 async function deleteLibDocument(id) {
-  if (String(S.libPendingDelete) !== String(id)) {
-    S.libPendingDelete = String(id);
-    renderLibraryRows();
-    $("libDocHint").textContent = "再点一次“确认删除”才会真正删除该资料和索引。";
-    return;
-  }
-  await api("/api/library/" + encodeURIComponent(id), { method: "DELETE" });
+  const res = await confirmDanger({
+    operation: "admin.library.delete",
+    target_id: String(id),
+    toast: false,
+  });
+  if (!res.confirmed) return;
   S.libPendingDelete = null;
   closeLibDocument();
   await loadLibraryPage();
@@ -1328,16 +1327,15 @@ async function addMemory() {
 }
 
 async function deleteMemory(id) {
-  if (String(S.memoryPendingDelete) !== String(id)) {
-    S.memoryPendingDelete = String(id);
-    renderMemoryPage();
-    $("memoryAddHint").textContent = "再点一次“确认删除”才会真正删除这条记忆。";
-    return;
-  }
+  let res;
   try {
-    await api("/api/admin/memory/items/" + encodeURIComponent(id), { method: "DELETE" });
+    res = await confirmDanger({
+      operation: "admin.memory.delete",
+      target_id: String(id),
+      toast: false,
+    });
   } catch (e) {
-    if (e.code === "memory_not_found") {
+    if (e.code === "danger_version_conflict" || e.code === "danger_target_missing" || e.code === "memory_not_found") {
       S.memoryPendingDelete = null;
       await loadMemoryPage();
       $("memoryAddHint").textContent = "这条记忆已经被删掉了，列表已刷新。";
@@ -1345,6 +1343,7 @@ async function deleteMemory(id) {
     }
     throw e;
   }
+  if (!res.confirmed) return;
   S.memoryPendingDelete = null;
   await loadMemoryPage();
   $("memoryAddHint").textContent = "已删除，下一轮对话不再使用这条记忆。";
@@ -1522,26 +1521,17 @@ function resetPendingDelete() {
 }
 
 async function deleteExistingBackup(name, btn) {
-  if (S.pendingDelete !== name) {
-    resetPendingDelete();
-    S.pendingDelete = name;
-    S.pendingDeleteBtn = btn;
-    btn.textContent = "确认删除";
-    setBackupNotice(`再次点击“确认删除”会删除 ${name}。删除后无法恢复，但不影响当前数据。`, "warn");
-    setTimeout(() => { if (S.pendingDelete === name) resetPendingDelete(); }, 5000);
-    return;
-  }
-  S.pendingDelete = null;
-  S.pendingDeleteBtn = null;
-  btn.disabled = true;
-  btn.textContent = "删除中…";
+  resetPendingDelete();
   try {
-    await api("/api/system/backups/" + encodeURIComponent(name), { method: "DELETE" });
+    const res = await confirmDanger({
+      operation: "system.backup.delete",
+      target_id: String(name),
+      toast: false,
+    });
+    if (!res.confirmed) return;
     await loadBackupPage();
     setBackupNotice(`已删除：${name}`, "good");
   } catch (e) {
-    btn.disabled = false;
-    btn.textContent = "删除";
     setBackupNotice(`删除失败：${e.message}`, "bad");
   }
 }
@@ -1749,26 +1739,17 @@ async function downloadExistingShare(name) {
 }
 
 async function deleteExistingShare(name, btn) {
-  if (S.pendingShareDelete !== name) {
-    resetPendingShareDelete();
-    S.pendingShareDelete = name;
-    S.pendingShareDeleteBtn = btn;
-    btn.textContent = "确认删除";
-    setShareNotice(`再次点击“确认删除”会删除 ${name}。删除后无法恢复。`, "warn");
-    setTimeout(() => { if (S.pendingShareDelete === name) resetPendingShareDelete(); }, 5000);
-    return;
-  }
-  S.pendingShareDelete = null;
-  S.pendingShareDeleteBtn = null;
-  btn.disabled = true;
-  btn.textContent = "删除中…";
+  resetPendingShareDelete();
   try {
-    await api("/api/system/shares/" + encodeURIComponent(name), { method: "DELETE" });
+    const res = await confirmDanger({
+      operation: "system.share.delete",
+      target_id: String(name),
+      toast: false,
+    });
+    if (!res.confirmed) return;
     await loadSharePage();
     setShareNotice(`已删除：${name}`, "good");
   } catch (e) {
-    btn.disabled = false;
-    btn.textContent = "删除";
     setShareNotice(`删除失败：${e.message}`, "bad");
   }
 }

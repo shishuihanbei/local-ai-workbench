@@ -623,9 +623,12 @@
 
   async function deleteWbTemplate(template) {
     if (!template || !template.dbId) return;
-    if (!window.confirm(`确定删除「${template.name}」？这个操作不能撤销。`)) return;
     try {
-      await api(`/api/workbench/templates/${template.dbId}`, { method: "DELETE" });
+      const res = await ConfirmDanger.open({
+        operation: "workbench.template.delete",
+        target_id: String(template.dbId),
+      });
+      if (!res.confirmed) return;
       if (S.wbTemplate === template.id) {
         S.wbTemplate = "";
         persistActiveWb("");
@@ -633,7 +636,6 @@
       await loadWbCustomTemplates();
       renderWbHero(); renderWbTemplates(); renderWbQuick(); renderActiveWb();
       closeCollab();
-      toast("工作台已删除");
     } catch (e) {
       toast(e.message || "删除失败");
     }

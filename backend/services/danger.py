@@ -1,0 +1,1134 @@
+"""危险操作确认闭环（T2 / UI-CONFIRM-DANGER）。
+
+设计要点：
+- 预览完全由服务端计算：权限、对象是否存在、影响范围、对象版本、风险等级
+  和确认方式。前端不能传入影响数量或权限结果。
+- 预览凭证（preview_id）绑定用户、操作、目标、上下文摘要、对象版本和有效期。
+- 执行时重新做权限、对象存在性、版本和确认条件校验；任何变化都拒绝执行。
+- 幂等键与用户、操作、目标绑定，并用 SQLite 部分唯一索引保护，重复/并发
+  提交不会产生第二次业务副作用。
+- 预览、确认、成功、失败、版本冲突、权限不足、确认不符、重复提交全部写入
+  audit_logs；审计内容不包含密码、Token、密钥或业务正文。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import secrets
+import sqlite3
+import time
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable
+
+from starlette.concurrency import run_in_threadpool
+
+from .. import db
+from ..db import execute, fetch_one, fetch_all, write_transaction
+from ..errors import (
+    APIError,
+    DANGER_ALREADY_EXECUTED,
+    DANGER_AUDIT_FAILED,
+    DANGER_CONFIRM_MISMATCH,
+    DANGER_CONFIRMATION_REQUIRED,
+    DANGER_FORBIDDEN,
+    DANGER_IDEMPOTENCY_CONFLICT,
+    DANGER_IN_PROGRESS,
+    DANGER_PREVIEW_EXPIRED,
+    DANGER_PREVIEW_INVALID,
+    DANGER_PREVIEW_STALE,
+    DANGER_TARGET_MISSING,
+    DANGER_UNKNOWN_OPERATION,
+    DANGER_VERSION_CONFLICT,
+    CONVERSATION_NOT_FOUND,
+    KB_DOC_NOT_FOUND,
+    LIBRARY_DOC_NOT_FOUND,
+    MEMORY_NOT_FOUND,
+    APIKEY_NOT_FOUND,
+    WORKBENCH_NOT_FOUND,
+)
+from ..security import resolve_admin_role_context
+from . import apikeys, backup, kb, memory
+
+log = logging.getLogger("workbench.danger")
+
+PREVIEW_TTL = int(os.environ.get("WORKBENCH_DANGER_PREVIEW_TTL", "300"))
+STALE_EXECUTION_SECONDS = int(os.environ.get("WORKBENCH_DANGER_STALE_SECONDS", "600"))
+MAX_IDEMPOTENCY_KEY = 128
+
+
+@dataclass
+class OpSpec:
+    key: str
+    risk: str
+    perm: str  # "user" 或管理模块名，如 kb / library / memory / backup / share
+    preview: Callable[[dict, str, dict], Awaitable[dict]]
+    execute: Callable[[dict, str, dict, dict, dict], Awaitable[dict]]
+
+
+def _ver(value: Any) -> str:
+    raw = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def _context_hash(user_id: int, op_key: str, target_id: str, payload: dict, version: str) -> str:
+    raw = json.dumps(
+        {"user_id": int(user_id), "op": op_key, "target_id": target_id,
+         "payload": payload or {}, "version": version},
+        ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+async def _admin_can(user: dict, module: str) -> bool:
+    ctx = await resolve_admin_role_context(user)
+    if ctx.error:
+        return False
+    return bool(ctx.is_super or module in (ctx.permissions or []))
+
+
+async def _require_admin(user: dict, module: str) -> None:
+    if not await _admin_can(user, module):
+        raise APIError(403, "当前管理员角色没有执行该危险操作的权限", DANGER_FORBIDDEN)
+
+
+def _audit_detail(**fields: Any) -> str:
+    # 只写状态与标识，不写业务正文、密钥或 Token
+    clean = {k: v for k, v in fields.items() if v is not None}
+    return json.dumps(clean, ensure_ascii=False, sort_keys=True, default=str)[:2000]
+
+
+async def _audit(user: dict | None, action: str, target: str, detail: dict,
+                 status: str = "ok", ip: str = "", trace_id: str = "",
+                 required: bool = False) -> bool:
+    try:
+        await db.audit(user, action, target=target[:200], detail=_audit_detail(**detail),
+                       status=status, ip=ip, trace_id=trace_id)
+        return True
+    except Exception as exc:
+        log.exception("危险操作审计写入失败 action=%s", action)
+        if required:
+            raise APIError(503, "审计记录写入失败，危险操作已中止", DANGER_AUDIT_FAILED) from exc
+        return False
+
+
+async def _audit_rejection(user: dict | None, action: str, op_key: str, target: str,
+                           code: str, message: str, preview_id: str = "",
+                           request_id: str = "", ip: str = "") -> None:
+    await _audit(user, action, target or op_key, {
+        "op": op_key, "preview_id": preview_id, "reason": code,
+        "message": message[:200], "request_id": request_id,
+    }, status="denied", ip=ip, trace_id=request_id, required=False)
+
+
+# ---------------------------------------------------------------------------
+# 预览/执行处理器：全部从数据库或文件系统读取真实对象状态
+# ---------------------------------------------------------------------------
+
+async def _preview_workbench_template(user: dict, target_id: str, payload: dict) -> dict:
+    try:
+        tid = int(target_id)
+    except Exception:
+        raise APIError(404, "工作台不存在", WORKBENCH_NOT_FOUND)
+    row = await fetch_one(
+        "SELECT id,user_id,name,description,quick_json,created_at,updated_at "
+        "FROM workbench_templates WHERE id=? AND user_id=?", (tid, int(user["id"])))
+    if not row:
+        raise APIError(404, "工作台不存在", WORKBENCH_NOT_FOUND)
+    try:
+        quick = json.loads(row.get("quick_json") or "[]")
+        n = len(quick) if isinstance(quick, list) else 0
+    except Exception:
+        n = 0
+    version = _ver({"row": row, "quick_count": n})
+    return {
+        "title": "删除自定义工作台",
+        "object_name": row["name"],
+        "impact_count": 1,
+        "impact_scope": ["删除该自定义工作台模板", f"包含 {n} 个快捷入口",
+                         "若当前正在使用，会切回默认工作台"],
+        "summary": f"将永久删除自定义工作台「{row['name']}」及其 {n} 个快捷入口。",
+        "irreversible_consequence": "工作台模板删除后无法恢复，需要重新创建。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除工作台",
+        "confirm_hint": "请输入「删除工作台」以确认",
+        "object_version": version,
+    }
+
+
+async def _execute_workbench_template(user: dict, target_id: str, payload: dict,
+                                      fresh: dict, preview: dict) -> dict:
+    tid = int(target_id)
+    row = await fetch_one(
+        "SELECT id,name FROM workbench_templates WHERE id=? AND user_id=?",
+        (tid, int(user["id"])))
+    if not row:
+        raise APIError(409, "工作台已被删除", DANGER_TARGET_MISSING)
+    await execute("DELETE FROM workbench_templates WHERE id=? AND user_id=?", (tid, int(user["id"])))
+    await execute(
+        "UPDATE workbench_active SET template_key='',updated_at=? "
+        "WHERE user_id=? AND template_key=?", (time.time(), int(user["id"]), f"custom-{tid}"))
+    return {"ok": True, "deleted": "workbench_template", "id": tid, "name": row["name"]}
+
+
+async def _preview_conversation_delete(user: dict, target_id: str, payload: dict) -> dict:
+    try:
+        cid = int(target_id)
+    except Exception:
+        raise APIError(404, "对话不存在", CONVERSATION_NOT_FOUND)
+    row = await fetch_one(
+        "SELECT id,user_id,title,model,created_at,updated_at FROM conversations "
+        "WHERE id=? AND user_id=?", (cid, int(user["id"])))
+    if not row:
+        raise APIError(404, "对话不存在", CONVERSATION_NOT_FOUND)
+    msg = await fetch_one(
+        "SELECT COUNT(*) c, COALESCE(MAX(id),0) mid FROM messages WHERE conversation_id=?", (cid,))
+    count = int((msg or {}).get("c") or 0)
+    version = _ver({"row": row, "messages": count, "max_message_id": int((msg or {}).get("mid") or 0)})
+    return {
+        "title": "删除对话",
+        "object_name": row.get("title") or "未命名对话",
+        "impact_count": 1 + count,
+        "impact_scope": ["删除该对话", f"同时删除其中 {count} 条消息", "相关上下文从对话列表移除"],
+        "summary": f"将删除对话「{row.get('title') or '未命名对话'}」及其 {count} 条消息。",
+        "irreversible_consequence": "对话及消息删除后无法恢复。",
+        "risk": "medium",
+        "confirm_mode": "ack",
+        "confirm_phrase": "",
+        "confirm_hint": "请勾选“我已了解后果”后确认",
+        "object_version": version,
+    }
+
+
+async def _execute_conversation_delete(user: dict, target_id: str, payload: dict,
+                                       fresh: dict, preview: dict) -> dict:
+    cid = int(target_id)
+    row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?",
+                          (cid, int(user["id"])))
+    if not row:
+        raise APIError(409, "对话已被删除", DANGER_TARGET_MISSING)
+    await execute("DELETE FROM messages WHERE conversation_id=?", (cid,))
+    await execute("DELETE FROM conversations WHERE id=? AND user_id=?", (cid, int(user["id"])))
+    return {"ok": True, "deleted": "conversation", "id": cid}
+
+
+def _normalize_ids(payload: dict) -> list[int]:
+    raw = (payload or {}).get("ids")
+    if not isinstance(raw, list):
+        return []
+    ids: list[int] = []
+    for x in raw:
+        try:
+            n = int(x)
+        except Exception:
+            continue
+        if n > 0 and n not in ids:
+            ids.append(n)
+        if len(ids) >= 200:
+            break
+    return ids
+
+
+async def _batch_state(user: dict, ids: list[int]) -> dict:
+    if not ids:
+        raise APIError(400, "请选择要删除的对话", CONVERSATION_NOT_FOUND)
+    marks = ",".join("?" for _ in ids)
+    rows = await fetch_all(
+        f"SELECT id,title,updated_at FROM conversations WHERE user_id=? AND id IN ({marks}) "
+        f"ORDER BY id", (int(user["id"]), *ids))
+    if not rows:
+        raise APIError(404, "所选对话不存在或已删除", CONVERSATION_NOT_FOUND)
+    hit = [int(r["id"]) for r in rows]
+    hmarks = ",".join("?" for _ in hit)
+    msg = await fetch_one(
+        f"SELECT COUNT(*) c, COALESCE(MAX(id),0) mid FROM messages "
+        f"WHERE conversation_id IN ({hmarks})", tuple(hit))
+    count = int((msg or {}).get("c") or 0)
+    version = _ver({"rows": rows, "messages": count,
+                    "max_message_id": int((msg or {}).get("mid") or 0)})
+    return {"rows": rows, "hit": hit, "messages": count, "version": version}
+
+
+async def _preview_conversation_batch_delete(user: dict, target_id: str, payload: dict) -> dict:
+    ids = _normalize_ids(payload)
+    state = await _batch_state(user, ids)
+    rows, hit, messages = state["rows"], state["hit"], state["messages"]
+    titles = [str(r.get("title") or "未命名对话") for r in rows[:5]]
+    label = "、".join(titles) + (" 等" if len(rows) > 5 else "")
+    return {
+        "_target_id": ",".join(str(x) for x in hit),
+        "_payload": {"ids": hit},
+        "title": "批量删除对话",
+        "object_name": f"{len(hit)} 个对话",
+        "impact_count": len(hit) + messages,
+        "impact_scope": [f"删除 {len(hit)} 个对话", f"同时删除其中 {messages} 条消息",
+                         f"涉及：{label}"],
+        "summary": f"将删除所选 {len(hit)} 个对话及其中 {messages} 条消息。",
+        "irreversible_consequence": "对话与消息删除后无法恢复。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除所选对话",
+        "confirm_hint": "请输入「删除所选对话」以确认",
+        "object_version": state["version"],
+    }
+
+
+async def _execute_conversation_batch_delete(user: dict, target_id: str, payload: dict,
+                                             fresh: dict, preview: dict) -> dict:
+    ids = _normalize_ids(payload)
+    state = await _batch_state(user, ids)
+    hit = state["hit"]
+    marks = ",".join("?" for _ in hit)
+    await execute(f"DELETE FROM messages WHERE conversation_id IN ({marks})", tuple(hit))
+    await execute(f"DELETE FROM conversations WHERE id IN ({marks}) AND user_id=?",
+                  (*hit, int(user["id"])))
+    return {"ok": True, "deleted": len(hit), "ids": hit}
+
+
+async def _clear_all_state(user: dict) -> dict:
+    conv = await fetch_one(
+        "SELECT COUNT(*) c, COALESCE(MAX(id),0) max_id FROM conversations WHERE user_id=?",
+        (int(user["id"]),))
+    count = int((conv or {}).get("c") or 0)
+    msg = await fetch_one(
+        "SELECT COUNT(*) c, COALESCE(MAX(m.id),0) max_id FROM messages m "
+        "JOIN conversations c ON c.id=m.conversation_id WHERE c.user_id=?",
+        (int(user["id"]),))
+    messages = int((msg or {}).get("c") or 0)
+    version = _ver({"conv_count": count, "conv_max": int((conv or {}).get("max_id") or 0),
+                    "msg_count": messages, "msg_max": int((msg or {}).get("max_id") or 0)})
+    return {"count": count, "messages": messages, "version": version}
+
+
+async def _preview_conversation_clear_all(user: dict, target_id: str, payload: dict) -> dict:
+    st = await _clear_all_state(user)
+    return {
+        "title": "清空全部对话",
+        "object_name": "当前账号的全部对话",
+        "impact_count": st["count"] + st["messages"],
+        "impact_scope": [f"删除 {st['count']} 个对话", f"删除 {st['messages']} 条消息",
+                         "所有对话记录将无法恢复"],
+        "summary": f"将清空当前账号的全部 {st['count']} 个对话和 {st['messages']} 条消息。",
+        "irreversible_consequence": "全部对话与消息删除后无法恢复；账号、文档和设置不受影响。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "清空全部对话",
+        "confirm_hint": "请输入「清空全部对话」以确认",
+        "object_version": st["version"],
+    }
+
+
+async def _execute_conversation_clear_all(user: dict, target_id: str, payload: dict,
+                                          fresh: dict, preview: dict) -> dict:
+    st = await _clear_all_state(user)
+    uid = int(user["id"])
+    await execute(
+        "DELETE FROM messages WHERE conversation_id IN "
+        "(SELECT id FROM conversations WHERE user_id=?)", (uid,))
+    await execute("DELETE FROM conversations WHERE user_id=?", (uid,))
+    return {"ok": True, "deleted_conversations": st["count"], "deleted_messages": st["messages"]}
+
+
+async def _kb_doc_state(doc_id: int, module: str, personal_user_id: int | None = None) -> dict:
+    sql = ("SELECT d.id,d.user_id,d.scope,d.module,d.title,d.source,d.chars,d.created_at,"
+           "d.folder,d.tags,u.username FROM kb_docs d "
+           "LEFT JOIN users u ON u.id=d.user_id WHERE d.id=? AND d.module=?")
+    params: list[Any] = [doc_id, module]
+    if personal_user_id is not None:
+        sql += " AND d.scope='personal' AND d.user_id=?"
+        params.append(personal_user_id)
+    row = await fetch_one(sql, tuple(params))
+    if not row:
+        code = LIBRARY_DOC_NOT_FOUND if module == "library" else KB_DOC_NOT_FOUND
+        msg = "资料不存在" if module == "library" else "文档不存在"
+        raise APIError(404, msg, code)
+    try:
+        fts = await fetch_one(
+            "SELECT COUNT(*) c, COALESCE(SUM(LENGTH(content)),0) l FROM kb_fts WHERE doc_id=?",
+            (doc_id,))
+    except Exception:
+        fts = {"c": 0, "l": 0}
+    version = _ver({"row": row, "fts_count": int((fts or {}).get("c") or 0),
+                    "fts_chars": int((fts or {}).get("l") or 0)})
+    return {"row": row, "fts": fts, "version": version}
+
+
+async def _kb_preview(user: dict, target_id: str, payload: dict, *, module: str,
+                      personal: bool) -> dict:
+    try:
+        doc_id = int(target_id)
+    except Exception:
+        raise APIError(404, "文档不存在", KB_DOC_NOT_FOUND if module == "kb" else LIBRARY_DOC_NOT_FOUND)
+    if not personal:
+        await _require_admin(user, module)
+    state = await _kb_doc_state(doc_id, module,
+                                int(user["id"]) if personal else None)
+    row, fts = state["row"], state["fts"]
+    label = "资料" if module == "library" else "文档"
+    owner = ("你的个人库" if personal else
+             ("公共库" if (row.get("scope") or "global") == "global" else
+              f"个人库（{row.get('username') or '用户 #' + str(row.get('user_id'))}）"))
+    chunks = int((fts or {}).get("c") or 0)
+    return {
+        "title": f"删除{label}",
+        "object_name": row.get("title") or f"未命名{label}",
+        "impact_count": 1 + chunks,
+        "impact_scope": [f"删除{label}《{row.get('title') or '未命名'}》",
+                         f"清理对应检索索引 {chunks} 段", f"归属：{owner}",
+                         f"原文字数：{int(row.get('chars') or 0)}"],
+        "summary": f"将永久删除{label}《{row.get('title') or '未命名'}》及其检索索引。",
+        "irreversible_consequence": f"{label}删除后无法恢复，相关回答将不再引用该内容。",
+        "risk": "high" if not personal else "medium",
+        "confirm_mode": "phrase" if not personal else "ack",
+        "confirm_phrase": f"删除{label}" if not personal else "",
+        "confirm_hint": (f"请输入「删除{label}」以确认" if not personal
+                         else "请勾选“我已了解后果”后确认"),
+        "object_version": state["version"],
+    }
+
+
+async def _kb_execute(user: dict, target_id: str, payload: dict, fresh: dict,
+                      preview: dict, *, module: str, personal: bool) -> dict:
+    doc_id = int(target_id)
+    if not personal:
+        await _require_admin(user, module)
+    row = (fresh or {}).get("row") or {}
+    await kb.delete_document(doc_id)
+    if module == "library":
+        await db.audit(user, "library.my.delete" if personal else "library.delete",
+                       row.get("title") or "", f"scope={row.get('scope')} user={row.get('user_id')} id={doc_id}")
+    else:
+        await db.audit(user, "kb.my.delete" if personal else "kb.delete",
+                       row.get("title") or "",
+                       f"scope={row.get('scope')} user={row.get('user_id')} id={doc_id}")
+    return {"ok": True, "deleted": "library_document" if module == "library" else "kb_document",
+            "id": doc_id, "title": row.get("title") or ""}
+
+
+async def _preview_my_kb(user: dict, target_id: str, payload: dict) -> dict:
+    return await _kb_preview(user, target_id, payload, module="kb", personal=True)
+
+
+async def _execute_my_kb(user: dict, target_id: str, payload: dict, fresh: dict, preview: dict) -> dict:
+    return await _kb_execute(user, target_id, payload, fresh, preview, module="kb", personal=True)
+
+
+async def _preview_admin_kb(user: dict, target_id: str, payload: dict) -> dict:
+    return await _kb_preview(user, target_id, payload, module="kb", personal=False)
+
+
+async def _execute_admin_kb(user: dict, target_id: str, payload: dict, fresh: dict, preview: dict) -> dict:
+    return await _kb_execute(user, target_id, payload, fresh, preview, module="kb", personal=False)
+
+
+async def _preview_my_library(user: dict, target_id: str, payload: dict) -> dict:
+    return await _kb_preview(user, target_id, payload, module="library", personal=True)
+
+
+async def _execute_my_library(user: dict, target_id: str, payload: dict, fresh: dict, preview: dict) -> dict:
+    return await _kb_execute(user, target_id, payload, fresh, preview, module="library", personal=True)
+
+
+async def _preview_admin_library(user: dict, target_id: str, payload: dict) -> dict:
+    return await _kb_preview(user, target_id, payload, module="library", personal=False)
+
+
+async def _execute_admin_library(user: dict, target_id: str, payload: dict, fresh: dict, preview: dict) -> dict:
+    return await _kb_execute(user, target_id, payload, fresh, preview, module="library", personal=False)
+
+
+async def _memory_state(memory_id: int, user_id: int | None = None) -> dict:
+    sql = ("SELECT m.id,m.user_id,m.kind,m.content,m.source,m.hits,m.active,m.created_at,"
+           "m.updated_at,u.username FROM memories m LEFT JOIN users u ON u.id=m.user_id "
+           "WHERE m.id=?")
+    params: list[Any] = [memory_id]
+    if user_id is not None:
+        sql += " AND m.user_id=?"
+        params.append(user_id)
+    row = await fetch_one(sql, tuple(params))
+    if not row:
+        raise APIError(404, "记忆不存在", MEMORY_NOT_FOUND)
+    # 内容不进入预览/审计日志，只以长度与摘要作为版本依据
+    version = _ver({"id": row["id"], "user_id": row["user_id"], "kind": row["kind"],
+                    "content_len": len(str(row.get("content") or "")),
+                    "content_hash": hashlib.sha256(str(row.get("content") or "").encode()).hexdigest()[:16],
+                    "updated_at": row.get("updated_at"), "active": row.get("active")})
+    return {"row": row, "version": version}
+
+
+async def _memory_preview(user: dict, target_id: str, payload: dict, *, admin: bool) -> dict:
+    try:
+        mid = int(target_id)
+    except Exception:
+        raise APIError(404, "记忆不存在", MEMORY_NOT_FOUND)
+    if admin:
+        await _require_admin(user, "memory")
+        state = await _memory_state(mid)
+    else:
+        state = await _memory_state(mid, int(user["id"]))
+    row = state["row"]
+    preview_content = str(row.get("content") or "").strip().replace("\n", " ")
+    excerpt = preview_content[:60] + ("…" if len(preview_content) > 60 else "")
+    owner = f"{row.get('username') or '用户 #' + str(row.get('user_id'))}"
+    return {
+        "title": "删除记忆",
+        "object_name": excerpt or f"记忆 #{mid}",
+        "impact_count": 1,
+        "impact_scope": [f"删除归属账号 {owner} 的一条长期记忆", "后续对话不再使用该条记忆"],
+        "summary": f"将删除这条长期记忆：{excerpt or '（空）'}",
+        "irreversible_consequence": "记忆条目删除后无法恢复。",
+        "risk": "high" if admin else "medium",
+        "confirm_mode": "phrase" if admin else "ack",
+        "confirm_phrase": "删除记忆" if admin else "",
+        "confirm_hint": "请输入「删除记忆」以确认" if admin else "请勾选“我已了解后果”后确认",
+        "object_version": state["version"],
+        "_admin_row": {"user_id": row.get("user_id"), "username": row.get("username")},
+    }
+
+
+async def _preview_my_memory(user: dict, target_id: str, payload: dict) -> dict:
+    return await _memory_preview(user, target_id, payload, admin=False)
+
+
+async def _execute_my_memory(user: dict, target_id: str, payload: dict, fresh: dict, preview: dict) -> dict:
+    mid = int(target_id)
+    if not await memory.delete(mid):
+        raise APIError(409, "记忆已被删除", DANGER_TARGET_MISSING)
+    await db.audit(user, "memory.my.delete", target=str(mid))
+    return {"ok": True, "deleted": "memory", "id": mid}
+
+
+async def _preview_admin_memory(user: dict, target_id: str, payload: dict) -> dict:
+    return await _memory_preview(user, target_id, payload, admin=True)
+
+
+async def _execute_admin_memory(user: dict, target_id: str, payload: dict, fresh: dict, preview: dict) -> dict:
+    mid = int(target_id)
+    if not await memory.delete(mid):
+        raise APIError(409, "记忆已被删除", DANGER_TARGET_MISSING)
+    await db.audit(user, "memory.delete", target=str(mid))
+    return {"ok": True, "deleted": "memory", "id": mid}
+
+
+async def _clear_memory_state(user: dict) -> dict:
+    row = await fetch_one(
+        "SELECT COUNT(*) c, COALESCE(MAX(id),0) max_id, COALESCE(MAX(updated_at),0) last_at "
+        "FROM memories WHERE user_id=?", (int(user["id"]),))
+    count = int((row or {}).get("c") or 0)
+    version = _ver({"count": count, "max_id": int((row or {}).get("max_id") or 0),
+                    "last_at": (row or {}).get("last_at")})
+    return {"count": count, "version": version}
+
+
+async def _preview_my_memory_clear(user: dict, target_id: str, payload: dict) -> dict:
+    st = await _clear_memory_state(user)
+    return {
+        "title": "清空我的记忆",
+        "object_name": "当前账号的全部长期记忆",
+        "impact_count": st["count"],
+        "impact_scope": [f"删除 {st['count']} 条长期记忆", "后续对话不再自动带入这些记忆"],
+        "summary": f"将清空当前账号保存的 {st['count']} 条长期记忆。",
+        "irreversible_consequence": "清空后无法恢复；其他账号的记忆不受影响。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "清空全部记忆",
+        "confirm_hint": "请输入「清空全部记忆」以确认",
+        "object_version": st["version"],
+    }
+
+
+async def _execute_my_memory_clear(user: dict, target_id: str, payload: dict,
+                                   fresh: dict, preview: dict) -> dict:
+    st = await _clear_memory_state(user)
+    removed = await memory.clear_for_user(int(user["id"]))
+    await db.audit(user, "memory.my.clear", detail=f"{removed}")
+    return {"ok": True, "removed": removed, "expected": st["count"]}
+
+
+async def _key_state(key_id: int) -> dict:
+    row = await fetch_one(
+        "SELECT k.id,k.user_id,k.name,k.prefix,k.created_at,k.revoked,u.username,u.role "
+        "FROM api_keys k JOIN users u ON u.id=k.user_id WHERE k.id=?", (key_id,))
+    if not row:
+        raise APIError(404, "密钥不存在或无权操作", APIKEY_NOT_FOUND)
+    version = _ver({"id": row["id"], "user_id": row["user_id"], "name": row["name"],
+                    "prefix": row["prefix"], "revoked": row["revoked"]})
+    return {"row": row, "version": version}
+
+
+async def _preview_api_key_revoke(user: dict, target_id: str, payload: dict) -> dict:
+    try:
+        key_id = int(target_id)
+    except Exception:
+        raise APIError(404, "密钥不存在或无权操作", APIKEY_NOT_FOUND)
+    state = await _key_state(key_id)
+    row = state["row"]
+    owner = int(row.get("user_id") or 0)
+    is_admin_manager = (int(user.get("id") or 0) == owner) or await _admin_can(user, "api")
+    if not is_admin_manager:
+        raise APIError(404, "密钥不存在或无权操作", APIKEY_NOT_FOUND)
+    if int(row.get("revoked") or 0):
+        raise APIError(409, "该密钥已经撤销", DANGER_TARGET_MISSING)
+    return {
+        "title": "撤销 API 密钥",
+        "object_name": row.get("name") or f"密钥 #{key_id}",
+        "impact_count": 1,
+        "impact_scope": [f"撤销密钥「{row.get('name') or key_id}」（{row.get('prefix') or ''}…）",
+                         f"归属账号：{row.get('username') or '#' + str(owner)}",
+                         "使用该密钥的客户端会立即认证失败"],
+        "summary": f"将永久撤销 API 密钥「{row.get('name') or key_id}」。",
+        "irreversible_consequence": "密钥明文不会再次显示，撤销后无法恢复，只能重新创建。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "撤销密钥",
+        "confirm_hint": "请输入「撤销密钥」以确认",
+        "object_version": state["version"],
+    }
+
+
+async def _execute_api_key_revoke(user: dict, target_id: str, payload: dict,
+                                  fresh: dict, preview: dict) -> dict:
+    key_id = int(target_id)
+    can_all = await _admin_can(user, "api")
+    ok = await apikeys.revoke(user, key_id, all_users=can_all)
+    if not ok:
+        raise APIError(409, "密钥已撤销或无权操作", DANGER_TARGET_MISSING)
+    await db.audit(user, "api_key.revoke", target=str(key_id))
+    return {"ok": True, "revoked": "api_key", "id": key_id}
+
+
+def _package_state(op: str, name: str) -> dict:
+    try:
+        path = backup.share_path(name) if op == "system.share.delete" else backup.backup_path(name)
+    except backup.BackupError as exc:
+        raise APIError(404, str(exc), DANGER_TARGET_MISSING) from exc
+    st = path.stat()
+    version = _ver({"name": name, "size": st.st_size, "mtime_ns": st.st_mtime_ns})
+    return {"name": name, "size": int(st.st_size), "version": version}
+
+
+def _size_text(n: int) -> str:
+    if n >= 1024 * 1024:
+        return f"{n / (1024 * 1024):.1f} MB"
+    if n >= 1024:
+        return f"{n / 1024:.1f} KB"
+    return f"{n} B"
+
+
+async def _preview_backup_delete(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "backup")
+    name = target_id.strip()
+    state = await run_in_threadpool(_package_state, "system.backup.delete", name)
+    return {
+        "title": "删除备份包",
+        "object_name": name,
+        "impact_count": 1,
+        "impact_scope": [f"删除备份/迁移包 {name}", f"文件大小：{_size_text(state['size'])}",
+                         "不会影响当前正在运行的数据"],
+        "summary": f"将永久删除包文件 {name}（{_size_text(state['size'])}）。",
+        "irreversible_consequence": "备份包删除后无法从工作台恢复；如无其他副本将永久丢失。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除备份",
+        "confirm_hint": "请输入「删除备份」以确认",
+        "object_version": state["version"],
+    }
+
+
+async def _execute_backup_delete(user: dict, target_id: str, payload: dict,
+                                 fresh: dict, preview: dict) -> dict:
+    await _require_admin(user, "backup")
+    name = target_id.strip()
+    await run_in_threadpool(backup.delete_backup, name)
+    await db.audit(user, "system.backup.delete", name)
+    return {"ok": True, "deleted": "backup", "name": name}
+
+
+async def _preview_share_delete(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "share")
+    name = target_id.strip()
+    state = await run_in_threadpool(_package_state, "system.share.delete", name)
+    return {
+        "title": "删除分享包",
+        "object_name": name,
+        "impact_count": 1,
+        "impact_scope": [f"删除分享包 {name}", f"文件大小：{_size_text(state['size'])}",
+                         "已下载的副本不受影响"],
+        "summary": f"将永久删除分享包 {name}（{_size_text(state['size'])}）。",
+        "irreversible_consequence": "分享包删除后无法恢复，也无法继续从本机下载。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除分享包",
+        "confirm_hint": "请输入「删除分享包」以确认",
+        "object_version": state["version"],
+    }
+
+
+async def _execute_share_delete(user: dict, target_id: str, payload: dict,
+                                fresh: dict, preview: dict) -> dict:
+    await _require_admin(user, "share")
+    name = target_id.strip()
+    await run_in_threadpool(backup.delete_share, name)
+    await db.audit(user, "system.share.delete", name)
+    return {"ok": True, "deleted": "share_package", "name": name}
+
+
+OPS: dict[str, OpSpec] = {
+    "workbench.template.delete": OpSpec(
+        "workbench.template.delete", "high", "user", _preview_workbench_template, _execute_workbench_template),
+    "chat.conversation.delete": OpSpec(
+        "chat.conversation.delete", "medium", "user", _preview_conversation_delete, _execute_conversation_delete),
+    "chat.conversations.batch_delete": OpSpec(
+        "chat.conversations.batch_delete", "high", "user",
+        _preview_conversation_batch_delete, _execute_conversation_batch_delete),
+    "chat.conversations.clear_all": OpSpec(
+        "chat.conversations.clear_all", "high", "user",
+        _preview_conversation_clear_all, _execute_conversation_clear_all),
+    "my.kb.delete": OpSpec("my.kb.delete", "medium", "user", _preview_my_kb, _execute_my_kb),
+    "my.library.delete": OpSpec(
+        "my.library.delete", "medium", "user", _preview_my_library, _execute_my_library),
+    "my.memory.delete": OpSpec(
+        "my.memory.delete", "medium", "user", _preview_my_memory, _execute_my_memory),
+    "my.memory.clear": OpSpec(
+        "my.memory.clear", "high", "user", _preview_my_memory_clear, _execute_my_memory_clear),
+    "api_key.revoke": OpSpec(
+        "api_key.revoke", "high", "user", _preview_api_key_revoke, _execute_api_key_revoke),
+    "admin.kb.delete": OpSpec("admin.kb.delete", "high", "kb", _preview_admin_kb, _execute_admin_kb),
+    "admin.library.delete": OpSpec(
+        "admin.library.delete", "high", "library", _preview_admin_library, _execute_admin_library),
+    "admin.memory.delete": OpSpec(
+        "admin.memory.delete", "high", "memory", _preview_admin_memory, _execute_admin_memory),
+    "system.backup.delete": OpSpec(
+        "system.backup.delete", "high", "backup", _preview_backup_delete, _execute_backup_delete),
+    "system.share.delete": OpSpec(
+        "system.share.delete", "high", "share", _preview_share_delete, _execute_share_delete),
+}
+
+
+# ---------------------------------------------------------------------------
+# 预览 / 执行 / 取消 / 结果查询
+# ---------------------------------------------------------------------------
+
+async def create_preview(user: dict, op_key: str, target_id: str, payload: dict | None,
+                         *, request_id: str = "", ip: str = "") -> dict:
+    op_key = str(op_key or "").strip()
+    target_id = str(target_id or "").strip()
+    payload = payload if isinstance(payload, dict) else {}
+    spec = OPS.get(op_key)
+    if not spec:
+        await _audit_rejection(user, "danger.preview_rejected", op_key, target_id,
+                               DANGER_UNKNOWN_OPERATION, "未知危险操作", request_id=request_id, ip=ip)
+        raise APIError(400, "未知的危险操作", DANGER_UNKNOWN_OPERATION)
+    try:
+        data = await spec.preview(user, target_id, payload)
+    except APIError as exc:
+        code = getattr(exc, "code", "") or "preview_rejected"
+        message = str(getattr(exc, "detail", "") or "预览被拒绝")
+        await _audit_rejection(user, "danger.preview_rejected", op_key, target_id,
+                               code, message, request_id=request_id, ip=ip)
+        raise
+    except Exception as exc:
+        log.exception("危险操作预览失败 op=%s target=%s", op_key, target_id)
+        await _audit_rejection(user, "danger.preview_rejected", op_key, target_id,
+                               "preview_failed", str(exc), request_id=request_id, ip=ip)
+        raise APIError(500, "危险操作预览失败", DANGER_TARGET_MISSING) from exc
+
+    target_id = str(data.pop("_target_id", target_id) or target_id)
+    payload_norm = data.pop("_payload", payload)
+    if not isinstance(payload_norm, dict):
+        payload_norm = {}
+    version = str(data.get("object_version") or "")
+    if not target_id or not version:
+        raise APIError(500, "危险操作预览缺少目标或版本信息", DANGER_TARGET_MISSING)
+    risk = str(data.get("risk") or spec.risk)
+    mode = str(data.get("confirm_mode") or ("phrase" if risk == "high" else "ack"))
+    if mode not in ("phrase", "ack"):
+        mode = "ack"
+    phrase = str(data.get("confirm_phrase") or "") if mode == "phrase" else ""
+    if mode == "phrase" and not phrase:
+        phrase = "确认执行"
+    now = time.time()
+    expires_at = now + max(1, int(PREVIEW_TTL)) if PREVIEW_TTL > 0 else now
+    preview_id = secrets.token_urlsafe(24)
+    ctx = _context_hash(int(user["id"]), op_key, target_id, payload_norm, version)
+    try:
+        await execute(
+            "INSERT INTO danger_operations("
+            "preview_id,user_id,op_key,target_id,payload_json,target_version,context_hash,"
+            "risk,title,object_name,confirm_mode,confirm_phrase,status,request_id,created_at,expires_at"
+            ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (preview_id, int(user["id"]), op_key, target_id,
+             json.dumps(payload_norm, ensure_ascii=False, sort_keys=True), version, ctx,
+             risk, str(data.get("title") or op_key)[:120], str(data.get("object_name") or "")[:200],
+             mode, phrase[:120], "previewed", request_id[:64], now, expires_at))
+    except Exception as exc:
+        log.exception("危险操作预览落库失败")
+        raise APIError(500, "无法创建危险操作预览", DANGER_TARGET_MISSING) from exc
+
+    await _audit(
+        user, "danger.preview", target_id, {
+            "op": op_key, "preview_id": preview_id, "risk": risk,
+            "target_version": version, "request_id": request_id,
+        }, status="ok", ip=ip, trace_id=request_id, required=True)
+
+    impact_scope = data.get("impact_scope")
+    if not isinstance(impact_scope, list):
+        impact_scope = [str(impact_scope)] if impact_scope else []
+    return {
+        "preview_id": preview_id,
+        "operation": op_key,
+        "risk": risk,
+        "title": str(data.get("title") or ""),
+        "object_name": str(data.get("object_name") or ""),
+        "impact_count": int(data.get("impact_count") or 0),
+        "impact_scope": [str(x) for x in impact_scope][:12],
+        "summary": str(data.get("summary") or ""),
+        "irreversible_consequence": str(data.get("irreversible_consequence") or ""),
+        "object_version": version,
+        "confirm_mode": mode,
+        "confirm_phrase": phrase,
+        "confirm_hint": str(data.get("confirm_hint") or ""),
+        "expires_at": expires_at,
+        "ttl_seconds": max(0, int(round(expires_at - now))),
+        "server_time": now,
+    }
+
+
+def _public_row(row: dict) -> dict:
+    return {
+        "preview_id": row.get("preview_id"),
+        "operation": row.get("op_key"),
+        "target_id": row.get("target_id"),
+        "status": row.get("status"),
+        "risk": row.get("risk"),
+        "title": row.get("title"),
+        "object_name": row.get("object_name"),
+        "confirm_mode": row.get("confirm_mode"),
+        "expires_at": row.get("expires_at"),
+        "executed_at": row.get("executed_at"),
+        "error_code": row.get("error_code") or "",
+        "error_message": row.get("error_message") or "",
+        "request_id": row.get("request_id") or "",
+    }
+
+
+async def _mark_status(preview_id: str, status: str, *, error_code: str = "",
+                       error_message: str = "", result: dict | None = None) -> None:
+    fields = ["status=?", "error_code=?", "error_message=?", "executed_at=?"]
+    params: list[Any] = [status, error_code[:80], error_message[:400], time.time()]
+    if result is not None:
+        fields.append("result_json=?")
+        params.append(json.dumps(result, ensure_ascii=False, default=str))
+    params.append(preview_id)
+    await execute(f"UPDATE danger_operations SET {', '.join(fields)} WHERE preview_id=?", tuple(params))
+
+
+async def _reject_preview(preview_id: str, op_key: str, target: str, user: dict,
+                          code: str, message: str, *, status: str, request_id: str = "",
+                          ip: str = "", audit_action: str = "danger.execute_rejected") -> None:
+    await _mark_status(preview_id, status, error_code=code, error_message=message)
+    await _audit(user, audit_action, target, {
+        "op": op_key, "preview_id": preview_id, "reason": code, "request_id": request_id,
+    }, status="denied", ip=ip, trace_id=request_id, required=False)
+
+
+async def execute_preview(user: dict, preview_id: str, idempotency_key: str,
+                          confirm_text: str, *, request_id: str = "", ip: str = "") -> dict:
+    preview_id = str(preview_id or "").strip()
+    idempotency_key = str(idempotency_key or "").strip()
+    confirm_text = str(confirm_text or "").strip()
+    if not preview_id:
+        raise APIError(400, "缺少预览凭证", DANGER_PREVIEW_INVALID)
+    if not idempotency_key or len(idempotency_key) > MAX_IDEMPOTENCY_KEY:
+        raise APIError(400, "缺少有效的幂等标识", DANGER_IDEMPOTENCY_CONFLICT)
+
+    row = await fetch_one("SELECT * FROM danger_operations WHERE preview_id=?", (preview_id,))
+    if not row or int(row.get("user_id") or 0) != int(user.get("id") or 0):
+        await _audit_rejection(user, "danger.execute_rejected", str((row or {}).get("op_key") or ""),
+                               str((row or {}).get("target_id") or ""), DANGER_PREVIEW_INVALID,
+                               "预览凭证无效或不属于当前用户", preview_id=preview_id,
+                               request_id=request_id, ip=ip)
+        raise APIError(404, "确认已失效，请重新发起操作", DANGER_PREVIEW_INVALID)
+    op_key = str(row.get("op_key") or "")
+    target = str(row.get("target_id") or "")
+    spec = OPS.get(op_key)
+    if not spec:
+        raise APIError(409, "操作类型已失效，请重新发起", DANGER_PREVIEW_STALE)
+
+    if row.get("status") == "succeeded":
+        if row.get("idempotency_key") == idempotency_key:
+            try:
+                result = json.loads(row.get("result_json") or "{}")
+            except Exception:
+                result = {}
+            await _audit(user, "danger.duplicate_submit", target, {
+                "op": op_key, "preview_id": preview_id, "idempotency_key": idempotency_key,
+                "request_id": request_id, "result": "replayed",
+            }, status="ok", ip=ip, trace_id=request_id)
+            return {"ok": True, "replayed": True, **result, "operation": op_key,
+                    "preview_id": preview_id}
+        await _audit(user, "danger.duplicate_submit", target, {
+            "op": op_key, "preview_id": preview_id, "idempotency_key": idempotency_key,
+            "request_id": request_id, "result": "already_executed",
+        }, status="denied", ip=ip, trace_id=request_id)
+        raise APIError(409, "该确认已执行过，不能使用新的幂等标识重复执行", DANGER_ALREADY_EXECUTED)
+
+    if row.get("status") in ("cancelled", "stale", "rejected", "expired"):
+        await _audit_rejection(user, "danger.execute_rejected", op_key, target,
+                               DANGER_PREVIEW_STALE, "确认已取消或失效", preview_id=preview_id,
+                               request_id=request_id, ip=ip)
+        raise APIError(409, "确认已取消或失效，请重新发起操作", DANGER_PREVIEW_STALE)
+
+    now = time.time()
+    if float(row.get("expires_at") or 0) <= now:
+        await _reject_preview(preview_id, op_key, target, user, DANGER_PREVIEW_EXPIRED,
+                              "预览已过期", status="expired", request_id=request_id, ip=ip)
+        raise APIError(409, "预览已过期，请重新获取预览", DANGER_PREVIEW_EXPIRED)
+
+    if row.get("status") == "executing":
+        if row.get("idempotency_key") != idempotency_key:
+            raise APIError(409, "该操作正在执行中，请稍候查询结果", DANGER_IN_PROGRESS,
+                           extra={"preview_id": preview_id, "status": "executing"})
+        if now - float(row.get("executed_at") or 0) < STALE_EXECUTION_SECONDS:
+            await _audit(user, "danger.duplicate_submit", target, {
+                "op": op_key, "preview_id": preview_id, "idempotency_key": idempotency_key,
+                "request_id": request_id, "result": "in_progress",
+            }, status="ok", ip=ip, trace_id=request_id)
+            raise APIError(409, "该操作正在执行中，请稍候查询结果", DANGER_IN_PROGRESS,
+                           extra={"preview_id": preview_id, "status": "executing"})
+        # 超过阈值仍停在 executing：按中断失败处理，允许安全重试
+        await _mark_status(preview_id, "failed", error_code="interrupted",
+                           error_message="上次执行超时中断")
+        row = await fetch_one("SELECT * FROM danger_operations WHERE preview_id=?", (preview_id,))
+
+    # 确认条件（服务端按预览记录校验，不信任前端传入的模式）
+    mode = str(row.get("confirm_mode") or "ack")
+    expected_phrase = str(row.get("confirm_phrase") or "")
+    if mode == "phrase":
+        if confirm_text != expected_phrase:
+            await _audit(user, "danger.confirm_rejected", target, {
+                "op": op_key, "preview_id": preview_id, "reason": DANGER_CONFIRM_MISMATCH,
+                "request_id": request_id,
+            }, status="denied", ip=ip, trace_id=request_id)
+            raise APIError(400, "确认短语不匹配，请按提示重新输入", DANGER_CONFIRM_MISMATCH)
+    else:
+        if confirm_text.lower() not in ("1", "true", "ack", "confirmed", "yes"):
+            await _audit(user, "danger.confirm_rejected", target, {
+                "op": op_key, "preview_id": preview_id, "reason": DANGER_CONFIRMATION_REQUIRED,
+                "request_id": request_id,
+            }, status="denied", ip=ip, trace_id=request_id)
+            raise APIError(400, "请先确认你已了解该操作的后果", DANGER_CONFIRMATION_REQUIRED)
+
+    # 同一幂等键的其它预览记录：成功则回放，执行中则拒绝
+    other = await fetch_one(
+        "SELECT * FROM danger_operations WHERE user_id=? AND op_key=? AND target_id=? "
+        "AND idempotency_key=? AND preview_id<>? AND status IN ('executing','succeeded') "
+        "ORDER BY created_at DESC LIMIT 1",
+        (int(user["id"]), op_key, target, idempotency_key, preview_id))
+    if other:
+        if other.get("status") == "succeeded":
+            try:
+                result = json.loads(other.get("result_json") or "{}")
+            except Exception:
+                result = {}
+            await _audit(user, "danger.duplicate_submit", target, {
+                "op": op_key, "preview_id": preview_id, "idempotency_key": idempotency_key,
+                "request_id": request_id, "result": "replayed_other",
+            }, status="ok", ip=ip, trace_id=request_id)
+            return {"ok": True, "replayed": True, **result, "operation": op_key,
+                    "preview_id": str(other.get("preview_id") or "")}
+        raise APIError(409, "该操作正在执行中，请稍候查询结果", DANGER_IN_PROGRESS,
+                       extra={"preview_id": str(other.get("preview_id") or preview_id),
+                              "status": "executing"})
+
+    # 原子抢占执行权：同一预览只能有一个执行者；唯一索引避免同幂等键并发双执行
+    claimed = False
+    try:
+        async with write_transaction() as conn:
+            cur = await conn.execute(
+                "SELECT status,idempotency_key FROM danger_operations WHERE preview_id=?", (preview_id,))
+            cur_row = await cur.fetchone()
+            if not cur_row:
+                raise APIError(404, "确认已失效，请重新发起操作", DANGER_PREVIEW_INVALID)
+            cur_status = cur_row["status"]
+            if cur_status == "succeeded":
+                raise APIError(409, "该确认已执行过", DANGER_ALREADY_EXECUTED)
+            if cur_status not in ("previewed", "failed"):
+                raise APIError(409, "确认已被处理或正在执行", DANGER_PREVIEW_STALE)
+            await conn.execute(
+                "UPDATE danger_operations SET status='executing', idempotency_key=?, request_id=?, "
+                "executed_at=?, error_code='', error_message='' WHERE preview_id=? "
+                "AND status IN ('previewed','failed')",
+                (idempotency_key, request_id[:64], time.time(), preview_id))
+            claimed = True
+    except sqlite3.IntegrityError:
+        # 并发提交撞上唯一索引：查询当前状态并返回既有结果/进行中
+        other = await fetch_one(
+            "SELECT * FROM danger_operations WHERE user_id=? AND op_key=? AND target_id=? "
+            "AND idempotency_key=? AND status IN ('executing','succeeded') "
+            "ORDER BY created_at DESC LIMIT 1",
+            (int(user["id"]), op_key, target, idempotency_key))
+        if other and other.get("status") == "succeeded":
+            try:
+                result = json.loads(other.get("result_json") or "{}")
+            except Exception:
+                result = {}
+            await _audit(user, "danger.duplicate_submit", target, {
+                "op": op_key, "preview_id": str(other.get("preview_id") or ""),
+                "idempotency_key": idempotency_key, "request_id": request_id, "result": "replayed",
+            }, status="ok", ip=ip, trace_id=request_id)
+            return {"ok": True, "replayed": True, **result, "operation": op_key,
+                    "preview_id": str(other.get("preview_id") or "")}
+        await _audit(user, "danger.duplicate_submit", target, {
+            "op": op_key, "preview_id": preview_id, "idempotency_key": idempotency_key,
+            "request_id": request_id, "result": "in_progress",
+        }, status="ok", ip=ip, trace_id=request_id)
+        raise APIError(409, "该操作正在执行中，请稍候查询结果", DANGER_IN_PROGRESS,
+                       extra={"preview_id": preview_id, "status": "executing"})
+    except APIError:
+        raise
+    except Exception as exc:
+        log.exception("危险操作抢占执行权失败")
+        raise APIError(500, "无法开始执行危险操作", DANGER_TARGET_MISSING) from exc
+
+    if not claimed:
+        raise APIError(409, "该操作正在执行中，请稍候查询结果", DANGER_IN_PROGRESS)
+
+    # 记录“用户确认”事件；这条审计失败时在执行前中止
+    try:
+        await _audit(user, "danger.confirm", target, {
+            "op": op_key, "preview_id": preview_id, "idempotency_key": idempotency_key,
+            "request_id": request_id,
+        }, status="ok", ip=ip, trace_id=request_id, required=True)
+    except APIError:
+        await _mark_status(preview_id, "failed", error_code=DANGER_AUDIT_FAILED,
+                           error_message="确认审计写入失败，执行中止")
+        raise
+
+    try:
+        payload = json.loads(row.get("payload_json") or "{}")
+        if not isinstance(payload, dict):
+            payload = {}
+    except Exception:
+        payload = {}
+
+    # 执行前二次校验：权限、对象存在、版本与上下文
+    try:
+        fresh = await spec.preview(user, target, payload)
+    except APIError as exc:
+        code = getattr(exc, "code", "") or "target_changed"
+        message = str(getattr(exc, "detail", "") or "对象不可用")
+        status = "stale" if exc.status_code in (403, 404, 409) else "failed"
+        await _reject_preview(preview_id, op_key, target, user, code, message,
+                              status=status, request_id=request_id, ip=ip,
+                              audit_action="danger.version_conflict")
+        # 权限撤销/对象删除/状态变化统一返回明确冲突，提示重新预览或无权
+        if exc.status_code == 403:
+            raise APIError(403, "权限已变化，不能继续执行该危险操作", DANGER_FORBIDDEN) from exc
+        raise APIError(409, f"{message}，请重新获取预览", DANGER_VERSION_CONFLICT) from exc
+    except Exception as exc:
+        log.exception("危险操作执行前二次校验失败 op=%s", op_key)
+        await _mark_status(preview_id, "failed", error_code="revalidate_failed",
+                           error_message=str(exc))
+        await _audit(user, "danger.execute_failed", target, {
+            "op": op_key, "preview_id": preview_id, "reason": "revalidate_failed",
+            "request_id": request_id,
+        }, status="failed", ip=ip, trace_id=request_id)
+        raise APIError(500, "危险操作校验失败，未执行", DANGER_TARGET_MISSING) from exc
+
+    fresh_target = str(fresh.pop("_target_id", target) or target)
+    fresh_payload = fresh.pop("_payload", payload)
+    if not isinstance(fresh_payload, dict):
+        fresh_payload = {}
+    fresh_version = str(fresh.get("object_version") or "")
+    fresh_ctx = _context_hash(int(user["id"]), op_key, fresh_target, fresh_payload, fresh_version)
+    if (fresh_target != target or fresh_version != str(row.get("target_version") or "")
+            or fresh_ctx != str(row.get("context_hash") or "")):
+        await _reject_preview(preview_id, op_key, target, user, DANGER_VERSION_CONFLICT,
+                              "对象在预览后已发生变化", status="stale",
+                              request_id=request_id, ip=ip,
+                              audit_action="danger.version_conflict")
+        raise APIError(409, "对象在预览后已发生变化，请重新获取预览后再确认",
+                       DANGER_VERSION_CONFLICT)
+
+    # 执行真正业务动作
+    try:
+        result = await spec.execute(user, target, payload, fresh, dict(row))
+        if not isinstance(result, dict):
+            result = {"ok": True, "result": result}
+    except APIError as exc:
+        code = getattr(exc, "code", "") or "execute_failed"
+        message = str(getattr(exc, "detail", "") or "执行失败")
+        await _mark_status(preview_id, "failed", error_code=code, error_message=message)
+        await _audit(user, "danger.execute_failed", target, {
+            "op": op_key, "preview_id": preview_id, "reason": code, "message": message[:160],
+            "idempotency_key": idempotency_key, "request_id": request_id,
+        }, status="failed", ip=ip, trace_id=request_id)
+        # 对象消失/状态变化在要求上属于版本冲突类拒绝
+        if exc.status_code == 409:
+            raise APIError(409, f"{message}，请重新获取预览", DANGER_VERSION_CONFLICT) from exc
+        raise
+    except Exception as exc:
+        log.exception("危险操作执行异常 op=%s preview=%s", op_key, preview_id)
+        await _mark_status(preview_id, "failed", error_code="execute_failed",
+                           error_message=str(exc)[:300])
+        await _audit(user, "danger.execute_failed", target, {
+            "op": op_key, "preview_id": preview_id, "reason": "execute_failed",
+            "message": str(exc)[:160], "idempotency_key": idempotency_key,
+            "request_id": request_id,
+        }, status="failed", ip=ip, trace_id=request_id)
+        raise APIError(500, "危险操作执行失败，可重新获取预览后重试", DANGER_TARGET_MISSING) from exc
+
+    # 记录终态；失败不会占着成功状态
+    result = dict(result)
+    result.setdefault("ok", True)
+    await _mark_status(preview_id, "succeeded", result=result)
+    audited = await _audit(user, "danger.execute", target, {
+        "op": op_key, "preview_id": preview_id, "idempotency_key": idempotency_key,
+        "result": "succeeded", "request_id": request_id,
+        "summary_keys": sorted(list(result.keys()))[:20],
+    }, status="ok", ip=ip, trace_id=request_id, required=False)
+    if not audited:
+        result["audit_warning"] = "执行结果审计写入失败，但确认阶段审计已记录；请检查服务日志"
+    return {"ok": True, "replayed": False, **result, "operation": op_key,
+            "preview_id": preview_id, "audited": audited}
+
+
+async def get_result(user: dict, preview_id: str) -> dict:
+    preview_id = str(preview_id or "").strip()
+    row = await fetch_one("SELECT * FROM danger_operations WHERE preview_id=?", (preview_id,))
+    if not row or int(row.get("user_id") or 0) != int(user.get("id") or 0):
+        raise APIError(404, "确认记录不存在", DANGER_PREVIEW_INVALID)
+    out = _public_row(dict(row))
+    if row.get("status") == "succeeded":
+        try:
+            out["result"] = json.loads(row.get("result_json") or "{}")
+        except Exception:
+            out["result"] = {}
+    return out
+
+
+async def cancel_preview(user: dict, preview_id: str, *, request_id: str = "", ip: str = "") -> dict:
+    preview_id = str(preview_id or "").strip()
+    row = await fetch_one("SELECT * FROM danger_operations WHERE preview_id=?", (preview_id,))
+    if not row or int(row.get("user_id") or 0) != int(user.get("id") or 0):
+        raise APIError(404, "确认记录不存在", DANGER_PREVIEW_INVALID)
+    status = row.get("status")
+    if status == "previewed":
+        async with write_transaction() as conn:
+            await conn.execute(
+                "UPDATE danger_operations SET status='cancelled', error_code='cancelled', "
+                "error_message='用户已取消', executed_at=? WHERE preview_id=? AND status='previewed'",
+                (time.time(), preview_id))
+        await _audit(user, "danger.cancel", str(row.get("target_id") or ""), {
+            "op": row.get("op_key"), "preview_id": preview_id, "request_id": request_id,
+        }, status="ok", ip=ip, trace_id=request_id, required=False)
+        return {"ok": True, "status": "cancelled"}
+    if status == "cancelled":
+        return {"ok": True, "status": "cancelled"}
+    if status == "succeeded":
+        raise APIError(409, "操作已执行完成，不能取消", DANGER_ALREADY_EXECUTED)
+    if status == "executing":
+        raise APIError(409, "操作正在执行，不能取消", DANGER_IN_PROGRESS)
+    return {"ok": True, "status": status or "unknown"}

@@ -82,8 +82,23 @@ def test_cookie_patch_and_delete_require_csrf(client, admin_token):
         r = client.patch(f"/api/chat/conversations/{cid}", json={"title": "with-csrf"},
                          headers={CSRF_HEADER: csrf})
         assert r.status_code == 200, r.text
-        r = client.delete(f"/api/chat/conversations/{cid}", headers={CSRF_HEADER: csrf})
-        assert r.status_code == 200, r.text
+        # 浏览器会话删除危险对象必须走 ConfirmDanger 预览 + 确认执行
+        blocked = client.delete(f"/api/chat/conversations/{cid}", headers={CSRF_HEADER: csrf})
+        assert blocked.status_code == 409
+        assert blocked.json()["code"] == "danger_confirmation_required"
+        preview = client.post(
+            "/api/danger/preview",
+            json={"operation": "chat.conversation.delete", "target_id": str(cid)},
+            headers={CSRF_HEADER: csrf})
+        assert preview.status_code == 200, preview.text
+        preview_body = preview.json()
+        assert preview_body["operation"] == "chat.conversation.delete"
+        executed = client.post(
+            "/api/danger/execute",
+            json={"preview_id": preview_body["preview_id"],
+                  "idempotency_key": "csrf-test-idem-1", "confirm_text": "ack"},
+            headers={CSRF_HEADER: csrf})
+        assert executed.status_code == 200, executed.text
     finally:
         client.cookies.clear()
 

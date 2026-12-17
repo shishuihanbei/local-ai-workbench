@@ -1,9 +1,10 @@
 """用户自助长期记忆：只看和操作自己的条目。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
+from .danger import require_confirmed_session
 from ..errors import error, MEMORY_CONTENT_REQUIRED, MEMORY_NOT_FOUND
 from ..config import load_config
 from ..db import audit, fetch_one
@@ -75,18 +76,20 @@ async def edit_item(memory_id: int, body: UpdateBody, user: dict = Depends(curre
 
 
 @router.delete("/items/{memory_id}")
-async def delete_item(memory_id: int, user: dict = Depends(current_user)):
+async def delete_item(memory_id: int, request: Request, user: dict = Depends(current_user)):
     row = await fetch_one(
         "SELECT id FROM memories WHERE id=? AND user_id=?", (memory_id, user["id"]))
     if not row:
         raise error(404, "记忆不存在", MEMORY_NOT_FOUND)
+    require_confirmed_session(request, "my.memory.delete")
     await memory.delete(memory_id)
     await audit(user, "memory.my.delete", target=str(memory_id))
     return {"ok": True}
 
 
 @router.post("/clear")
-async def clear(user: dict = Depends(current_user)):
+async def clear(request: Request, user: dict = Depends(current_user)):
+    require_confirmed_session(request, "my.memory.clear")
     total = await memory.clear_for_user(user["id"])
     await audit(user, "memory.my.clear", detail=f"{total}")
     return {"ok": True, "removed": total}

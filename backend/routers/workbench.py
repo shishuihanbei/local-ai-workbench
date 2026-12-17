@@ -7,9 +7,10 @@ import time
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from .danger import require_confirmed_session
 from ..errors import (
     PLUGIN_UNSUPPORTED, SCHEDULED_TASK_NOT_FOUND, SHORTCUT_INVALID, SKILL_UNAVAILABLE, TASK_CONFLICT, TASK_RULE_INVALID, TASK_TIME_INVALID, TASK_TIME_PASSED, WORKBENCH_NOT_FOUND, WORKBENCH_SHARE_EXPIRED, WORKBENCH_SHARE_NOT_FOUND, error,
 )
@@ -304,11 +305,12 @@ async def update_template(template_id: int, body: TemplateBody, user: dict = Dep
 
 
 @router.delete("/templates/{template_id}")
-async def delete_template(template_id: int, user: dict = Depends(current_user)):
+async def delete_template(template_id: int, request: Request, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT id FROM workbench_templates WHERE id=? AND user_id=?",
                           (template_id, int(user["id"])))
     if not row:
         raise error(404, "工作台不存在", WORKBENCH_NOT_FOUND)
+    require_confirmed_session(request, "workbench.template.delete")
     await execute("DELETE FROM workbench_templates WHERE id=?", (template_id,))
     await execute(
         "UPDATE workbench_active SET template_key='',updated_at=? "
