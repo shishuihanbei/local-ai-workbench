@@ -747,7 +747,7 @@ $("loginForm").addEventListener("submit", async (ev) => {
       const la = await api("/api/system/local-access");
       S.localClient = !!la.local;
     } catch { S.localClient = true; }
-    await switchTab(initialTab());
+    await switchTab(initialTab(), { replaceHistory: true });
   } catch (e) {
     // 初始化页是并发打开时，别人已经建好管理员：直接切回登录，别让人对着报错反复试
     if (e.code === "already_initialized") { S.setupMode = false; location.reload(); return; }

@@ -473,11 +473,19 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
-window.addEventListener("hashchange", () => {
-  const name = tabNameFromHash();
-  if (!name || $("main").hidden || name === S.tab) return;
-  switchTab(name);
-});
+function handleHistoryTabChange() {
+  if ($("main").hidden) return;
+  const name = window.tabNameFromHash ? window.tabNameFromHash() : "";
+  if (!name) {
+    const fallback = window.firstAllowedTab ? window.firstAllowedTab() : "";
+    if (fallback) window.switchTab(fallback, { replaceHistory: true });
+    return;
+  }
+  if (name === S.tab) return;
+  window.switchTab(name, { fromHistory: true });
+}
+window.addEventListener("hashchange", handleHistoryTabChange);
+window.addEventListener("popstate", handleHistoryTabChange);
 
 document.addEventListener("input", (ev) => {
   if (ev.target.id === "kbFilter") renderKbRows();

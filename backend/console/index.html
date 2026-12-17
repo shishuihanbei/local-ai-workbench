@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/console/console.css?v=__ASSET_VERSION__">
 <link rel="stylesheet" href="/console/console-ui.css?v=__ASSET_VERSION__">
 <link rel="stylesheet" href="/console/shared/danger.css?v=__ASSET_VERSION__&r=danger">
+<link rel="stylesheet" href="/console/workspace.css?v=__ASSET_VERSION__&r=workspace">
 <script>
   // 先套主题再渲染，避免主题切换时白闪；首次访问默认深色
   (function () {
@@ -28,7 +29,7 @@
     <div class="brand-text">
       <h1>管理控制台</h1>
       <p class="crumb" id="crumb" aria-label="当前位置">
-        <span id="crumbGroup">运行监控</span>
+        <span id="crumbGroup">运行与诊断</span>
         <span class="crumb-sep" aria-hidden="true">›</span>
         <span id="crumbName">运行总览</span>
       </p>
@@ -66,18 +67,18 @@
 <div class="console-layout" id="consoleLayout">
 <nav class="tabs" id="tabs" hidden>
   <div class="nav-mobile-head">
-    <b>全部页面</b>
+    <b>8 个工作区</b>
     <button class="iconbtn" id="navClose" title="关闭导航" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <div class="nav-sticky">
     <label class="nav-search" for="navSearch">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
-      <input id="navSearch" placeholder="搜索页面" autocomplete="off" spellcheck="false">
+      <input id="navSearch" placeholder="搜索工作区或页面" autocomplete="off" spellcheck="false">
       <kbd>ESC</kbd>
     </label>
   </div>
 
-  <!-- 六组导航由 nav-map.js 渲染：分组名、页签名、别名都只写在那里，这里不重复写中文名 -->
+  <!-- 八个工作区由 nav-map.js 渲染；搜索时才展开命中页面。页签 ID 仍是唯一稳定路由 -->
   <div class="nav-groups" id="navGroups"></div>
 
   <!-- 页签按钮的静态清单：只保留 data-tab（给渲染器按 ID 取用，也是无 JS 时的兜底），显示名由 nav-map.js 注入 -->
@@ -128,6 +129,18 @@
 <div class="nav-scrim" id="navScrim" hidden></div>
 
 <main id="main" hidden>
+
+  <nav class="workspace-nav" id="workspaceNav" hidden aria-label="工作区页面导航">
+    <div class="workspace-nav-head">
+      <span class="workspace-nav-icon" id="workspaceNavIcon" aria-hidden="true"></span>
+      <div class="workspace-nav-text">
+        <strong id="workspaceNavTitle">工作区</strong>
+        <span id="workspaceNavHint"></span>
+      </div>
+      <button class="btn small workspace-nav-toggle" id="workspaceNavToggle" type="button" aria-controls="workspaceSubnav" aria-expanded="true">收起子菜单</button>
+    </div>
+    <div class="workspace-subnav" id="workspaceSubnav" role="navigation" aria-label="当前工作区页面"></div>
+  </nav>
 
   <div class="tab-pane" id="pane-overview">
     <section class="backup-hero page-hero hero-overview">
@@ -4342,6 +4355,18 @@ ollama pull qwen2.5:7b
       <div class="table-wrap"><table class="tbl"><thead><tr><th>标题</th><th>分享人</th><th>范围</th><th>消息</th><th>浏览</th><th>有效期</th><th>状态</th><th class="right">操作</th></tr></thead><tbody id="convShareRows"></tbody></table></div>
     </section>
   </div>
+
+<!-- 无权限深链落地页：不加载业务数据，说明缺少的权限模块 -->
+  <section class="tab-pane no-permission-pane" id="pane-no-permission" hidden>
+    <section class="ui-page-head ui-page-head-ready">
+      <span class="eyebrow">访问受限</span>
+      <h1 id="noPermTitle">需要权限</h1>
+      <p id="noPermDesc">当前管理员角色没有访问该页面的权限。</p>
+      <div class="no-perm-actions">
+        <button class="btn primary" id="noPermBack" type="button">返回可用工作区</button>
+      </div>
+    </section>
+  </section>
 
 </main>
 </div>

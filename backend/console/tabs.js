@@ -2,7 +2,7 @@
 import { api, errorMessage, token } from "./shared/api.js";
 import { $, confirmInline, esc, uiToast } from "./shared/dom.js";
 import { translate as tr } from "./shared/i18n.js";
-import { navGroupLabel, TAB_LABEL } from "./nav-map.js";
+import { navGroupLabel, TAB_LABEL, resolveTabId } from "./nav-map.js";
 
 /* ================================================================ 管理页签（M0–M2） */
 S.tab = "overview";
@@ -119,17 +119,23 @@ const TITLES = {
 };
 
 function tabNameFromHash() {
-  const name = location.hash.replace(/^#/, "");
-  return TITLES[name] ? name : "";
+  const resolved = resolveTabId(location.hash);
+  return resolved && TITLES[resolved] ? resolved : "";
 }
 
 function initialTab() {
-  return tabNameFromHash() || "overview";
+  return tabNameFromHash() || firstAllowedTab() || "";
 }
 
-function rememberTab(name) {
+function rememberTab(name, opts = {}) {
   const hash = "#" + name;
-  if (location.hash !== hash) history.replaceState(null, "", hash);
+  if (location.hash === hash) return;
+  try {
+    if (opts.replaceHistory || !location.hash) history.replaceState(null, "", hash);
+    else history.pushState(null, "", hash);
+  } catch (e) {
+    try { location.hash = hash; } catch (e2) { /* ignore */ }
+  }
 }
 
 const PAGE_TUTORIALS = {
@@ -1383,47 +1389,83 @@ function showPageError(name, err) {
   pane.insertBefore(box, hero ? hero.nextSibling : pane.firstElementChild || null);
 }
 
-async function switchTab(name) {
+function permissionLabel(name) {
+  const module = typeof TAB_MODULES !== "undefined" ? TAB_MODULES[name] : "";
+  return module ? `权限模块 ${module}` : "对应管理权限";
+}
+
+/* 无权限深链：不加载页面数据，也不静默跳走；明确说明缺少哪个权限模块 */
+function showPermissionDenied(name) {
+  S.tab = name;
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll(".tab-pane").forEach((p) => { p.hidden = p.id !== "pane-no-permission"; });
+  const denied = $("pane-no-permission");
+  if (denied) {
+    denied.hidden = false;
+    const title = deninedTitle(name);
+    const h = $("noPermTitle");
+    const p = $("noPermDesc");
+    if (h) h.textContent = `需要权限：${title}`;
+    if (p) p.textContent = `当前管理员角色没有访问「${TAB_LABEL[name] || name}」的权限（需要 ${permissionLabel(name)}）。导航已隐藏该页面；直接访问 API 也会被服务端拒绝。`;
+  }
+  const t = TITLES[name] || ["无权限", TAB_LABEL[name] || name];
+  if ($("subtitle")) $("subtitle").textContent = "当前账号没有访问该页面的权限";
+  setPageCrumb(name);
+  if (window.renderWorkspaceNav) window.renderWorkspaceNav(name, { denied: true });
+  if (window.updateNavGroups) window.updateNavGroups();
+  closeNav();
+}
+
+function deninedTitle(name) {
+  return TAB_LABEL[name] || (TITLES[name] && TITLES[name][1]) || name;
+}
+
+/* 兼容旧调用：只有页面名一个参数时按用户点击处理并写入浏览器历史 */
+async function switchTab(name, opts = {}) {
   if (!signedIn()) { showLogin(); return; }
-  if (!TITLES[name]) name = "overview";
-  if (!tabAllowed(name)) name = firstAllowedTab();
-  if (!name) {
-    document.querySelectorAll(".tab-pane").forEach((p) => { p.hidden = true; });
-    $("subtitle").textContent = "当前管理员角色没有可访问的模块";
+  let target = resolveTabId(name);
+  if (!target || !TITLES[target]) target = firstAllowedTab();
+  if (!target) {
+    S.tab = "";
+    document.querySelectorAll(".tab-pane").forEach((p) => { p.hidden = p.id !== "pane-no-permission"; });
+    const denied = $("pane-no-permission");
+    if (denied) denied.hidden = false;
+    if ($("noPermTitle")) $("noPermTitle").textContent = "当前管理员角色没有可访问的模块";
+    if ($("noPermDesc")) $("noPermDesc").textContent = "请联系超级管理员为你的管理员角色分配至少一个模块权限，或切换到有权限的账号。";
+    if ($("subtitle")) $("subtitle").textContent = "当前管理员角色没有可访问的模块";
+    if (window.renderWorkspaceNav) window.renderWorkspaceNav("", { denied: true });
+    if (window.updateNavGroups) window.updateNavGroups();
     return;
   }
-  S.tab = name;
-  rememberTab(name);
-  if (window.rememberRecentTab) window.rememberRecentTab(name);
-  if (S.tunnelTimer) { clearInterval(S.tunnelTimer); S.tunnelTimer = null; }
-  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-  if (window.expandNavGroupOf) window.expandNavGroupOf(name);
-  const activeTab = document.querySelector(`.tab[data-tab="${name}"]`);
-  const tabBar = activeTab && activeTab.closest(".tabs");
-  if (tabBar) {
-    const tabBox = activeTab.getBoundingClientRect();
-    const barBox = tabBar.getBoundingClientRect();
-    if (getComputedStyle(tabBar).flexDirection === "column") {
-      const target = tabBar.scrollTop + tabBox.top - barBox.top - 46;
-      tabBar.scrollTop = Math.max(0, target);
-    } else {
-      const target = tabBar.scrollLeft + tabBox.left - barBox.left - (barBox.width - tabBox.width) / 2;
-      tabBar.scrollLeft = Math.max(0, target);
-    }
+  if (!tabAllowed(target)) {
+    rememberTab(target, opts);
+    if (window.stopPerfPage) window.stopPerfPage();
+    if (window.stopDownloadsPage) window.stopDownloadsPage();
+    showPermissionDenied(target);
+    return;
   }
+  S.tab = target;
+  rememberTab(target, opts);
+  if (window.rememberRecentTab) window.rememberRecentTab(target);
+  if (window.rememberWorkspaceTab) window.rememberWorkspaceTab(target);
+  if (S.tunnelTimer) { clearInterval(S.tunnelTimer); S.tunnelTimer = null; }
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === target));
+  if (window.expandNavGroupOf) window.expandNavGroupOf(target);
   closeNav();
   if (window.stopPerfPage) window.stopPerfPage();
   if (window.stopDownloadsPage) window.stopDownloadsPage();
-  document.querySelectorAll(".tab-pane").forEach((p) => { p.hidden = p.id !== "pane-" + name; });
-  const t = TITLES[name] || ["", ""];
+  document.querySelectorAll(".tab-pane").forEach((p) => { p.hidden = p.id !== "pane-" + target; });
+  const t = TITLES[target] || ["", ""];
   $("subtitle").textContent = t[0];
-  setPageCrumb(name);
-  applyPagePresentation(name);
+  setPageCrumb(target);
+  if (window.renderWorkspaceNav) window.renderWorkspaceNav(target);
+  if (window.updateNavGroups) window.updateNavGroups();
+  applyPagePresentation(target);
   const navToggle = $("navToggle");
-  if (navToggle) navToggle.title = `当前页面：${t[1]} · 打开页面导航`;
-  ensureGuideDetails(name);
+  if (navToggle) navToggle.title = `当前页面：${t[1]} · 打开工作区导航`;
+  ensureGuideDetails(target);
   if (S.tunnelTimer) { clearInterval(S.tunnelTimer); S.tunnelTimer = 0; }
-  if (name === "network") {
+  if (target === "network") {
     S.tunnelTimer = setInterval(() => {
       if (!document.hidden && S.tab === "network") loadTunnelStatus().catch(() => {});
     }, 5000);
@@ -1433,6 +1475,11 @@ async function switchTab(name) {
 
 async function refreshCurrent() {
   if (!signedIn()) { showLogin(); return { ok: false, error: "未登录" }; }
+  if (!S.tab) return { ok: false, error: "当前管理员角色没有可访问的模块" };
+  if (!tabAllowed(S.tab)) {
+    showPermissionDenied(S.tab);
+    return { ok: false, error: "没有访问该页面的权限" };
+  }
   const activeTab = S.tab;
   clearPageError(activeTab);
   showPageLoading(activeTab, true);
@@ -1485,6 +1532,15 @@ async function refreshCurrent() {
   } finally {
     showPageLoading(activeTab, false);
   }
+}
+
+/* 无权限页上的返回按钮：回到当前管理员有权限的首个页面 */
+const _noPermBack = $("noPermBack");
+if (_noPermBack) {
+  _noPermBack.addEventListener("click", () => {
+    const target = firstAllowedTab();
+    if (target) switchTab(target, { replaceHistory: true });
+  });
 }
 
 /* 兼容桥：模块内的对外函数挂回 window，还没模块化的经典脚本继续按老名字调用 */
