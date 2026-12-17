@@ -1505,13 +1505,13 @@ async def _execute_announcement_delete(user, target_id, payload, fresh, preview)
 
 async def _preview_share_delete_admin(user, target_id, payload):
     return await _preview_admin_delete_generic(
-        user, target_id, payload, module="shares", table="conversation_shares",
+        user, target_id, payload, module="conv_shares", table="conversation_shares",
         title="对话分享", name_col="title")
 
 
 async def _execute_share_delete_admin(user, target_id, payload, fresh, preview):
     return await _execute_admin_delete_generic(
-        user, target_id, payload, module="shares", table="conversation_shares", title="对话分享")
+        user, target_id, payload, module="conv_shares", table="conversation_shares", title="对话分享")
 
 
 async def _preview_moderation_word_delete(user, target_id, payload):
@@ -1537,7 +1537,7 @@ async def _preview_tool_delete(user, target_id, payload):
 
 
 async def _execute_tool_delete(user, target_id, payload, fresh, preview):
-    await _require_admin(user, "tools")
+    await _require_admin(user, "agents")
     rid = int(target_id)
     from . import custom_tools
     if not await custom_tools.remove(rid):
@@ -1790,7 +1790,7 @@ async def _execute_agent_skill_reject(user, target_id, payload, fresh, preview):
 
 
 async def _preview_download_delete(user, target_id, payload):
-    await _require_admin(user, "downloads")
+    await _require_admin(user, "models")
     tid = target_id.strip()
     from . import downloader
     task = downloader.get(tid)
@@ -1814,7 +1814,7 @@ async def _preview_download_delete(user, target_id, payload):
 
 
 async def _execute_download_delete(user, target_id, payload, fresh, preview):
-    await _require_admin(user, "downloads")
+    await _require_admin(user, "models")
     tid = target_id.strip()
     from . import downloader
     if not downloader.remove(tid):
@@ -1822,9 +1822,146 @@ async def _execute_download_delete(user, target_id, payload, fresh, preview):
     return {"ok": True, "deleted": "download_task", "id": tid}
 
 
+async def _preview_market_install(user, target_id, payload):
+    await _require_admin(user, "plugins")
+    slug = target_id.strip()
+    kind = str(payload.get("type") or "").strip()
+    from . import marketplace
+    item = await run_in_threadpool(marketplace.find_item, slug, kind)
+    if not item:
+        raise APIError(404, "市场里没有这个扩展", DANGER_TARGET_MISSING)
+    installed = await run_in_threadpool(marketplace.installed_list)
+    prev = [x for x in installed if x.get("slug") == item["slug"]]
+    scope = [f"安装扩展「{item['name']}」（{item['type']} / v{item.get('version', '')}）",
+             f"来源：{item.get('_registry') or 'featured'} / {(item.get('source') or {}).get('kind', '')}",
+             "安装后为待审批状态，不会自动启用，但会下载并写入本地扩展文件"]
+    if prev:
+        scope.append(f"已安装同 slug 扩展 {len(prev)} 项，本次会覆盖原包并重置为待审批")
+    return {
+        "title": "安装扩展",
+        "object_name": item["name"],
+        "impact_count": 1,
+        "impact_scope": scope,
+        "summary": f"将从扩展市场安装「{item['name']}」并写入本地文件。",
+        "irreversible_consequence": "覆盖安装会替换已安装的扩展包内容；需要重新审批后才能使用。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "安装扩展",
+        "confirm_hint": "请输入「安装扩展」以确认",
+        "object_version": _ver({"slug": item["slug"], "type": item["type"],
+                                "version": item.get("version"), "source": item.get("source"),
+                                "registry": item.get("_registry"),
+                                "installed": [(x.get("type"), x.get("version"), x.get("target_slug"))
+                                              for x in prev]}),
+    }
+
+
+async def _execute_market_install(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "plugins")
+    slug = target_id.strip()
+    kind = str(payload.get("type") or "").strip()
+    from . import marketplace
+    item = await run_in_threadpool(marketplace.find_item, slug, kind)
+    if not item:
+        raise APIError(404, "市场里没有这个扩展", DANGER_TARGET_MISSING)
+    result = await marketplace.install(item)
+    return {**result, "approve_path": "skills" if item["type"] == "skill" else "agents"}
+
+
+async def _preview_market_uninstall(user, target_id, payload):
+    await _require_admin(user, "plugins")
+    slug = target_id.strip()
+    want = str(payload.get("type") or "").strip()
+    from . import marketplace
+    installed = await run_in_threadpool(marketplace.installed_list)
+    candidates = [x for x in installed if x.get("slug") == slug and (not want or x.get("type") == want)]
+    if not candidates:
+        raise APIError(404, "这个扩展还没装过", DANGER_TARGET_MISSING)
+    chosen = candidates[0]
+    scope = [f"卸载扩展「{slug}」（{chosen.get('type')} / {chosen.get('version') or ''}）",
+             f"删除本地安装的 {chosen.get('target_slug')} 与市场安装记录",
+             "卸载后需要重新安装并审批才能恢复"]
+    return {
+        "title": "卸载扩展",
+        "object_name": str(chosen.get("name") or slug),
+        "impact_count": len(candidates),
+        "impact_scope": scope,
+        "summary": f"将卸载扩展「{slug}」并删除本地安装包与记录。",
+        "irreversible_consequence": "本地扩展文件、Agent Skill 或模板及其安装记录会被删除。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "卸载扩展",
+        "confirm_hint": "请输入「卸载扩展」以确认",
+        "object_version": _ver([{k: x.get(k) for k in
+                                 ("slug", "type", "version", "target_slug", "sha256", "status")}
+                                for x in candidates]),
+    }
+
+
+async def _execute_market_uninstall(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "plugins")
+    slug = target_id.strip()
+    want = str(payload.get("type") or "").strip()
+    from . import marketplace
+    kinds = [want] if want else ["skill", "agent"]
+    removed = ""
+    for kind in kinds:
+        try:
+            marketplace.uninstall(slug, kind)
+            removed = kind
+            break
+        except KeyError:
+            continue
+    if not removed:
+        raise APIError(404, "这个扩展还没装过", DANGER_TARGET_MISSING)
+    return {"deleted": slug, "type": removed}
+
+
+async def _preview_market_registry_delete(user, target_id, payload):
+    await _require_admin(user, "plugins")
+    try:
+        rid = int(target_id)
+    except Exception:
+        raise APIError(404, "扩展源不存在", DANGER_TARGET_MISSING)
+    from . import marketplace
+    regs = await run_in_threadpool(marketplace.list_registries)
+    reg = next((x for x in regs if int(x.get("id") or 0) == rid), None)
+    if not reg:
+        raise APIError(404, "扩展源不存在", DANGER_TARGET_MISSING)
+    return {
+        "title": "删除扩展市场源",
+        "object_name": str(reg.get("name") or rid),
+        "impact_count": 1,
+        "impact_scope": [f"删除扩展源「{reg.get('name')}」（{reg.get('kind')} {reg.get('url')}）",
+                         "移除该源缓存；已安装的扩展不受影响"],
+        "summary": f"将删除扩展源「{reg.get('name')}」。",
+        "irreversible_consequence": "扩展源删除后需重新添加才能继续从该源安装扩展。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除扩展源",
+        "confirm_hint": "请输入「删除扩展源」以确认",
+        "object_version": _ver(reg),
+    }
+
+
+async def _execute_market_registry_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "plugins")
+    rid = int(target_id)
+    from . import marketplace
+    marketplace.remove_registry(rid)
+    return {"deleted": rid}
+
+
 OPS: dict[str, OpSpec] = {
+    "admin.market.install": OpSpec(
+        "admin.market.install", "high", "plugins", _preview_market_install, _execute_market_install),
+    "admin.market.uninstall": OpSpec(
+        "admin.market.uninstall", "high", "plugins", _preview_market_uninstall, _execute_market_uninstall),
+    "admin.market.registry.delete": OpSpec(
+        "admin.market.registry.delete", "medium", "plugins",
+        _preview_market_registry_delete, _execute_market_registry_delete),
     "admin.download.delete": OpSpec(
-        "admin.download.delete", "medium", "downloads",
+        "admin.download.delete", "medium", "models",
         _preview_download_delete, _execute_download_delete),
     "admin.agent_skill.delete": OpSpec(
         "admin.agent_skill.delete", "medium", "skills",
@@ -1844,7 +1981,7 @@ OPS: dict[str, OpSpec] = {
         "admin.announcement.delete", "medium", "announcements",
         _preview_announcement_delete, _execute_announcement_delete),
     "admin.share.delete": OpSpec(
-        "admin.share.delete", "medium", "shares", _preview_share_delete_admin, _execute_share_delete_admin),
+        "admin.share.delete", "medium", "conv_shares", _preview_share_delete_admin, _execute_share_delete_admin),
     "admin.moderation.word.delete": OpSpec(
         "admin.moderation.word.delete", "medium", "moderation",
         _preview_moderation_word_delete, _execute_moderation_word_delete),

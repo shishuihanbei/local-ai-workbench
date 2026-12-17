@@ -2,6 +2,7 @@
 /* 安装只把包落到「待审批」，权限仍在技能管理页 / 智能体管理页授予。 */
 import { api } from "../shared/api.js";
 import { $, confirmInline, esc, uiToast } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 const TYPE_LABEL = { skill: "技能", agent: "智能体模板" };
 const KIND_LABEL = { inline: "内联", github: "GitHub", url: "直链" };
@@ -173,20 +174,24 @@ async function installMarketItem(slug, type) {
   const btn = document.querySelector(`[data-market-install="${slug}"]`);
   if (btn) { btn.disabled = true; btn.textContent = "安装中…"; }
   try {
-    const res = await api("/api/admin/marketplace/install", { method: "POST", body: { slug, type } });
+    const res = await confirmDanger({
+      operation: "admin.market.install", target_id: String(slug), payload: { type },
+    });
+    if (!res.confirmed) return;
+    const result = res.result || {};
     await loadMarketplacePage();
-    const warns = (res.warnings || []).length ? `；有 ${res.warnings.length} 条提醒，去审批页看` : "";
-    uiToast(`已装好 ${slug}，当前状态「待审批」，去 ${res.approve_path === "skills" ? "技能" : "智能体"} 页授权${warns}`);
+    const warns = (result.warnings || []).length ? `；有 ${result.warnings.length} 条提醒，去审批页看` : "";
+    uiToast(`已装好 ${slug}，当前状态「待审批」，去 ${result.approve_path === "skills" ? "技能" : "智能体"} 页授权${warns}`);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = "安装"; }
   }
 }
 
 async function removeMarketItem(slug, type) {
-  const ok = await confirmInline(`卸载 ${slug}？本地包记录会一起删掉。`, "卸载");
-  if (!ok) return;
-  await api(`/api/admin/marketplace/installed/${encodeURIComponent(slug)}?type=${encodeURIComponent(type)}`,
-    { method: "DELETE" });
+  const res = await confirmDanger({
+    operation: "admin.market.uninstall", target_id: String(slug), payload: { type },
+  });
+  if (!res.confirmed) return;
   await loadMarketplacePage();
   uiToast(`已卸载 ${slug}`);
 }
@@ -277,13 +282,12 @@ document.addEventListener("click", (ev) => {
 
   const del = t.closest("[data-market-reg-del]");
   if (del) {
-    confirmInline("删除这个源？已安装的扩展不受影响。", "删除源").then((ok) => {
-      if (!ok) return;
-      api(`/api/admin/marketplace/registries/${del.dataset.marketRegDel}`, { method: "DELETE" })
-        .then(() => loadMarketplacePage())
-        .then(() => uiToast("源已删除"))
-        .catch((e) => uiToast(e.message, "bad"));
-    });
+    confirmDanger({
+      operation: "admin.market.registry.delete", target_id: String(del.dataset.marketRegDel),
+    }).then((res) => {
+      if (!res.confirmed) return;
+      return loadMarketplacePage().then(() => uiToast("源已删除"));
+    }).catch((e) => uiToast(e.message, "bad"));
   }
 
   const approve = t.closest("[data-market-approve]");
