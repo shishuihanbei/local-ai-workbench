@@ -885,7 +885,6 @@ document.addEventListener("click", (ev) => {
       if (MCP_SELECTED === id) blankMcpForm();
       return loadMcpServers();
     }).catch((e) => uiToast(e.message, "bad"));
-    });
     return;
   }
   const tryBtn = ev.target.closest("[data-mcp-try]");

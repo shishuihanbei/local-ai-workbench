@@ -1275,7 +1275,10 @@ async def _preview_db_query_write(user: dict, target_id: str, payload: dict) -> 
     if ";" in sql.rstrip(";"):
         raise APIError(400, "一次只执行一条 SQL；请删掉多余的分号后再试", DANGER_TARGET_MISSING)
     tables = await run_in_threadpool(dba.list_tables, conn_id)
-    schema_sig = [{"name": t.get("name"), "kind": t.get("kind"), "rows": t.get("rows")}
+    # danger_operations / audit_logs 会被预览与审计自身写入，不能纳入版本快照
+    volatile = {"danger_operations", "audit_logs"}
+    schema_sig = [{"name": t.get("name"), "kind": t.get("kind"),
+                   "rows": None if t.get("name") in volatile else t.get("rows")}
                   for t in tables]
     return {
         "title": "执行写 SQL",

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 
-from tests.conftest import auth
+from tests.conftest import auth, run_danger
 
 
 def _create_group(client, token, name="测试组"):
@@ -78,6 +78,10 @@ def test_daily_token_quota_blocks_chat(client, admin_token):
                f"VALUES('pytest-quota',{uid},5,strftime('%s','now'))",
         "allow_write": True,
     })
+    assert r.status_code == 409, r.text
+    r = run_danger(client, auth(admin_token), "admin.database.query.write", "local", {
+        "sql": f"INSERT INTO requests(trace_id,user_id,total_tokens,created_at) "
+               f"VALUES('pytest-quota',{uid},5,strftime('%s','now'))"})
     assert r.status_code == 200, r.text
 
     login = client.post("/api/auth/login", json={
