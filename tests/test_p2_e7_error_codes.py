@@ -146,8 +146,8 @@ def test_kb_codes(client, admin_token):
     assert r.json()["code"] == errors.KB_DOC_NOT_FOUND
 
     r = client.post("/api/kb/rechunk", headers=auth(admin_token), json={})
-    assert r.status_code == 400, r.text
-    assert r.json()["code"] == errors.CONFIRM_REQUIRED
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == errors.DANGER_CONFIRMATION_REQUIRED
 
     r = client.post("/api/kb/restore", headers=auth(admin_token),
                     files={"file": ("kb.txt", io.BytesIO(b"{}"), "text/plain")})
