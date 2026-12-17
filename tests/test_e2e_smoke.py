@@ -23,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -651,7 +652,8 @@ def test_console_login_and_save_branding(browser, e2e_server):
         page.click("#loginBtn")
         page.wait_for_selector("#loginWrap", state="hidden", timeout=20000)
         _dismiss_onboarding(page)
-        page.click("[data-tab='org']")
+        page.click(".nav-workspace[data-workspace='portal']")
+        page.click("#workspaceSubnav [data-workspace-tab='org']")
         page.wait_for_selector("#brandTagline", state="visible", timeout=15000)
         deadline = time.time() + 15
         while time.time() < deadline and not page.input_value("#brandTagline"):
@@ -686,7 +688,8 @@ def test_console_does_not_request_admin_before_login(browser, e2e_server):
         page.fill("#p", PASSWORD)
         page.click("#loginBtn")
         page.wait_for_selector("#loginWrap", state="hidden", timeout=20000)
-        page.click("[data-tab='tools']")
+        page.click(".nav-workspace[data-workspace='capability']")
+        page.click("#workspaceSubnav [data-workspace-tab='tools']")
 
         deadline = time.time() + 20
         while time.time() < deadline:
@@ -704,6 +707,274 @@ def test_console_does_not_request_admin_before_login(browser, e2e_server):
         else:
             raise AssertionError("登录后工具模板下拉没有可选项")
         assert errors == [], f"控制台有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def _login_console(page, base: str, user: str = ADMIN, password: str = PASSWORD):
+    page.goto(base + "/console/", wait_until="domcontentloaded")
+    page.wait_for_selector("#loginForm", state="visible", timeout=20000)
+    page.fill("#u", user)
+    page.fill("#p", password)
+    page.click("#loginBtn")
+    page.wait_for_selector("#loginWrap", state="hidden", timeout=20000)
+    page.wait_for_selector("#workspaceNav", state="visible", timeout=20000)
+    _dismiss_onboarding(page, timeout=2)
+
+
+def _ui03_shot(page, name: str):
+    out = os.getenv("UI03_EVIDENCE_DIR")
+    if out:
+        Path(out).mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(Path(out) / name), full_page=True)
+
+
+def test_ui03_console_eight_workspaces_navigation_history_alias_search(browser, e2e_server):
+    """T3：8 工作区侧栏、顶部子导航、前进后退、刷新恢复、旧 hash/别名、搜索、面包屑、收起展开。"""
+    ctx, page, errors = _new_page(browser)
+    base = e2e_server["base"]
+    try:
+        _login_console(page, base)
+        assert page.locator("#navGroups .nav-workspace").count() == 8, "侧栏应只有 8 个工作区"
+        labels = page.locator("#navGroups .nav-workspace .nav-workspace-title").all_inner_texts()
+        assert labels == [
+            "运行与诊断", "模型中心", "模型接入与路由", "AI 能力中心",
+            "知识与内容资产", "用户与协作", "门户、安全与接入", "系统运维",
+        ], f"工作区名称/顺序不符：{labels}"
+        assert page.locator("#navSource").is_hidden(), "旧 39 页签源应隐藏，不应再平铺在侧栏"
+        page.wait_for_selector("#workspaceNav", state="visible", timeout=15000)
+        assert page.inner_text("#workspaceNavTitle") == "运行与诊断"
+        assert page.locator("#workspaceSubnav .workspace-tab").count() == 4
+        assert page.get_attribute("#workspaceSubnav .workspace-tab.active", "data-workspace-tab") == "overview"
+        _ui03_shot(page, "ui03-desktop-overview.png")
+
+        # 工作区切换 → 进入该工作区首个/上次页面
+        page.click("#navGroups .nav-workspace[data-workspace='models']")
+        page.wait_for_url("**/console/#models")
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='models'].active", timeout=10000)
+        assert page.inner_text("#workspaceNavTitle") == "模型中心"
+        assert page.locator("#workspaceSubnav .workspace-tab").count() == 4
+        page.click("#workspaceSubnav [data-workspace-tab='downloads']")
+        page.wait_for_url("**/console/#downloads")
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='downloads'].active", timeout=10000)
+        _ui03_shot(page, "ui03-desktop-models-downloads.png")
+
+        # 刷新恢复
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#workspaceNav", state="visible", timeout=20000)
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='downloads'].active", timeout=15000)
+        assert page.url.endswith("/console/#downloads")
+        assert page.inner_text("#workspaceNavTitle") == "模型中心"
+
+        # 浏览器前进/后退
+        page.go_back()
+        page.wait_for_url("**/console/#models")
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='models'].active", timeout=10000)
+        page.go_forward()
+        page.wait_for_url("**/console/#downloads")
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='downloads'].active", timeout=10000)
+
+        # 旧中文别名深链 → 归一化到规范 hash
+        page.goto(base + "/console/#%E6%A8%A1%E5%9E%8B%E4%BB%93%E5%BA%93", wait_until="domcontentloaded")
+        page.wait_for_url("**/console/#models", timeout=20000)
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='models'].active", timeout=15000)
+        assert page.inner_text("#workspaceNavTitle") == "模型中心"
+
+        # 未知 hash → 回退首个有权限页
+        page.goto(base + "/console/#no-such-tab-xyz", wait_until="domcontentloaded")
+        page.wait_for_url("**/console/#overview", timeout=20000)
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='overview'].active", timeout=15000)
+
+        # workspace/tab 路径形式 → 归一化到规范 hash
+        page.goto(base + "/console/#routing/routes", wait_until="domcontentloaded")
+        page.wait_for_url("**/console/#routes", timeout=20000)
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='routes'].active", timeout=15000)
+        assert page.inner_text("#workspaceNavTitle") == "模型接入与路由"
+
+        # 侧栏搜索：只在工作区内展开命中页，点击可直达并清空筛选
+        page.fill("#navSearch", "备份")
+        page.wait_for_selector("#navGroups.nav-filtering", timeout=5000)
+        assert page.locator("#navGroups .workspace-search-hit[data-search-tab='backup']").is_visible()
+        assert not page.locator("#navGroups .workspace-search-hit[data-search-tab='overview']").is_visible()
+        page.click("#navGroups .workspace-search-hit[data-search-tab='backup']")
+        page.wait_for_url("**/console/#backup")
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='backup'].active", timeout=15000)
+        assert page.input_value("#navSearch") == ""
+        assert page.inner_text("#workspaceNavTitle") == "系统运维"
+        assert page.locator("#workspaceSubnav .workspace-tab").count() == 4
+
+        # 面包屑工作区名返回工作区首页；子导航可收起/展开
+        page.click("#workspaceSubnav [data-workspace-tab='audit']")
+        page.wait_for_url("**/console/#audit")
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='audit'].active", timeout=10000)
+        page.click("#crumbGroup")
+        page.wait_for_url("**/console/#backup")
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='backup'].active", timeout=10000)
+        page.click("#workspaceNavToggle")
+        page.wait_for_selector("#workspaceNav.collapsed", timeout=5000)
+        assert page.locator("#workspaceSubnav").is_hidden()
+        assert page.get_attribute("#workspaceNavToggle", "aria-expanded") == "false"
+        page.click("#workspaceNavToggle")
+        page.wait_for_selector("#workspaceNav:not(.collapsed)", timeout=5000)
+        assert page.locator("#workspaceSubnav").is_visible()
+        _ui03_shot(page, "ui03-desktop-ops-backup.png")
+
+        assert errors == [], f"控制台有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def test_ui03_restricted_admin_navigation_and_deeplink_permission(browser, e2e_server):
+    """T3：受限管理员只看到有权限的工作区/页面；直接深链显示需要权限且不加载业务数据；API 仍 403。"""
+    base, headers = e2e_server["base"], e2e_server["api"]
+    suffix = uuid.uuid4().hex[:8]
+    username = f"ui03-restricted-{suffix}"
+    password = "Ui03-pass-2026"
+    r = httpx.post(base + "/api/users/roles", headers=headers,
+                   json={"name": f"UI03 仅概览 {suffix}", "permissions": ["overview"]}, timeout=10)
+    assert r.status_code == 200, f"创建角色失败：{r.status_code} {r.text}"
+    role_id = r.json()["id"]
+    r = httpx.post(base + "/api/users", headers=headers,
+                   json={"username": username, "password": password, "role": "admin", "admin_role_id": role_id},
+                   timeout=10)
+    assert r.status_code == 200, f"创建受限管理员失败：{r.status_code} {r.text}"
+
+    ctx, page, errors = _new_page(browser)
+    forbidden: list[str] = []
+    page.on("response", lambda res: forbidden.append(res.url) if res.status == 403 else None)
+    try:
+        _login_console(page, base, username, password)
+        visible_workspaces = page.locator("#navGroups .nav-workspace:visible .nav-workspace-title").all_inner_texts()
+        assert visible_workspaces == ["运行与诊断"], f"受限管理员侧栏应只剩有权限的工作区：{visible_workspaces}"
+        sub_tabs = page.locator("#workspaceSubnav .workspace-tab").evaluate_all(
+            "els => els.map(el => el.dataset.workspaceTab)")
+        assert sub_tabs == ["overview", "diagnose", "perf"], f"子导航只应显示有权限页：{sub_tabs}"
+
+        backup_requests: list[str] = []
+        page.on("request", lambda req: backup_requests.append(req.url) if "/api/system/backup" in req.url else None)
+        page.goto(base + "/console/#backup", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-no-permission", state="visible", timeout=20000)
+        _dismiss_onboarding(page, timeout=2)
+        assert "#backup" in page.url
+        title = page.inner_text("#noPermTitle")
+        desc = page.inner_text("#noPermDesc")
+        assert "需要权限" in title and "备份与恢复" in title, f"无权限标题不符：{title!r}"
+        assert "backup" in desc and "服务端拒绝" in desc, f"无权限说明应写明权限模块：{desc!r}"
+        page.wait_for_timeout(800)
+        assert backup_requests == [], f"无权限深链不应加载业务数据：{backup_requests}"
+        assert page.locator("#workspaceSubnav .workspace-tab").count() == 0
+        _ui03_shot(page, "ui03-restricted-no-permission.png")
+
+        # 返回可用工作区按钮
+        page.click("#noPermBack")
+        page.wait_for_url("**/console/#overview")
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='overview'].active", timeout=15000)
+        assert page.locator("#pane-no-permission").is_hidden()
+
+        # 后端授权边界不因导航迁移扩大：概览 200，备份 403（Bearer 与 Cookie 入口都走同一权限判定）
+        login = httpx.post(base + "/api/auth/login", json={"username": username, "password": password}, timeout=10)
+        assert login.status_code == 200, login.text
+        rh = {"Authorization": "Bearer " + login.json()["access_token"]}
+        assert httpx.get(base + "/api/admin/overview", headers=rh, timeout=10).status_code == 200
+        denied = httpx.get(base + "/api/system/backup", headers=rh, timeout=10)
+        assert denied.status_code == 403, f"受限管理员访问备份接口应 403：{denied.status_code} {denied.text}"
+
+        assert errors == [], f"控制台有 console 报错：{errors}；403 URLs={forbidden}"
+    finally:
+        ctx.close()
+
+
+def test_ui03_mobile_workspace_drawer_and_subnav(browser, e2e_server):
+    """T3：移动端抽屉显示 8 工作区，工作区子导航横向可用，无页面横向溢出。"""
+    base = e2e_server["base"]
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, locale="zh-CN")
+    page = ctx.new_page()
+    errors: list[str] = []
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        _login_console(page, base)
+        assert page.is_visible("#navToggle"), "移动端应显示打开导航按钮"
+        assert not page.is_visible("#tabs"), "移动端侧栏默认应收起"
+        page.click("#navToggle")
+        page.wait_for_selector("body.nav-open", timeout=5000)
+        assert page.is_visible("#tabs")
+        assert page.locator("#navGroups .nav-workspace").count() == 8
+        box = page.locator("#tabs").bounding_box()
+        assert box and box["width"] <= 390, f"抽屉宽度超过视口：{box}"
+        _ui03_shot(page, "ui03-mobile-drawer.png")
+
+        page.click("#navGroups .nav-workspace[data-workspace='capability']")
+        page.wait_for_url("**/console/#agents")
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='agents'].active", timeout=15000)
+        page.wait_for_selector("body:not(.nav-open)", timeout=5000)
+        assert page.inner_text("#workspaceNavTitle") == "AI 能力中心"
+        assert page.locator("#workspaceSubnav .workspace-tab").count() == 7
+        metrics = page.evaluate(
+            "() => { const sub = document.querySelector('#workspaceSubnav');"
+            " const r = sub.getBoundingClientRect();"
+            " return { scrollW: sub.scrollWidth, clientW: sub.clientWidth,"
+            " docW: document.documentElement.scrollWidth, winW: window.innerWidth,"
+            " left: r.left, right: r.right }; }"
+        )
+        assert metrics["docW"] <= metrics["winW"] + 2, f"移动端页面横向溢出：{metrics}"
+        assert metrics["left"] >= -1 and metrics["right"] <= metrics["winW"] + 1, f"子导航超出视口：{metrics}"
+        assert metrics["scrollW"] > metrics["clientW"], f"移动端子导航应可横向滚动：{metrics}"
+        page.click("#workspaceSubnav [data-workspace-tab='market']")
+        page.wait_for_url("**/console/#market")
+        page.wait_for_selector("#workspaceSubnav [data-workspace-tab='market'].active", timeout=10000)
+        page.click("#workspaceNavToggle")
+        page.wait_for_selector("#workspaceNav.collapsed", timeout=5000)
+        assert page.locator("#workspaceSubnav").is_hidden()
+        _ui03_shot(page, "ui03-mobile-capability.png")
+
+        assert errors == [], f"移动端控制台有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def test_ui03_all_39_pages_open_within_eight_workspaces(browser, e2e_server):
+    """T3：管理员的 39 个页面都能通过所属工作区子导航打开，归属唯一、路由正确、页面数据区可见。"""
+    base = e2e_server["base"]
+    expected = [
+        ("observe", ["overview", "requests", "diagnose", "perf"]),
+        ("models", ["models", "downloads", "deploy", "cluster"]),
+        ("routing", ["providers", "routes", "smart"]),
+        ("capability", ["agents", "skills", "tools", "presets", "prompts", "market", "plugins"]),
+        ("knowledge", ["kb", "library", "memory", "parsing"]),
+        ("people", ["users", "partners", "squads", "announcements", "tickets", "conv-shares"]),
+        ("portal", ["org", "front", "moderation", "auth", "api", "network", "websearch"]),
+        ("ops", ["backup", "audit", "database", "share"]),
+    ]
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_console(page, base)
+        opened: list[str] = []
+        def dismiss_if_wizard():
+            if page.locator("#obWizardModal.open").count():
+                _dismiss_onboarding(page, timeout=3)
+        for key, tabs in expected:
+            dismiss_if_wizard()
+            page.click(f"#navGroups .nav-workspace[data-workspace='{key}']")
+            page.wait_for_selector(f"#workspaceNav[data-workspace='{key}']", timeout=10000)
+            sub = page.locator("#workspaceSubnav .workspace-tab").evaluate_all(
+                "els => els.map(el => el.dataset.workspaceTab)")
+            assert sub == tabs, f"{key} 子导航页签不符：{sub}"
+            for tab in tabs:
+                dismiss_if_wizard()
+                page.click(f"#workspaceSubnav [data-workspace-tab='{tab}']")
+                page.wait_for_url(f"**/console/#{tab}", timeout=15000)
+                page.wait_for_selector(f"#pane-{tab}:not([hidden])", state="visible", timeout=20000)
+                active = page.locator("#workspaceSubnav .workspace-tab.active")
+                assert active.count() == 1
+                assert active.get_attribute("data-workspace-tab") == tab
+                assert page.locator("#workspaceNav").get_attribute("data-workspace") == key
+                assert page.inner_text("#crumbName").strip() == active.inner_text().strip()
+                visible_panes = page.locator("main .tab-pane:visible").count()
+                assert visible_panes == 1, f"{tab} 可见页面数量异常：{visible_panes}"
+                opened.append(tab)
+        assert len(opened) == len(set(opened)) == 39
+        assert errors == [], f"39 页巡检有 console 报错：{errors}"
     finally:
         ctx.close()
 
