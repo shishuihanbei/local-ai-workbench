@@ -15,6 +15,7 @@ from ..db import audit, execute, fetch_all, fetch_one
 from ..security import (SESSION_COOKIE, admin_permissions, admin_user, current_user, session_user,
                         user_from_any_token)
 from ..services import collab
+from .danger import reject_legacy_danger
 
 admin_router = APIRouter(prefix="/api/admin", tags=["collab-admin"])
 router = APIRouter(prefix="/api", tags=["collab"])
@@ -203,7 +204,8 @@ async def patch_agent(aid: int, body: AgentPatch, user: dict = Depends(admin_use
 
 
 @admin_router.delete("/agents/{aid}")
-async def delete_agent(aid: int, user: dict = Depends(admin_user)):
+async def delete_agent(aid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.agent.delete")
     row = await fetch_one("SELECT name FROM agents WHERE id=?", (aid,))
     if not row:
         raise error(404, "智能体不存在", AGENT_NOT_FOUND)
@@ -283,7 +285,8 @@ async def patch_squad(sid: int, body: SquadPatch, user: dict = Depends(admin_use
 
 
 @admin_router.delete("/squads/{sid}")
-async def delete_squad(sid: int, user: dict = Depends(admin_user)):
+async def delete_squad(sid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.squad.delete")
     row = await fetch_one("SELECT name FROM squads WHERE id=?", (sid,))
     if not row:
         raise error(404, "小队不存在", SQUAD_NOT_FOUND)
@@ -401,7 +404,8 @@ async def patch_announcement(aid: int, body: AnnouncementPatch, user: dict = Dep
 
 
 @admin_router.delete("/announcements/{aid}")
-async def delete_announcement(aid: int, user: dict = Depends(admin_user)):
+async def delete_announcement(aid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.announcement.delete")
     row = await fetch_one("SELECT title FROM announcements WHERE id=?", (aid,))
     if not row:
         raise error(404, "公告不存在", NOTICE_NOT_FOUND)
@@ -498,7 +502,8 @@ async def admin_shares(limit: int = Query(100, ge=1, le=300), user: dict = Depen
 
 
 @admin_router.delete("/shares/{share_id}")
-async def admin_delete_share(share_id: int, user: dict = Depends(admin_user)):
+async def admin_delete_share(share_id: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.share.delete")
     row = await fetch_one("SELECT title FROM conversation_shares WHERE id=?", (share_id,))
     if not row:
         raise error(404, "分享不存在", SHARE_NOT_FOUND)

@@ -507,9 +507,8 @@ async function toggleSkillAdmin(id, enabled) {
 }
 
 async function deleteSkillAdmin(id) {
-  const item = (S.skillAdmin || []).find((x) => x.row_id === Number(id));
-  if (!(await confirmInline(`删除技能「${(item && item.name) || id}」？删除后用户端立即不可见。`, "删除"))) return;
-  await api(`/api/admin/skills/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.skill.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   uiToast("技能已删除");
   await loadSkillsAdmin();
 }

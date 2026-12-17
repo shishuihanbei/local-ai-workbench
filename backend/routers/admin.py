@@ -23,7 +23,7 @@ from ..security import admin_user
 from ..services import (assist, branding, custom_tools, diagnose_bundle as diagnose_bundle_service,
                         image_gen, mcp_client, mcp_store, mcp_tools, moderation, presets,
                         secrets_store, skills, smart_routing, upstream)
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger, require_confirmed_session
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -1202,7 +1202,8 @@ async def patch_skill(sid: int, body: SkillPatch, user: dict = Depends(admin_use
 
 
 @router.delete("/skills/{sid}")
-async def delete_skill(sid: int, user: dict = Depends(admin_user)):
+async def delete_skill(sid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.skill.delete")
     row = await fetch_one("SELECT name FROM custom_skills WHERE id=?", (sid,))
     if not row:
         raise error(404, "自定义技能不存在", SKILL_NOT_FOUND)
@@ -1432,7 +1433,8 @@ async def patch_moderation_word(wid: int, body: WordPatch, user: dict = Depends(
 
 
 @router.delete("/moderation/words/{wid}")
-async def delete_moderation_word(wid: int, user: dict = Depends(admin_user)):
+async def delete_moderation_word(wid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.moderation.word.delete")
     row = await fetch_one("SELECT word FROM sensitive_words WHERE id=?", (wid,))
     if not row:
         raise error(404, "敏感词不存在", SENSITIVE_WORD_NOT_FOUND)
@@ -1443,7 +1445,8 @@ async def delete_moderation_word(wid: int, user: dict = Depends(admin_user)):
 
 
 @router.delete("/moderation/hits")
-async def clear_moderation_hits(user: dict = Depends(admin_user)):
+async def clear_moderation_hits(request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.moderation.hits.clear")
     row = await fetch_one("SELECT COUNT(*) c FROM moderation_hits") or {}
     await execute("DELETE FROM moderation_hits")
     await audit(user, "moderation.hits.clear", "", f"deleted={row.get('c', 0)}")
@@ -1602,7 +1605,8 @@ async def patch_tool(tid: int, body: ToolPatch, user: dict = Depends(admin_user)
 
 
 @router.delete("/tools/{tid}")
-async def delete_tool(tid: int, user: dict = Depends(admin_user)):
+async def delete_tool(tid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.tool.delete")
     row = await custom_tools.get_row(tid)
     if not row:
         raise error(404, "工具不存在", TOOL_NOT_FOUND)
@@ -1676,7 +1680,8 @@ async def patch_mcp(sid: int, body: McpPatch, user: dict = Depends(admin_user)):
 
 
 @router.delete("/mcp/{sid}")
-async def delete_mcp(sid: int, user: dict = Depends(admin_user)):
+async def delete_mcp(sid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.mcp.delete")
     row = await mcp_store.get_row(sid)
     if not row:
         raise error(404, "MCP 服务器不存在", MCP_SERVER_NOT_FOUND)

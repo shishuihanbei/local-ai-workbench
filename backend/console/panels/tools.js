@@ -556,9 +556,8 @@ async function toggleTool(id, enabled) {
 }
 
 async function deleteTool(id) {
-  const ok = await confirmInline("删除后要重新配一遍，确定删？", "删除工具");
-  if (!ok) return;
-  await api(`/api/admin/tools/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.tool.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   uiToast("已删除");
   TOOL_SELECTED = 0;
   await loadToolsAdmin();
@@ -836,9 +835,8 @@ async function callMcpTool(tool) {
 
 async function deleteMcpServer() {
   if (!MCP_SELECTED) return;
-  const ok = await confirmInline("删除后这个服务器的工具会从对话里消失，确定删？", "删除服务器");
-  if (!ok) return;
-  await api(`/api/admin/mcp/${MCP_SELECTED}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.mcp.delete", target_id: String(MCP_SELECTED) });
+  if (!res.confirmed) return;
   uiToast("已删除");
   blankMcpForm();
   await loadMcpServers();
@@ -882,11 +880,11 @@ document.addEventListener("click", (ev) => {
   const del = ev.target.closest("[data-mcp-del]");
   if (del) {
     const id = Number(del.dataset.mcpDel);
-    confirmInline("删除后这个服务器的工具会从对话里消失，确定删？", "删除服务器").then((ok) => {
-      if (!ok) return;
-      api(`/api/admin/mcp/${id}`, { method: "DELETE" })
-        .then(() => { if (MCP_SELECTED === id) blankMcpForm(); return loadMcpServers(); })
-        .catch((e) => uiToast(e.message, "bad"));
+    confirmDanger({ operation: "admin.mcp.delete", target_id: String(id) }).then((res) => {
+      if (!res.confirmed) return;
+      if (MCP_SELECTED === id) blankMcpForm();
+      return loadMcpServers();
+    }).catch((e) => uiToast(e.message, "bad"));
     });
     return;
   }

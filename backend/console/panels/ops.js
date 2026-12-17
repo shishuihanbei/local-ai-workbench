@@ -340,8 +340,8 @@ async function saveAgent() {
 }
 
 async function deleteAgent(id) {
-  if (!(await confirmInline(`删除智能体 #${id}？已绑定的小队会同时解除。`, "删除"))) return;
-  await api(`/api/admin/agents/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.agent.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   uiToast("智能体已删除");
   await loadAgentsPage();
 }
@@ -456,8 +456,8 @@ async function toggleAnnouncement(id, enabled) {
 }
 
 async function deleteAnnouncement(id) {
-  if (!(await confirmInline("删除这条公告？删除后用户端立即消失。", "删除"))) return;
-  await api(`/api/admin/announcements/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.announcement.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   uiToast("公告已删除");
   await loadAnnouncementsPage();
 }
@@ -546,8 +546,8 @@ document.addEventListener("click", async (ev) => {
   if (squadOpen) { await openSquad(squadOpen.dataset.squadOpen); return; }
   const squadDel = ev.target.closest("[data-squad-del]");
   if (squadDel) {
-    if (await confirmInline("删除这个小队？成员关系和共享记录会一并删除。", "删除")) {
-      await api(`/api/admin/squads/${squadDel.dataset.squadDel}`, { method: "DELETE" });
+    const res = await confirmDanger({ operation: "admin.squad.delete", target_id: String(squadDel.dataset.squadDel) });
+    if (res.confirmed) {
       uiToast("小队已删除");
       await loadSquadsPage();
       $("squadDetail").hidden = true;
@@ -572,8 +572,8 @@ document.addEventListener("click", async (ev) => {
   if (ticketRow) { await openTicket(ticketRow.dataset.ticketOpen); return; }
   const shareDel = ev.target.closest("[data-share-del]");
   if (shareDel) {
-    if (await confirmInline("撤销这个分享？链接会立即失效。", "撤销")) {
-      await api(`/api/admin/shares/${shareDel.dataset.shareDel}`, { method: "DELETE" });
+    const res = await confirmDanger({ operation: "admin.share.delete", target_id: String(shareDel.dataset.shareDel) });
+    if (res.confirmed) {
       uiToast("分享已撤销");
       await loadConvSharesPage();
     }

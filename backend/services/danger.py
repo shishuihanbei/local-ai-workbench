@@ -1469,7 +1469,177 @@ async def _execute_db_migrate_overwrite(user, target_id, payload, fresh, preview
     return result
 
 
+async def _preview_agent_delete(user, target_id, payload):
+    return await _preview_admin_delete_generic(
+        user, target_id, payload, module="agents", table="agents", title="智能体", name_col="name")
+
+
+async def _execute_agent_delete(user, target_id, payload, fresh, preview):
+    return await _execute_admin_delete_generic(
+        user, target_id, payload, module="agents", table="agents", title="智能体")
+
+
+async def _preview_squad_delete(user, target_id, payload):
+    return await _preview_admin_delete_generic(
+        user, target_id, payload, module="squads", table="squads", title="小队", name_col="name")
+
+
+async def _execute_squad_delete(user, target_id, payload, fresh, preview):
+    return await _execute_admin_delete_generic(
+        user, target_id, payload, module="squads", table="squads", title="小队")
+
+
+async def _preview_announcement_delete(user, target_id, payload):
+    return await _preview_admin_delete_generic(
+        user, target_id, payload, module="announcements", table="announcements",
+        title="公告", name_col="title")
+
+
+async def _execute_announcement_delete(user, target_id, payload, fresh, preview):
+    return await _execute_admin_delete_generic(
+        user, target_id, payload, module="announcements", table="announcements", title="公告")
+
+
+async def _preview_share_delete_admin(user, target_id, payload):
+    return await _preview_admin_delete_generic(
+        user, target_id, payload, module="shares", table="conversation_shares",
+        title="对话分享", name_col="title")
+
+
+async def _execute_share_delete_admin(user, target_id, payload, fresh, preview):
+    return await _execute_admin_delete_generic(
+        user, target_id, payload, module="shares", table="conversation_shares", title="对话分享")
+
+
+async def _preview_moderation_word_delete(user, target_id, payload):
+    return await _preview_admin_delete_generic(
+        user, target_id, payload, module="moderation", table="sensitive_words",
+        title="敏感词", name_col="word")
+
+
+async def _execute_moderation_word_delete(user, target_id, payload, fresh, preview):
+    res = await _execute_admin_delete_generic(
+        user, target_id, payload, module="moderation", table="sensitive_words", title="敏感词")
+    try:
+        from . import moderation
+        moderation.invalidate()
+    except Exception:
+        pass
+    return res
+
+
+async def _preview_tool_delete(user, target_id, payload):
+    return await _preview_admin_delete_generic(
+        user, target_id, payload, module="tools", table="custom_tools", title="自定义工具", name_col="name")
+
+
+async def _execute_tool_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "tools")
+    rid = int(target_id)
+    from . import custom_tools
+    if not await custom_tools.remove(rid):
+        raise APIError(404, "工具不存在", DANGER_TARGET_MISSING)
+    return {"ok": True, "deleted": "custom_tools", "id": rid}
+
+
+async def _preview_mcp_delete(user, target_id, payload):
+    return await _preview_admin_delete_generic(
+        user, target_id, payload, module="mcp", table="mcp_servers", title="MCP 服务器", name_col="name")
+
+
+async def _execute_mcp_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "mcp")
+    rid = int(target_id)
+    from . import mcp_store
+    if not await mcp_store.remove(rid):
+        raise APIError(404, "MCP 服务器不存在", DANGER_TARGET_MISSING)
+    return {"ok": True, "deleted": "mcp_servers", "id": rid}
+
+
+async def _preview_admin_clear_hits(user, target_id, payload):
+    await _require_admin(user, "moderation")
+    count = int((await fetch_one("SELECT COUNT(*) c FROM moderation_hits") or {}).get("c") or 0)
+    return {
+        "title": "清空内容安全命中记录",
+        "object_name": "全部命中记录",
+        "impact_count": count,
+        "impact_scope": [f"永久清空 {count} 条内容安全命中记录", "清空后无法恢复"],
+        "summary": f"将永久清空全部 {count} 条内容安全命中记录。",
+        "irreversible_consequence": "命中记录清空后无法恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "清空命中记录",
+        "confirm_hint": "请输入「清空命中记录」以确认",
+        "object_version": _ver({"count": count}),
+    }
+
+
+async def _execute_admin_clear_hits(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "moderation")
+    row = await fetch_one("SELECT COUNT(*) c FROM moderation_hits") or {}
+    await execute("DELETE FROM moderation_hits")
+    return {"ok": True, "deleted": int(row.get("c") or 0)}
+
+
+async def _preview_admin_skill_delete(user, target_id, payload):
+    await _require_admin(user, "skills")
+    try:
+        rid = int(target_id)
+    except Exception:
+        raise APIError(404, "技能不存在", DANGER_TARGET_MISSING)
+    row = await fetch_one("SELECT * FROM custom_skills WHERE id=?", (rid,))
+    if not row:
+        raise APIError(404, "技能不存在", DANGER_TARGET_MISSING)
+    name = str(row.get("name") or rid)
+    return {
+        "title": "删除技能",
+        "object_name": name,
+        "impact_count": 1,
+        "impact_scope": [f"永久删除技能「{name}」", "删除后用户端立即不可见"],
+        "summary": f"将永久删除技能「{name}」。",
+        "irreversible_consequence": "技能删除后无法恢复，需要重新创建或导入。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除技能",
+        "confirm_hint": "请输入「删除技能」以确认",
+        "object_version": _ver(row),
+    }
+
+
+async def _execute_admin_skill_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "skills")
+    rid = int(target_id)
+    await execute("DELETE FROM custom_skills WHERE id=?", (rid,))
+    try:
+        from . import skills as skill_registry
+        skill_registry.reload_custom()
+    except Exception:
+        pass
+    return {"ok": True, "deleted": "custom_skills", "id": rid}
+
+
 OPS: dict[str, OpSpec] = {
+    "admin.agent.delete": OpSpec(
+        "admin.agent.delete", "medium", "agents", _preview_agent_delete, _execute_agent_delete),
+    "admin.squad.delete": OpSpec(
+        "admin.squad.delete", "medium", "squads", _preview_squad_delete, _execute_squad_delete),
+    "admin.announcement.delete": OpSpec(
+        "admin.announcement.delete", "medium", "announcements",
+        _preview_announcement_delete, _execute_announcement_delete),
+    "admin.share.delete": OpSpec(
+        "admin.share.delete", "medium", "shares", _preview_share_delete_admin, _execute_share_delete_admin),
+    "admin.moderation.word.delete": OpSpec(
+        "admin.moderation.word.delete", "medium", "moderation",
+        _preview_moderation_word_delete, _execute_moderation_word_delete),
+    "admin.moderation.hits.clear": OpSpec(
+        "admin.moderation.hits.clear", "medium", "moderation",
+        _preview_admin_clear_hits, _execute_admin_clear_hits),
+    "admin.skill.delete": OpSpec(
+        "admin.skill.delete", "medium", "skills", _preview_admin_skill_delete, _execute_admin_skill_delete),
+    "admin.tool.delete": OpSpec(
+        "admin.tool.delete", "medium", "tools", _preview_tool_delete, _execute_tool_delete),
+    "admin.mcp.delete": OpSpec(
+        "admin.mcp.delete", "medium", "mcp", _preview_mcp_delete, _execute_mcp_delete),
     "workbench.template.delete": OpSpec(
         "workbench.template.delete", "high", "user", _preview_workbench_template, _execute_workbench_template),
     "chat.conversation.delete": OpSpec(

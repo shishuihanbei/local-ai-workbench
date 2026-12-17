@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from tests.conftest import run_danger
+
 
 class _FakeOpenAI(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -109,7 +111,8 @@ def test_moderation_tables_and_word_crud(client, admin_token):
 
     for w in listed:
         r = client.delete(f"/api/admin/moderation/words/{w['id']}", headers=headers)
-        assert r.status_code == 200, r.text
+        assert r.status_code == 409, r.text
+        assert run_danger(client, headers, "admin.moderation.word.delete", w["id"]).status_code == 200
 
 
 def test_chat_input_block_and_hit(client, admin_token, moderation_cfg):

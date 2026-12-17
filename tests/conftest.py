@@ -17,6 +17,17 @@ os.environ["WORKBENCH_PLATFORMS"] = os.path.join(_TEST_DATA, "platforms")
 os.environ["WORKBENCH_MODELS"] = os.path.join(_TEST_DATA, "models")
 
 
+def run_danger(client, headers, operation: str, target_id: str, payload: dict | None = None):
+    pv = client.post("/api/danger/preview", headers=headers, json={
+        "operation": operation, "target_id": str(target_id), "payload": payload or {}})
+    assert pv.status_code == 200, pv.text
+    p = pv.json()
+    confirm = p["confirm_phrase"] if p["confirm_mode"] == "phrase" else "ack"
+    return client.post("/api/danger/execute", headers=headers, json={
+        "preview_id": p["preview_id"], "idempotency_key": "t-" + p["preview_id"][:16],
+        "confirm_text": confirm})
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _isolated_environment():
     """整轮测试共用一个临时目录；开始前确认没指向真实数据，结束后统一回收。"""

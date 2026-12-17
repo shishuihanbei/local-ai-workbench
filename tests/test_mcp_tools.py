@@ -7,6 +7,7 @@ import uuid
 import pytest
 
 from backend.services import mcp_client, mcp_tools
+from tests.conftest import run_danger
 
 
 def auth(token: str) -> dict[str, str]:
@@ -133,7 +134,8 @@ def test_delete_server_cascades_tools(client, admin_token, server):
     h = server["headers"]
     sid = server["sid"]
     client.get(f"/api/admin/mcp/{sid}/tools", headers=h, params={"refresh": "true"})
-    assert client.delete(f"/api/admin/mcp/{sid}", headers=h).status_code == 200
+    assert client.delete(f"/api/admin/mcp/{sid}", headers=h).status_code == 409
+    assert run_danger(client, h, "admin.mcp.delete", sid).status_code == 200
     assert client.get(f"/api/admin/mcp/{sid}/tools", headers=h).status_code == 404
     assert asyncio.run(mcp_tools.list_for(sid)) == []
 

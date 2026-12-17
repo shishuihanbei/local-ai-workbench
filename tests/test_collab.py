@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 
 from backend.db import execute, fetch_all, fetch_one
+from tests.conftest import run_danger
 
 
 def auth(token: str) -> dict[str, str]:
@@ -27,7 +28,8 @@ def test_agent_crud_and_visibility(client, admin_token):
     assert r.status_code == 200, r.text
     mine = client.get("/api/agents", headers=auth(admin_token)).json()["items"]
     assert not any(a["id"] == aid for a in mine)
-    assert client.delete(f"/api/admin/agents/{aid}", headers=auth(admin_token)).status_code == 200
+    assert client.delete(f"/api/admin/agents/{aid}", headers=auth(admin_token)).status_code == 409
+    assert run_danger(client, auth(admin_token), "admin.agent.delete", aid).status_code == 200
 
 
 def test_squad_members_agents_and_conversations(client, admin_token):
@@ -57,7 +59,8 @@ def test_squad_members_agents_and_conversations(client, admin_token):
     assert shared.status_code == 200
     assert any(m["content"] == "共享消息" for m in shared.json()["messages"])
 
-    assert client.delete(f"/api/admin/squads/{sid}", headers=auth(admin_token)).status_code == 200
+    assert client.delete(f"/api/admin/squads/{sid}", headers=auth(admin_token)).status_code == 409
+    assert run_danger(client, auth(admin_token), "admin.squad.delete", sid).status_code == 200
     client.delete(f"/api/admin/agents/{a}", headers=auth(admin_token))
 
 
@@ -74,7 +77,8 @@ def test_announcements_and_partners(client, admin_token):
                         json={"enabled": False}).status_code == 200
     items = client.get("/api/announcements", headers=auth(admin_token)).json()["items"]
     assert not any(a["id"] == aid for a in items)
-    assert client.delete(f"/api/admin/announcements/{aid}", headers=auth(admin_token)).status_code == 200
+    assert client.delete(f"/api/admin/announcements/{aid}", headers=auth(admin_token)).status_code == 409
+    assert run_danger(client, auth(admin_token), "admin.announcement.delete", aid).status_code == 200
 
     partners = client.get("/api/admin/partners", headers=auth(admin_token)).json()["items"]
     assert any(p["username"] == "admin" for p in partners)
@@ -130,7 +134,8 @@ def test_conversation_share_snapshot_and_revoke(client, admin_token):
 
     mine = client.get("/api/shares", headers=auth(admin_token)).json()["items"]
     assert any(s["token"] == share["token"] for s in mine)
-    assert client.delete(f"/api/admin/shares/{share['id']}", headers=auth(admin_token)).status_code == 200
+    assert client.delete(f"/api/admin/shares/{share['id']}", headers=auth(admin_token)).status_code == 409
+    assert run_danger(client, auth(admin_token), "admin.share.delete", share["id"]).status_code == 200
     assert client.get(f"/api/shares/{share['token']}").status_code == 404
 
 

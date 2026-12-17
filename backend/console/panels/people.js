@@ -516,15 +516,14 @@ async function toggleModerationWord(id) {
 }
 
 async function deleteModerationWord(id) {
-  const w = (S.modWords || []).find((x) => String(x.id) === String(id));
-  if (!(await confirmInline(`从词库删除“${w ? w.word : ""}”？`, "确认删除"))) return;
-  await api("/api/admin/moderation/words/" + id, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.moderation.word.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   await loadModerationPage();
 }
 
 async function clearModerationHits() {
-  if (!(await confirmInline("清空全部内容安全命中记录？", "确认清空"))) return;
-  await api("/api/admin/moderation/hits", { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.moderation.hits.clear", target_id: "all" });
+  if (!res.confirmed) return;
   uiToast("命中记录已清空");
   await loadModerationPage();
 }
