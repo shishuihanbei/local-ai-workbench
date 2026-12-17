@@ -575,9 +575,16 @@
       btn.disabled = true;
       btn.textContent = "处理中…";
       try {
-        await api(`/api/chat/conversations/${S.cid}/truncate`, {
-          method: "POST", body: { message_id: mid },
+        const res = await ConfirmDanger.open({
+          operation: "chat.message.truncate",
+          target_id: `${S.cid}:${mid}`,
+          toast: false,
         });
+        if (!res.confirmed) {
+          btn.disabled = false;
+          btn.textContent = "重发";
+          return;
+        }
         let node = row;
         while (node) { const next = node.nextElementSibling; node.remove(); node = next; }
         sendMessage(text, {});

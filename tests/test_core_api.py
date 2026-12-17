@@ -302,9 +302,29 @@ def test_restore_accepts_own_backup(client, admin_token):
     r = client.get("/api/system/backup", headers=auth(admin_token))
     assert r.status_code == 200
     files = {"file": ("backup.zip", r.content, "application/zip")}
-    r2 = client.post("/api/system/restore", headers=auth(admin_token), files=files)
-    assert r2.status_code == 200, r2.text
-    body = r2.json()
+    # 旧恢复接口不允许直接绕过确认流程
+    legacy = client.post("/api/system/restore", headers=auth(admin_token), files=files)
+    assert legacy.status_code == 409, legacy.text
+    assert legacy.json().get("code") == "danger_confirmation_required"
+    # 正确流程：暂存 → 服务端预览 → 确认短语 → 执行
+    files = {"file": ("backup.zip", r.content, "application/zip")}
+    staged = client.post("/api/system/restore/stage", headers=auth(admin_token), files=files)
+    assert staged.status_code == 200, staged.text
+    stage_id = staged.json()["stage_id"]
+    pv = client.post("/api/danger/preview", headers=auth(admin_token),
+                     json={"operation": "system.restore", "target_id": stage_id})
+    assert pv.status_code == 200, pv.text
+    p = pv.json()
+    assert p["confirm_mode"] == "phrase" and p["confirm_phrase"] == "恢复数据"
+    wrong = client.post("/api/danger/execute", headers=auth(admin_token),
+                        json={"preview_id": p["preview_id"], "idempotency_key": "restore-wrong-1",
+                              "confirm_text": "错误短语"})
+    assert wrong.status_code == 400, wrong.text
+    ex = client.post("/api/danger/execute", headers=auth(admin_token),
+                     json={"preview_id": p["preview_id"], "idempotency_key": "restore-ok-1",
+                           "confirm_text": "恢复数据"})
+    assert ex.status_code == 200, ex.text
+    body = ex.json()
     assert body["ok"] is True
     assert body["restart_required"] is True
     # 恢复的是刚导出的同一份数据，服务应继续正常响应

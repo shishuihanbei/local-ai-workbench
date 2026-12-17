@@ -24,6 +24,7 @@ from ..security import (PERMISSION_MODULES, admin_user, client_ip, effective_rol
                         hash_password, password_problem, permission_catalog, permission_groups,
                         revoke_user_sessions)
 from ..services import access, auth_identity
+from .danger import require_confirmed_session
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -376,6 +377,7 @@ async def patch_user(user_id: int, body: PatchBody, request: Request, admin: dic
 
 @router.delete("/{user_id}")
 async def delete_user(user_id: int, request: Request, admin: dict = Depends(admin_user)):
+    require_confirmed_session(request, "admin.user.delete")
     if user_id == admin["id"]:
         raise error(400, "不能删除自己", SELF_OPERATION_DENIED)
     async with write_transaction() as db:
@@ -449,6 +451,7 @@ async def patch_group(gid: int, body: GroupBody, request: Request, admin: dict =
 
 @router.delete("/groups/{gid}")
 async def delete_group(gid: int, request: Request, admin: dict = Depends(admin_user)):
+    require_confirmed_session(request, "admin.group.delete")
     row = await fetch_one("SELECT name FROM user_groups WHERE id=?", (gid,))
     if not row:
         raise error(404, "用户组不存在", USER_GROUP_NOT_FOUND)
@@ -527,6 +530,7 @@ async def patch_role(rid: int, body: RolePatch, request: Request, admin: dict = 
 
 @router.delete("/roles/{rid}")
 async def delete_role(rid: int, request: Request, admin: dict = Depends(admin_user)):
+    require_confirmed_session(request, "admin.role.delete")
     async with write_transaction() as db:
         row = await (await db.execute("SELECT * FROM admin_roles WHERE id=?", (rid,))).fetchone()
         if not row:

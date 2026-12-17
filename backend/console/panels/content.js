@@ -1567,21 +1567,28 @@ async function confirmRestoreBackup() {
   const cancel = $("cancelRestoreBtn");
   btn.disabled = true;
   cancel.disabled = true;
-  btn.textContent = "正在恢复…";
-  $("backupTitle").textContent = "正在恢复数据";
-  $("backupBadge").textContent = "处理中";
-  $("backupBadge").className = "badge warn";
+  btn.textContent = "正在校验备份…";
+  let stageId = "";
   try {
     const fd = new FormData();
     fd.append("file", file);
-    const r = await fetch("/api/system/restore", {
-      method: "POST",
-      headers: token() ? { Authorization: "Bearer " + token() } : {},
-      body: fd,
+    const staged = await api("/api/system/restore/stage", { method: "POST", body: fd });
+    stageId = staged.stage_id;
+    btn.textContent = "等待确认…";
+    const res = await confirmDanger({
+      operation: "system.restore",
+      target_id: stageId,
+      toast: false,
     });
-    if (r.status === 401) { localStorage.removeItem(TOKEN_KEY); showLogin(); throw new Error("未登录"); }
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || "恢复失败");
+    if (!res.confirmed) {
+      try { await api(`/api/system/restore/stage/${stageId}`, { method: "DELETE" }); } catch {}
+      S.pendingRestore = null;
+      btn.hidden = true;
+      cancel.hidden = true;
+      setBackupNotice("已取消恢复，当前数据没有变化。", "info");
+      return;
+    }
+    const d = res.result || {};
     S.pendingRestore = null;
     btn.hidden = true;
     cancel.hidden = true;
@@ -1598,6 +1605,7 @@ async function confirmRestoreBackup() {
     $("backupBadge").textContent = "失败";
     $("backupBadge").className = "badge bad";
     setBackupNotice(`恢复失败：${e.message}`, "bad");
+    if (stageId) { try { await api(`/api/system/restore/stage/${stageId}`, { method: "DELETE" }); } catch {} }
   } finally {
     btn.disabled = false;
     cancel.disabled = false;

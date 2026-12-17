@@ -26,6 +26,7 @@ from ..security import (CSRF_COOKIE, SESSION_COOKIE, admin_user, check_csrf,
                         password_problem, resolve_admin_role_context, revoke_session,
                         revoke_user_sessions, verify_password)
 from ..config import load_config
+from .danger import require_confirmed_session
 from ..services import branding
 from ..services import access, auth_identity, auth_oauth, auth_providers, netinfo, otp
 
@@ -526,6 +527,7 @@ async def my_sessions(user: dict = Depends(current_user)):
 
 @router.post("/sessions/revoke-others")
 async def revoke_other_sessions(request: Request, user: dict = Depends(current_user)):
+    require_confirmed_session(request, "auth.sessions.revoke_others")
     await revoke_user_sessions(user["id"], keep_sid=user["sid"])
     await audit(user, "auth.sessions.revoke_others", ip=client_ip(request))
     return {"ok": True}

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -23,6 +23,7 @@ from ..security import admin_user
 from ..services import (assist, branding, custom_tools, diagnose_bundle as diagnose_bundle_service,
                         image_gen, mcp_client, mcp_store, mcp_tools, moderation, presets,
                         secrets_store, skills, smart_routing, upstream)
+from .danger import require_confirmed_session
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -798,7 +799,10 @@ async def create_provider(body: ProviderBody, user: dict = Depends(admin_user)):
 
 
 @router.patch("/providers/{pid}")
-async def update_provider(pid: int, body: ProviderPatch, user: dict = Depends(admin_user)):
+async def update_provider(pid: int, body: ProviderPatch, request: Request,
+                          user: dict = Depends(admin_user)):
+    if "enabled" in body.model_dump(exclude_none=True) and not body.enabled:
+        require_confirmed_session(request, "admin.provider.disable")
     row = await fetch_one("SELECT * FROM providers WHERE id=?", (pid,))
     if not row:
         raise error(404, "供应商不存在", PROVIDER_NOT_FOUND)
@@ -819,7 +823,8 @@ async def update_provider(pid: int, body: ProviderPatch, user: dict = Depends(ad
 
 
 @router.delete("/providers/{pid}")
-async def delete_provider(pid: int, user: dict = Depends(admin_user)):
+async def delete_provider(pid: int, request: Request, user: dict = Depends(admin_user)):
+    require_confirmed_session(request, "admin.provider.delete")
     await execute("DELETE FROM providers WHERE id=?", (pid,))
     return {"ok": True}
 
@@ -1004,7 +1009,8 @@ async def create_route(body: RouteBody, user: dict = Depends(admin_user)):
 
 
 @router.delete("/routes/{rid}")
-async def delete_route(rid: int, user: dict = Depends(admin_user)):
+async def delete_route(rid: int, request: Request, user: dict = Depends(admin_user)):
+    require_confirmed_session(request, "admin.route.delete")
     await execute("DELETE FROM routes WHERE id=?", (rid,))
     return {"ok": True}
 
