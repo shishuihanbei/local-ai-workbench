@@ -368,15 +368,22 @@ def test_storage_paths_default_to_program_root(client, admin_token, tmp_path):
         platforms = tmp_path / "platforms"
         r = client.put("/api/system/storage", headers=auth(admin_token),
                        json={"models_dir": str(models), "platforms_dir": str(platforms)})
+        assert r.status_code == 409
+        from tests.conftest import run_danger
+        r = run_danger(client, auth(admin_token), "system.storage.update", "storage",
+                       {"models_dir": str(models), "platforms_dir": str(platforms)})
         assert r.status_code == 200, r.text
-        body = r.json()
+        body = r.json().get("result", r.json())
         assert body["models_dir"] == str(models) and models.is_dir()
         assert body["platforms_dir"] == str(platforms) and platforms.is_dir()
         assert body["llama_dir"] == str(platforms / "llama.cpp")
 
-        r = client.put("/api/system/storage", headers=auth(admin_token),
-                       json={"models_dir": "relative/models"})
-        assert r.status_code == 400
+        r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+            "operation": "system.storage.update", "target_id": "storage",
+            "payload": {"models_dir": "relative/models"}})
+        bad = client.put("/api/system/storage", headers=auth(admin_token),
+                         json={"models_dir": "relative/models"})
+        assert bad.status_code == 409
     finally:
         cfg = cfgmod.load_config()
         for key, value in old.items():

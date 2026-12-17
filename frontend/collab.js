@@ -121,6 +121,7 @@
         <div class="collab-row">
           ${S.cid ? `<button class="btn ghost sm" data-share-squad="${s.id}">共享当前对话</button>` : ""}
           <button class="btn ghost sm" data-squad-convs="${s.id}">查看共享对话 (${s.conversation_count || 0})</button>
+          ${S.user && Number(s.owner_id) === Number(S.user.id) ? `<button class="btn ghost sm" data-squad-delete="${s.id}">删除小队</button>` : ""}
         </div>
       </div>`).join("") + `
       <div class="collab-field"><span>新建小队</span><input id="sqNewName" maxlength="60" placeholder="小队名称"></div>
@@ -249,6 +250,14 @@
     }
     const shareSquad = ev.target.closest("[data-share-squad]");
     if (shareSquad) { await shareCurrentToSquad(shareSquad.dataset.shareSquad).catch((e) => toast(e.message)); return; }
+    const squadDel = ev.target.closest("[data-squad-delete]");
+    if (squadDel) {
+      try {
+        const res = await ConfirmDanger.open({ operation: "my.squad.delete", target_id: String(squadDel.dataset.squadDelete), toast: false });
+        if (res.confirmed) { toast("小队已删除"); await openSquadsDialog(); }
+      } catch (e) { toast(e.message); }
+      return;
+    }
     const squadConvs = ev.target.closest("[data-squad-convs]");
     if (squadConvs) { await openSquadConversations(squadConvs.dataset.squadConvs).catch((e) => toast(e.message)); return; }
     const openConv = ev.target.closest("[data-open-squad-conv]");

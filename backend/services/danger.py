@@ -2590,6 +2590,520 @@ async def _execute_platform_cleanup(user, target_id, payload, fresh, preview):
     return result
 
 
+def _tool_service_mod(kind: str):
+    from . import image_gen, video_gen
+    if kind == "img":
+        return image_gen, "image_gen"
+    if kind == "vid":
+        return video_gen, "video_gen"
+    raise APIError(404, "未知的工具服务类型", DANGER_TARGET_MISSING)
+
+
+def _tool_service_rows(kind: str):
+    from ..config import load_config
+    mod, _ = _tool_service_mod(kind)
+    cfg = load_config()
+    raw = cfg.get("image_gen" if kind == "img" else "video_gen") or {}
+    mode = "fixed" if str(raw.get("mode") or "") == "fixed" else "auto"
+    fixed_id = str(raw.get("fixed_id") or "")
+    return mod, mod.services(cfg), mode, fixed_id, cfg
+
+
+async def _preview_tool_service_delete(user, target_id, payload):
+    await _require_admin(user, "deploy")
+    kind = str(payload.get("kind") or "").strip()
+    sid = str(payload.get("service_id") or "").strip()
+    if not kind and ":" in target_id:
+        kind, sid = target_id.split(":", 1)
+    mod, rows, mode, fixed_id, cfg = _tool_service_rows(kind)
+    row = next((r for r in rows if str(r.get("id")) == sid), None)
+    if not row:
+        raise APIError(404, "工具服务不存在或已被删除", DANGER_TARGET_MISSING)
+    if len(rows) <= 1:
+        raise APIError(400, "至少要保留一条服务，不能删除最后一条", DANGER_TARGET_MISSING)
+    label = "生图" if kind == "img" else "视频"
+    name = str(row.get("name") or row.get("provider") or sid)
+    scope = [f"从{label}服务池永久删除「{name}」（{sid}）",
+             f"服务商 {row.get('provider') or '-'}，模型 {row.get('model') or '-'}，地址 {row.get('base_url') or '-'}",
+             f"删除后剩余 {len(rows) - 1} 条服务；配置中的 Key 随该条记录一起移除"]
+    if mode == "fixed" and fixed_id == sid:
+        scope.append("它当前是固定使用的主服务，删除后固定选择会切到剩余服务的第一条")
+    return {
+        "title": f"删除{label}工具服务",
+        "object_name": name,
+        "impact_count": 1,
+        "impact_scope": scope,
+        "summary": f"将从{label}服务池永久删除工具服务「{name}」。",
+        "irreversible_consequence": "删除后该服务的地址、模型和已保存的 API Key 无法恢复，需要重新填写。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除服务",
+        "confirm_hint": "请输入「删除服务」以确认",
+        "object_version": _ver({"kind": kind, "rows": rows, "mode": mode, "fixed_id": fixed_id}),
+    }
+
+
+async def _execute_tool_service_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "deploy")
+    kind = str(payload.get("kind") or "").strip()
+    sid = str(payload.get("service_id") or "").strip()
+    if not kind and ":" in target_id:
+        kind, sid = target_id.split(":", 1)
+    mod, rows, mode, fixed_id, _ = _tool_service_rows(kind)
+    row = next((r for r in rows if str(r.get("id")) == sid), None)
+    if not row:
+        raise APIError(404, "工具服务不存在或已被删除", DANGER_TARGET_MISSING)
+    if len(rows) <= 1:
+        raise APIError(400, "至少要保留一条服务，不能删除最后一条", DANGER_TARGET_MISSING)
+    remaining = [r for r in rows if str(r.get("id")) != sid]
+    saved = mod.save({"services": remaining, "mode": mode, "fixed_id": fixed_id})
+    await db.audit(user, "tool_service.delete", f"{kind}:{sid}",
+                   f"name={row.get('name') or ''} remaining={len(remaining)}")
+    return {"ok": True, "kind": kind, "deleted": sid, "remaining": len(remaining),
+            "config": mod.public(saved)}
+
+
+async def _preview_front_icon_delete(user, target_id, payload):
+    await _require_admin(user, "front")
+    try:
+        iid = int(target_id)
+    except Exception:
+        raise APIError(404, "图标不存在", DANGER_TARGET_MISSING)
+    row = await fetch_one("SELECT id,name,mime,created_at,created_by FROM front_icons WHERE id=?", (iid,))
+    if not row:
+        raise APIError(404, "图标不存在", DANGER_TARGET_MISSING)
+    used = [str(x.get("key")) for x in (await fetch_all(
+        "SELECT key FROM front_features WHERE icon_id=? ORDER BY key", (iid,)))]
+    if used:
+        raise APIError(409, "图标仍被前台功能使用，请先在这些功能里换掉图标再删除：" +
+                       "、".join(used), DANGER_VERSION_CONFLICT)
+    return {
+        "title": "删除自定义前台图标",
+        "object_name": str(row.get("name") or f"#{iid}"),
+        "impact_count": 1,
+        "impact_scope": [f"永久删除图标「{row.get('name') or iid}」（#{iid}，{row.get('mime') or '-'}）",
+                         "图标库记录与内嵌文件数据一起删除，前台功能当前未引用该图标"],
+        "summary": f"将永久删除自定义图标「{row.get('name') or iid}」。",
+        "irreversible_consequence": "图标删除后无法恢复，需要重新上传。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除图标",
+        "confirm_hint": "请输入「删除图标」以确认",
+        "object_version": _ver({"row": row, "used_by": used}),
+    }
+
+
+async def _execute_front_icon_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "front")
+    from . import front_features
+    iid = int(target_id)
+    row = await fetch_one("SELECT id,name FROM front_icons WHERE id=?", (iid,))
+    if not row:
+        raise APIError(404, "图标不存在", DANGER_TARGET_MISSING)
+    used = [str(x.get("key")) for x in (await fetch_all(
+        "SELECT key FROM front_features WHERE icon_id=? ORDER BY key", (iid,)))]
+    if used:
+        raise APIError(409, "图标仍被前台功能使用，请先换掉图标：" + "、".join(used),
+                       DANGER_VERSION_CONFLICT)
+    ok = await front_features.delete_icon(iid)
+    if not ok:
+        raise APIError(404, "图标不存在", DANGER_TARGET_MISSING)
+    await db.audit(user, "front_icons.delete", f"icon:{iid}", str(row.get("name") or ""))
+    return {"ok": True, "id": iid, "icons": (await front_features.catalog())["icons"]}
+
+
+async def _job_for_owner(user, job_id):
+    from . import gen_jobs
+    job = await gen_jobs.get(job_id)
+    if not job or await gen_jobs.owner(job_id) != int(user["id"]):
+        raise APIError(404, "生成任务不存在或已被清理", DANGER_TARGET_MISSING)
+    return job
+
+
+async def _preview_media_job_cancel(user, target_id, payload):
+    job = await _job_for_owner(user, target_id)
+    active = job.get("status") in ("pending", "running")
+    return {
+        "title": "取消媒体生成任务",
+        "object_name": f"{job.get('kind') or '媒体'}任务 #{job.get('id')}",
+        "impact_count": 1,
+        "impact_scope": [f"任务当前状态：{job.get('status')}，进度 {job.get('progress') or 0}%",
+                         "取消会停止正在执行或排队的生成协程，并把任务标记为已取消",
+                         "任务记录保留，已生成的素材和临时文件不会被删除"],
+        "summary": ("将取消正在运行的生成任务；取消后需要重新提交。" if active
+                    else "任务已不在运行中，确认后不会改动任务结果。"),
+        "irreversible_consequence": "正在生成的中间结果会被丢弃，无法恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "取消任务",
+        "confirm_hint": "请输入「取消任务」以确认",
+        "object_version": _ver({"id": job.get("id"), "kind": job.get("kind"),
+                                "created_at": job.get("created_at"), "prompt": job.get("prompt")}),
+    }
+
+
+async def _execute_media_job_cancel(user, target_id, payload, fresh, preview):
+    from . import gen_jobs
+    job = await _job_for_owner(user, target_id)
+    result = await gen_jobs.cancel(target_id) or job
+    await db.audit(user, "media.job.cancel", str(target_id),
+                   f"kind={job.get('kind')} status={result.get('status')}")
+    return result
+
+
+async def _squad_or_404(sid: int, user: dict, *, owner_only: bool):
+    row = await fetch_one(
+        "SELECT s.*, u.username AS owner_name FROM squads s LEFT JOIN users u ON u.id=s.owner_id WHERE s.id=?",
+        (sid,))
+    if not row:
+        raise APIError(404, "小队不存在", DANGER_TARGET_MISSING)
+    if owner_only:
+        if int(row.get("owner_id") or 0) != int(user["id"]):
+            raise APIError(403, "只有小队长可以执行该操作", DANGER_FORBIDDEN)
+    else:
+        await _require_admin(user, "squads")
+    return row
+
+
+async def _preview_squad_delete(user, target_id, payload, *, owner_only=False):
+    try:
+        sid = int(target_id)
+    except Exception:
+        raise APIError(404, "小队不存在", DANGER_TARGET_MISSING)
+    row = await _squad_or_404(sid, user, owner_only=owner_only)
+    members = await fetch_one("SELECT COUNT(*) c FROM squad_members WHERE squad_id=?", (sid,))
+    agents = await fetch_one("SELECT COUNT(*) c FROM squad_agents WHERE squad_id=?", (sid,))
+    convs = await fetch_one("SELECT COUNT(*) c FROM squad_conversations WHERE squad_id=?", (sid,))
+    mc, ac, cc = int(members["c"] or 0), int(agents["c"] or 0), int(convs["c"] or 0)
+    return {
+        "title": "删除协作小队",
+        "object_name": str(row.get("name") or f"#{sid}"),
+        "impact_count": 1 + mc + ac + cc,
+        "impact_scope": [f"永久删除小队「{row.get('name') or sid}」",
+                         f"移除 {mc} 名成员关系、{ac} 个智能体绑定和 {cc} 条共享对话记录",
+                         "成员账号、智能体和原始对话本身不会被删除"],
+        "summary": f"将删除小队「{row.get('name') or sid}」及其成员、智能体和共享关系。",
+        "irreversible_consequence": "小队删除后成员与共享关系无法恢复。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除小队",
+        "confirm_hint": "请输入「删除小队」以确认",
+        "object_version": _ver({"squad": row, "members": mc, "agents": ac, "conversations": cc}),
+    }
+
+
+async def _execute_squad_delete(user, target_id, payload, fresh, preview, *, owner_only=False):
+    sid = int(target_id)
+    row = await _squad_or_404(sid, user, owner_only=owner_only)
+    await execute("DELETE FROM squads WHERE id=?", (sid,))
+    await db.audit(user, "squad.delete", str(row.get("name") or sid),
+                   f"owner={'self' if owner_only else 'admin'}")
+    return {"ok": True}
+
+
+async def _preview_squad_member_remove(user, target_id, payload, *, owner_only):
+    try:
+        sid = int(target_id)
+        uid = int(payload.get("user_id") or 0)
+    except Exception:
+        raise APIError(404, "成员不存在", DANGER_TARGET_MISSING)
+    row = await _squad_or_404(sid, user, owner_only=owner_only)
+    if int(uid) == int(row.get("owner_id") or 0):
+        raise APIError(400, "不能移除小队所有者，请先转移或删除小队", DANGER_TARGET_MISSING)
+    member = await fetch_one(
+        "SELECT sm.user_id, sm.role, u.username FROM squad_members sm "
+        "LEFT JOIN users u ON u.id=sm.user_id WHERE sm.squad_id=? AND sm.user_id=?", (sid, uid))
+    if not member:
+        raise APIError(404, "该成员不在此小队", DANGER_TARGET_MISSING)
+    return {
+        "title": "移除小队成员",
+        "object_name": str(member.get("username") or f"用户 #{uid}"),
+        "impact_count": 1,
+        "impact_scope": [f"将成员「{member.get('username') or uid}」从小队「{row.get('name') or sid}」移除",
+                         "只删除成员关系，不会删除该用户的账号、对话或其他小队关系"],
+        "summary": f"将把「{member.get('username') or uid}」移出小队「{row.get('name') or sid}」。",
+        "irreversible_consequence": "移除后需要重新添加才能恢复小队访问。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "移除成员",
+        "confirm_hint": "请输入「移除成员」以确认",
+        "object_version": _ver({"squad": row, "member": member}),
+    }
+
+
+async def _execute_squad_member_remove(user, target_id, payload, fresh, preview, *, owner_only):
+    sid = int(target_id)
+    uid = int(payload.get("user_id") or 0)
+    row = await _squad_or_404(sid, user, owner_only=owner_only)
+    if int(uid) == int(row.get("owner_id") or 0):
+        raise APIError(400, "不能移除小队所有者", DANGER_TARGET_MISSING)
+    member = await fetch_one("SELECT user_id FROM squad_members WHERE squad_id=? AND user_id=?", (sid, uid))
+    if not member:
+        raise APIError(404, "该成员不在此小队", DANGER_TARGET_MISSING)
+    await execute("DELETE FROM squad_members WHERE squad_id=? AND user_id=?", (sid, uid))
+    await db.audit(user, "squad.member.remove", f"{sid}:{uid}", str(row.get("name") or ""))
+    return {"ok": True}
+
+
+async def _preview_squad_agent_remove(user, target_id, payload, *, owner_only):
+    try:
+        sid = int(target_id)
+        aid = int(payload.get("agent_id") or 0)
+    except Exception:
+        raise APIError(404, "智能体绑定不存在", DANGER_TARGET_MISSING)
+    row = await _squad_or_404(sid, user, owner_only=owner_only)
+    bind = await fetch_one(
+        "SELECT sa.agent_id, a.name FROM squad_agents sa LEFT JOIN agents a ON a.id=sa.agent_id "
+        "WHERE sa.squad_id=? AND sa.agent_id=?", (sid, aid))
+    if not bind:
+        raise APIError(404, "该智能体未绑定到此小队", DANGER_TARGET_MISSING)
+    return {
+        "title": "解绑小队智能体",
+        "object_name": str(bind.get("name") or f"智能体 #{aid}"),
+        "impact_count": 1,
+        "impact_scope": [f"解除智能体「{bind.get('name') or aid}」与小队「{row.get('name') or sid}」的绑定",
+                         "只删除绑定关系，不会删除智能体本身或成员个人资源"],
+        "summary": f"将从小队「{row.get('name') or sid}」解绑智能体「{bind.get('name') or aid}」。",
+        "irreversible_consequence": "解绑后需要重新绑定才能恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "解绑智能体",
+        "confirm_hint": "请输入「解绑智能体」以确认",
+        "object_version": _ver({"squad": row, "agent_id": aid}),
+    }
+
+
+async def _execute_squad_agent_remove(user, target_id, payload, fresh, preview, *, owner_only):
+    sid = int(target_id)
+    aid = int(payload.get("agent_id") or 0)
+    row = await _squad_or_404(sid, user, owner_only=owner_only)
+    bind = await fetch_one("SELECT agent_id FROM squad_agents WHERE squad_id=? AND agent_id=?", (sid, aid))
+    if not bind:
+        raise APIError(404, "该智能体未绑定到此小队", DANGER_TARGET_MISSING)
+    await execute("DELETE FROM squad_agents WHERE squad_id=? AND agent_id=?", (sid, aid))
+    await db.audit(user, "squad.agent.remove", f"{sid}:{aid}", str(row.get("name") or ""))
+    return {"ok": True}
+
+
+async def _preview_my_squad_delete(user, target_id, payload):
+    return await _preview_squad_delete(user, target_id, payload, owner_only=True)
+
+
+async def _execute_my_squad_delete(user, target_id, payload, fresh, preview):
+    return await _execute_squad_delete(user, target_id, payload, fresh, preview, owner_only=True)
+
+
+async def _preview_my_squad_member_remove(user, target_id, payload):
+    return await _preview_squad_member_remove(user, target_id, payload, owner_only=True)
+
+
+async def _execute_my_squad_member_remove(user, target_id, payload, fresh, preview):
+    return await _execute_squad_member_remove(user, target_id, payload, fresh, preview, owner_only=True)
+
+
+async def _preview_my_squad_agent_remove(user, target_id, payload):
+    return await _preview_squad_agent_remove(user, target_id, payload, owner_only=True)
+
+
+async def _execute_my_squad_agent_remove(user, target_id, payload, fresh, preview):
+    return await _execute_squad_agent_remove(user, target_id, payload, fresh, preview, owner_only=True)
+
+
+async def _preview_admin_squad_member_remove(user, target_id, payload):
+    return await _preview_squad_member_remove(user, target_id, payload, owner_only=False)
+
+
+async def _execute_admin_squad_member_remove(user, target_id, payload, fresh, preview):
+    return await _execute_squad_member_remove(user, target_id, payload, fresh, preview, owner_only=False)
+
+
+async def _preview_admin_squad_agent_remove(user, target_id, payload):
+    return await _preview_squad_agent_remove(user, target_id, payload, owner_only=False)
+
+
+async def _execute_admin_squad_agent_remove(user, target_id, payload, fresh, preview):
+    return await _execute_squad_agent_remove(user, target_id, payload, fresh, preview, owner_only=False)
+
+
+async def _share_for_actor(user, share_id):
+    row = await fetch_one("SELECT * FROM conversation_shares WHERE id=?", (share_id,))
+    if not row:
+        raise APIError(404, "分享不存在", DANGER_TARGET_MISSING)
+    if int(row.get("owner_id") or 0) != int(user["id"]):
+        if not (user.get("role") == "admin" and await _admin_can(user, "conv_shares")):
+            raise APIError(403, "只能撤销自己的分享", DANGER_FORBIDDEN)
+    return row
+
+
+async def _preview_my_share_revoke(user, target_id, payload):
+    try:
+        sid = int(target_id)
+    except Exception:
+        raise APIError(404, "分享不存在", DANGER_TARGET_MISSING)
+    row = await _share_for_actor(user, sid)
+    return {
+        "title": "撤销对话分享",
+        "object_name": str(row.get("title") or f"分享 #{sid}"),
+        "impact_count": 1,
+        "impact_scope": [f"永久删除分享记录 #{sid}（{row.get('visibility') or '-'}）",
+                         "分享链接或令牌立即失效，原对话和消息不会被删除"],
+        "summary": f"将撤销分享「{row.get('title') or sid}」，外部链接会立即失效。",
+        "irreversible_consequence": "撤销后原分享令牌无法恢复，需要重新生成。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "撤销分享",
+        "confirm_hint": "请输入「撤销分享」以确认",
+        "object_version": _ver(row),
+    }
+
+
+async def _execute_my_share_revoke(user, target_id, payload, fresh, preview):
+    sid = int(target_id)
+    row = await _share_for_actor(user, sid)
+    await execute("DELETE FROM conversation_shares WHERE id=?", (sid,))
+    await db.audit(user, "share.revoke", str(sid), str(row.get("title") or ""))
+    return {"ok": True}
+
+
+async def _preview_retention_cleanup(user, target_id, payload):
+    await _require_admin(user, "deploy")
+    from . import retention
+    st = await retention.stats()
+    return {
+        "title": "清理过期生成文件",
+        "object_name": "已过期的生成文件",
+        "impact_count": int(st.get("pending_cleanup") or 0),
+        "impact_scope": [f"删除 {int(st.get('pending_cleanup') or 0)} 个已过期文件，释放约 "
+                         f"{int(st.get('pending_bytes') or 0) / 2**20:.1f} MB",
+                         "只清理已到期的生成文件物理文件；数据库记录保留并标记已清理"],
+        "summary": "将清理所有已到期的生成文件，未到期文件不受影响。",
+        "irreversible_consequence": "过期文件删除后无法恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "清理过期文件",
+        "confirm_hint": "请输入「清理过期文件」以确认",
+        "object_version": _ver({"pending": st.get("pending_cleanup"), "bytes": st.get("pending_bytes"),
+                                "days": st.get("days")}),
+    }
+
+
+async def _execute_retention_cleanup(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "deploy")
+    from . import retention
+    result = await retention.cleanup_once()
+    await db.audit(user, "files.retention.cleanup", detail=f"清理{result['removed']}个")
+    return {"ok": True, "result": result, **await retention.stats()}
+
+
+async def _preview_shortcuts_remove(user, target_id, payload):
+    await _require_admin(user, "deploy")
+    from . import shortcuts
+    st = await run_in_threadpool(shortcuts.status)
+    items = [x for x in (st.get("items") or []) if x.get("exists")]
+    return {
+        "title": "删除桌面快捷方式",
+        "object_name": "工作台桌面图标",
+        "impact_count": len(items),
+        "impact_scope": [f"删除桌面上的 {len(items)} 个工作台快捷方式：{st.get('desktop') or '-'}",
+                         "只删除快捷方式文件，不影响正在运行的服务和用户数据"],
+        "summary": "将删除桌面上的工作台快捷方式。",
+        "irreversible_consequence": "删除后需要时可重新创建快捷方式。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除桌面图标",
+        "confirm_hint": "请输入「删除桌面图标」以确认",
+        "object_version": _ver({"desktop": st.get("desktop"), "items": items}),
+    }
+
+
+async def _execute_shortcuts_remove(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "deploy")
+    from . import shortcuts
+    res = await run_in_threadpool(shortcuts.remove)
+    await db.audit(user, "system.shortcuts.remove", res.get("desktop", ""), "")
+    if not res.get("ok"):
+        raise APIError(409, str(res.get("message") or "删除桌面图标失败"), DANGER_TARGET_MISSING)
+    return res
+
+
+async def _preview_autostart_disable(user, target_id, payload):
+    await _require_admin(user, "deploy")
+    from . import autostart
+    st = await run_in_threadpool(autostart.status)
+    return {
+        "title": "关闭开机自启",
+        "object_name": "开机自启注册项",
+        "impact_count": 1,
+        "impact_scope": [f"移除开机自启注册项（{st.get('mechanism') or '未开启'}）：{st.get('path') or '-'}",
+                         "只删除自启注册项，不会停止当前正在运行的服务"],
+        "summary": "将关闭工作台开机自启并移除对应注册项。",
+        "irreversible_consequence": "关闭后需要重新开启才能在开机时自动启动。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "关闭开机自启",
+        "confirm_hint": "请输入「关闭开机自启」以确认",
+        "object_version": _ver(st),
+    }
+
+
+async def _execute_autostart_disable(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "deploy")
+    from . import autostart
+    res = await run_in_threadpool(autostart.disable)
+    if not res.get("ok"):
+        raise APIError(409, str(res.get("message") or "关闭开机自启失败"), DANGER_TARGET_MISSING)
+    await db.audit(user, "system.autostart.off", res.get("mechanism", ""), res.get("path", ""))
+    return res
+
+
+async def _preview_storage_update(user, target_id, payload):
+    await _require_admin(user, "deploy")
+    from . import storage
+    st = await run_in_threadpool(storage.status)
+    models = str(payload.get("models_dir") if payload.get("models_dir") is not None else st.get("models_dir") or "").strip()
+    platforms = str(payload.get("platforms_dir") if payload.get("platforms_dir") is not None else st.get("platforms_dir") or "").strip()
+    if not models and not platforms:
+        raise APIError(400, "没有要修改的目录", DANGER_TARGET_MISSING)
+    return {
+        "title": "修改存储目录",
+        "object_name": "模型与部署平台目录",
+        "impact_count": 2,
+        "impact_scope": [f"模型目录：{st.get('models_dir')} → {models or st.get('models_dir')}",
+                         f"部署平台目录：{st.get('platforms_dir')} → {platforms or st.get('platforms_dir')}",
+                         "只修改配置路径并创建目录，不会自动搬移已有文件；重启后按新目录加载"],
+        "summary": "将修改模型/部署平台存储目录，已有文件不会自动迁移。",
+        "irreversible_consequence": "配置覆盖后旧目录路径不再使用，原目录中的文件不会自动迁移。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "修改存储目录",
+        "confirm_hint": "请输入「修改存储目录」以确认",
+        "object_version": _ver({"models_dir": st.get("models_dir"), "platforms_dir": st.get("platforms_dir"),
+                                "new_models": models, "new_platforms": platforms}),
+    }
+
+
+async def _execute_storage_update(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "deploy")
+    from . import storage
+    try:
+        result = await run_in_threadpool(
+            storage.set_paths, payload.get("models_dir"), payload.get("platforms_dir"))
+    except ValueError as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    await db.audit(user, "settings.storage", detail=json.dumps(
+        {"models_dir": result.get("models_dir"), "platforms_dir": result.get("platforms_dir")},
+        ensure_ascii=False))
+    return result
+
+
+async def _preview_admin_squad_delete(user, target_id, payload):
+    return await _preview_squad_delete(user, target_id, payload, owner_only=False)
+
+
+async def _execute_admin_squad_delete(user, target_id, payload, fresh, preview):
+    return await _execute_squad_delete(user, target_id, payload, fresh, preview, owner_only=False)
+
+
 OPS: dict[str, OpSpec] = {
     "system.update.apply": OpSpec(
         "system.update.apply", "high", "deploy", _preview_update_apply, _execute_update_apply),
@@ -2604,6 +3118,45 @@ OPS: dict[str, OpSpec] = {
     "system.platform.ollama.cleanup": OpSpec(
         "system.platform.ollama.cleanup", "medium", "deploy",
         _preview_platform_cleanup, _execute_platform_cleanup),
+    "admin.tool_service.delete": OpSpec(
+        "admin.tool_service.delete", "high", "deploy",
+        _preview_tool_service_delete, _execute_tool_service_delete),
+    "admin.front_icon.delete": OpSpec(
+        "admin.front_icon.delete", "medium", "front",
+        _preview_front_icon_delete, _execute_front_icon_delete),
+    "media.job.cancel": OpSpec(
+        "media.job.cancel", "medium", "agents",
+        _preview_media_job_cancel, _execute_media_job_cancel),
+    "admin.squad.member.remove": OpSpec(
+        "admin.squad.member.remove", "medium", "squads",
+        _preview_admin_squad_member_remove, _execute_admin_squad_member_remove),
+    "admin.squad.agent.remove": OpSpec(
+        "admin.squad.agent.remove", "medium", "squads",
+        _preview_admin_squad_agent_remove, _execute_admin_squad_agent_remove),
+    "my.squad.delete": OpSpec(
+        "my.squad.delete", "high", "squads",
+        _preview_my_squad_delete, _execute_my_squad_delete),
+    "my.squad.member.remove": OpSpec(
+        "my.squad.member.remove", "medium", "squads",
+        _preview_my_squad_member_remove, _execute_my_squad_member_remove),
+    "my.squad.agent.remove": OpSpec(
+        "my.squad.agent.remove", "medium", "squads",
+        _preview_my_squad_agent_remove, _execute_my_squad_agent_remove),
+    "my.share.revoke": OpSpec(
+        "my.share.revoke", "medium", "conv_shares",
+        _preview_my_share_revoke, _execute_my_share_revoke),
+    "system.retention.cleanup": OpSpec(
+        "system.retention.cleanup", "medium", "deploy",
+        _preview_retention_cleanup, _execute_retention_cleanup),
+    "system.shortcuts.remove": OpSpec(
+        "system.shortcuts.remove", "medium", "deploy",
+        _preview_shortcuts_remove, _execute_shortcuts_remove),
+    "system.autostart.disable": OpSpec(
+        "system.autostart.disable", "medium", "deploy",
+        _preview_autostart_disable, _execute_autostart_disable),
+    "system.storage.update": OpSpec(
+        "system.storage.update", "medium", "deploy",
+        _preview_storage_update, _execute_storage_update),
     "admin.agent_template.delete": OpSpec(
         "admin.agent_template.delete", "medium", "agents",
         _preview_agent_template_delete, _execute_agent_template_delete),

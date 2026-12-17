@@ -256,9 +256,12 @@ def test_retention_settings_and_cleanup(client, admin_token):
     res = client.get(f"/api/files/generated/{expired_id}", headers=auth(admin_token))
     assert res.status_code == 410
 
-    cleaned = client.post("/api/system/file-retention/cleanup", headers=auth(admin_token))
-    assert cleaned.status_code == 200
-    assert cleaned.json()["result"]["removed"] >= 1
+    assert client.post("/api/system/file-retention/cleanup", headers=auth(admin_token)).status_code == 409
+    from tests.conftest import run_danger
+    cleaned = run_danger(client, auth(admin_token), "system.retention.cleanup", "retention")
+    assert cleaned.status_code == 200, cleaned.text
+    body = cleaned.json().get("result", cleaned.json())
+    assert body["removed"] >= 1
     assert not path.exists()
     row = asyncio.run(fetch_one(
         "SELECT deleted_at,expires_at FROM generated_files WHERE id=?", (expired_id,)))

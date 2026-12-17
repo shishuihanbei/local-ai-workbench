@@ -1058,11 +1058,15 @@ async function poolRowOp(kind, op, id) {
   }
   if (op === "del") {
     if (rows.length <= 1) { uiToast("至少要留一条服务", "bad"); return; }
-    const name = poolFind(kind, id).name || id;
-    const ok = await confirmInline(`删掉「${name}」？`, "删除服务");
-    if (!ok) return;
-    cfg.services = rows.filter((s) => s.id !== id);
-    if (poolEdit(kind) === id) poolSetEdit(kind, cfg.services[0].id);
+    const res = await confirmDanger({
+      operation: "admin.tool_service.delete",
+      target_id: `${kind}:${id}`,
+      payload: { kind, service_id: id },
+    });
+    if (!res.confirmed) return;
+    uiToast("工具服务已删除", "good");
+    if (kind === "img") await loadImageConfig(); else await loadVideoConfig();
+    return;
   }
   if (op === "up" || op === "down") {
     const i = rows.findIndex((s) => s.id === id);
@@ -1973,13 +1977,17 @@ document.addEventListener("click", (ev) => {
   if (cancel) {
     cancel.disabled = true;
     cancel.textContent = "取消中…";
-    api(`/api/media/jobs/${encodeURIComponent(cancel.dataset.jobCancel)}`, { method: "DELETE" })
-      .then(() => uiToast("已请求取消"))
-      .catch((e) => {
-        uiToast(e.message, "bad");
-        cancel.disabled = false;
-        cancel.textContent = "取消任务";
-      });
+    confirmDanger({
+      operation: "media.job.cancel",
+      target_id: String(cancel.dataset.jobCancel),
+    }).then((res) => {
+      if (!res.confirmed) { cancel.disabled = false; cancel.textContent = "取消任务"; return; }
+      uiToast("已请求取消");
+    }).catch((e) => {
+      uiToast(e.message, "bad");
+      cancel.disabled = false;
+      cancel.textContent = "取消任务";
+    });
   }
 });
 

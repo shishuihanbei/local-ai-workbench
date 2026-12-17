@@ -1492,7 +1492,9 @@ async function runFileRetentionCleanup() {
   btn.disabled = true;
   btn.textContent = "正在清理…";
   try {
-    const d = await api("/api/system/file-retention/cleanup", { method: "POST" });
+    const res = await confirmDanger({ operation: "system.retention.cleanup", target_id: "retention" });
+    if (!res.confirmed) return;
+    const d = res.result || {};
     renderFileRetention(d);
     const result = d.result || {};
     uiToast(`已检查 ${result.checked || 0} 个到期文件，删除 ${result.removed || 0} 个`, "ok");

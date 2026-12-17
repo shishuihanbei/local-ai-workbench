@@ -42,7 +42,7 @@ async def get_config(user: dict = Depends(admin_user)):
 
 
 @router.post("/config")
-async def save_config(body: dict, user: dict = Depends(admin_user)):
+async def save_config(body: dict, request: Request, user: dict = Depends(admin_user)):
     """分开保存：只传 image 就只改图片，只传 video 就只改视频。"""
     out: dict = {}
     if isinstance(body.get("image"), dict):
@@ -51,6 +51,12 @@ async def save_config(body: dict, user: dict = Depends(admin_user)):
         except ValueError as exc:
             raise error(400, str(exc), VIDEO_CONFIG_INVALID)
     if isinstance(body.get("video"), dict):
+        services = body["video"].get("services")
+        if isinstance(services, list):
+            existing = {str(s.get("id")) for s in video_gen.services()}
+            sent = {str(s.get("id") or "") for s in services if isinstance(s, dict)}
+            if existing - sent:
+                reject_legacy_danger("admin.tool_service.delete")
         try:
             out["video"] = video_gen.public(video_gen.save(body["video"]))
         except ValueError as exc:
@@ -263,7 +269,8 @@ async def retry_job(job_id: str, user: dict = Depends(current_user)):
 
 
 @router.delete("/jobs/{job_id}")
-async def cancel_job(job_id: str, user: dict = Depends(current_user)):
+async def cancel_job(job_id: str, request: Request, user: dict = Depends(current_user)):
+    reject_legacy_danger("media.job.cancel")
     job = await gen_jobs.get(job_id)
     if not job or not await _mine(job_id, user):
         raise error(404, "生成任务不存在或已被清理", MEDIA_JOB_NOT_FOUND)

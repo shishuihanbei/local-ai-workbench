@@ -1136,3 +1136,177 @@ def test_confirm_danger_clear_all_real_browser_chain(browser, e2e_server):
         assert any("chat.conversations.clear_all" in str(r[1]) for r in rows), rows[:3]
     finally:
         ctx.close()
+
+
+def _t2_confirm_dialog(page, phrase: str, *, expect_title: str = "", execute: bool = True):
+    page.wait_for_selector(".dg-overlay #dgTitle", state="visible", timeout=15000)
+    if expect_title:
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            cur = page.inner_text("#dgTitle")
+            if expect_title in cur:
+                break
+            # 预览失败时弹窗不会进入短语输入，直接报错便于定位服务端原因
+            if "失败" in cur or "无法" in cur:
+                raise AssertionError(f"危险操作预览失败：{cur} {page.inner_text('.dg-overlay')[:300]}")
+            page.wait_for_timeout(150)
+        else:
+            raise AssertionError(f"危险操作标题未出现「{expect_title}」：{page.inner_text('#dgTitle')}")
+    page.wait_for_selector("#dgPhrase", state="visible", timeout=15000)
+    assert page.is_visible("#dgPhrase")
+    assert page.get_attribute("#dgConfirm", "disabled") is not None
+    page.fill("#dgPhrase", phrase)
+    deadline = time.time() + 15
+    while time.time() < deadline and page.is_disabled("#dgConfirm"):
+        page.wait_for_timeout(120)
+    assert not page.is_disabled("#dgConfirm")
+    if execute:
+        page.click("#dgConfirm")
+        page.wait_for_selector(".dg-overlay", state="detached", timeout=20000)
+    else:
+        page.click("#dgCancel")
+        page.wait_for_selector(".dg-overlay", state="detached", timeout=10000)
+
+
+def test_t2_danger_ui_cluster_delete_real_browser(browser, e2e_server):
+    """真实浏览器：集群节点/模型池删除按钮 -> ConfirmDanger 预览 -> 短语 -> 执行 -> 审计。"""
+    base = e2e_server["base"]
+    api = e2e_server["api"]
+    node = httpx.post(base + "/api/admin/cluster/nodes", headers=api, json={
+        "name": "e2e-node-" + uuid.uuid4().hex[:5], "base_url": "http://127.0.0.1:19991/v1",
+    }, timeout=10).json()["node"]
+    pool = httpx.post(base + "/api/admin/cluster/pools", headers=api, json={
+        "name": "e2e-pool-" + uuid.uuid4().hex[:5], "strategy": "round_robin",
+        "members": [{"node_id": node["id"], "remote_model": "m", "weight": 1}],
+    }, timeout=10).json()["pool"]
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_console(page, base)
+        page.goto(base + "/console/#cluster", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-cluster", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        del_node = f'[data-cluster-node-del="{node["id"]}"]'
+        page.wait_for_selector(del_node, state="visible", timeout=20000)
+        page.click(del_node)
+        _t2_confirm_dialog(page, "删除节点", expect_title="删除集群节点")
+        del_pool = f'[data-cluster-pool-del="{pool["id"]}"]'
+        page.wait_for_selector(del_pool, state="visible", timeout=20000)
+        page.click(del_pool)
+        _t2_confirm_dialog(page, "删除模型池", expect_title="删除模型池")
+        snap = httpx.get(base + "/api/admin/cluster", headers=api, timeout=10).json()
+        assert all(x["id"] != node["id"] for x in snap["nodes"])
+        assert all(x["id"] != pool["id"] for x in snap["pools"])
+        assert errors == [], f"控制台有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def test_t2_danger_ui_update_storage_retention_real_browser(browser, e2e_server):
+    """真实浏览器：更新回滚/存储目录弹出 ConfirmDanger 后取消；过期文件清理完整确认执行。"""
+    base = e2e_server["base"]
+    data_dir = Path(e2e_server["data_dir"])
+    token, _ = _api_login(base)
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_console(page, base)
+        # 造一个真实备份文件，让更新面板显示回滚入口；点开确认弹窗后取消，不真的替换代码
+        backups = data_dir / "updates" / "backups"
+        backups.mkdir(parents=True, exist_ok=True)
+        (backups / "workbench-0.0.1-20260101-000000.zip").write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+        page.goto(base + "/console/#deploy", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-deploy", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        page.wait_for_selector("#updateRollbackBtn", state="visible", timeout=20000)
+        page.click("#updateRollbackBtn")
+        _t2_confirm_dialog(page, "回滚版本", expect_title="回滚", execute=False)
+        # 存储目录保存 -> 确认弹窗 -> 取消，配置不变
+        token_h = {"Authorization": "Bearer " + token}
+        before = httpx.get(base + "/api/system/storage", headers=token_h, timeout=10).json()
+        page.wait_for_selector("#storageSave", state="visible", timeout=15000)
+        page.click("#storageSave")
+        _t2_confirm_dialog(page, "修改存储目录", expect_title="修改存储目录", execute=False)
+        after = httpx.get(base + "/api/system/storage", headers=token_h, timeout=10).json()
+        assert after["models_dir"] == before["models_dir"]
+
+        # 备份页：清理过期生成文件完整确认执行（当前无过期文件，安全）
+        page.goto(base + "/console/#backup", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-backup", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        page.wait_for_selector("#runRetentionBtn", state="visible", timeout=20000)
+        page.click("#runRetentionBtn")
+        _t2_confirm_dialog(page, "清理过期文件", expect_title="清理过期生成文件")
+        assert errors == [], f"控制台有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def test_t2_danger_ui_tool_service_front_icon_real_browser(browser, e2e_server):
+    """真实浏览器：工具服务删除、自定义前台图标删除走 ConfirmDanger 完整执行。"""
+    base = e2e_server["base"]
+    api = e2e_server["api"]
+    sid = "svc-e2e-" + uuid.uuid4().hex[:5]
+    cfg = httpx.get(base + "/api/admin/image/config", headers=api, timeout=10).json()["config"]
+    rows = []
+    for x in cfg.get("services") or []:
+        y = {k: x[k] for k in ("id", "name", "provider", "base_url", "model", "enabled", "priority", "tier")
+             if k in x}
+        y["base_url"] = y.get("base_url") or "http://127.0.0.1:19999/v1"
+        y["provider"] = y.get("provider") or "openai"
+        rows.append(y)
+    rows.append({"id": sid, "name": "E2E待删服务", "provider": "sdwebui",
+                 "base_url": "http://127.0.0.1:19999/v1", "model": "", "enabled": True, "priority": 2})
+    r = httpx.post(base + "/api/admin/image/config", headers=api, json={"services": rows}, timeout=10)
+    if r.status_code != 200:
+        # 默认配置字段不完整时，先通过单个服务写入再取回完整服务池
+        httpx.post(base + "/api/admin/image/config", headers=api,
+                   json={"provider": "sdwebui", "base_url": "http://127.0.0.1:19996/v1"}, timeout=10)
+        cfg = httpx.get(base + "/api/admin/image/config", headers=api, timeout=10).json()["config"]
+        rows = []
+        for x in cfg.get("services") or []:
+            y = {k: x[k] for k in ("id", "name", "provider", "base_url", "model", "enabled", "priority", "tier")
+                 if k in x}
+            y["base_url"] = y.get("base_url") or "http://127.0.0.1:19999/v1"
+            rows.append(y)
+        rows.append({"id": sid, "name": "E2E待删服务", "provider": "sdwebui",
+                     "base_url": "http://127.0.0.1:19999/v1", "model": "", "enabled": True, "priority": 2})
+        r = httpx.post(base + "/api/admin/image/config", headers=api, json={"services": rows}, timeout=10)
+    assert r.status_code == 200, r.text
+    png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    icon = httpx.post(base + "/api/admin/front-icons", headers=api,
+                      json={"name": "E2E临时图标", "data": png}, timeout=10).json()
+    iid = icon["id"]
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_console(page, base)
+        page.goto(base + "/console/#tools", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-tools", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        page.click("#pane-tools .ui-subtabs [data-ui-group='create']")
+        sel = f'[data-svc-del="img:{sid}"]'
+        page.wait_for_selector(sel, state="visible", timeout=20000)
+        page.click(sel)
+        _t2_confirm_dialog(page, "删除服务", expect_title="删除生图工具服务")
+        left = httpx.get(base + "/api/admin/image/config", headers=api, timeout=10).json()["config"]["services"]
+        assert all(x["id"] != sid for x in left)
+
+        page.goto(base + "/console/#front", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-front", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        edit = page.locator("[data-front-icon-edit]").first
+        edit.wait_for(state="visible", timeout=20000)
+        edit.click()
+        page.wait_for_selector("#frontIconModal", state="visible", timeout=10000)
+        dsel = f'[data-front-icon-del="{iid}"]'
+        page.wait_for_selector(dsel, state="visible", timeout=10000)
+        page.click(dsel)
+        _t2_confirm_dialog(page, "删除图标", expect_title="删除自定义前台图标")
+        icons = httpx.get(base + "/api/admin/front-features", headers=api, timeout=10).json()["icons"]
+        assert all(x["id"] != iid for x in icons)
+        assert errors == [], f"控制台有 console 报错：{errors}"
+    finally:
+        ctx.close()

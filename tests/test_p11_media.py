@@ -312,5 +312,7 @@ def test_media_image_test_returns_job_and_cancels(client, admin_token, monkeypat
     assert seen.status_code == 200
     assert seen.json()["kind"] == "image"
 
-    cancel = client.delete(f"/api/media/jobs/{job['id']}", headers=auth(admin_token))
+    assert client.delete(f"/api/media/jobs/{job['id']}", headers=auth(admin_token)).status_code == 409
+    from tests.conftest import run_danger
+    cancel = run_danger(client, auth(admin_token), "media.job.cancel", job["id"])
     assert cancel.status_code in (200, 202), cancel.text

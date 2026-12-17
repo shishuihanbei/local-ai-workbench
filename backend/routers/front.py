@@ -6,9 +6,10 @@ import binascii
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from .danger import reject_legacy_danger
 from ..errors import (
     FRONT_ICON_INVALID, FRONT_ICON_NOT_FOUND, error,
 )
@@ -103,7 +104,8 @@ async def post_front_icon(body: IconBody, user: dict[str, Any] = Depends(admin_u
 
 
 @admin_router.delete("/front-icons/{icon_id}")
-async def delete_front_icon(icon_id: int, user: dict[str, Any] = Depends(admin_user)):
+async def delete_front_icon(icon_id: int, request: Request, user: dict[str, Any] = Depends(admin_user)):
+    reject_legacy_danger("admin.front_icon.delete")
     ok = await front_features.delete_icon(icon_id)
     if not ok:
         raise error(404, "图标不存在", FRONT_ICON_NOT_FOUND)

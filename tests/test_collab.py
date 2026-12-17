@@ -59,8 +59,9 @@ def test_squad_members_agents_and_conversations(client, admin_token):
     assert shared.status_code == 200
     assert any(m["content"] == "共享消息" for m in shared.json()["messages"])
 
-    assert client.delete(f"/api/admin/squads/{sid}", headers=auth(admin_token)).status_code == 409
-    assert run_danger(client, auth(admin_token), "admin.squad.delete", sid).status_code == 200
+    assert client.delete(f"/api/squads/{sid}", headers=auth(admin_token)).status_code == 409
+    assert run_danger(client, auth(admin_token), "my.squad.delete", sid).status_code == 200
+    assert client.delete(f"/api/admin/squads/{sid}", headers=auth(admin_token)).status_code in (404, 409)
     client.delete(f"/api/admin/agents/{a}", headers=auth(admin_token))
 
 

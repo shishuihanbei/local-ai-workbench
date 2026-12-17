@@ -569,12 +569,22 @@ document.addEventListener("click", async (ev) => {
   }
   const memberDel = ev.target.closest("[data-squad-member-del]");
   if (memberDel) {
-    await api(`/api/admin/squads/${S.squadId}/members/${memberDel.dataset.squadMemberDel}`, { method: "DELETE" });
+    const res = await confirmDanger({
+      operation: "admin.squad.member.remove",
+      target_id: String(S.squadId),
+      payload: { user_id: Number(memberDel.dataset.squadMemberDel) },
+    });
+    if (!res.confirmed) return;
     await openSquad(S.squadId); await loadSquadsPage(); return;
   }
   const squadAgentDel = ev.target.closest("[data-squad-agent-del]");
   if (squadAgentDel) {
-    await api(`/api/admin/squads/${S.squadId}/agents/${squadAgentDel.dataset.squadAgentDel}`, { method: "DELETE" });
+    const res = await confirmDanger({
+      operation: "admin.squad.agent.remove",
+      target_id: String(S.squadId),
+      payload: { agent_id: Number(squadAgentDel.dataset.squadAgentDel) },
+    });
+    if (!res.confirmed) return;
     await openSquad(S.squadId); await loadSquadsPage(); return;
   }
   const annToggle = ev.target.closest("[data-ann-toggle]");

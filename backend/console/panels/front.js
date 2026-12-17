@@ -3,6 +3,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "../shared/api.js";
 import { esc, uiToast, confirmInline, $ } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 document.addEventListener("click", (ev) => {
   const jump = ev.target.closest("[data-prompt-jump]");
@@ -455,12 +456,14 @@ async function uploadFrontIcon(file) {
 async function deleteFrontIcon(iconId) {
   const ic = S.frontIcons.find((x) => Number(x.id) === Number(iconId));
   const used = (ic && ic.used_by) || [];
-  const ok = await confirmInline(used.length
-    ? `图标「${ic.name}」正被 ${used.length} 个功能使用，删除后这些功能会回退默认图标。确定删除？`
-    : `确定删除图标「${ic ? ic.name : "这个图标"}」？`, "删除");
-  if (!ok) return;
+  if (used.length) {
+    uiToast("图标仍被前台功能使用，请先在这些功能里换掉图标再删除", "bad");
+    return;
+  }
   try {
-    const d = await api(`/api/admin/front-icons/${iconId}`, { method: "DELETE" });
+    const res = await confirmDanger({ operation: "admin.front_icon.delete", target_id: String(iconId) });
+    if (!res.confirmed) return;
+    const d = (res.result && res.result.icons) ? res.result : { icons: [] };
     S.frontIcons = d.icons || [];
     (S.frontDraft || []).forEach((x) => {
       if (Number(x.icon_id) === Number(iconId)) {

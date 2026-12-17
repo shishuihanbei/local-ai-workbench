@@ -1845,8 +1845,13 @@ async def get_image_config(user: dict = Depends(admin_user)):
 
 
 @router.post("/image/config")
-async def set_image_config(body: ImageConfig, user: dict = Depends(admin_user)):
+async def set_image_config(body: ImageConfig, request: Request, user: dict = Depends(admin_user)):
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    if isinstance(patch.get("services"), list):
+        existing = {str(s.get("id")) for s in image_gen.services()}
+        sent = {str(s.get("id") or "") for s in patch["services"] if isinstance(s, dict)}
+        if existing - sent:
+            reject_legacy_danger("admin.tool_service.delete")
     try:
         cfg = image_gen.save(patch)
     except ValueError as exc:

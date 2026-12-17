@@ -374,8 +374,9 @@ async def storage_status(user: dict = Depends(admin_user)):
 
 
 @router.put("/storage")
-async def storage_update(body: dict, user: dict = Depends(admin_user)):
+async def storage_update(body: dict, request: Request, user: dict = Depends(admin_user)):
     """保存自定义模型目录 / 部署平台目录；只改路径，不自动搬文件。"""
+    reject_legacy_danger("system.storage.update")
     try:
         result = await run_in_threadpool(
             storage.set_paths,
@@ -448,7 +449,8 @@ async def set_file_retention(body: FileRetentionBody, user: dict = Depends(admin
 
 
 @router.post("/file-retention/cleanup")
-async def cleanup_file_retention(user: dict = Depends(admin_user)):
+async def cleanup_file_retention(request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("system.retention.cleanup")
     result = await retention.cleanup_once()
     await audit(user, "files.retention.cleanup", detail=f"清理{result['removed']}个")
     return {"ok": True, "result": result, **await retention.stats()}
@@ -652,8 +654,9 @@ async def post_autostart(user: dict = Depends(admin_user)):
 
 
 @router.delete("/autostart")
-async def delete_autostart(user: dict = Depends(admin_user)):
+async def delete_autostart(request: Request, user: dict = Depends(admin_user)):
     """关闭开机自启，只删注册项，不影响当前运行的服务。"""
+    reject_legacy_danger("system.autostart.disable")
     res = await run_in_threadpool(autostart.disable)
     if not res.get("ok"):
         raise error(400, res.get("message") or "关闭失败", AUTOSTART_FAILED)
@@ -692,8 +695,9 @@ async def put_shortcuts_settings(payload: dict, user: dict = Depends(admin_user)
 
 
 @router.delete("/shortcuts")
-async def delete_shortcuts(user: dict = Depends(admin_user)):
+async def delete_shortcuts(request: Request, user: dict = Depends(admin_user)):
     """删除桌面上的工作台图标（不影响服务运行）。"""
+    reject_legacy_danger("system.shortcuts.remove")
     res = await run_in_threadpool(shortcuts.remove)
     if not res.get("ok"):
         raise error(400, res.get("message") or "删除桌面图标失败", SHORTCUT_FAILED)
