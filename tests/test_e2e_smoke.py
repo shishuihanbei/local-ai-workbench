@@ -814,3 +814,54 @@ def test_parallel_api_chat_stream_allows_different_conversations(e2e_server):
     with _StubUpstream.request_lock:
         hits = sum(1 for item in _StubUpstream.request_log if "跨会话并发-" in item)
     assert hits == 2, f"跨会话并发上游调用 {hits} 次，期望 2 次"
+
+
+def test_confirm_danger_clear_all_real_browser_chain(browser, e2e_server):
+    """真实浏览器完整闭环：UI 发起 → 服务端预览 → 风险短语确认 → 幂等执行 → 审计落库 → UI 刷新。"""
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option", state="attached", timeout=25000)
+        deadline = time.time() + 25
+        while time.time() < deadline and not page.input_value("#modelSelect"):
+            page.wait_for_timeout(200)
+        assert page.input_value("#modelSelect"), "模型下拉一直没选中任何模型"
+        page.fill("#messageInput", "确认危险操作 E2E")
+        page.press("#messageInput", "Enter")
+        _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+
+        page.click("#userChip")
+        page.wait_for_selector("#settingsDrawer", state="visible", timeout=10000)
+        page.click('#drawerTabs button[data-dtab="data"]')
+        page.wait_for_selector("#clearAllData", state="visible", timeout=10000)
+        page.click("#clearAllData")
+        page.wait_for_selector(".dg-overlay #dgTitle", state="visible", timeout=15000)
+        assert "清空全部对话" in page.inner_text("#dgTitle")
+        assert page.is_visible("#dgPhrase")
+        assert page.get_attribute("#dgConfirm", "disabled") is not None
+        page.fill("#dgPhrase", "清空全部对话")
+        deadline = time.time() + 15
+        while time.time() < deadline and page.is_disabled("#dgConfirm"):
+            page.wait_for_timeout(150)
+        assert not page.is_disabled("#dgConfirm"), "输入确认短语后确认按钮仍不可用"
+        page.click("#dgConfirm")
+        page.wait_for_selector(".dg-overlay", state="detached", timeout=20000)
+        _wait_text(page, "body", "所有对话已清空", timeout=15000)
+        assert errors == [], f"危险确认流程有 console 报错：{errors}"
+
+        dbs = sorted(Path(e2e_server["data_dir"]).glob("*.db"))
+        assert dbs, "服务数据目录没有数据库文件"
+        rows = []
+        for db_file in dbs:
+            with sqlite3.connect(db_file) as conn:
+                try:
+                    rows += conn.execute(
+                        "SELECT action, detail FROM audit_logs WHERE action LIKE 'danger.%' "
+                        "ORDER BY id DESC").fetchall()
+                except sqlite3.Error:
+                    pass
+        actions = {r[0] for r in rows}
+        assert "danger.preview" in actions, actions
+        assert "danger.execute" in actions, actions
+        assert any("chat.conversations.clear_all" in str(r[1]) for r in rows), rows[:3]
+    finally:
+        ctx.close()
