@@ -1,0 +1,113 @@
+/* 控制台 · 八工作区导航与工作区子导航（T3 / UI-03）
+ * 规范：docs/ui-redesign-final-spec.md §4.2、docs/ui-redesign-route-compatibility.md
+ * 只补充工作区壳层与子导航样式，不重绘各业务页内部样式。
+ */
+
+/* ---------------- 侧栏：8 个工作区 ---------------- */
+.nav-workspace-group { display: flex; flex-direction: column; gap: 2px; }
+.nav-workspace-group + .nav-workspace-group { margin-top: 4px; }
+.nav-workspace {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  min-height: 46px; padding: 7px 9px;
+  border: 1px solid transparent; border-radius: 10px;
+  background: transparent; color: var(--text-2);
+  font: inherit; text-align: left; cursor: pointer;
+  transition: background .14s, color .14s, border-color .14s;
+}
+.nav-workspace:hover { color: var(--text); background: var(--overlay); }
+.nav-workspace:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.nav-workspace.active {
+  color: var(--brand-ink); background: var(--brand-soft);
+  border-color: color-mix(in srgb, var(--brand) 28%, transparent);
+  box-shadow: inset 3px 0 0 var(--brand);
+}
+.nav-workspace .nav-ico { flex: none; width: 18px; height: 18px; display: inline-flex; }
+.nav-workspace .nav-ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.nav-workspace-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nav-workspace-title { font-size: 12.5px; font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-workspace-hint { font-size: 11px; line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-workspace.active .nav-workspace-hint { color: color-mix(in srgb, var(--brand-ink) 78%, var(--muted)); }
+.nav-workspace-count {
+  flex: none; min-width: 18px; padding: 0 5px; border-radius: 999px;
+  background: var(--overlay); color: var(--muted);
+  font-size: 11px; font-weight: 600; text-align: center;
+}
+.nav-workspace.active .nav-workspace-count { background: color-mix(in srgb, var(--brand) 18%, transparent); color: var(--brand-ink); }
+
+/* 搜索命中页面默认隐藏；.nav-groups.nav-filtering 时才在所属工作区下展开 */
+.nav-workspace-pages { display: none; flex-direction: column; gap: 1px; margin: 1px 0 5px 26px; padding-left: 8px; border-left: 1px solid var(--line-soft); }
+.nav-groups.nav-filtering .nav-workspace-pages { display: flex; }
+.workspace-search-hit {
+  display: flex; align-items: center; width: 100%; min-height: 30px;
+  padding: 5px 8px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text-2); font: inherit; font-size: 12px;
+  text-align: left; cursor: pointer;
+}
+.workspace-search-hit:hover, .workspace-search-hit:focus-visible { color: var(--brand-ink); background: var(--brand-soft); outline: none; }
+.workspace-search-hit.nav-away { display: none !important; }
+
+/* ---------------- 顶部：当前工作区子导航 ---------------- */
+.workspace-nav {
+  position: sticky; top: 76px; z-index: 6;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px 11px;
+  border: 1px solid var(--line); border-radius: 13px;
+  background: var(--topbar); box-shadow: var(--shadow);
+}
+.workspace-nav[hidden] { display: none !important; }
+.workspace-nav-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.workspace-nav-icon { flex: none; width: 20px; height: 20px; display: inline-flex; color: var(--brand-ink); }
+.workspace-nav-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.workspace-nav-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.workspace-nav-text strong { font-size: 13.5px; line-height: 1.3; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workspace-nav-text span { font-size: 11.5px; line-height: 1.4; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workspace-nav-toggle { flex: none; }
+.workspace-subnav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.workspace-nav.collapsed .workspace-subnav { display: none; }
+.workspace-tab {
+  display: inline-flex; align-items: center; min-height: 32px;
+  padding: 5px 11px; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--panel-soft);
+  color: var(--text-2); font: inherit; font-size: 12.5px; font-weight: 550;
+  white-space: nowrap; cursor: pointer;
+  transition: background .14s, color .14s, border-color .14s;
+}
+.workspace-tab:hover { color: var(--brand-ink); border-color: color-mix(in srgb, var(--brand) 38%, var(--line)); background: var(--brand-soft); }
+.workspace-tab:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.workspace-tab.active, .workspace-tab[aria-current="page"] {
+  color: var(--brand-ink); border-color: color-mix(in srgb, var(--brand) 52%, var(--line));
+  background: var(--brand-soft); font-weight: 700;
+}
+.workspace-subnav-empty { font-size: 12px; color: var(--muted); }
+.workspace-nav.denied .workspace-tab[data-workspace-tab] { opacity: .92; }
+
+/* 顶栏面包屑：工作区名可点击返回工作区首页 */
+.crumb .crumb-home { cursor: pointer; border-radius: 4px; }
+.crumb .crumb-home:hover { color: var(--brand-ink); }
+.crumb .crumb-home:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* 无权限深链页 */
+.no-permission-pane .ui-page-head { padding: 22px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: var(--shadow); }
+.no-permission-pane .eyebrow { display: inline-block; margin-bottom: 6px; font-size: 11.5px; font-weight: 700; color: var(--muted); letter-spacing: .04em; }
+.no-permission-pane h1 { margin: 0 0 8px; font-size: 19px; color: var(--text); }
+.no-permission-pane p { margin: 0; max-width: 760px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.no-perm-actions { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+
+@media (max-width: 980px) {
+  .workspace-nav { position: static; padding: 10px 11px; }
+  .workspace-subnav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+  .workspace-tab { flex: none; min-height: 36px; }
+  .workspace-nav-text span { display: none; }
+  .workspace-nav-toggle { min-height: 32px; }
+  .nav-workspace { min-height: 44px; padding: 8px 10px; }
+  .nav-workspace-title { font-size: 13px; }
+}
+
+@media (max-width: 620px) {
+  .workspace-nav { border-radius: 11px; }
+  .workspace-nav-text strong { font-size: 13px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-workspace, .workspace-tab { transition: none; }
+}

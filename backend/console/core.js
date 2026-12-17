@@ -5,7 +5,7 @@
 import { token } from "./shared/api.js";
 import { $ } from "./shared/dom.js";
 /* 导航的唯一权威（分组、页签名、别名）都在 nav-map.js，本文件只负责渲染与交互 */
-import { NAV_GROUPS, TAB_LABEL, TAB_ALIASES, TAB_META, GROUP_OF, tabMatches, navSelfCheck } from "./nav-map.js";
+import { NAV_GROUPS, NAV_GROUP_BY_KEY, TAB_LABEL, TAB_ALIASES, TAB_META, GROUP_OF, tabMatches, navSelfCheck, workspaceTabs } from "./nav-map.js";
 
 /* 管理控制台（后端自带）：硬件探测、平台部署、模型清单与建议 */
 const REMEMBER_USER_KEY = "wb_console_username";
@@ -164,13 +164,34 @@ function applyAdminPermissions(user) {
 }
 
 function updateNavGroups() {
-  const groups = [...document.querySelectorAll("#tabs .nav-group")];
-  groups.forEach((group) => {
-    const visible = [...group.querySelectorAll(".tab")].filter((btn) => !btn.hidden && !btn.classList.contains("nav-away"));
-    group.hidden = visible.length === 0;
+  const host = $("navGroups");
+  const filtering = !!host && host.classList.contains("nav-filtering");
+  document.querySelectorAll("#navGroups .nav-workspace-group").forEach((section) => {
+    const key = section.dataset.workspace;
+    const allowed = workspaceAllowedTabs(key);
+    const hits = [...section.querySelectorAll(".workspace-search-hit")].filter((btn) => {
+      const tab = btn.dataset.searchTab;
+      return tabAllowed(tab) && (!filtering || !btn.classList.contains("nav-away"));
+    });
+    section.hidden = filtering ? hits.length === 0 : allowed.length === 0;
+    const main = section.querySelector(".nav-workspace");
+    const active = !!S.tab && GROUP_OF[S.tab] === key;
+    if (main) {
+      main.classList.toggle("active", active);
+      if (active) main.setAttribute("aria-current", "page");
+      else main.removeAttribute("aria-current");
+    }
+    const count = section.querySelector(".nav-workspace-count");
+    if (count) count.textContent = String(allowed.length);
   });
   const empty = $("navEmpty");
-  if (empty) empty.hidden = groups.some((group) => !group.hidden);
+  if (empty) {
+    const any = [...document.querySelectorAll("#navGroups .nav-workspace-group")].some((s) => !s.hidden);
+    empty.hidden = any || !host || !host.children.length;
+  }
+  if (typeof renderWorkspaceNav === "function") {
+    renderWorkspaceNav(S.tab || "", { denied: !!S.tab && !tabAllowed(S.tab) });
+  }
 }
 
 /* ------------------------------------------------ 侧边栏渲染（分组 / 折叠 / 搜索） */
@@ -180,6 +201,7 @@ function updateNavGroups() {
  * 3) 抽屉——窄屏用 body.nav-open，折叠状态在这时一律不生效。
  */
 const NAV_COLLAPSE_KEY = "wb_console_nav_collapsed";
+const WORKSPACE_LAST_KEY = "wb_console_workspace_last";
 
 function navCollapsedSet() {
   try {
@@ -198,24 +220,28 @@ function navIsMobile() {
 
 function applyNavCollapse() {
   const collapsed = navCollapsedSet();
-  document.querySelectorAll("#navGroups .nav-group").forEach((group) => {
-    const on = !navIsMobile() && collapsed.has(group.dataset.group);
-    group.classList.toggle("collapsed", on);
-    const head = group.querySelector(".nav-group-head");
-    if (head) head.setAttribute("aria-expanded", on ? "false" : "true");
-  });
+  const key = S.tab ? GROUP_OF[S.tab] : "";
+  const nav = $("workspaceNav");
+  const on = !!key && collapsed.has(key);
+  if (nav) nav.classList.toggle("collapsed", on);
+  const toggle = $("workspaceNavToggle");
+  if (toggle) {
+    toggle.setAttribute("aria-expanded", on ? "false" : "true");
+    toggle.textContent = on ? "展开子菜单" : "收起子菜单";
+  }
 }
 
 function toggleNavGroup(key) {
-  if (!key) return;
+  const target = key || (S.tab ? GROUP_OF[S.tab] : "");
+  if (!target) return;
   const set = navCollapsedSet();
-  if (set.has(key)) set.delete(key);
-  else set.add(key);
+  if (set.has(target)) set.delete(target);
+  else set.add(target);
   saveNavCollapsed(set);
   applyNavCollapse();
 }
 
-/* 切页时把所在分组展开，避免「点到了但看不见」 */
+/* 切页时把所在工作区的子导航展开，避免「点到了但看不见」 */
 function expandNavGroupOf(tab) {
   const key = GROUP_OF[tab];
   if (!key) return;
@@ -226,11 +252,40 @@ function expandNavGroupOf(tab) {
   applyNavCollapse();
 }
 
-/* 导航图标：按六个分组给统一线性图标，不额外引入图标库 */
+function workspaceAllowedTabs(key) {
+  return workspaceTabs(key).filter((tab) => tabAllowed(tab));
+}
+
+function workspaceLastMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WORKSPACE_LAST_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch (e) { return {}; }
+}
+
+function rememberWorkspaceTab(tab) {
+  const key = GROUP_OF[tab];
+  if (!key) return;
+  const map = workspaceLastMap();
+  map[key] = tab;
+  try { localStorage.setItem(WORKSPACE_LAST_KEY, JSON.stringify(map)); } catch (e) {}
+}
+
+function openWorkspace(key) {
+  const allowed = workspaceAllowedTabs(key);
+  if (!allowed.length) return;
+  const last = workspaceLastMap()[key];
+  const target = allowed.includes(last) ? last : allowed[0];
+  if (window.switchTab) window.switchTab(target);
+}
+
+/* 八个工作区的统一线性图标（不使用字符图标） */
 const NAV_GROUP_ICONS = {
-  monitor: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 4.5 12 3-6H21"/></svg>`,
-  model: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v2M14 3v2M10 19v2M14 19v2M3 10h2M3 14h2M19 10h2M19 14h2"/></svg>`,
+  observe: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 4.5 12 3-6H21"/></svg>`,
+  models: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v2M14 3v2M10 19v2M14 19v2M3 10h2M3 14h2M19 10h2M19 14h2"/></svg>`,
+  routing: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9a3 3 0 0 1 3 3v7"/><path d="M13 14l3 3 3-3"/><circle cx="4" cy="7" r="1.6"/><circle cx="4" cy="17" r="1.6"/><path d="M4 17h5"/></svg>`,
   capability: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3z"/></svg>`,
+  knowledge: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v16H7.5A2.5 2.5 0 0 0 5 21.5V5.5z"/><path d="M5 18.5A2.5 2.5 0 0 1 7.5 16H19"/></svg>`,
   people: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19c.6-4 3-6 6-6s5.4 2 6 6"/><path d="M16 6.5c1.7.2 3 1.6 3 3.5M18 14c2 .7 3 2.2 3 5"/></svg>`,
   portal: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5S9.6 5.8 12 3.5z"/></svg>`,
   ops: `<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>`,
@@ -243,77 +298,113 @@ function navIconNode(key) {
   return span;
 }
 
-/* 把 navSource 里的 39 个按钮按 nav-map 摆进六组；显示名、提示、别名都从这里注入 */
+/* 侧栏只渲染 8 个工作区；搜索时才在工作区下展开命中页面。页签仍留在隐藏的 navSource 中。 */
 function renderNav() {
   const host = $("navGroups");
   const source = $("navSource");
   if (!host || !source) return;
-  const buttons = new Map();
-  source.querySelectorAll(".tab").forEach((btn) => { buttons.set(btn.dataset.tab, btn); });
   host.textContent = "";
   NAV_GROUPS.forEach((group) => {
     const section = document.createElement("div");
-    section.className = "nav-group";
-    section.dataset.group = group.key;
+    section.className = "nav-workspace-group";
+    section.dataset.workspace = group.key;
 
-    const head = document.createElement("button");
-    head.type = "button";
-    head.className = "nav-group-head";
-    head.dataset.groupToggle = group.key;
-    head.setAttribute("aria-expanded", "true");
-    if (group.hint) head.title = `${group.label}：${group.hint}`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "nav-workspace";
+    btn.dataset.workspace = group.key;
+    btn.setAttribute("aria-controls", "workspaceNav");
+    if (group.hint) btn.title = `${group.label}：${group.hint}`;
+    btn.appendChild(navIconNode(group.key));
+    const text = document.createElement("span");
+    text.className = "nav-workspace-text";
     const title = document.createElement("span");
-    title.className = "nav-group-title";
-    const icon = document.createElement("span");
-    icon.className = "nav-group-icon";
-    icon.innerHTML = NAV_GROUP_ICONS[group.key] || NAV_GROUP_ICONS.ops;
-    title.appendChild(icon);
-    title.appendChild(document.createTextNode(group.label));
+    title.className = "nav-workspace-title";
+    title.textContent = group.label;
+    const hint = document.createElement("span");
+    hint.className = "nav-workspace-hint";
+    hint.textContent = group.hint || "";
+    text.appendChild(title);
+    text.appendChild(hint);
+    btn.appendChild(text);
     const count = document.createElement("span");
-    count.className = "nav-group-count";
+    count.className = "nav-workspace-count";
     count.textContent = String(group.tabs.length);
-    const caret = document.createElement("span");
-    caret.className = "nav-group-caret";
-    caret.setAttribute("aria-hidden", "true");
-    head.appendChild(title);
-    head.appendChild(count);
-    head.appendChild(caret);
+    btn.appendChild(count);
+    btn.addEventListener("click", () => openWorkspace(group.key));
+    section.appendChild(btn);
 
-    const body = document.createElement("div");
-    body.className = "nav-group-body";
+    const pages = document.createElement("div");
+    pages.className = "nav-workspace-pages";
     group.tabs.forEach((tab) => {
-      const btn = buttons.get(tab);
-      if (!btn) return;
-      const meta = TAB_META[tab] || {};
-      btn.textContent = "";
-      btn.appendChild(navIconNode(group.key));
-      const label = document.createElement("span");
-      label.className = "nav-label";
-      label.textContent = TAB_LABEL[tab] || tab;
-      btn.appendChild(label);
-      btn.title = meta.hint || TAB_LABEL[tab] || tab;
-      btn.dataset.group = group.key;
-      btn.dataset.alias = (TAB_ALIASES[tab] || []).join(" ");
-      if (!btn.getAttribute("type")) btn.setAttribute("type", "button");
-      body.appendChild(btn);
+      const hit = document.createElement("button");
+      hit.type = "button";
+      hit.className = "workspace-search-hit";
+      hit.dataset.searchTab = tab;
+      hit.textContent = TAB_LABEL[tab] || tab;
+      hit.title = (TAB_META[tab] && TAB_META[tab].hint) || hit.textContent;
+      hit.addEventListener("click", () => { if (window.switchTab) window.switchTab(tab); });
+      pages.appendChild(hit);
     });
-
-    section.appendChild(head);
-    section.appendChild(body);
+    section.appendChild(pages);
     host.appendChild(section);
   });
   source.hidden = true;
   applyNavCollapse();
+  updateNavGroups();
   const check = navSelfCheck();
   if (check.problems.length) console.warn("[nav] 导航自检异常", check.problems);
+}
+
+/* 顶部工作区子导航：只显示当前工作区与当前管理员有权限的页面 */
+function renderWorkspaceNav(name, opts = {}) {
+  const nav = $("workspaceNav");
+  if (!nav) return;
+  const key = GROUP_OF[name] || "";
+  const group = NAV_GROUP_BY_KEY[key];
+  if (!group) { nav.hidden = true; return; }
+  nav.hidden = false;
+  nav.dataset.workspace = key;
+  const title = $("workspaceNavTitle");
+  const hint = $("workspaceNavHint");
+  const icon = $("workspaceNavIcon");
+  if (title) title.textContent = group.label;
+  if (hint) hint.textContent = group.hint || "";
+  if (icon) icon.innerHTML = NAV_GROUP_ICONS[key] || NAV_GROUP_ICONS.ops;
+  const sub = $("workspaceSubnav");
+  if (!sub) return;
+  sub.textContent = "";
+  const allowed = workspaceAllowedTabs(key);
+  if (!allowed.length) {
+    const empty = document.createElement("span");
+    empty.className = "workspace-subnav-empty";
+    empty.textContent = "当前管理员角色没有可访问的页面";
+    sub.appendChild(empty);
+  }
+  allowed.forEach((tab) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "workspace-tab";
+    btn.dataset.workspaceTab = tab;
+    btn.textContent = TAB_LABEL[tab] || tab;
+    btn.title = (TAB_META[tab] && TAB_META[tab].hint) || btn.textContent;
+    const active = !opts.denied && tab === name;
+    btn.classList.toggle("active", active);
+    if (active) btn.setAttribute("aria-current", "page");
+    btn.addEventListener("click", () => { if (window.switchTab) window.switchTab(tab); });
+    sub.appendChild(btn);
+  });
+  if (opts.denied) nav.classList.add("denied");
+  else nav.classList.remove("denied");
+  applyNavCollapse();
 }
 
 function filterNav() {
   const input = $("navSearch");
   if (!input) return;
   const query = String(input.value || "").trim().toLowerCase();
-  document.querySelectorAll("#tabs .tab").forEach((btn) => {
-    const hit = tabMatches(btn.dataset.tab, query);
+  document.querySelectorAll("#navGroups .workspace-search-hit").forEach((btn) => {
+    const hit = tabMatches(btn.dataset.searchTab, query);
     btn.classList.toggle("nav-away", !!query && !hit);
   });
   const host = $("navGroups");
@@ -321,14 +412,31 @@ function filterNav() {
   updateNavGroups();
 }
 
-/* 折叠按钮的点击要在其它模块之前拦下，避免落到「未知按钮」分支 */
+/* 工作区子导航展开/收起 + 顶栏面包屑返回工作区首页 */
 document.addEventListener("click", (ev) => {
-  const head = ev.target.closest("[data-group-toggle]");
-  if (!head) return;
+  const btn = ev.target.closest("#workspaceNavToggle");
+  if (!btn) return;
   ev.preventDefault();
   ev.stopPropagation();
-  toggleNavGroup(head.dataset.groupToggle);
-}, true);
+  toggleNavGroup();
+});
+(function initWorkspaceNavControls() {
+  const crumb = $("crumbGroup");
+  if (!crumb) return;
+  crumb.classList.add("crumb-home");
+  crumb.setAttribute("role", "button");
+  crumb.setAttribute("tabindex", "0");
+  crumb.title = "返回当前工作区首页";
+  const go = () => {
+    const key = S.tab ? GROUP_OF[S.tab] : "";
+    const allowed = workspaceAllowedTabs(key);
+    if (allowed.length && window.switchTab) window.switchTab(allowed[0]);
+  };
+  crumb.addEventListener("click", go);
+  crumb.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); }
+  });
+})();
 
 function closeNav() {
   document.body.classList.remove("nav-open");
@@ -360,13 +468,17 @@ function tabAllowed(name) {
 }
 
 function firstAllowedTab() {
-  const btn = [...document.querySelectorAll("#tabs .tab")].find((b) => !b.hidden);
-  return btn ? btn.dataset.tab : "";
+  for (const group of NAV_GROUPS) {
+    for (const tab of group.tabs) {
+      if (tabAllowed(tab)) return tab;
+    }
+  }
+  return "";
 }
 /* 模块加载即渲染导航（模块脚本在 DOM 解析完才执行，这里按钮一定已就绪） */
 renderNav();
 
 /* ---- ESM 兼容桥：其它模块仍按老名字调用这些状态与函数 ---- */
-Object.assign(window, { S, MODEL_CATEGORY_ORDER, TAB_MODULES, signedIn, showLogin, showMain, applyBranding, renderWatermark, applyAdminPermissions, updateNavGroups, filterNav, closeNav, openNav, tabAllowed, firstAllowedTab, rememberedConsoleUser, saveConsoleUser, renderNav, toggleNavGroup, applyNavCollapse, expandNavGroupOf, navIsMobile, navCollapsedSet });
+Object.assign(window, { S, MODEL_CATEGORY_ORDER, TAB_MODULES, signedIn, showLogin, showMain, applyBranding, renderWatermark, applyAdminPermissions, updateNavGroups, filterNav, closeNav, openNav, tabAllowed, firstAllowedTab, rememberedConsoleUser, saveConsoleUser, renderNav, renderWorkspaceNav, openWorkspace, workspaceAllowedTabs, rememberWorkspaceTab, toggleNavGroup, applyNavCollapse, expandNavGroupOf, navIsMobile, navCollapsedSet });
 
-export { S, MODEL_CATEGORY_ORDER, TAB_MODULES, signedIn, showLogin, showMain, applyBranding, renderWatermark, applyAdminPermissions, updateNavGroups, filterNav, closeNav, openNav, tabAllowed, firstAllowedTab, rememberedConsoleUser, saveConsoleUser, renderNav, toggleNavGroup, applyNavCollapse, expandNavGroupOf, navIsMobile, navCollapsedSet };
+export { S, MODEL_CATEGORY_ORDER, TAB_MODULES, signedIn, showLogin, showMain, applyBranding, renderWatermark, applyAdminPermissions, updateNavGroups, filterNav, closeNav, openNav, tabAllowed, firstAllowedTab, rememberedConsoleUser, saveConsoleUser, renderNav, renderWorkspaceNav, openWorkspace, workspaceAllowedTabs, rememberWorkspaceTab, toggleNavGroup, applyNavCollapse, expandNavGroupOf, navIsMobile, navCollapsedSet };

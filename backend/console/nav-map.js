@@ -1,6 +1,6 @@
-/* 控制台 · 导航信息架构（IA 2.0）
+/* 控制台 · 导航信息架构（8 工作区）
  *
- * 这里是导航的「唯一权威」：分组顺序、分组名、页签显示名、搜索别名。
+ * 这里是导航的「唯一权威」：工作区顺序、工作区名、页签显示名、搜索别名。
  * 其它文件（index.html / core.js / tabs.js / shell.js / panels/*.js）
  * 只允许从这里取名字，不要各写一份中文名。
  *
@@ -11,43 +11,56 @@
  * 3. 只描述「叫什么、放在哪」，不描述「能干什么」——功能仍在各 panel 里。
  */
 
-/* 六组、按 4 + 7 + 10 + 6 + 7 + 5 = 39 排列 */
+/* 八个工作区（规范见 docs/ui-redesign-final-spec.md §4.2 与 route-compatibility §3）
+ * 4 + 4 + 3 + 7 + 4 + 6 + 7 + 4 = 39；旧页签 ID 仍是唯一稳定路由，工作区只是展示容器 */
 const NAV_GROUPS = [
   {
-    key: "monitor",
-    label: "运行监控",
-    hint: "调用、日志、诊断与资源",
+    key: "observe",
+    label: "运行与诊断",
+    hint: "调用观测、日志、系统诊断与资源监控",
     tabs: ["overview", "requests", "diagnose", "perf"],
   },
   {
-    key: "model",
-    label: "模型与算力",
-    hint: "模型、下载、供应商、路由与引擎",
-    tabs: ["models", "downloads", "providers", "routes", "smart", "deploy", "cluster"],
+    key: "models",
+    label: "模型中心",
+    hint: "模型仓库、下载任务、引擎部署与多机算力池",
+    tabs: ["models", "downloads", "deploy", "cluster"],
+  },
+  {
+    key: "routing",
+    label: "模型接入与路由",
+    hint: "模型供应商、静态模型路由与智能路由策略",
+    tabs: ["providers", "routes", "smart"],
   },
   {
     key: "capability",
-    label: "AI 能力与资产",
-    hint: "智能体、技能、工具、资料与记忆",
-    tabs: ["agents", "skills", "tools", "presets", "prompts", "market", "kb", "library", "memory", "plugins"],
+    label: "AI 能力中心",
+    hint: "智能体、技能、工具、预设、提示词、扩展市场与插件",
+    tabs: ["agents", "skills", "tools", "presets", "prompts", "market", "plugins"],
+  },
+  {
+    key: "knowledge",
+    label: "知识与内容资产",
+    hint: "知识库、资料库、长期记忆与附件解析",
+    tabs: ["kb", "library", "memory", "parsing"],
   },
   {
     key: "people",
     label: "用户与协作",
-    hint: "账号、组织、团队与工单",
+    hint: "用户、组织成员、团队、公告、工单与对话分享",
     tabs: ["users", "partners", "squads", "announcements", "tickets", "conv-shares"],
   },
   {
     key: "portal",
-    label: "门户与访问",
-    hint: "品牌、前台、安全与对外接入",
+    label: "门户、安全与接入",
+    hint: "品牌外观、前台、内容安全、登录认证、API、网络与联网检索",
     tabs: ["org", "front", "moderation", "auth", "api", "network", "websearch"],
   },
   {
     key: "ops",
-    label: "系统运维与数据",
-    hint: "解析、备份、审计与数据库",
-    tabs: ["parsing", "backup", "audit", "database", "share"],
+    label: "系统运维",
+    hint: "备份与恢复、操作审计、数据库与程序分发包",
+    tabs: ["backup", "audit", "database", "share"],
   },
 ];
 
@@ -146,6 +159,35 @@ function tabMatches(tab, query) {
   return hay.includes(q);
 }
 
+/* 旧 hash / 别名 / 大小写归一化：按 route-compatibility §2.2 与 §5 解析，
+ * 永远返回 39 个规范页签 ID 之一，解析失败返回空串由调用方回退到首个有权限页。 */
+function resolveTabId(raw) {
+  let text = String(raw == null ? "" : raw).trim();
+  try { text = decodeURIComponent(text); } catch (e) { /* 保留原文 */ }
+  text = text.replace(/^#/, "").split("?")[0].trim();
+  if (!text) return "";
+  if (Object.prototype.hasOwnProperty.call(TAB_META, text)) return text;
+  const low = text.toLowerCase();
+  const byId = Object.keys(TAB_META).find((id) => id.toLowerCase() === low);
+  if (byId) return byId;
+  const byAlias = Object.keys(TAB_META).find((id) => {
+    const names = [id, TAB_LABEL[id], TAB_META[id].old, ...(TAB_META[id].aliases || [])];
+    return names.some((name) => String(name || "").trim().toLowerCase() === low);
+  });
+  if (byAlias) return byAlias;
+  if (text.includes("/")) return resolveTabId(text.split("/").filter(Boolean).pop() || "");
+  return "";
+}
+
+function workspaceTabs(key) {
+  const group = NAV_GROUP_BY_KEY[key];
+  return group ? group.tabs.slice() : [];
+}
+
+function workspaceOf(tab) {
+  return GROUP_OF[tab] || "";
+}
+
 /* 启动自检：分组总数、每组成员、未知页签、重复页签都必须对得上 */
 function navSelfCheck() {
   const problems = [];
@@ -166,4 +208,5 @@ function navSelfCheck() {
 export {
   NAV_GROUPS, NAV_GROUP_BY_KEY, TAB_META, GROUP_OF, TAB_LABEL, TAB_ALIASES,
   navGroupLabel, navGroupHint, tabMatches, navSelfCheck,
+  resolveTabId, workspaceTabs, workspaceOf,
 };
