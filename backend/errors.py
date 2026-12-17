@@ -339,6 +339,21 @@ PLUGIN_NOT_FOUND = "plugin_not_found"
 ONBOARDING_START_FAILED = "onboarding_start_failed"
 LOGO_NOT_UPLOADED = "logo_not_uploaded"
 
+# 危险操作确认闭环（T2 / UI-CONFIRM-DANGER）
+DANGER_UNKNOWN_OPERATION = "danger_unknown_operation"
+DANGER_PREVIEW_INVALID = "danger_preview_invalid"
+DANGER_PREVIEW_EXPIRED = "danger_preview_expired"
+DANGER_CONFIRMATION_REQUIRED = "danger_confirmation_required"
+DANGER_CONFIRM_MISMATCH = "danger_confirm_mismatch"
+DANGER_VERSION_CONFLICT = "danger_version_conflict"
+DANGER_TARGET_MISSING = "danger_target_missing"
+DANGER_FORBIDDEN = "danger_forbidden"
+DANGER_IDEMPOTENCY_CONFLICT = "danger_idempotency_conflict"
+DANGER_IN_PROGRESS = "danger_in_progress"
+DANGER_ALREADY_EXECUTED = "danger_already_executed"
+DANGER_PREVIEW_STALE = "danger_preview_stale"
+DANGER_AUDIT_FAILED = "danger_audit_failed"
+
 
 class APIError(HTTPException):
     """带错误码的 HTTPException。
@@ -641,6 +656,19 @@ CODE_LABELS: dict[str, str] = {
     "plugin_not_found": "插件不存在",
     "onboarding_start_failed": "部署向导启动失败",
     "logo_not_uploaded": "尚未上传 Logo",
+    "danger_unknown_operation": "未注册的危险操作",
+    "danger_preview_invalid": "危险操作预览无效或不存在",
+    "danger_preview_expired": "危险操作预览已过期，请重新获取预览",
+    "danger_confirmation_required": "危险操作必须通过预览与确认流程执行",
+    "danger_confirm_mismatch": "确认短语或确认条件不匹配",
+    "danger_version_conflict": "操作对象已被修改，请重新获取预览",
+    "danger_target_missing": "操作对象不存在或已被删除",
+    "danger_forbidden": "没有执行该危险操作的权限",
+    "danger_idempotency_conflict": "幂等标识与已有请求冲突",
+    "danger_in_progress": "该危险操作正在执行中",
+    "danger_already_executed": "该危险操作已执行完成",
+    "danger_preview_stale": "操作上下文已变化，请重新获取预览",
+    "danger_audit_failed": "审计记录写入失败，操作已中止",
     "error": "未分类错误",
 }
 
@@ -754,6 +782,19 @@ BUSINESS_CODES = (
     PLUGIN_NOT_FOUND,
     ONBOARDING_START_FAILED,
     LOGO_NOT_UPLOADED,
+    DANGER_UNKNOWN_OPERATION,
+    DANGER_PREVIEW_INVALID,
+    DANGER_PREVIEW_EXPIRED,
+    DANGER_CONFIRMATION_REQUIRED,
+    DANGER_CONFIRM_MISMATCH,
+    DANGER_VERSION_CONFLICT,
+    DANGER_TARGET_MISSING,
+    DANGER_FORBIDDEN,
+    DANGER_IDEMPOTENCY_CONFLICT,
+    DANGER_IN_PROGRESS,
+    DANGER_ALREADY_EXECUTED,
+    DANGER_PREVIEW_STALE,
+    DANGER_AUDIT_FAILED,
 )
 
 

@@ -4,10 +4,11 @@ from __future__ import annotations
 import json
 import time
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from .danger import require_confirmed_session
 from ..errors import (
     error, CONFIRM_REQUIRED, EMBEDDING_UNAVAILABLE, FILE_TOO_LARGE, FILE_TYPE_UNSUPPORTED,
     KB_BACKUP_INVALID, KB_CONTENT_REQUIRED, KB_DOC_NOT_FOUND, KB_EXTRACT_FAILED,
@@ -185,10 +186,11 @@ async def document_detail(doc_id: int, user: dict = Depends(admin_user)):
 
 
 @router.delete("/{doc_id}")
-async def delete(doc_id: int, user: dict = Depends(admin_user)):
+async def delete(doc_id: int, request: Request, user: dict = Depends(admin_user)):
     row = await fetch_one("SELECT title,scope,user_id FROM kb_docs WHERE id=?", (doc_id,))
     if not row:
         raise error(404, "文档不存在", KB_DOC_NOT_FOUND)
+    require_confirmed_session(request, "admin.kb.delete")
     await kb.delete_document(doc_id)
     await audit(user, "kb.delete", row["title"],
                 f"scope={row['scope']} user={row['user_id']}")
@@ -611,12 +613,13 @@ async def my_rename(doc_id: int, title: str = Form(...),
 
 
 @my_router.delete("/{doc_id}")
-async def my_delete(doc_id: int, user: dict = Depends(current_user)):
+async def my_delete(doc_id: int, request: Request, user: dict = Depends(current_user)):
     row = await fetch_one(
         "SELECT title FROM kb_docs WHERE id=? AND scope='personal' AND user_id=?",
         (doc_id, user["id"]))
     if not row:
         raise error(404, "个人文档不存在", KB_DOC_NOT_FOUND)
+    require_confirmed_session(request, "my.kb.delete")
     await kb.delete_document(doc_id)
     await audit(user, "kb.my.delete", row["title"])
     return {"ok": True}

@@ -2016,6 +2016,56 @@ async def _migration_046_transcribe_usage(db: aiosqlite.Connection) -> None:
         "charged_seconds=0, finished_at=? WHERE status='running'", (time.time(),))
 
 
+async def _migration_047_danger_operations(db: aiosqlite.Connection) -> None:
+    """危险操作确认闭环（T2 / UI-CONFIRM-DANGER）。
+
+    所有危险操作必须先预览、再凭短期凭证确认执行；执行状态、幂等键和
+    结果都落这张表，保证重复提交不会产生第二次业务副作用，审计则额外
+    写入既有 audit_logs。表里不保存密码、Token 或业务正文，只保存操作
+    标识、目标 ID、版本摘要和执行结果摘要。
+    """
+    await db.execute(
+        "CREATE TABLE IF NOT EXISTS danger_operations ("
+        "preview_id TEXT PRIMARY KEY,"
+        "user_id INTEGER NOT NULL,"
+        "op_key TEXT NOT NULL,"
+        "target_id TEXT NOT NULL,"
+        "payload_json TEXT NOT NULL DEFAULT '{}',"
+        "target_version TEXT NOT NULL DEFAULT '',"
+        "context_hash TEXT NOT NULL DEFAULT '',"
+        "risk TEXT NOT NULL DEFAULT 'medium',"
+        "title TEXT NOT NULL DEFAULT '',"
+        "object_name TEXT NOT NULL DEFAULT '',"
+        "confirm_mode TEXT NOT NULL DEFAULT 'ack',"
+        "confirm_phrase TEXT NOT NULL DEFAULT '',"
+        "status TEXT NOT NULL DEFAULT 'previewed',"
+        "idempotency_key TEXT NOT NULL DEFAULT '',"
+        "result_json TEXT NOT NULL DEFAULT '',"
+        "error_code TEXT NOT NULL DEFAULT '',"
+        "error_message TEXT NOT NULL DEFAULT '',"
+        "request_id TEXT NOT NULL DEFAULT '',"
+        "created_at REAL NOT NULL,"
+        "expires_at REAL NOT NULL,"
+        "executed_at REAL)")
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_danger_ops_user_created "
+        "ON danger_operations(user_id, created_at DESC)")
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_danger_ops_status "
+        "ON danger_operations(status, expires_at)")
+    # 只对生效中的执行做幂等唯一约束；失败/取消/过期记录不占用成功状态，
+    # 允许失败后重新预览并重试。
+    await db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_danger_ops_idempotency "
+        "ON danger_operations(user_id, op_key, target_id, idempotency_key) "
+        "WHERE idempotency_key <> '' AND status IN ('executing', 'succeeded')")
+    # 进程异常退出后停留在 executing 的记录在启动时归为 failed，允许安全重试
+    await db.execute(
+        "UPDATE danger_operations SET status='failed', error_code='interrupted', "
+        "error_message='服务重启中断了危险操作执行', executed_at=? "
+        "WHERE status='executing'", (time.time(),))
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "model_columns_and_permissions", _migration_001_model_columns),
     (2, "chat_uploads", _migration_002_chat_uploads),
@@ -2063,6 +2113,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (44, "admin_role_hardening", _migration_044_admin_role_hardening),
     (45, "attachment_parse_queue", _migration_045_attachment_parse_queue),
     (46, "transcribe_usage", _migration_046_transcribe_usage),
+    (47, "danger_operations", _migration_047_danger_operations),
 ]
 
 

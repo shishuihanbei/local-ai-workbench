@@ -36,7 +36,7 @@ from .routers import (admin, agent_skills as agent_skills_api, agent_templates a
                       gpu_policy as gpu_policy_api, media_center as media_center_api,
                       media_curated as media_curated_api, media_comfy as media_comfy_api,
                       apikeys, auth, auth_admin, branding, chat, cluster,
-                      cluster_agent, collab, database,
+                      cluster_agent, collab, database, danger,
                       downloads, engines,
                       files, front as front_admin, kb,
                       library, media as media_api, memory,
@@ -432,7 +432,7 @@ for r in (auth.router, auth_admin.router, branding.router, users.router, chat.ro
           telemetry_api.router, downloads.router, agent_skills_api.router,
           agent_templates_api.router, marketplace_api.router, media_manifests_api.router,
         media_center_api.router, media_curated_api.router, media_comfy_api.router,
-          gpu_policy_api.router, transcribe_api.router):
+          gpu_policy_api.router, transcribe_api.router, danger.router):
     app.include_router(r)
 
 

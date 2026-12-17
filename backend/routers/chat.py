@@ -10,6 +10,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
+from .danger import require_confirmed_session
 from ..errors import (
     error, AUDIO_NOT_FOUND, CONVERSATION_NOT_FOUND, FEEDBACK_TARGET_INVALID,
     MESSAGE_NOT_FOUND, MESSAGE_ROLE_INVALID, TTS_FAILED,
@@ -88,7 +89,8 @@ async def create_conversation(body: ConversationBody, user: dict = Depends(curre
 
 
 @router.post("/chat/conversations/clear-all")
-async def clear_all_conversations(user: dict = Depends(current_user)):
+async def clear_all_conversations(request: Request, user: dict = Depends(current_user)):
+    require_confirmed_session(request, "chat.conversations.clear_all")
     await execute("DELETE FROM messages WHERE conversation_id IN "
                   "(SELECT id FROM conversations WHERE user_id=?)", (user["id"],))
     await execute("DELETE FROM conversations WHERE user_id=?", (user["id"],))
@@ -96,8 +98,9 @@ async def clear_all_conversations(user: dict = Depends(current_user)):
 
 
 @router.post("/chat/conversations/batch-delete")
-async def batch_delete_conversations(body: BatchDeleteBody, user: dict = Depends(current_user)):
+async def batch_delete_conversations(body: BatchDeleteBody, request: Request, user: dict = Depends(current_user)):
     """批量删除：只删属于当前用户的会话，返回实际删除数量。"""
+    require_confirmed_session(request, "chat.conversations.batch_delete")
     ids = [int(x) for x in (body.ids or []) if int(x) > 0][:200]
     if not ids:
         return {"ok": True, "deleted": 0}
@@ -128,10 +131,11 @@ async def patch_conversation(cid: int, body: ConversationBody, user: dict = Depe
 
 
 @router.delete("/chat/conversations/{cid}")
-async def delete_conversation(cid: int, user: dict = Depends(current_user)):
+async def delete_conversation(cid: int, request: Request, user: dict = Depends(current_user)):
     row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
         raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)
+    require_confirmed_session(request, "chat.conversation.delete")
     await execute("DELETE FROM conversations WHERE id=?", (cid,))
     return {"ok": True}
 
