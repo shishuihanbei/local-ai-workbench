@@ -1952,7 +1952,358 @@ async def _execute_market_registry_delete(user, target_id, payload, fresh, previ
     return {"deleted": rid}
 
 
+async def _preview_agent_template_delete(user, target_id, payload):
+    await _require_admin(user, "agents")
+    slug = target_id.strip()
+    from . import agent_templates
+    item = await run_in_threadpool(agent_templates.get, slug)
+    if not item:
+        raise APIError(404, "Agent 模板不存在", DANGER_TARGET_MISSING)
+    agent_id = item.get("agent_id")
+    linked = ""
+    if agent_id:
+        row = await fetch_one("SELECT name FROM agents WHERE id=?", (int(agent_id),))
+        linked = str((row or {}).get("name") or "")
+    scope = [f"永久删除模板「{item.get('name') or slug}」（{slug}）及其模板文件"]
+    if agent_id:
+        scope.append(f"连带删除它生成的智能体「{linked or agent_id}」")
+    else:
+        scope.append("当前没有关联的智能体")
+    return {
+        "title": "删除智能体模板",
+        "object_name": str(item.get("name") or slug),
+        "impact_count": 1 + (1 if agent_id else 0),
+        "impact_scope": scope,
+        "summary": f"将删除智能体模板「{item.get('name') or slug}」并清理模板文件。",
+        "irreversible_consequence": "模板及其生成的智能体删除后无法恢复，需要重新导入。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除智能体模板",
+        "confirm_hint": "请输入「删除智能体模板」以确认",
+        "object_version": _ver(item),
+    }
+
+
+async def _execute_agent_template_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "agents")
+    slug = target_id.strip()
+    from . import agent_templates
+    item = await run_in_threadpool(agent_templates.get, slug)
+    if not item:
+        raise APIError(404, "Agent 模板不存在", DANGER_TARGET_MISSING)
+    try:
+        await run_in_threadpool(agent_templates.delete, slug)
+    except KeyError as exc:
+        raise APIError(404, "Agent 模板不存在", DANGER_TARGET_MISSING) from exc
+    await db.audit(user, "agent_template.delete", item.get("name", slug),
+                   f"slug={slug} agent_id={item.get('agent_id')}")
+    return {"deleted": slug}
+
+
+def _agent_template_source_text(source: str) -> str:
+    raw = (source or "").strip()
+    if not raw:
+        raise APIError(400, "请填写模板 JSON 路径或直接粘贴清单", DANGER_TARGET_MISSING)
+    if raw.startswith("{"):
+        return raw
+    path = Path(raw.strip('"')).expanduser()
+    if path.is_dir():
+        path = path / "template.json"
+    if not path.is_file():
+        raise APIError(400, f"找不到模板文件：{raw}", DANGER_TARGET_MISSING)
+    from . import agent_templates
+    if path.stat().st_size > agent_templates.MAX_MANIFEST_BYTES:
+        raise APIError(400, f"清单文件超过 {agent_templates.MAX_MANIFEST_BYTES // 1024}KB",
+                       DANGER_TARGET_MISSING)
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+async def _preview_agent_template_import(user, target_id, payload):
+    await _require_admin(user, "agents")
+    source = str(payload.get("source") or "")
+    from . import agent_templates
+    try:
+        manifest = await run_in_threadpool(
+            agent_templates.parse_manifest, _agent_template_source_text(source))
+    except APIError:
+        raise
+    except Exception as exc:
+        raise APIError(400, f"模板清单无效：{exc}", DANGER_TARGET_MISSING) from exc
+    slug = manifest["slug"]
+    existing = await run_in_threadpool(agent_templates.get, slug)
+    scope = [f"用清单覆盖同名模板「{manifest['name']}」（{slug}）" if existing
+             else f"导入新模板「{manifest['name']}」（{slug}）",
+             "覆盖会替换模板清单、文件并把状态重置为 pending",
+             "已生成的同模板智能体不会自动删除，需重新批准后更新"]
+    return {
+        "title": "覆盖导入智能体模板" if existing else "导入智能体模板",
+        "object_name": f"{manifest['name']}（{slug}）",
+        "impact_count": 1 + (1 if existing and existing.get("agent_id") else 0),
+        "impact_scope": scope,
+        "summary": (f"将覆盖已有智能体模板「{slug}」。" if existing
+                    else f"将导入智能体模板「{slug}」。"),
+        "irreversible_consequence": "原模板清单会被新清单替换，需要重新导入旧清单或从备份恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "覆盖模板" if existing else "导入模板",
+        "confirm_hint": f"请输入「{'覆盖模板' if existing else '导入模板'}」以确认",
+        "object_version": _ver({"existing": existing, "manifest": manifest, "source": source}),
+    }
+
+
+async def _execute_agent_template_import(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "agents")
+    if payload.get("overwrite") is not True:
+        raise APIError(400, "覆盖导入需要 overwrite=true", DANGER_TARGET_MISSING)
+    source = str(payload.get("source") or "")
+    from . import agent_templates, mcp_store
+    try:
+        mcp_names = {row.get("name") for row in await mcp_store.list_rows()}
+    except Exception:
+        mcp_names = None
+    try:
+        item = await run_in_threadpool(
+            agent_templates.import_source, source, True, mcp_names)
+    except Exception as exc:
+        # 与路由 _fail 保持一致的可读错误，不泄露路径细节之外的敏感信息
+        raise APIError(400, f"模板导入失败：{exc}", DANGER_TARGET_MISSING) from exc
+    await db.audit(user, "agent_template.import", item.get("name", ""),
+                   f"slug={item.get('slug')} warnings={len(item.get('warnings') or [])} overwrite=1")
+    return item
+
+
+def _reparse_selection(payload: dict, rows: list[dict]) -> list[int]:
+    ids = []
+    for x in (payload.get("ids") or []):
+        try:
+            n = int(x)
+        except Exception:
+            continue
+        if n > 0 and n not in ids:
+            ids.append(n)
+    if not ids:
+        limit = max(1, min(int(payload.get("limit") or 50), 200))
+        if rows:
+            if payload.get("only_empty", True):
+                ids = [int(r["id"]) for r in rows if not str(r.get("text_content") or "").strip()][:limit]
+            else:
+                ids = [int(r["id"]) for r in reversed(rows)][:limit]
+        else:
+            ids = [int(r["id"]) for r in rows[:limit]]
+    return ids
+
+
+async def _preview_uploads_reparse(user, target_id, payload):
+    await _require_admin(user, "parsing")
+    rows = await fetch_all(
+        "SELECT id,name,parsed_at,LENGTH(COALESCE(text_content,'')) AS chars FROM uploads ORDER BY id ASC")
+    ids = _reparse_selection(payload, rows)
+    if not ids:
+        raise APIError(400, "没有待解析的附件", DANGER_TARGET_MISSING)
+    by_id = {int(r["id"]): r for r in rows}
+    picked = [(i, by_id.get(i) or {}) for i in ids]
+    names = [str(r.get("name") or f"#{i}") for i, r in picked[:5]]
+    from . import parse_jobs
+    busy = bool(getattr(parse_jobs, "_ACTIVE", ""))
+    return {
+        "title": "重新解析附件",
+        "object_name": f"{len(ids)} 个附件",
+        "impact_count": len(ids),
+        "impact_scope": [f"重新解析并覆盖 {len(ids)} 个附件的正文与解析状态",
+                         "附件示例：" + "、".join(names) + (" 等" if len(ids) > 5 else ""),
+                         "扫描件会重新运行 OCR，已有解析正文将被替换"],
+        "summary": f"将重新解析 {len(ids)} 个附件并覆盖现有解析结果。",
+        "irreversible_consequence": "原有解析正文和错误记录会被新解析结果覆盖。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "重新解析附件",
+        "confirm_hint": "请输入「重新解析附件」以确认",
+        "object_version": _ver({"ids": ids, "busy": busy,
+                                "rows": [(i, r.get("parsed_at"), r.get("chars")) for i, r in picked]}),
+    }
+
+
+async def _execute_uploads_reparse(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "parsing")
+    rows = await fetch_all(
+        "SELECT id,name,parsed_at,LENGTH(COALESCE(text_content,'')) AS chars FROM uploads ORDER BY id ASC")
+    ids = _reparse_selection(payload, rows)
+    if not ids:
+        raise APIError(400, "没有待解析的附件", DANGER_TARGET_MISSING)
+    from . import parse_jobs
+    try:
+        job = parse_jobs.start(ids)
+    except parse_jobs.JobBusy as exc:
+        raise APIError(409, str(exc), DANGER_TARGET_MISSING) from exc
+    except ValueError as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    await db.audit(user, "uploads.reparse", detail=f"附件 {len(ids)} 个，任务 {job['id']}")
+    return job
+
+
+async def _preview_admin_kb_rechunk(user, target_id, payload):
+    await _require_admin(user, "kb")
+    from ..config import load_config
+    cfg = load_config()
+    size = kb.chunk_size(cfg)
+    docs = await fetch_all("SELECT id,title FROM kb_docs ORDER BY id")
+    chunk_rows = await fetch_all("SELECT doc_id, COUNT(*) AS c FROM kb_fts GROUP BY doc_id")
+    counts = {int(r["doc_id"]): int(r.get("c") or 0) for r in chunk_rows}
+    chunks = sum(counts.values())
+    return {
+        "title": "重建知识库分块",
+        "object_name": "全部知识库文档",
+        "impact_count": len(docs),
+        "impact_scope": [f"按当前 {size} 字切块重建全部 {len(docs)} 篇文档、{chunks} 个现有分块",
+                         "先拼接现有分块再重切并替换，已入库正文不受影响",
+                         "全部旧分块会被删除并生成新分块"],
+        "summary": f"将重建 {len(docs)} 篇知识库文档的分块（现有 {chunks} 块）。",
+        "irreversible_consequence": "原分块及分块编号会被替换，失败时会尝试恢复原分块。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "重新切块",
+        "confirm_hint": "请输入「重新切块」以确认",
+        "object_version": _ver({"size": size, "docs": [(int(d["id"]), d.get("title"), counts.get(int(d["id"]), 0))
+                                                        for d in docs]}),
+    }
+
+
+async def _execute_admin_kb_rechunk(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "kb")
+    from ..config import load_config
+    cfg = load_config()
+    size = kb.chunk_size(cfg)
+    docs = await fetch_all("SELECT id,title FROM kb_docs ORDER BY id")
+    plans: list[tuple[int, str, list[str], list[str]]] = []
+    for doc in docs:
+        rows = await fetch_all(
+            "SELECT content FROM kb_fts WHERE doc_id=? ORDER BY rowid", (doc["id"],))
+        old = [str(r.get("content") or "") for r in rows]
+        text = "\n\n".join(old).strip()
+        pieces = kb.split_text(text, size) if text else []
+        plans.append((int(doc["id"]), str(doc.get("title") or ""), old, pieces))
+    applied: list[tuple[int, str, list[str], list[str]]] = []
+    rebuilt = 0
+    chunks_total = 0
+    try:
+        for doc_id, title, old, pieces in plans:
+            if not pieces:
+                continue
+            await execute("DELETE FROM kb_fts WHERE doc_id=?", (doc_id,))
+            await kb.insert_chunks(doc_id, title, pieces)
+            applied.append((doc_id, title, old, pieces))
+            rebuilt += 1
+            chunks_total += len(pieces)
+    except Exception as exc:
+        for doc_id, title, old, _ in reversed(applied):
+            try:
+                await execute("DELETE FROM kb_fts WHERE doc_id=?", (doc_id,))
+                if old:
+                    await kb.insert_chunks(doc_id, title, old)
+            except Exception:
+                log.exception("知识库重切块回滚失败 doc=%s", doc_id)
+        raise APIError(500, f"知识库重切块失败，已尝试恢复原分块：{exc}", DANGER_TARGET_MISSING) from exc
+    await db.audit(user, "kb.rechunk", f"{rebuilt} 篇", f"chunk_size={size}, chunks={chunks_total}")
+    return {"ok": True, "docs": rebuilt, "chunks": chunks_total, "size": size}
+
+
+async def _preview_media_asset_delete(user, target_id, payload):
+    try:
+        aid = int(target_id)
+    except Exception:
+        raise APIError(404, "素材不存在", DANGER_TARGET_MISSING)
+    from . import media
+    row = await fetch_one("SELECT * FROM media_assets WHERE id=?", (aid,))
+    if not row or int(row.get("user_id") or 0) != int(user["id"]):
+        raise APIError(404, "素材不存在", DANGER_TARGET_MISSING)
+    stored = str(row.get("stored_name") or "")
+    scope = [f"删除素材「{row.get('name') or aid}」（#{aid}）的素材库记录"]
+    if stored:
+        scope.append("同时删除磁盘上的素材文件（若仍存在）")
+    return {
+        "title": "删除媒体素材",
+        "object_name": str(row.get("name") or aid),
+        "impact_count": 1,
+        "impact_scope": scope,
+        "summary": f"将永久删除媒体素材「{row.get('name') or aid}」及其磁盘文件。",
+        "irreversible_consequence": "素材记录与磁盘文件删除后无法恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除媒体素材",
+        "confirm_hint": "请输入「删除媒体素材」以确认",
+        "object_version": _ver(row),
+    }
+
+
+async def _execute_media_asset_delete(user, target_id, payload, fresh, preview):
+    aid = int(target_id)
+    from . import media
+    row = await fetch_one("SELECT * FROM media_assets WHERE id=?", (aid,))
+    if not row or int(row.get("user_id") or 0) != int(user["id"]):
+        raise APIError(404, "素材不存在", DANGER_TARGET_MISSING)
+    if not await media.delete_asset(aid, user_id=int(user["id"])):
+        raise APIError(404, "素材不存在", DANGER_TARGET_MISSING)
+    await db.audit(user, "media.asset.delete", str(row.get("name") or aid), f"asset_id={aid}")
+    return {"ok": True}
+
+
+async def _preview_media_manifest_delete(user, target_id, payload):
+    await _require_admin(user, "agents")
+    try:
+        mid = int(target_id)
+    except Exception:
+        raise APIError(404, "没有这个清单", DANGER_TARGET_MISSING)
+    from . import media_manifest
+    row = await media_manifest.get(mid)
+    if not row:
+        raise APIError(404, "没有这个清单", DANGER_TARGET_MISSING)
+    return {
+        "title": "删除媒体清单",
+        "object_name": str(row.get("name") or mid),
+        "impact_count": 1,
+        "impact_scope": [f"永久删除{('工作流' if row.get('kind') == 'workflow' else '模型')}清单「{row.get('name') or mid}」（{row.get('slug') or ''}）",
+                         "删除后不能再用于生成或工作流运行"],
+        "summary": f"将永久删除媒体清单「{row.get('name') or mid}」。",
+        "irreversible_consequence": "清单删除后需要重新导入才能恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除媒体清单",
+        "confirm_hint": "请输入「删除媒体清单」以确认",
+        "object_version": _ver(row),
+    }
+
+
+async def _execute_media_manifest_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "agents")
+    mid = int(target_id)
+    from . import media_manifest
+    row = await media_manifest.get(mid)
+    if not row:
+        raise APIError(404, "没有这个清单", DANGER_TARGET_MISSING)
+    await media_manifest.delete(mid)
+    await db.audit(user, "media.manifest.delete", f"{row['kind']}:{row['slug']}")
+    return {"ok": True}
+
+
 OPS: dict[str, OpSpec] = {
+    "admin.agent_template.delete": OpSpec(
+        "admin.agent_template.delete", "medium", "agents",
+        _preview_agent_template_delete, _execute_agent_template_delete),
+    "admin.agent_template.import": OpSpec(
+        "admin.agent_template.import", "medium", "agents",
+        _preview_agent_template_import, _execute_agent_template_import),
+    "admin.uploads.reparse": OpSpec(
+        "admin.uploads.reparse", "medium", "parsing",
+        _preview_uploads_reparse, _execute_uploads_reparse),
+    "admin.kb.rechunk": OpSpec(
+        "admin.kb.rechunk", "medium", "kb",
+        _preview_admin_kb_rechunk, _execute_admin_kb_rechunk),
+    "media.asset.delete": OpSpec(
+        "media.asset.delete", "medium", "user",
+        _preview_media_asset_delete, _execute_media_asset_delete),
+    "admin.media.manifest.delete": OpSpec(
+        "admin.media.manifest.delete", "medium", "agents",
+        _preview_media_manifest_delete, _execute_media_manifest_delete),
     "admin.market.install": OpSpec(
         "admin.market.install", "high", "plugins", _preview_market_install, _execute_market_install),
     "admin.market.uninstall": OpSpec(

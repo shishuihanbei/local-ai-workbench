@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from .danger import reject_legacy_danger
 from ..db import audit
 from ..errors import (MEDIA_MANIFEST_INVALID, MEDIA_MANIFEST_NOT_FOUND, MEDIA_WORKFLOW_UNSAFE,
                       error)
@@ -89,7 +90,9 @@ async def set_status(manifest_id: int, body: StatusBody,
 
 
 @router.delete("/{manifest_id}")
-async def delete_manifest(manifest_id: int, user: dict = Depends(admin_user)) -> dict[str, Any]:
+async def delete_manifest(manifest_id: int, request: Request,
+                          user: dict = Depends(admin_user)) -> dict[str, Any]:
+    reject_legacy_danger("admin.media.manifest.delete")
     row = await media_manifest.get(int(manifest_id))
     if not row:
         raise error(404, "没有这个清单", MEDIA_MANIFEST_NOT_FOUND)

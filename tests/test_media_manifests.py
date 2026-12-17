@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from backend.services import media_manifest
+from tests.conftest import run_danger
 
 
 def auth(token: str) -> dict[str, str]:
@@ -119,7 +120,8 @@ def test_import_model_and_workflow_then_enable(client, admin_token):
     h = auth(admin_token)
     data = client.get("/api/admin/media/manifests", headers=h).json()
     for row in data["items"]:
-        client.delete(f"/api/admin/media/manifests/{row['id']}", headers=h)
+        assert client.delete(f"/api/admin/media/manifests/{row['id']}", headers=h).status_code == 409
+        assert run_danger(client, h, "admin.media.manifest.delete", str(row["id"])).status_code == 200
 
     r = client.post("/api/admin/media/manifests/import", headers=h,
                     json={"kind": "model", "manifest": model_manifest()})
@@ -191,5 +193,8 @@ def test_import_rejects_invalid_and_delete_missing_404(client, admin_token):
     assert r.status_code == 400
     assert r.json()["code"] == "media_manifest_invalid"
     r = client.delete("/api/admin/media/manifests/999999", headers=h)
+    assert r.status_code == 409
+    r = client.post("/api/danger/preview", headers=h,
+                    json={"operation": "admin.media.manifest.delete", "target_id": "999999"})
     assert r.status_code == 404
-    assert r.json()["code"] == "media_manifest_not_found"
+    assert r.json()["code"] == "danger_target_missing"

@@ -185,13 +185,25 @@ async function importAgentTemplate() {
   if (!source) { uiToast("请填模板路径，或点「填示例」后改成自己的 JSON", "bad"); return; }
   $("atImportBtn").disabled = true;
   try {
-    const item = await api("/api/admin/agent-templates/import", {
-      method: "POST",
-      body: JSON.stringify({ source, overwrite: $("atOverwrite").checked }),
-    });
+    const overwrite = $("atOverwrite").checked;
+    let item;
+    if (overwrite) {
+      const res = await confirmDanger({
+        operation: "admin.agent_template.import",
+        target_id: "overwrite",
+        payload: { source, overwrite: true },
+      });
+      if (!res.confirmed) return;
+      item = res.result || {};
+    } else {
+      item = await api("/api/admin/agent-templates/import", {
+        method: "POST",
+        body: JSON.stringify({ source, overwrite: false }),
+      });
+    }
     uiToast(`已导入模板「${item.name}」${(item.warnings || []).length ? `，${item.warnings.length} 条提醒` : ""}`);
     $("atSource").value = "";
-    await loadAgentTemplates();
+    await Promise.all([loadAgentTemplates(), loadAgentsPage()]);
   } catch (e) {
     uiToast(e.message || "模板导入失败", "bad");
   } finally {
@@ -216,10 +228,10 @@ async function approveAgentTemplate(slug) {
 }
 
 async function deleteAgentTemplate(slug) {
-  if (!(await confirmInline(`删除模板「${slug}」？它生成的智能体会一起删掉，手工建的智能体不受影响。`, "删除"))) return;
+  const res = await confirmDanger({ operation: "admin.agent_template.delete", target_id: String(slug) });
+  if (!res.confirmed) return;
+  uiToast("模板已删除");
   try {
-    await api(`/api/admin/agent-templates/${encodeURIComponent(slug)}`, { method: "DELETE" });
-    uiToast("模板已删除");
     await Promise.all([loadAgentTemplates(), loadAgentsPage()]);
   } catch (e) {
     uiToast(e.message || "删除失败", "bad");
@@ -819,7 +831,17 @@ async function startParseJob(ids, onlyEmpty) {
   $("parseProgressText").textContent = "正在创建后台解析任务…";
   $("parseBar").style.width = "0%";
   try {
-    const job = await api("/api/admin/uploads/reparse", { method: "POST", body: JSON.stringify(body) });
+    const res = await confirmDanger({
+      operation: "admin.uploads.reparse",
+      target_id: (ids && ids.length) ? ids.join(",") : (onlyEmpty ? "empty" : "batch"),
+      payload: body,
+    });
+    if (!res.confirmed) {
+      setParseBusy(false);
+      $("parseProgress").hidden = true;
+      return;
+    }
+    const job = res.result || {};
     S.parseJobId = job.id;
     await pollParseJob();
     if (S.parseJobId) {
@@ -881,7 +903,6 @@ if ($("parseRefreshBtn")) {
   $("parseEmptyBtn").addEventListener("click", async () => {
     const n = S.parseStats.empty || 0;
     if (!n) { uiToast("当前没有正文为空的附件"); return; }
-    if (!(await confirmInline(`重新解析 ${Math.min(n, 50)} 个正文为空的附件？扫描件会重新跑 OCR，可能需要几分钟。`, "开始解析"))) return;
     startParseJob([], true).catch((e) => uiToast(e.message || "解析失败", "bad"));
   });
   $("parsePreviewClose").addEventListener("click", () => { $("parsePreviewPanel").hidden = true; });

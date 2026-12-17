@@ -10,9 +10,10 @@ import mimetypes
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 
+from .danger import reject_legacy_danger
 from ..db import audit
 from ..errors import (
     error, MEDIA_ASSET_NOT_FOUND, MEDIA_FILE_NOT_FOUND, MEDIA_GENERATE_FAILED,
@@ -286,7 +287,8 @@ async def patch_asset(asset_id: int, body: dict, user: dict = Depends(current_us
 
 
 @router.delete("/library/{asset_id}")
-async def drop_asset(asset_id: int, user: dict = Depends(current_user)):
+async def drop_asset(asset_id: int, request: Request, user: dict = Depends(current_user)):
+    reject_legacy_danger("media.asset.delete")
     if not await media.delete_asset(asset_id, user_id=int(user.get("id") or 0)):
         raise error(404, "素材不存在", MEDIA_ASSET_NOT_FOUND)
     return {"ok": True}

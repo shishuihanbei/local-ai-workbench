@@ -7,9 +7,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from .danger import reject_legacy_danger
 from ..db import audit
 from ..errors import (AGENT_TEMPLATE_CONFLICT, AGENT_TEMPLATE_EXISTS, AGENT_TEMPLATE_INVALID,
                       AGENT_TEMPLATE_NOT_FOUND, AGENT_TEMPLATE_PATH_REQUIRED, error)
@@ -86,7 +87,9 @@ async def get_template(slug: str, user: dict = Depends(admin_user)) -> dict[str,
 
 
 @router.post("/import")
-async def import_template(body: ImportBody, user: dict = Depends(admin_user)) -> dict[str, Any]:
+async def import_template(body: ImportBody, request: Request, user: dict = Depends(admin_user)) -> dict[str, Any]:
+    if body.overwrite:
+        reject_legacy_danger("admin.agent_template.import")
     source = (body.source or "").strip()
     if not source:
         raise error(400, "请填写模板 JSON 路径或直接粘贴清单", AGENT_TEMPLATE_PATH_REQUIRED)
@@ -128,7 +131,8 @@ async def reject_template(slug: str, body: RejectBody,
 
 
 @router.delete("/{slug}")
-async def delete_template(slug: str, user: dict = Depends(admin_user)) -> dict[str, Any]:
+async def delete_template(slug: str, request: Request, user: dict = Depends(admin_user)) -> dict[str, Any]:
+    reject_legacy_danger("admin.agent_template.delete")
     item = agent_templates.get(slug)
     if not item:
         raise error(404, "Agent 模板不存在", AGENT_TEMPLATE_NOT_FOUND)

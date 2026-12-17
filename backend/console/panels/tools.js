@@ -1713,9 +1713,9 @@ async function starMedia(id, on) {
 }
 
 async function deleteMedia(id) {
-  const ok = await confirmInline("删除后磁盘文件也会一起清掉，确定删？", "删除素材");
-  if (!ok) return;
-  await api(`/api/media/library/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "media.asset.delete", target_id: String(id) });
+  if (!res.confirmed) return;
+  uiToast("素材已删除");
   await loadMediaLibrary();
 }
 
@@ -1933,12 +1933,8 @@ async function setManifestStatus(id, status) {
 }
 
 async function deleteManifest(id) {
-  const row = MANIFEST_ROWS.find((it) => String(it.id) === String(id));
-  if (row) {
-    const ok = await confirmInline(`删除清单「${row.name}」？`, "删除清单");
-    if (!ok) return;
-  }
-  await api(`/api/admin/media/manifests/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.media.manifest.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   uiToast("已删除");
   await loadMediaManifests();
 }

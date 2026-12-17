@@ -13,6 +13,7 @@ import time
 
 from backend.db import execute, fetch_one
 from backend.services import kb as kb_service
+from tests.conftest import run_danger
 
 
 def auth(token: str) -> dict[str, str]:
@@ -79,12 +80,15 @@ def test_kb_rechunk_requires_confirm_and_then_rebuilds(client, admin_token):
     doc_id = int(r.json()["id"])
 
     r = client.post("/api/kb/rechunk", headers=auth(admin_token), json={"confirm": False})
-    assert r.status_code == 400
+    assert r.status_code == 409
+    assert r.json()["code"] == "danger_confirmation_required"
 
     client.post("/api/kb/tuning", headers=auth(admin_token), json={"chunk_size": 300})
-    r = client.post("/api/kb/rechunk", headers=auth(admin_token), json={"confirm": True})
+    r = run_danger(client, auth(admin_token), "admin.kb.rechunk", "all", {"size": 300})
     assert r.status_code == 200, r.text
-    assert r.json()["size"] == 300
+    body = r.json()
+    data = body.get("result") if isinstance(body.get("result"), dict) else body
+    assert data["size"] == 300
 
     async def _count() -> int:
         row = await fetch_one("SELECT COUNT(*) AS n FROM kb_fts WHERE doc_id=?", (doc_id,))
@@ -93,7 +97,9 @@ def test_kb_rechunk_requires_confirm_and_then_rebuilds(client, admin_token):
     n_300 = asyncio.run(_count())
     assert n_300 >= 1
     client.post("/api/kb/tuning", headers=auth(admin_token), json={"chunk_size": 900})
-    client.post("/api/kb/rechunk", headers=auth(admin_token), json={"confirm": True})
+    assert client.post("/api/kb/rechunk", headers=auth(admin_token), json={"confirm": True}).status_code == 409
+    r = run_danger(client, auth(admin_token), "admin.kb.rechunk", "all", {"size": 900})
+    assert r.status_code == 200, r.text
     n_900 = asyncio.run(_count())
     assert n_900 <= n_300                     # 块更大，块数应更少
     asyncio.run(execute("DELETE FROM kb_docs WHERE id=?", (doc_id,)))
@@ -176,5 +182,5 @@ def test_console_rag_panel_is_wired():
     rag = (root / "panels" / "rag.js").read_text(encoding="utf-8")
     data = (root / "panels" / "data.js").read_text(encoding="utf-8")
     assert 'id="ragPreviewBtn"' in html and 'id="ragSearchBtn"' in html and 'id="ragRechunk"' in html
-    assert "/api/kb/tuning" in rag and "/api/kb/search-preview" in rag and "/api/kb/rechunk" in rag
+    assert "/api/kb/tuning" in rag and "/api/kb/search-preview" in rag and "admin.kb.rechunk" in rag
     assert "ragPreviewBtn" in data and "ragSearchBtn" in data and "ragRechunk" in data
