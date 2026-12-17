@@ -28,11 +28,16 @@ export function confirmInline(message, okText = "确认") {
   return new Promise((resolve) => {
     const old = $("inlineConfirm");
     if (old) old.remove();
+    const previousFocus = document.activeElement;
     const bar = document.createElement("div");
     bar.id = "inlineConfirm";
     bar.className = "inline-confirm";
+    bar.setAttribute("role", "alertdialog");
+    bar.setAttribute("aria-modal", "true");
     const text = document.createElement("span");
+    text.id = "inlineConfirmText";
     text.textContent = message;
+    bar.setAttribute("aria-labelledby", "inlineConfirmText");
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.className = "btn";
@@ -41,21 +46,26 @@ export function confirmInline(message, okText = "确认") {
     ok.type = "button";
     ok.className = "btn danger";
     ok.textContent = okText;
+    const onKey = (ev) => {
+      // 只允许 Esc 取消；Enter 不再全局自动确认，必须由用户聚焦并激活按钮
+      if (ev.key === "Escape") { ev.preventDefault(); close(false); }
+    };
     const close = (value) => {
       document.removeEventListener("keydown", onKey, true);
       bar.remove();
+      try {
+        if (previousFocus && typeof previousFocus.focus === "function"
+            && document.contains(previousFocus)) previousFocus.focus({ preventScroll: true });
+      } catch (e) { /* ignore */ }
       resolve(value);
-    };
-    const onKey = (ev) => {
-      if (ev.key === "Escape") { ev.preventDefault(); close(false); }
-      if (ev.key === "Enter") { ev.preventDefault(); close(true); }
     };
     cancel.addEventListener("click", () => close(false));
     ok.addEventListener("click", () => close(true));
     bar.append(text, cancel, ok);
     document.body.appendChild(bar);
     document.addEventListener("keydown", onKey, true);
-    ok.focus();
+    // 安全默认焦点：取消，而不是确认
+    cancel.focus({ preventScroll: true });
   });
 }
 
