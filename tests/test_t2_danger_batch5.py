@@ -50,6 +50,7 @@ def test_model_discard_delete_version_old_routes_and_idempotency(client, admin_t
     h = H(admin_token)
     key = "pytest-t2b5-" + uuid.uuid4().hex[:6]
     path = Path(load_config()["models_dir"]) / f"{key}.gguf"
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"x" * 2048)
     with _db() as db:
         db.execute(
@@ -101,6 +102,7 @@ def test_cleanup_partials_confirm_and_old_route(client, admin_token):
     h = H(admin_token)
     key = "pytest-t2b5-clean-" + uuid.uuid4().hex[:6]
     path = Path(load_config()["models_dir"]) / f"{key}.gguf"
+    path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + ".part")
     part.write_bytes(b"x" * 64)
     with _db() as db:
