@@ -285,6 +285,10 @@
  }
 
  function saveComposerDraft() {
+   /* 显式保存（切会话/停止等）时取消尚未触发的防抖保存，避免之后输入框已被
+      程序清空时旧定时器把刚保存的草稿又删掉。 */
+   clearTimeout(CT_DRAFT_TIMER);
+   CT_DRAFT_TIMER = 0;
    const el = $("#messageInput");
    if (!el) return;
    const cid = S.cid || (typeof chatIdFromUrl === "function" ? chatIdFromUrl() : null);

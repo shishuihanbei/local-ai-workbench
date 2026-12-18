@@ -736,6 +736,7 @@
 
   function stopStream() {
     if (!S.abort) return;
+    saveComposerDraft();
     const btn = $("#stopBtn");
     if (btn) {
       btn.disabled = true;
