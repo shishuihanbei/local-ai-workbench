@@ -6,7 +6,7 @@ from pathlib import Path
 
 from backend.config import DB_PATH, load_config
 from backend.services import model_import
-from tests.conftest import auth
+from tests.conftest import auth, run_danger
 
 
 def _gguf(path: Path, size: int = 4096):
@@ -107,6 +107,8 @@ def test_import_endpoint_registers_without_moving_file(client, admin_token, tmp_
 
         # 移出清单：行没了，原文件仍在
         d = client.delete(f"/api/models/{key}", headers=token)
+        assert d.status_code == 409 and d.json()["code"] == "danger_confirmation_required"
+        d = run_danger(client, token, "admin.model.delete", key)
         assert d.status_code == 200, d.text
         with _db() as db:
             assert db.execute("SELECT key FROM models WHERE key=?", (key,)).fetchone() is None

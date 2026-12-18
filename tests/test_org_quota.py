@@ -170,7 +170,8 @@ def test_org_branding_watermark_and_permission(client, admin_token):
     assert bad.status_code == 400
     assert "PNG" in bad.json()["detail"]
 
-    assert client.delete("/api/admin/org/logo", headers=auth(admin_token)).status_code == 200
+    assert client.delete("/api/admin/org/logo", headers=auth(admin_token)).status_code == 409
+    assert run_danger(client, auth(admin_token), "admin.org_logo.delete", "brand-logo").status_code == 200
     assert client.get("/api/branding/logo").status_code == 404
 
     rid = _create_role(client, admin_token, "企业管理员", ["org"])

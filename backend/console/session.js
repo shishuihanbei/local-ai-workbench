@@ -35,12 +35,10 @@ document.addEventListener("click", async (ev) => {
     if (t.id === "clusterTlsCa") { await clusterDownloadCa(); return; }
     if (t.id === "clusterShardRun") { await clusterShardRun(); return; }
     if (t.dataset.clusterNodeCert) {
-      if (!await confirmInline("给这个节点签发新证书？下载后旧证书立即失效，代理要解压覆盖并重启才能继续上报。", "签发并下载")) return;
       await clusterDownloadCert(Number(t.dataset.clusterNodeCert));
       return;
     }
     if (t.dataset.clusterNodeCertRevoke) {
-      if (!await confirmInline("吊销这个节点的证书？它会立刻停止上报，直到重新签发。", "吊销")) return;
       await clusterRevokeCert(Number(t.dataset.clusterNodeCertRevoke));
       return;
     }
@@ -549,7 +547,32 @@ document.addEventListener("click", async (ev) => {
     else if (t.id === "localDeployBtn") {
       const enable = t.dataset.next === "on";
       const selected = platformSelection();
-      if (!enable && !(await confirmInline("确定关闭本地部署？关闭后用户端和 API 将不能使用本地模型。", "关闭部署"))) return;
+      if (!enable) {
+        let dres;
+        try {
+          dres = await confirmDanger({ operation: "system.local_deploy.disable", target_id: "local-deploy", toast: false });
+        } catch (e) { uiToast(e.message || "关闭失败"); return; }
+        if (!dres.confirmed) return;
+        S.platformSelected = selected;
+        S.platformEndpoints = platformEndpointValues();
+        S.localBusy = true;
+        t.disabled = true;
+        t.textContent = "正在关闭…";
+        try {
+          const r = (dres.result && typeof dres.result === "object" && dres.result.msg)
+            ? dres.result : await api("/api/system/local-deploy?scan=1");
+          if (dres.result && dres.result.server) {
+            S.local = dres.result;
+            if (typeof renderLocalDeploy === "function") renderLocalDeploy();
+          }
+          if ((r.msg || "").startsWith("外部")) uiToast(r.msg);
+          S.platformDirty = false;
+        } finally {
+          S.localBusy = false;
+          t.disabled = false;
+        }
+        return;
+      }
       S.platformSelected = selected;
       S.platformEndpoints = platformEndpointValues();
       S.localBusy = true;
@@ -635,55 +658,34 @@ document.addEventListener("click", async (ev) => {
     }
     else if (t.dataset.mrm) {
       const key = t.dataset.mrm;
-      const item = ((S.models && S.models.items) || []).find((m) => m.key === key) || {};
-      const what = `${tr("把下面这个模型从清单里移出")}：${item.label || key}（${item.file_path || tr("原位置")}）。${tr("硬盘上的原文件不会被删除，需要时重新导入就行。")}`;
-      if (!await confirmInline(what, "移出清单")) return;
-      t.disabled = true;
-      t.textContent = "移出中…";
+      let res;
       try {
-        await api(`/api/models/${encodeURIComponent(key)}`, { method: "DELETE" });
-        uiToast("已从清单移出，原文件没有动", "good");
-        await loadAll();
-      } catch (e) {
-        uiToast(e.message);
-        t.disabled = false;
-        t.textContent = "移出清单";
-      }
+        res = await confirmDanger({ operation: "admin.model.delete", target_id: key, toast: false });
+      } catch (e) { uiToast(e.message || "移出失败"); return; }
+      if (!res.confirmed) return;
+      uiToast("已从清单移出，原文件没有动", "good");
+      await loadAll();
       return;
     }
     else if (t.dataset.mdel) {
       const key = t.dataset.mdel;
-      const item = ((S.models && S.models.items) || []).find((m) => m.key === key) || {};
-      const what = item.partial && !(item.downloaded || item.ollama_pulled)
-        ? "清理这个没下完的分片？已下载的其他模型不受影响。"
-        : `删除 ${item.label || key} 的本地副本？模型清单会保留，之后还能重新下载；聊天里的历史记录不会删除。`;
-      if (!await confirmInline(what, item.partial && !(item.downloaded || item.ollama_pulled) ? "清理" : "删除副本")) return;
-      t.disabled = true;
-      t.textContent = "删除中…";
+      let res;
       try {
-        const r = await api(`/api/models/${encodeURIComponent(key)}/discard`, { method: "POST" });
-        uiToast(r.msg || "已删除本地副本", "good");
-        await loadAll();
-      } catch (e) {
-        uiToast(e.message);
-        t.disabled = false;
-        t.textContent = "删除副本";
-      }
+        res = await confirmDanger({ operation: "admin.model.discard", target_id: key, toast: false });
+      } catch (e) { uiToast(e.message || "删除失败"); return; }
+      if (!res.confirmed) return;
+      uiToast((res.result && res.result.msg) || "已删除本地副本", "good");
+      await loadAll();
       return;
     }
     else if (t.id === "modelCleanBtn") {
-      if (!await confirmInline("清理所有没下完的 .part 文件和半截仓库目录？已下载的模型不会被删。", "清理半截下载")) return;
-      t.disabled = true;
-      t.textContent = "清理中…";
+      let res;
       try {
-        const r = await api("/api/models/cleanup-partials", { method: "POST" });
-        uiToast(r.msg || "已清理", r.ok ? "good" : "bad");
-        await loadAll();
-      } catch (e) {
-        uiToast(e.message);
-        t.disabled = false;
-        t.textContent = "清理半截下载";
-      }
+        res = await confirmDanger({ operation: "models.cleanup.partials", target_id: "partials", toast: false });
+      } catch (e) { uiToast(e.message || "清理失败"); return; }
+      if (!res.confirmed) return;
+      uiToast((res.result && res.result.msg) || "已清理", "good");
+      await loadAll();
       return;
     }
     else if (t.dataset.dl) {

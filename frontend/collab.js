@@ -71,8 +71,26 @@
     $("#collabModal").classList.remove("over-wb");
   }
 
-  function openShareDialog() {
+  function renderMyShares(shares) {
+    const list = shares || [];
+    if (!list.length) return `<div class="empty-line">还没有分享记录</div>`;
+    return list.map((s) => {
+      const scope = s.visibility === "squad" ? `仅小队 #${s.squad_id || ""}` : "公开链接";
+      const exp = Number(s.expires_at || 0) > 0
+        ? `到期 ${collabEsc(new Date(Number(s.expires_at) * 1000).toLocaleString("zh-CN"))}` : "永久有效";
+      const url = `${location.origin}/share/${s.token || ""}`;
+      return `<div class="collab-list-item" data-share-row="${s.id}">
+        <b>${collabEsc(s.title || "未命名对话")}</b>
+        <span class="small">${scope} · ${exp} · <a href="${collabEsc(url)}" target="_blank" rel="noreferrer">${collabEsc(url)}</a></span>
+        <div class="collab-row"><button class="btn danger sm" data-share-revoke="${s.id}">撤销分享</button></div>
+      </div>`;
+    }).join("");
+  }
+
+  async function openShareDialog() {
     if (!S.cid) return toast("先打开一段对话再分享");
+    let shares = [];
+    try { shares = (await api("/api/shares")).items || []; } catch { shares = []; }
     openCollab("分享当前对话", `
       <div class="collab-field"><span>分享范围</span>
         <select id="shareVisibility"><option value="public">公开链接，拿到链接即可查看</option><option value="squad">仅指定小队成员</option></select>
@@ -84,6 +102,8 @@
       <div class="collab-row"><button class="btn primary sm" id="doShare">生成分享链接</button></div>
       <div class="collab-result" id="shareResult" hidden></div>
       <div class="small" style="color:var(--muted)">分享的是当前消息快照；之后继续聊天不会改动已分享内容。</div>
+      <div class="section-title" style="margin-top:12px"><b>我的分享</b><span>${shares.length} 条</span></div>
+      <div id="myShareList">${renderMyShares(shares)}</div>
     `);
   }
 
@@ -101,6 +121,13 @@
     box.innerHTML = `<div>${collabEsc(d.title)} · ${d.message_count} 条消息</div>
       <div style="margin-top:6px"><a href="${collabEsc(url)}" target="_blank" rel="noreferrer">${collabEsc(url)}</a></div>
       <div class="collab-row" style="margin-top:8px"><button class="btn ghost sm" id="copyShareLink" data-url="${collabEsc(url)}">复制链接</button></div>`;
+    const list = $("#myShareList");
+    if (list) {
+      try {
+        const shares = (await api("/api/shares")).items || [];
+        list.innerHTML = renderMyShares(shares);
+      } catch {}
+    }
   }
 
   async function openSquadsDialog() {
@@ -138,9 +165,31 @@
   async function openSquadConversations(squadId) {
     const d = await api(`/api/squads/${squadId}`);
     const convs = d.conversations || [];
+    const members = d.members || [];
+    const agents = d.agents || [];
+    const isOwner = !!(S.user && Number(S.user.id) === Number(d.owner_id));
+    const memberHtml = members.length ? members.map((m) => {
+      const isSquadOwner = m.role === "owner" || Number(m.user_id) === Number(d.owner_id);
+      return `<div class="collab-list-item">
+        <b>${collabEsc(m.username || `用户 #${m.user_id}`)}${isSquadOwner ? " · 小队长" : ""}</b>
+        <span class="small">${collabEsc(m.role || "member")}${m.group_name ? " · " + collabEsc(m.group_name) : ""}</span>
+        ${isOwner && !isSquadOwner ? `<div class="collab-row"><button class="btn danger sm" data-squad-member-remove="${d.id}:${m.user_id}">移除成员</button></div>` : ""}
+      </div>`;
+    }).join("") : `<div class="empty-line">还没有成员</div>`;
+    const agentHtml = agents.length ? agents.map((a) => `<div class="collab-list-item">
+        <b>${collabEsc(a.avatar || "🤖")} ${collabEsc(a.name || `智能体 #${a.id}`)}</b>
+        <span class="small">${collabEsc(a.visibility || "private")}${a.enabled ? "" : " · 已停用"}</span>
+        ${isOwner ? `<div class="collab-row"><button class="btn danger sm" data-squad-agent-remove="${d.id}:${a.id}">解绑智能体</button></div>` : ""}
+      </div>`).join("") : `<div class="empty-line">还没有绑定智能体</div>`;
     openCollab(`小队 · ${d.name}`, `
       <button class="btn ghost sm" data-back-squads="1">返回小队列表</button>
       <div class="small" style="color:var(--muted)">${collabEsc(d.description || "")} · 成员 ${d.member_count || 0}</div>
+      ${isOwner ? `<div class="small" style="color:var(--muted)">你是小队长，可以移除成员或解绑智能体；不会删除成员个人资源或智能体本身。</div>` : ""}
+      <div class="section-title"><b>成员</b><span>${members.length} 人</span></div>
+      ${memberHtml}
+      <div class="section-title"><b>绑定的智能体</b><span>${agents.length} 个</span></div>
+      ${agentHtml}
+      <div class="section-title"><b>共享对话</b><span>${convs.length} 条</span></div>
       ${convs.length ? convs.map((c) => `<div class="collab-list-item">
         <b>${collabEsc(c.title || "未命名对话")}</b>
         <span class="small">${collabEsc(c.shared_by_name || "—")} 共享 · ${collabEsc(new Date((c.created_at || 0) * 1000).toLocaleString("zh-CN"))}</span>
@@ -214,7 +263,7 @@
     });
   }
   if ($("#shareChatBtn")) {
-    $("#shareChatBtn").addEventListener("click", openShareDialog);
+    $("#shareChatBtn").addEventListener("click", () => openShareDialog().catch((e) => toast(e.message)));
   }
   if ($("#squadsBtn")) {
     $("#squadsBtn").addEventListener("click", () => openSquadsDialog().catch((e) => toast(e.message)));
@@ -255,6 +304,40 @@
       try {
         const res = await ConfirmDanger.open({ operation: "my.squad.delete", target_id: String(squadDel.dataset.squadDelete), toast: false });
         if (res.confirmed) { toast("小队已删除"); await openSquadsDialog(); }
+      } catch (e) { toast(e.message); }
+      return;
+    }
+    const memberRemove = ev.target.closest("[data-squad-member-remove]");
+    if (memberRemove) {
+      const [sid, uid] = String(memberRemove.dataset.squadMemberRemove || "").split(":");
+      try {
+        const res = await ConfirmDanger.open({
+          operation: "my.squad.member.remove", target_id: String(sid),
+          payload: { user_id: Number(uid) }, toast: false,
+        });
+        if (res.confirmed) { toast("成员已移除"); await openSquadConversations(Number(sid)); }
+      } catch (e) { toast(e.message); }
+      return;
+    }
+    const agentRemove = ev.target.closest("[data-squad-agent-remove]");
+    if (agentRemove) {
+      const [sid, aid] = String(agentRemove.dataset.squadAgentRemove || "").split(":");
+      try {
+        const res = await ConfirmDanger.open({
+          operation: "my.squad.agent.remove", target_id: String(sid),
+          payload: { agent_id: Number(aid) }, toast: false,
+        });
+        if (res.confirmed) { toast("智能体已解绑"); await openSquadConversations(Number(sid)); }
+      } catch (e) { toast(e.message); }
+      return;
+    }
+    const shareRevoke = ev.target.closest("[data-share-revoke]");
+    if (shareRevoke) {
+      try {
+        const res = await ConfirmDanger.open({
+          operation: "my.share.revoke", target_id: String(shareRevoke.dataset.shareRevoke), toast: false,
+        });
+        if (res.confirmed) { toast("分享已撤销"); await openShareDialog(); }
       } catch (e) { toast(e.message); }
       return;
     }

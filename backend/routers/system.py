@@ -437,6 +437,7 @@ async def file_retention(user: dict = Depends(admin_user)):
 
 @router.put("/file-retention")
 async def set_file_retention(body: FileRetentionBody, user: dict = Depends(admin_user)):
+    reject_legacy_danger("system.retention.update")
     days = retention.clamp_days(body.days)
     if not retention.MIN_DAYS <= body.days <= retention.MAX_DAYS:
         raise error(400, f"保留天数需在 {retention.MIN_DAYS}–{retention.MAX_DAYS} 天之间", CONFIG_INVALID)
@@ -1136,6 +1137,13 @@ async def clear_websearch_cache(user: dict = Depends(admin_user)):
 @router.post("/local-deploy")
 async def set_local_deploy(body: LocalDeployBody, user: dict = Depends(admin_user)):
     """开启/关闭本地部署；可同时选择多个平台，不选则默认 Ollama。"""
+    if body.enabled is False:
+        reject_legacy_danger("system.local_deploy.disable")
+    return await _set_local_deploy_impl(body, user)
+
+
+async def _set_local_deploy_impl(body: LocalDeployBody, user: dict):
+    """本地部署开关的实际执行（旧路由与 ConfirmDanger execute 共用）。"""
     cfg = load_config()
     selected = platforms.normalize_selected(
         body.platforms if body.platforms is not None else cfg.get("deploy_platforms"))

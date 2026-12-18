@@ -168,11 +168,16 @@ def test_reimport_with_changed_workflow_resets_to_pending(client, admin_token):
                 json={"status": "enabled"})
     changed = workflow_manifest(slug="drift-flow")
     changed["workflow"]["3"]["inputs"]["steps"] = 28
-    again = client.post("/api/admin/media/manifests/import", headers=h,
-                        json={"kind": "workflow", "manifest": changed})
+    legacy = client.post("/api/admin/media/manifests/import", headers=h,
+                         json={"kind": "workflow", "manifest": changed})
+    assert legacy.status_code == 409
+    again = run_danger(client, h, "admin.media.manifest.import", "workflow",
+                       {"kind": "workflow", "manifest": changed})
     # 内容变了，旧的「已启用」不能顺延
-    assert again.json()["item"]["status"] == "pending"
-    assert again.json()["item"]["id"] == item["id"]
+    assert again.status_code == 200, again.text
+    got = again.json()["item"]
+    assert got["status"] == "pending"
+    assert got["id"] == item["id"]
 
 
 def test_inspect_endpoint_does_not_persist(client, admin_token):

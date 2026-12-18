@@ -112,8 +112,11 @@ def test_import_zip_and_delete(client, admin_token, tmp_path):
     dup = client.post("/api/admin/agent-skills/import", headers=h, json={"path": str(zpath)})
     assert dup.status_code == 400
     assert dup.json()["code"] == "agent_skill_exists"
-    over = client.post("/api/admin/agent-skills/import", headers=h,
-                       json={"path": str(zpath), "overwrite": True})
+    legacy_over = client.post("/api/admin/agent-skills/import", headers=h,
+                              json={"path": str(zpath), "overwrite": True})
+    assert legacy_over.status_code == 409
+    over = run_danger(client, h, "admin.agent_skill.import", "import",
+                      {"path": str(zpath), "overwrite": True})
     assert over.status_code == 200, over.text
 
     deleted = client.delete("/api/admin/agent-skills/zip-skill", headers=h)

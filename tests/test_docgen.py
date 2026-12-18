@@ -231,16 +231,23 @@ def test_retention_settings_and_cleanup(client, admin_token):
     assert got.status_code == 200
     assert got.json()["days"] == 30
 
-    changed = client.put("/api/system/file-retention", json={"days": 7},
-                         headers=auth(admin_token))
-    assert changed.status_code == 200
-    assert changed.json()["days"] == 7
-    bad = client.put("/api/system/file-retention", json={"days": 0},
-                     headers=auth(admin_token))
+    from tests.conftest import run_danger
+    legacy = client.put("/api/system/file-retention", json={"days": 7},
+                        headers=auth(admin_token))
+    assert legacy.status_code == 409
+    assert legacy.json()["code"] == "danger_confirmation_required"
+    bad = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "system.retention.update", "target_id": "file-retention",
+        "payload": {"days": 0}})
     assert bad.status_code == 400
-    restored = client.put("/api/system/file-retention", json={"days": 30},
-                          headers=auth(admin_token))
-    assert restored.json()["days"] == 30
+    changed = run_danger(client, auth(admin_token), "system.retention.update",
+                         "file-retention", {"days": 7})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["result"]["days"] == 7
+    restored = run_danger(client, auth(admin_token), "system.retention.update",
+                          "file-retention", {"days": 30})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["result"]["days"] == 30
 
     stored = f"{uuid.uuid4().hex}.docx"
     path = EXPORT_DIR / stored

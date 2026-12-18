@@ -718,6 +718,7 @@ def _span_digest(span: dict[str, Any]) -> str:
 
 @router.delete("/requests")
 async def clear_requests(before_days: int = Query(7, ge=0, le=365), user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.requests.clear")
     cutoff = time.time() - before_days * 86400
     await observability.clear_requests(cutoff)
     return {"ok": True, "cutoff": cutoff}
@@ -1262,6 +1263,7 @@ async def upload_org_logo(file: UploadFile = File(...), user: dict = Depends(adm
 
 @router.delete("/org/logo")
 async def delete_org_logo(user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.org_logo.delete")
     branding.remove_logo()
     await audit(user, "org.logo.delete", "Logo", "恢复默认图标")
     return {"ok": True}

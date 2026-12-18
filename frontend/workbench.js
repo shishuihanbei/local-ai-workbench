@@ -1162,19 +1162,16 @@
   }
 
   async function deleteWbTask(id, btn) {
-    if (btn.dataset.armed !== "1") {
-      btn.dataset.armed = "1";
-      btn.textContent = "再点一次删除";
-      setTimeout(() => {
-        if (btn.isConnected) {
-          btn.dataset.armed = "";
-          btn.textContent = "删除";
-        }
-      }, 3200);
+    if (typeof window.confirmDanger !== "function") { toast("确认组件未就绪，请刷新页面"); return; }
+    let res;
+    try {
+      res = await window.confirmDanger({ operation: "workbench.task.delete", target_id: String(id), toast: false });
+    } catch (e) {
+      toast(e.message || "删除失败");
       return;
     }
+    if (!res.confirmed) return;
     try {
-      await api(`/api/workbench/tasks/${id}`, { method: "DELETE" });
       toast("任务已删除");
       await loadWorkbench();
       setWbTab("tasks");

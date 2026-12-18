@@ -253,6 +253,7 @@ async def download_ca(user: dict = Depends(admin_user)):
 
 @router.post("/nodes/{node_id}/certificate")
 async def issue_node_certificate(node_id: int, user: dict = Depends(admin_user)):
+    reject_legacy_danger("cluster.node.certificate.issue")
     node = await fetch_node(node_id)
     if not node:
         raise error(404, "节点不存在", CLUSTER_NODE_NOT_FOUND)
@@ -274,6 +275,7 @@ async def issue_node_certificate(node_id: int, user: dict = Depends(admin_user))
 
 @router.delete("/nodes/{node_id}/certificate")
 async def revoke_node_certificate(node_id: int, user: dict = Depends(admin_user)):
+    reject_legacy_danger("cluster.node.certificate.revoke")
     node = await fetch_node(node_id)
     if not node:
         raise error(404, "节点不存在", CLUSTER_NODE_NOT_FOUND)

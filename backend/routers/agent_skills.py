@@ -80,6 +80,9 @@ async def get_agent_skill(slug: str, user: dict = Depends(admin_user)) -> dict[s
 
 @router.post("/import")
 async def import_agent_skill(body: ImportBody, user: dict = Depends(admin_user)) -> dict[str, Any]:
+    if body.overwrite:
+        from .danger import reject_legacy_danger
+        reject_legacy_danger("admin.agent_skill.import")
     path = (body.path or "").strip().strip('"')
     if not path:
         raise error(400, "请填写 Agent Skill 目录或压缩包路径", AGENT_SKILL_PATH_REQUIRED)

@@ -609,11 +609,18 @@ async function importAgentSkill() {
   const path = ($("asPath").value || "").trim().replace(/^"|"$/g, "");
   if (!path) { uiToast("请先填写技能目录或 .zip 的路径", "bad"); return; }
   $("asImportBtn").disabled = true;
+  const overwrite = $("asOverwrite").checked;
   try {
-    const item = await api("/api/admin/agent-skills/import", {
-      method: "POST",
-      body: JSON.stringify({ path, overwrite: $("asOverwrite").checked }),
-    });
+    const item = overwrite
+      ? (await confirmDanger({
+          operation: "admin.agent_skill.import", target_id: "import",
+          payload: { path, overwrite: true }, toast: false,
+        })).result
+      : await api("/api/admin/agent-skills/import", {
+          method: "POST",
+          body: JSON.stringify({ path, overwrite: false }),
+        });
+    if (!item) return;
     uiToast(`已导入「${item.name}」，待审批`);
     $("asPath").value = "";
     await loadAgentSkills();

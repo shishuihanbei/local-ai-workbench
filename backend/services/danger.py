@@ -43,6 +43,7 @@ from ..errors import (
     DANGER_UNKNOWN_OPERATION,
     DANGER_VERSION_CONFLICT,
     CONVERSATION_NOT_FOUND,
+    MODEL_NOT_FOUND,
     KB_DOC_NOT_FOUND,
     LIBRARY_DOC_NOT_FOUND,
     MEMORY_NOT_FOUND,
@@ -3104,6 +3105,712 @@ async def _execute_admin_squad_delete(user, target_id, payload, fresh, preview):
     return await _execute_squad_delete(user, target_id, payload, fresh, preview, owner_only=False)
 
 
+# ---------------------------------------------------------------- T2 batch5
+
+def _model_state(row: dict, cfg: dict) -> dict:
+    from ..config import model_row_path
+    importable = int(row.get("installable", 1))
+    info = {"row": row, "importable": importable}
+    if (row.get("source_kind") or "") == "import":
+        info.update(path=str(row.get("file_path") or ""), bytes=0, kind="import")
+        return info
+    if importable:
+        path = model_row_path(cfg, row)
+        part = path.with_name(path.name + ".part")
+        size = 0
+        for p in (path, part):
+            try:
+                if p.is_file():
+                    size += p.stat().st_size
+            except OSError:
+                pass
+        info.update(path=str(path), bytes=size, kind="gguf")
+    elif (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
+        info.update(path=str(row.get("ollama_tag") or ""), bytes=0, kind="ollama")
+    else:
+        info.update(path=str(row.get("key") or ""), bytes=0, kind="repo")
+    return info
+
+
+async def _preview_model_discard(user, target_id, payload):
+    await _require_admin(user, "models")
+    from ..config import load_config
+    key = str(target_id or "").strip()
+    row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
+    if not row:
+        raise APIError(404, "模型不存在", MODEL_NOT_FOUND)
+    cfg = load_config()
+    st = _model_state(row, cfg)
+    label = row.get("label") or key
+    if st["kind"] == "import":
+        raise APIError(409, "这是导入的外部模型，程序不会删除原文件；请使用「移出清单」", DANGER_TARGET_MISSING)
+    return {
+        "title": "删除本地模型副本",
+        "object_name": f"{label}（{key}）",
+        "impact_count": 1,
+        "impact_scope": [
+            f"删除本地副本：{st['path']}",
+            f"预计释放 {int(st['bytes'] or 0)} 字节",
+            "模型清单条目保留，可重新下载；聊天历史不受影响",
+        ],
+        "summary": "将删除该模型的本地副本文件，模型清单保留。",
+        "irreversible_consequence": "本地文件删除后需重新下载；正在被引擎使用或下载中的模型会被拒绝。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除本地副本",
+        "confirm_hint": "请输入「删除本地副本」以确认",
+        "object_version": _ver({"key": key, "row": {k: row.get(k) for k in (
+            "label", "filename", "engine", "ollama_tag", "source_kind", "total_bytes")},
+            "path": st["path"], "bytes": st["bytes"]}),
+    }
+
+
+async def _execute_model_discard(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "models")
+    from ..config import load_config
+    from ..routers.models import _check_model_idle, _discard_copy
+    key = str(target_id or "").strip()
+    row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
+    if not row:
+        raise APIError(409, "模型已不存在", DANGER_TARGET_MISSING)
+    cfg = load_config()
+    res = await _discard_copy(key, row, cfg)
+    if not res.get("ok"):
+        raise APIError(409, res.get("msg") or "删除失败", DANGER_TARGET_MISSING)
+    await db.audit(user, "model.discard", key, detail=str(res.get("msg") or "")[:300])
+    return res
+
+
+async def _preview_model_delete(user, target_id, payload):
+    await _require_admin(user, "models")
+    from ..config import load_config
+    key = str(target_id or "").strip()
+    row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
+    if not row:
+        raise APIError(404, "模型不存在", MODEL_NOT_FOUND)
+    cfg = load_config()
+    st = _model_state(row, cfg)
+    label = row.get("label") or key
+    imported = st["kind"] == "import"
+    return {
+        "title": "移出模型清单",
+        "object_name": f"{label}（{key}）",
+        "impact_count": 1,
+        "impact_scope": [
+            f"从模型清单移除「{label}」",
+            ("外部导入模型，不会删除原盘文件：" + (st["path"] or "原始路径")) if imported
+            else "本地副本仍在时会拒绝移出；如已删除副本则确认后仅移除清单记录",
+            "默认模型/路由若引用该模型将不可用",
+        ],
+        "summary": f"将从模型清单移除「{label}」。",
+        "irreversible_consequence": "清单条目移除后需重新导入或重新下载；不会删除导入的外部文件。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "移出模型清单",
+        "confirm_hint": "请输入「移出模型清单」以确认",
+        "object_version": _ver({"key": key, "label": label, "row": {k: row.get(k) for k in (
+            "filename", "engine", "ollama_tag", "source_kind", "installable", "file_path")}}),
+    }
+
+
+async def _execute_model_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "models")
+    from ..config import load_config, model_row_path
+    from ..routers.models import _check_model_idle
+    from .. import ollama_tags
+    from . import platform_deploy, hf_models
+    key = str(target_id or "").strip()
+    row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
+    if not row:
+        raise APIError(409, "模型已不存在", DANGER_TARGET_MISSING)
+    cfg = load_config()
+    await _check_model_idle(key, row, cfg)
+    imported = (row.get("source_kind") or "") == "import"
+    present = False
+    if not imported:
+        if int(row.get("installable", 1)):
+            path = model_row_path(cfg, row)
+            part = path.with_name(path.name + ".part")
+            present = bool(row.get("filename")) and (path.exists() or part.exists())
+        elif (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
+            tag = str(row.get("ollama_tag") or "")
+            present = bool(tag) and ollama_tags.tag_in(
+                tag, ollama_tags.local_tags(platform_deploy.ollama_models_dir(cfg)))
+        else:
+            present = hf_models.downloaded(cfg, key)
+    if present:
+        raise APIError(409, "本地副本还在，请先删除本地副本再移出清单", DANGER_TARGET_MISSING)
+    await execute("DELETE FROM models WHERE key=?", (key,))
+    await db.audit(user, "model.delete", key, "remove_file=False")
+    return {"ok": True}
+
+
+async def _model_partial_inventory(cfg: dict) -> dict:
+    from ..config import model_row_path
+    from . import llama, hf_models, platform_deploy
+    rows = await fetch_all("SELECT * FROM models")
+    files: list[str] = []
+    skipped: list[str] = []
+    total = 0
+    for row in rows:
+        key = row["key"]
+        if llama.download_active(key):
+            skipped.append(key)
+            continue
+        if (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
+            continue
+        if int(row.get("installable", 1)):
+            path = model_row_path(cfg, row)
+            part = path.with_name(path.name + ".part")
+            if len(part.name) > 5 and part.name.endswith(".part") and part.is_file():
+                try:
+                    total += part.stat().st_size
+                    files.append(path.name)
+                except OSError:
+                    continue
+        else:
+            st = hf_models.status(key)
+            if st.get("running"):
+                skipped.append(key)
+                continue
+            dest = Path(cfg["models_dir"]) / key
+            if dest.is_dir() and not (dest / ".workbench-downloaded").exists():
+                files.append(key)
+    ollama = platform_deploy.cleanup_orphan_partials(dry_run=True)
+    return {"files": files, "skipped": skipped, "bytes": total,
+            "ollama": ollama, "rows": rows}
+
+
+async def _preview_models_cleanup(user, target_id, payload):
+    await _require_admin(user, "models")
+    from ..config import load_config
+    cfg = load_config()
+    inv = await _model_partial_inventory(cfg)
+    ollama = inv["ollama"]
+    if not ollama.get("ok", True):
+        raise APIError(409, ollama.get("msg") or "当前无法清理", DANGER_TARGET_MISSING)
+    count = len(inv["files"]) + int(ollama.get("count") or 0)
+    total = inv["bytes"] + int(ollama.get("bytes") or 0)
+    scope = [
+        f"清理 GGUF .part 与半截仓库目录 {len(inv['files'])} 项：{', '.join(inv['files'][:8]) or '无'}",
+        f"清理 Ollama 孤儿分片 {int(ollama.get('count') or 0)} 项：" +
+        (", ".join(ollama.get("files") or []) or "无"),
+        f"预计释放 {total} 字节；已下载完成的模型不受影响",
+    ]
+    if inv["skipped"]:
+        scope.append(f"正在下载将跳过：{', '.join(inv['skipped'])}")
+    return {
+        "title": "清理半截下载",
+        "object_name": "未完成的模型下载与孤儿分片",
+        "impact_count": count,
+        "impact_scope": scope,
+        "summary": f"将清理 {count} 项未完成的下载分片/目录，释放约 {total} 字节。",
+        "irreversible_consequence": "半截下载删除后需重新开始下载；不影响已完成的模型。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "清理半截下载",
+        "confirm_hint": "请输入「清理半截下载」以确认",
+        "object_version": _ver({"files": inv["files"], "skipped": inv["skipped"],
+                                "ollama": ollama.get("files"), "bytes": total}),
+    }
+
+
+async def _execute_models_cleanup(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "models")
+    from ..config import load_config, model_row_path
+    from . import llama, hf_models, platform_deploy
+    cfg = load_config()
+    freed = 0
+    removed: list[str] = []
+    skipped: list[str] = []
+    rows = await fetch_all("SELECT * FROM models")
+    for row in rows:
+        key = row["key"]
+        if llama.download_active(key):
+            skipped.append(key)
+            continue
+        if (row.get("engine") or "") == "Ollama" or row.get("ollama_tag"):
+            continue
+        if int(row.get("installable", 1)):
+            path = model_row_path(cfg, row)
+            part = path.with_name(path.name + ".part")
+            if len(part.name) > 5 and part.name.endswith(".part") and part.is_file():
+                try:
+                    freed += part.stat().st_size
+                    part.unlink()
+                    removed.append(path.name)
+                except OSError:
+                    continue
+        else:
+            st = hf_models.status(key)
+            if st.get("running"):
+                skipped.append(key)
+                continue
+            dest = Path(cfg["models_dir"]) / key
+            if dest.is_dir() and not (dest / ".workbench-downloaded").exists():
+                size = sum((p.stat().st_size for p in dest.rglob("*") if p.is_file()), 0)
+                if hf_models.remove(key).get("ok"):
+                    freed += size
+                    removed.append(key)
+    ollama = platform_deploy.cleanup_orphan_partials()
+    freed += int(ollama.get("bytes") or 0)
+    count = len(removed) + int(ollama.get("count") or 0)
+    await db.audit(user, "model.cleanup.partials", detail=f"{count} 个，{freed} bytes")
+    return {"ok": True, "bytes": freed, "count": count, "removed": removed,
+            "skipped": skipped, "msg": f"已清理 {count} 个半截文件，释放 {freed} 字节"}
+
+
+async def _cluster_node_state(target_id: str) -> tuple[int, dict]:
+    from . import agent_tls
+    try:
+        nid = int(target_id)
+    except Exception:
+        raise APIError(404, "节点不存在", DANGER_TARGET_MISSING)
+    row = await fetch_one("SELECT * FROM cluster_nodes WHERE id=?", (nid,))
+    if not row:
+        raise APIError(404, "节点不存在", DANGER_TARGET_MISSING)
+    meta = agent_tls.certificate_meta(row)
+    return nid, {"row": row, "meta": meta}
+
+
+async def _preview_cluster_cert_issue(user, target_id, payload):
+    await _require_admin(user, "cluster")
+    nid, st = await _cluster_node_state(target_id)
+    node, meta = st["row"], st["meta"]
+    if (node.get("pair_state") or "") == "pending":
+        raise APIError(409, "节点还没批准，批准后会自动签发证书", DANGER_TARGET_MISSING)
+    return {
+        "title": "签发节点证书",
+        "object_name": str(node.get("name") or f"节点 #{nid}"),
+        "impact_count": 1,
+        "impact_scope": [
+            f"为节点「{node.get('name') or nid}」生成新的客户端证书并打包 CA/证书/私钥压缩包",
+            "旧证书立即失效，节点代理必须解压覆盖并重启才能继续上报",
+            f"当前证书指纹：{meta.get('fingerprint_short') or '无'}",
+        ],
+        "summary": "将签发新节点证书并使旧证书立即失效。",
+        "irreversible_consequence": "旧证书吊销不可恢复，节点需重新配置证书后才能继续通信。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "签发节点证书",
+        "confirm_hint": "请输入「签发节点证书」以确认",
+        "object_version": _ver({"node_id": nid, "pair_state": node.get("pair_state"),
+                                "fp": meta.get("fingerprint"), "revoked": meta.get("revoked_at")}),
+    }
+
+
+async def _execute_cluster_cert_issue(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "cluster")
+    import base64
+    from . import agent_tls
+    nid, st = await _cluster_node_state(target_id)
+    node = st["row"]
+    try:
+        cert = await agent_tls.issue_certificate(nid, keep_key=False)
+    except ValueError as exc:
+        raise APIError(409, str(exc), DANGER_TARGET_MISSING) from exc
+    await db.audit(user, "cluster.node.cert.issue", target=str(nid),
+                   detail=cert["fingerprint"][:16])
+    bundle = agent_tls.bundle_zip(str(node.get("name") or nid), cert)
+    return {"ok": True, "node_id": nid, "filename": f"workbench-node-{nid}-cert.zip",
+            "fingerprint": cert.get("fingerprint") or "",
+            "bundle_base64": base64.b64encode(bundle).decode("ascii")}
+
+
+async def _preview_cluster_cert_revoke(user, target_id, payload):
+    await _require_admin(user, "cluster")
+    nid, st = await _cluster_node_state(target_id)
+    node, meta = st["row"], st["meta"]
+    if not meta.get("has_cert"):
+        raise APIError(409, "该节点当前没有可吊销的证书", DANGER_TARGET_MISSING)
+    if meta.get("revoked"):
+        raise APIError(409, "该节点证书已经吊销", DANGER_TARGET_MISSING)
+    return {
+        "title": "吊销节点证书",
+        "object_name": str(node.get("name") or f"节点 #{nid}"),
+        "impact_count": 1,
+        "impact_scope": [
+            f"吊销节点「{node.get('name') or nid}」的客户端证书",
+            f"当前证书指纹：{meta.get('fingerprint_short') or '无'}",
+            "吊销后节点代理立刻停止上报，需重新签发才能恢复",
+        ],
+        "summary": "将吊销该节点当前证书。",
+        "irreversible_consequence": "证书吊销后不可恢复，节点需重新签发并配置证书。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "吊销节点证书",
+        "confirm_hint": "请输入「吊销节点证书」以确认",
+        "object_version": _ver({"node_id": nid, "fp": meta.get("fingerprint"),
+                                "revoked": meta.get("revoked_at")}),
+    }
+
+
+async def _execute_cluster_cert_revoke(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "cluster")
+    from . import agent_tls
+    nid, st = await _cluster_node_state(target_id)
+    await agent_tls.revoke_certificate(nid)
+    await db.audit(user, "cluster.node.cert.revoke", target=str(nid))
+    row = await fetch_one("SELECT * FROM cluster_nodes WHERE id=?", (nid,))
+    return {"ok": True, "certificate": agent_tls.certificate_meta(row or {})}
+
+
+async def _preview_requests_clear(user, target_id, payload):
+    await _require_admin(user, "requests")
+    try:
+        days = int(payload.get("before_days") if payload.get("before_days") is not None else 7)
+    except Exception:
+        raise APIError(400, "before_days 无效", DANGER_TARGET_MISSING)
+    if days < 0 or days > 365:
+        raise APIError(400, "before_days 需在 0–365 之间", DANGER_TARGET_MISSING)
+    cutoff = time.time() - days * 86400
+    r = await fetch_one("SELECT COUNT(*) c FROM requests WHERE created_at<?", (cutoff,))
+    s = await fetch_one("SELECT COUNT(*) c FROM spans WHERE created_at<?", (cutoff,))
+    rc, sc = int((r or {}).get("c") or 0), int((s or {}).get("c") or 0)
+    return {
+        "title": "清理调用记录",
+        "object_name": f"{days} 天前的调用记录与链路",
+        "impact_count": rc + sc,
+        "impact_scope": [
+            f"永久删除 {days} 天前的调用记录 {rc} 条",
+            f"永久删除 {days} 天前的链路追踪 spans {sc} 条",
+            f"截止时间戳：{int(cutoff)}（保留更近的记录）",
+        ],
+        "summary": f"将永久删除 {days} 天前的 {rc} 条调用记录与 {sc} 条链路记录。",
+        "irreversible_consequence": "调用记录和链路详情删除后不可恢复，审计日志不受影响。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "清理调用记录",
+        "confirm_hint": "请输入「清理调用记录」以确认",
+        "object_version": _ver({"days": days, "rc": rc, "sc": sc}),
+    }
+
+
+async def _execute_requests_clear(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "requests")
+    from ..repo import observability
+    try:
+        days = int(payload.get("before_days") if payload.get("before_days") is not None else 7)
+    except Exception:
+        raise APIError(400, "before_days 无效", DANGER_TARGET_MISSING)
+    cutoff = time.time() - days * 86400
+    await observability.clear_requests(cutoff)
+    await db.audit(user, "admin.requests.clear", target=f"before_days={days}")
+    return {"ok": True, "cutoff": cutoff, "before_days": days}
+
+
+async def _preview_auth_secret_clear(user, target_id, payload):
+    await _require_admin(user, "auth")
+    from . import auth_config, auth_providers
+    raw = str(target_id or "")
+    provider, _, key = raw.partition(":")
+    provider = provider.strip().lower()
+    if provider not in auth_config.SCHEMAS or key not in auth_config.SECRET_KEYS.get(provider, ()):
+        raise APIError(400, "不是该登录方式的密钥字段", DANGER_TARGET_MISSING)
+    data = auth_providers._file_settings() or {}
+    entry = dict(data.get(provider) or {})
+    if not entry.get(key):
+        raise APIError(409, "该密钥当前未配置", DANGER_TARGET_MISSING)
+    return {
+        "title": "清除登录方式密钥",
+        "object_name": f"{provider} / {key}",
+        "impact_count": 1,
+        "impact_scope": [
+            f"清除登录方式 {provider} 的密钥字段 {key}",
+            "使用该登录方式的用户可能无法继续登录，直到重新配置",
+        ],
+        "summary": "将清除该项登录配置中的密钥。",
+        "irreversible_consequence": "密钥清除后无法恢复，需重新填写。",
+        "risk": "high",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "清除登录密钥",
+        "confirm_hint": "请输入「清除登录密钥」以确认",
+        "object_version": _ver({"provider": provider, "key": key,
+                                "v": str(entry.get(key) or "")[-6:], "len": len(str(entry.get(key) or ""))}),
+    }
+
+
+async def _execute_auth_secret_clear(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "auth")
+    from . import auth_config
+    provider, _, key = str(target_id or "").partition(":")
+    provider = provider.strip().lower()
+    try:
+        auth_config.clear_secret(provider, key)
+    except ValueError as exc:
+        raise APIError(400, str(exc), DANGER_TARGET_MISSING) from exc
+    await db.audit(user, f"auth_config.{provider}.clear_secret", target=key, detail="清除密钥")
+    return {"ok": True}
+
+
+async def _preview_org_logo_delete(user, target_id, payload):
+    await _require_admin(user, "org")
+    from ..config import load_config
+    cfg = load_config()
+    name = str(cfg.get("brand_logo") or "")
+    if not name:
+        raise APIError(409, "当前没有自定义 Logo", DANGER_TARGET_MISSING)
+    return {
+        "title": "删除企业 Logo",
+        "object_name": name,
+        "impact_count": 1,
+        "impact_scope": [
+            f"删除上传的企业 Logo 文件 {name}",
+            "恢复默认图标；登录页与控制台品牌区同步变化",
+        ],
+        "summary": "将删除当前自定义 Logo 并恢复默认图标。",
+        "irreversible_consequence": "删除后需重新上传 Logo 文件。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除企业图标",
+        "confirm_hint": "请输入「删除企业图标」以确认",
+        "object_version": _ver({"brand_logo": name}),
+    }
+
+
+async def _execute_org_logo_delete(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "org")
+    from . import branding
+    res = branding.remove_logo()
+    await db.audit(user, "org.logo.delete", "Logo", "恢复默认图标")
+    return res
+
+
+async def _preview_workbench_task_delete(user, target_id, payload):
+    try:
+        tid = int(target_id)
+    except Exception:
+        raise APIError(404, "任务不存在", WORKBENCH_NOT_FOUND)
+    row = await fetch_one("SELECT * FROM scheduled_tasks WHERE id=? AND user_id=?",
+                          (tid, int(user["id"])))
+    if not row:
+        raise APIError(404, "任务不存在", WORKBENCH_NOT_FOUND)
+    runs = await fetch_one("SELECT COUNT(*) c FROM task_runs WHERE task_id=? AND user_id=?",
+                           (tid, int(user["id"])))
+    rc = int((runs or {}).get("c") or 0)
+    return {
+        "title": "删除定时任务",
+        "object_name": str(row.get("title") or f"任务 #{tid}"),
+        "impact_count": 1 + rc,
+        "impact_scope": [
+            f"删除定时任务「{row.get('title') or tid}」",
+            f"同时删除该任务的 {rc} 条运行记录",
+            "已生成的工作台文件与对话不受影响",
+        ],
+        "summary": "将永久删除该定时任务及其运行历史。",
+        "irreversible_consequence": "任务与运行记录删除后无法恢复，后续不再自动触发。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除定时任务",
+        "confirm_hint": "请输入「删除定时任务」以确认",
+        "object_version": _ver({"id": tid, "title": row.get("title"), "updated_at": row.get("updated_at"),
+                                "enabled": row.get("enabled"), "runs": rc}),
+    }
+
+
+async def _execute_workbench_task_delete(user, target_id, payload, fresh, preview):
+    from ..errors import SCHEDULED_TASK_NOT_FOUND
+    tid = int(target_id)
+    row = await fetch_one("SELECT id FROM scheduled_tasks WHERE id=? AND user_id=?",
+                          (tid, int(user["id"])))
+    if not row:
+        raise APIError(409, "任务已不存在", SCHEDULED_TASK_NOT_FOUND)
+    async with write_transaction() as conn:
+        await conn.execute("DELETE FROM task_runs WHERE task_id=? AND user_id=?", (tid, int(user["id"])))
+        await conn.execute("DELETE FROM scheduled_tasks WHERE id=? AND user_id=?", (tid, int(user["id"])))
+    await db.audit(user, "workbench.task.delete", target=str(tid))
+    return {"ok": True}
+
+
+async def _preview_agent_skill_import(user, target_id, payload):
+    await _require_admin(user, "skills")
+    from . import agent_skills as asvc
+    path = str(payload.get("path") or "").strip().strip('"')
+    if not path:
+        raise APIError(400, "请填写 Agent Skill 目录或压缩包路径", DANGER_TARGET_MISSING)
+    p = Path(path).expanduser()
+    if not p.exists():
+        raise APIError(400, f"路径不存在：{path}", DANGER_TARGET_MISSING)
+    existing = await run_in_threadpool(asvc.list_all)
+    return {
+        "title": "覆盖导入 Agent Skill",
+        "object_name": p.name,
+        "impact_count": len(existing),
+        "impact_scope": [
+            f"从本机路径导入 Agent Skill：{path}",
+            "如存在同名技能，将删除原技能目录并替换为新文件，审批状态重置为待审批",
+            f"当前已登记 Agent Skill {len(existing)} 个："
+            + ("、".join(str(x.get("slug")) for x in existing[:8]) or "无"),
+        ],
+        "summary": "将覆盖同名 Agent Skill 的文件与登记记录，并重新进入待审批状态。",
+        "irreversible_consequence": "被覆盖技能的原目录文件会被删除，需重新导入旧版本恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "覆盖导入技能",
+        "confirm_hint": "请输入「覆盖导入技能」以确认",
+        "object_version": _ver({"path": path, "existing": [(x.get("slug"), x.get("approved"), x.get("updated_at")) for x in existing]}),
+    }
+
+
+async def _execute_agent_skill_import(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "skills")
+    if payload.get("overwrite") is not True:
+        raise APIError(400, "覆盖导入需要 overwrite=true", DANGER_TARGET_MISSING)
+    path = str(payload.get("path") or "").strip().strip('"')
+    from . import agent_skills as asvc, skills as skill_registry
+    try:
+        item = await run_in_threadpool(asvc.import_path, path, True)
+    except Exception as exc:
+        raise APIError(400, f"技能导入失败：{exc}", DANGER_TARGET_MISSING) from exc
+    await db.audit(user, "agent_skill.import", item.get("name", ""),
+                   f"slug={item.get('slug')} from={path[:200]} overwrite=1")
+    skill_registry.reload_agent_skills()
+    item["missing"] = await run_in_threadpool(asvc.missing_files, item)
+    return item
+
+
+async def _preview_media_manifest_import(user, target_id, payload):
+    await _require_admin(user, "agents")
+    kind = str(payload.get("kind") or "workflow")
+    raw = payload.get("manifest")
+    if not isinstance(raw, dict):
+        raise APIError(400, "清单内容无效", DANGER_TARGET_MISSING)
+    from . import media_manifest
+    try:
+        manifest = await run_in_threadpool(media_manifest.normalize, kind, raw)
+    except Exception as exc:
+        raise APIError(400, f"清单无效：{exc}", DANGER_TARGET_MISSING) from exc
+    slug = manifest["slug"]
+    existing = await fetch_one("SELECT * FROM media_manifests WHERE kind=? AND slug=?", (kind, slug))
+    scope = [f"导入 {kind} 清单「{manifest.get('name') or slug}」（{slug}）"]
+    if existing:
+        scope += ["已存在同名清单：将替换其清单内容，内容变化时状态退回待审批",
+                  "普通模型/工作流的已有审批状态可能被重置"]
+    return {
+        "title": "覆盖导入媒体清单" if existing else "导入媒体清单",
+        "object_name": f"{manifest.get('name') or slug}（{slug}）",
+        "impact_count": 1,
+        "impact_scope": scope,
+        "summary": "将覆盖已有媒体清单内容并重置待审批。" if existing else "将导入新的媒体清单。",
+        "irreversible_consequence": "原清单内容会被替换，需要从备份或旧文件恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "覆盖清单" if existing else "导入清单",
+        "confirm_hint": f"请输入「{'覆盖清单' if existing else '导入清单'}」以确认",
+        "object_version": _ver({"kind": kind, "slug": slug, "raw": raw,
+                                "existing": (existing or {}).get("fingerprint"),
+                                "updated_at": (existing or {}).get("updated_at")}),
+    }
+
+
+async def _execute_media_manifest_import(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "agents")
+    from . import media_manifest
+    kind = str(payload.get("kind") or "workflow")
+    raw = payload.get("manifest")
+    status = str(payload.get("status") or "pending")
+    try:
+        item = await media_manifest.save(kind, raw, status)
+    except Exception as exc:
+        raise APIError(400, f"清单导入失败：{exc}", DANGER_TARGET_MISSING) from exc
+    await db.audit(user, "media.manifest.import", f"{kind}:{item['slug']}",
+                   json.dumps({"status": item["status"],
+                               "warnings": (item.get("inspection") or {}).get("warnings")},
+                              ensure_ascii=False))
+    return {"ok": True, "item": item}
+
+
+async def _preview_retention_update(user, target_id, payload):
+    await _require_admin(user, "deploy")
+    from . import retention
+    from ..config import load_config
+    try:
+        days = int(payload.get("days"))
+    except Exception:
+        raise APIError(400, "保留天数无效", DANGER_TARGET_MISSING)
+    if not (retention.MIN_DAYS <= days <= retention.MAX_DAYS):
+        raise APIError(400, f"保留天数需在 {retention.MIN_DAYS}–{retention.MAX_DAYS} 天之间",
+                       DANGER_TARGET_MISSING)
+    cur = retention.retention_days()
+    cfg = load_config()
+    now = time.time()
+    cutoff = now - days * retention.PERIOD
+    r = await fetch_one("SELECT COUNT(*) c, COALESCE(SUM(size),0) s FROM generated_files "
+                        "WHERE deleted_at=0 AND created_at<?", (cutoff,))
+    rc, rs = int((r or {}).get("c") or 0), int((r or {}).get("s") or 0)
+    st = await retention.stats()
+    return {
+        "title": "修改文件保留策略",
+        "object_name": f"生成文件保留 {cur} 天 → {days} 天",
+        "impact_count": rc,
+        "impact_scope": [
+            f"把生成文件保留周期从 {cur} 天改为 {days} 天",
+            f"重算所有未清理文件的到期时间；将立即清理已超期的 {rc} 个文件（约 {rs} 字节）",
+            f"当前未清理文件共 {int(st.get('retained_files') or 0)} 个；数据库记录保留并标记已清理",
+        ],
+        "summary": f"将修改保留周期为 {days} 天，并立即清理按新周期已到期的文件。",
+        "irreversible_consequence": "已到期生成文件的物理文件会被删除且无法恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "修改保留策略",
+        "confirm_hint": "请输入「修改保留策略」以确认",
+        "object_version": _ver({"cur": cur, "days": days, "rc": rc, "rs": rs,
+                                "cfg": cfg.get("generated_file_retention_days")}),
+    }
+
+
+async def _execute_retention_update(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "deploy")
+    from . import retention
+    from ..config import load_config, save_config
+    days = int(payload.get("days"))
+    if not (retention.MIN_DAYS <= days <= retention.MAX_DAYS):
+        raise APIError(400, "保留天数超出范围", DANGER_TARGET_MISSING)
+    cfg = load_config()
+    cfg["generated_file_retention_days"] = days
+    save_config(cfg)
+    result = await retention.apply_days(days)
+    await db.audit(user, "files.retention.update", detail=f"{days}天，清理{result['removed']}个")
+    return {"ok": True, "result": result, **await retention.stats(days)}
+
+
+async def _preview_local_deploy_disable(user, target_id, payload):
+    await _require_admin(user, "deploy")
+    from ..config import load_config
+    from . import platforms
+    cfg = load_config()
+    if not cfg.get("local_enabled"):
+        raise APIError(409, "本地部署当前已关闭", DANGER_TARGET_MISSING)
+    selected = platforms.normalize_selected(cfg.get("deploy_platforms"))
+    return {
+        "title": "关闭本地部署",
+        "object_name": "本地模型部署总开关",
+        "impact_count": len(selected),
+        "impact_scope": [
+            "关闭本地部署总开关，用户端和 API 将不能使用本地模型",
+            f"已启用平台：{', '.join(selected) or '无'}",
+            "工作台托管的本地引擎进程会被停止；外部启动的服务不会被强杀",
+        ],
+        "summary": "将关闭本地部署并停止工作台托管的本地模型引擎。",
+        "irreversible_consequence": "用户端/API 的本地模型请求会立即不可用，重新开启后才能恢复。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "关闭本地部署",
+        "confirm_hint": "请输入「关闭本地部署」以确认",
+        "object_version": _ver({"local_enabled": cfg.get("local_enabled"), "selected": selected}),
+    }
+
+
+async def _execute_local_deploy_disable(user, target_id, payload, fresh, preview):
+    await _require_admin(user, "deploy")
+    from ..config import load_config
+    from ..routers.system import LocalDeployBody, _set_local_deploy_impl
+    cfg = load_config()
+    res = await _set_local_deploy_impl(LocalDeployBody(
+        enabled=False, platforms=None, endpoints=None, github_proxy=None), user)
+    return res
+
+
 OPS: dict[str, OpSpec] = {
     "system.update.apply": OpSpec(
         "system.update.apply", "high", "deploy", _preview_update_apply, _execute_update_apply),
@@ -3157,6 +3864,45 @@ OPS: dict[str, OpSpec] = {
     "system.storage.update": OpSpec(
         "system.storage.update", "medium", "deploy",
         _preview_storage_update, _execute_storage_update),
+    "admin.model.delete": OpSpec(
+        "admin.model.delete", "medium", "models",
+        _preview_model_delete, _execute_model_delete),
+    "admin.model.discard": OpSpec(
+        "admin.model.discard", "high", "models",
+        _preview_model_discard, _execute_model_discard),
+    "models.cleanup.partials": OpSpec(
+        "models.cleanup.partials", "medium", "models",
+        _preview_models_cleanup, _execute_models_cleanup),
+    "cluster.node.certificate.issue": OpSpec(
+        "cluster.node.certificate.issue", "high", "cluster",
+        _preview_cluster_cert_issue, _execute_cluster_cert_issue),
+    "cluster.node.certificate.revoke": OpSpec(
+        "cluster.node.certificate.revoke", "high", "cluster",
+        _preview_cluster_cert_revoke, _execute_cluster_cert_revoke),
+    "admin.requests.clear": OpSpec(
+        "admin.requests.clear", "medium", "requests",
+        _preview_requests_clear, _execute_requests_clear),
+    "admin.auth_secret.clear": OpSpec(
+        "admin.auth_secret.clear", "high", "auth",
+        _preview_auth_secret_clear, _execute_auth_secret_clear),
+    "admin.org_logo.delete": OpSpec(
+        "admin.org_logo.delete", "medium", "org",
+        _preview_org_logo_delete, _execute_org_logo_delete),
+    "workbench.task.delete": OpSpec(
+        "workbench.task.delete", "medium", "user",
+        _preview_workbench_task_delete, _execute_workbench_task_delete),
+    "system.local_deploy.disable": OpSpec(
+        "system.local_deploy.disable", "medium", "deploy",
+        _preview_local_deploy_disable, _execute_local_deploy_disable),
+    "system.retention.update": OpSpec(
+        "system.retention.update", "medium", "deploy",
+        _preview_retention_update, _execute_retention_update),
+    "admin.agent_skill.import": OpSpec(
+        "admin.agent_skill.import", "medium", "skills",
+        _preview_agent_skill_import, _execute_agent_skill_import),
+    "admin.media.manifest.import": OpSpec(
+        "admin.media.manifest.import", "medium", "agents",
+        _preview_media_manifest_import, _execute_media_manifest_import),
     "admin.agent_template.delete": OpSpec(
         "admin.agent_template.delete", "medium", "agents",
         _preview_agent_template_delete, _execute_agent_template_delete),

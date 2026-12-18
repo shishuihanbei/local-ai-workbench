@@ -1910,9 +1910,12 @@ async function inspectManifest() {
 
 async function importManifest() {
   const body = manifestBody();
-  const r = await api("/api/admin/media/manifests/import", {
-    method: "POST", body: JSON.stringify(body),
+  const res = await confirmDanger({
+    operation: "admin.media.manifest.import", target_id: body.kind,
+    payload: body, toast: false,
   });
+  if (!res.confirmed) return;
+  const r = res.result || {};
   const item = r.item || {};
   const insp = item.inspection || {};
   const lines = [

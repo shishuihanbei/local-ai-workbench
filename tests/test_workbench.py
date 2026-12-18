@@ -5,7 +5,7 @@ import asyncio
 import time
 from datetime import datetime, timedelta
 
-from conftest import auth
+from conftest import auth, run_danger
 
 
 def test_migration_creates_task_tables(client, admin_token):
@@ -90,7 +90,9 @@ def test_workbench_task_crud(client, admin_token):
     assert "counts" in r.json() and "upcoming" in r.json()
 
     r = client.delete(f"/api/workbench/tasks/{task['id']}", headers=auth(admin_token))
-    assert r.status_code == 200
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = run_danger(client, auth(admin_token), "workbench.task.delete", str(task["id"]))
+    assert r.status_code == 200, r.text
     row = asyncio.run(fetch_one("SELECT id FROM scheduled_tasks WHERE id=?", (task["id"],)))
     assert row is None
 

@@ -1469,12 +1469,14 @@ async function saveFileRetention() {
   const btn = $("saveRetentionBtn");
   const old = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "正在保存…";
+  btn.textContent = "正在准备…";
   try {
-    const d = await api("/api/system/file-retention", {
-      method: "PUT",
-      body: JSON.stringify({ days }),
+    const res = await confirmDanger({
+      operation: "system.retention.update", target_id: "file-retention",
+      payload: { days }, toast: false,
     });
+    if (!res.confirmed) return;
+    const d = res.result || {};
     renderFileRetention(d);
     const result = d.result || {};
     uiToast(`已改为保留 ${days} 天，清理 ${result.removed || 0} 个文件`, "ok");

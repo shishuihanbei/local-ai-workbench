@@ -67,6 +67,12 @@ async def inspect(body: InspectBody, user: dict = Depends(admin_user)) -> dict[s
 async def import_manifest(body: ImportBody,
                           user: dict = Depends(admin_user)) -> dict[str, Any]:
     try:
+        normalized = media_manifest.normalize(body.kind, body.manifest)
+    except Exception as exc:
+        raise _fail(exc) from exc
+    if await media_manifest.get_by_slug(body.kind, normalized["slug"]):
+        reject_legacy_danger("admin.media.manifest.import")
+    try:
         item = await media_manifest.save(body.kind, body.manifest, body.status)
     except Exception as exc:
         raise _fail(exc) from exc

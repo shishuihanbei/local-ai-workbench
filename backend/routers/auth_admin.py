@@ -12,6 +12,7 @@ from ..errors import (
 )
 from ..db import audit
 from ..security import admin_user
+from .danger import reject_legacy_danger
 from ..services import auth_config, auth_delivery, auth_providers, netinfo
 
 router = APIRouter(prefix="/api/admin/auth-providers", tags=["auth-admin"])
@@ -90,6 +91,7 @@ async def test_provider(provider: str, body: TestBody, request: Request,
 
 @router.delete("/{provider}/secret/{key}")
 async def clear_secret(provider: str, key: str, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.auth_secret.clear")
     provider = provider.strip().lower()
     try:
         auth_config.clear_secret(provider, key)

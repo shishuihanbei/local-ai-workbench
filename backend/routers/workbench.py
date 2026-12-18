@@ -500,6 +500,8 @@ async def toggle_task(task_id: int, body: ToggleBody, user: dict = Depends(curre
 
 @router.delete("/tasks/{task_id}")
 async def delete_task(task_id: int, user: dict = Depends(current_user)):
+    from .danger import reject_legacy_danger
+    reject_legacy_danger("workbench.task.delete")
     row = await fetch_one("SELECT id FROM scheduled_tasks WHERE id=? AND user_id=?",
                           (task_id, int(user["id"])))
     if not row:

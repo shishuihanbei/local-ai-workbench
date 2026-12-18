@@ -401,6 +401,7 @@
               if (S.lastRequest && !replay) S.lastRequest.conversationId = S.cid;
               syncChatUrl(S.cid);
               renderConversations();
+              if (typeof renderShareButton === "function") renderShareButton();
               if (wasNew) {
                 $("#currentTitle").textContent = message.replace(/\n/g, " ").slice(0, 30) || "新对话";
                 $("#currentMeta").textContent = "正在生成…";

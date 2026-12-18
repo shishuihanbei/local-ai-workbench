@@ -404,7 +404,8 @@ async function removeBrandLogo() {
   const btn = $("brandLogoRemoveBtn");
   btn.disabled = true;
   try {
-    await api("/api/admin/org/logo", { method: "DELETE" });
+    const res = await confirmDanger({ operation: "admin.org_logo.delete", target_id: "brand-logo", toast: false });
+    if (!res.confirmed) return;
     if (!S.branding) S.branding = {};
     S.branding.brand_logo_url = "";
     renderBrandLogo("");

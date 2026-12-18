@@ -151,6 +151,189 @@ class _StubUpstream(BaseHTTPRequestHandler):
         pass
 
 
+def test_t2_danger_ui_platform_uninstall_and_ollama_cleanup_real_browser(browser, e2e_server):
+    """真实浏览器：Ollama 孤儿分片清理 + 本地平台卸载（隔离目录）完整确认链路。"""
+    base = e2e_server["base"]
+    api = e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    blobs = data_dir / "models" / "ollama" / "blobs"
+    blobs.mkdir(parents=True, exist_ok=True)
+    orphan = blobs / "sha256-orphan-e2e-partial"
+    orphan.write_bytes(b"z" * 512)
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_console(page, base)
+        page.goto(base + "/console/#models", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-models", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        page.wait_for_selector("#ollamaCleanupBtn", state="visible", timeout=20000)
+        deadline = time.time() + 20
+        while time.time() < deadline and page.is_disabled("#ollamaCleanupBtn"):
+            page.wait_for_timeout(200)
+        assert not page.is_disabled("#ollamaCleanupBtn"), "孤儿分片按钮未启用"
+        page.click("#ollamaCleanupBtn")
+        _t2_confirm_dialog(page, "清理下载分片", expect_title="清理 Ollama 孤儿下载分片",
+                           wrong_phrase="清理")
+        deadline = time.time() + 10
+        while time.time() < deadline and orphan.exists():
+            page.wait_for_timeout(200)
+        assert not orphan.exists()
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "system.platform.ollama.cleanup"}, timeout=10).json()
+        assert logs["items"], "缺少孤儿分片清理审计记录"
+
+        page.goto(base + "/console/#deploy", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-deploy", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        sel = '[data-puninstall="ollama"]'
+        page.wait_for_selector(sel, state="visible", timeout=20000)
+        page.click(sel)
+        _t2_confirm_dialog(page, "卸载平台", expect_title="卸载本地平台", wrong_phrase="卸载")
+        ollama_dir = data_dir / "platforms" / "ollama"
+        deadline = time.time() + 15
+        while time.time() < deadline and ollama_dir.exists():
+            page.wait_for_timeout(200)
+        assert not ollama_dir.exists()
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "system.platform.uninstall"}, timeout=10).json()
+        assert any(r.get("target") == "ollama" for r in logs["items"])
+        old = httpx.post(base + "/api/system/local-platforms/ollama/uninstall", headers=api, timeout=10)
+        assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+        unexpected = [e for e in errors if "status of 502" not in e]
+        assert unexpected == [], f"控制台有 console 报错：{unexpected}"
+    finally:
+        ctx.close()
+
+
+def test_t2_danger_ui_update_apply_real_browser(browser, e2e_server):
+    """真实浏览器：更新 apply 按钮 -> 取消无副作用 -> 错误短语禁用 -> 正确确认后进入更新流程。"""
+    base = e2e_server["base"]
+    api = e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    feed = data_dir / "updates" / "feed.json"
+    release = [{
+        "tag_name": "v999.0.0", "name": "v999.0.0", "draft": False, "prerelease": False,
+        "body": "E2E 更新测试", "published_at": "", "html_url": "http://127.0.0.1:1/",
+        "zipball_url": "http://127.0.0.1:1/never.zip",
+    }]
+    feed.write_text(json.dumps(release), encoding="utf-8")
+    old = httpx.post(base + "/api/system/update/apply", headers=api,
+                     json={"tag": "v999.0.0"}, timeout=10)
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_console(page, base)
+        page.goto(base + "/console/#deploy", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-deploy", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        page.wait_for_selector("#updateApplyBtn", state="visible", timeout=20000)
+        # 取消：不应产生更新审计或状态
+        page.click("#updateApplyBtn")
+        _t2_confirm_dialog(page, "应用更新", expect_title="应用程序更新", execute=False)
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "system.update.apply"}, timeout=10).json()
+        assert not any(r.get("target") == "v999.0.0" for r in logs["items"])
+        # 正确确认：下载会因测试源不可达而失败，不会替换代码
+        page.click("#updateApplyBtn")
+        _t2_confirm_dialog(page, "应用更新", expect_title="应用程序更新", wrong_phrase="更新")
+        deadline = time.time() + 60
+        status = {}
+        while time.time() < deadline:
+            status = httpx.get(base + "/api/system/update/status", headers=api, timeout=10).json()
+            if status.get("state") in ("error", "cancelled", "failed"):
+                break
+            page.wait_for_timeout(300)
+        assert status.get("state") in ("error", "cancelled", "failed"), status
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "system.update.apply"}, timeout=10).json()
+        assert any(r.get("target") == "v999.0.0" for r in logs["items"])
+        assert errors == [], f"控制台有 console 报错：{errors}"
+    finally:
+        feed.write_text("[]", encoding="utf-8")
+        ctx.close()
+
+
+def test_t2_danger_ui_my_collab_remove_agent_share_real_browser(browser, e2e_server):
+    """真实浏览器：用户端小队移除成员、解绑智能体、撤销分享全链路。"""
+    base = e2e_server["base"]
+    api = e2e_server["api"]
+    mname = "e2e-member-" + uuid.uuid4().hex[:5]
+    r = httpx.post(base + "/api/users", headers=api, json={
+        "username": mname, "password": "E2e-member-pass-2026", "role": "user"}, timeout=10)
+    assert r.status_code == 200, r.text
+    uid = r.json()["id"]
+    r = httpx.post(base + "/api/squads", headers=api,
+                   json={"name": "E2E小队-" + uuid.uuid4().hex[:5], "description": "协作 E2E"}, timeout=10)
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    r = httpx.post(base + f"/api/squads/{sid}/members", headers=api,
+                   json={"username": mname, "role": "member"}, timeout=10)
+    assert r.status_code == 200, r.text
+    r = httpx.post(base + "/api/admin/agents", headers=api, json={
+        "name": "E2E解绑智能体-" + uuid.uuid4().hex[:5], "system_prompt": "x", "visibility": "private"},
+        timeout=10)
+    assert r.status_code == 200, r.text
+    aid = r.json()["id"]
+    r = httpx.post(base + f"/api/squads/{sid}/agents", headers=api, json={"agent_id": aid}, timeout=10)
+    assert r.status_code == 200, r.text
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#squadsBtn", state="visible", timeout=20000)
+        page.click("#squadsBtn")
+        page.wait_for_selector("#collabModal", state="visible", timeout=10000)
+        page.wait_for_selector(f'[data-squad-convs="{sid}"]', state="visible", timeout=15000)
+        page.click(f'[data-squad-convs="{sid}"]')
+        member_btn = f'[data-squad-member-remove="{sid}:{uid}"]'
+        page.wait_for_selector(member_btn, state="visible", timeout=15000)
+        page.click(member_btn)
+        _t2_confirm_dialog(page, "移除成员", expect_title="移除小队成员", wrong_phrase="移除")
+        detail = httpx.get(base + f"/api/squads/{sid}", headers=api, timeout=10).json()
+        assert all(int(m["user_id"]) != uid for m in detail["members"])
+        agent_btn = f'[data-squad-agent-remove="{sid}:{aid}"]'
+        page.wait_for_selector(agent_btn, state="visible", timeout=15000)
+        page.click(agent_btn)
+        _t2_confirm_dialog(page, "解绑智能体", expect_title="解绑小队智能体", wrong_phrase="解绑")
+        detail = httpx.get(base + f"/api/squads/{sid}", headers=api, timeout=10).json()
+        assert all(int(a["id"]) != aid for a in detail["agents"])
+        # 非法旧接口仍返回 409
+        assert httpx.delete(base + f"/api/squads/{sid}/members/{uid}", headers=api,
+                            timeout=10).status_code == 409
+        assert httpx.delete(base + f"/api/squads/{sid}/agents/{aid}", headers=api,
+                            timeout=10).status_code == 409
+
+        page.click("#collabClose")
+        page.wait_for_selector("#collabModal", state="hidden", timeout=10000)
+        page.wait_for_selector("#modelSelect option", state="attached", timeout=25000)
+        deadline = time.time() + 25
+        while time.time() < deadline and not page.input_value("#modelSelect"):
+            page.wait_for_timeout(200)
+        page.fill("#messageInput", "分享撤销浏览器验收")
+        page.press("#messageInput", "Enter")
+        page.wait_for_selector("#shareChatBtn", state="visible", timeout=20000)
+        page.click("#shareChatBtn")
+        page.wait_for_selector("#myShareList", state="visible", timeout=10000)
+        page.click("#doShare")
+        revoke = page.locator("#myShareList [data-share-revoke]").first
+        revoke.wait_for(state="visible", timeout=15000)
+        share_id = revoke.get_attribute("data-share-revoke")
+        revoke.click()
+        _t2_confirm_dialog(page, "撤销分享", expect_title="撤销对话分享", wrong_phrase="撤销")
+        page.wait_for_selector(f'[data-share-revoke="{share_id}"]', state="detached", timeout=15000)
+        shares = httpx.get(base + "/api/shares", headers=api, timeout=10).json()["items"]
+        assert all(str(s["id"]) != str(share_id) for s in shares)
+        assert httpx.delete(base + f"/api/shares/{share_id}", headers=api,
+                            timeout=10).status_code == 409
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "share.revoke"}, timeout=10).json()
+        assert any(str(r.get("target")) == str(share_id) for r in logs["items"])
+        assert errors == [], f"用户端有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
 @pytest.fixture(scope="session")
 def e2e_server():
     data_dir = Path(tempfile.mkdtemp(prefix="workbench-e2e-"))
@@ -178,14 +361,26 @@ def e2e_server():
         # 把假上游当成「自定义 OpenAI 兼容平台」，模型才会进前端下拉；
         # 不这样前端会拦一句「当前账号没有可用模型」，压根发不出消息
         "deploy_platforms": ["custom"],
+        "platforms_dir": str(data_dir / "platforms"),
+        "models_dir": str(data_dir / "models"),
+        "llama_dir": str(data_dir / "platforms" / "llama.cpp"),
         "platform_endpoints": {"custom": f"http://127.0.0.1:{stub_port}"},
     }, ensure_ascii=False), encoding="utf-8")
+    # 隔离的“工作台托管便携版 Ollama”：只放占位文件，供卸载/孤儿分片清理的真实浏览器用例使用
+    ollama_dir = data_dir / "platforms" / "ollama"
+    (ollama_dir / "bin").mkdir(parents=True, exist_ok=True)
+    (ollama_dir / "ollama.exe").write_bytes(b"stub-ollama-exe")
+    (ollama_dir / "bin" / "payload.bin").write_bytes(b"x" * 64)
+    (data_dir / "models").mkdir(parents=True, exist_ok=True)
+    (data_dir / "updates").mkdir(parents=True, exist_ok=True)
+    (data_dir / "updates" / "feed.json").write_text("[]", encoding="utf-8")
 
     env = dict(os.environ)
     env["WORKBENCH_DATA"] = str(data_dir)
     env["WORKBENCH_SECRET"] = "e2e-secret-key-do-not-use-in-production"
     # 模型目录也指到临时目录，避免读到本机真实模型，本地与 CI 行为才一致
     env["WORKBENCH_MODELS"] = str(data_dir / "models")
+    env["WORKBENCH_UPDATE_FEED_FILE"] = str(data_dir / "updates" / "feed.json")
     env.pop("WORKBENCH_SERVE_FRONTEND", None)
     log_file = data_dir / "server.log"
     proc = subprocess.Popen(
@@ -1138,7 +1333,8 @@ def test_confirm_danger_clear_all_real_browser_chain(browser, e2e_server):
         ctx.close()
 
 
-def _t2_confirm_dialog(page, phrase: str, *, expect_title: str = "", execute: bool = True):
+def _t2_confirm_dialog(page, phrase: str, *, expect_title: str = "", execute: bool = True,
+                       wrong_phrase: str = ""):
     page.wait_for_selector(".dg-overlay #dgTitle", state="visible", timeout=15000)
     if expect_title:
         deadline = time.time() + 15
@@ -1155,6 +1351,10 @@ def _t2_confirm_dialog(page, phrase: str, *, expect_title: str = "", execute: bo
     page.wait_for_selector("#dgPhrase", state="visible", timeout=15000)
     assert page.is_visible("#dgPhrase")
     assert page.get_attribute("#dgConfirm", "disabled") is not None
+    if wrong_phrase:
+        page.fill("#dgPhrase", wrong_phrase)
+        page.wait_for_timeout(350)
+        assert page.is_disabled("#dgConfirm"), "错误确认短语不应启用执行按钮"
     page.fill("#dgPhrase", phrase)
     deadline = time.time() + 15
     while time.time() < deadline and page.is_disabled("#dgConfirm"):

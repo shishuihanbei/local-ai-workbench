@@ -149,6 +149,10 @@ def test_turning_switch_off_stops_managed_engines(client, admin_token, monkeypat
 
     r = client.post("/api/system/local-deploy", json={"enabled": False},
                     headers=auth(admin_token))
+    assert r.status_code == 409, r.text
+    assert cfg["local_enabled"] is True and stopped == []
+    from tests.conftest import run_danger
+    r = run_danger(client, auth(admin_token), "system.local_deploy.disable", "local-deploy")
     assert r.status_code == 200, r.text
     assert cfg["local_enabled"] is False
     assert stopped == ["ollama"], "只停正在运行、且由工作台托管的引擎"
