@@ -1673,6 +1673,12 @@ body.guide-open { overflow: hidden; }
   .cluster-shard-check { grid-template-columns: 1fr; }
   .cluster-resource-item { white-space: normal; overflow-wrap: anywhere; }
   .cluster-node-metrics span { white-space: normal; }
+  .cluster-shard-form { flex-direction: column; align-items: stretch; gap: 10px; }
+  .cluster-shard-form label { flex-wrap: wrap; width: 100%; min-width: 0; }
+  .cluster-shard-form select, .cluster-shard-form input { min-width: 0; max-width: 100%; }
+  .cluster-shard-form select { flex: 1 1 0; width: 100%; }
+  .cluster-shard-node { flex-wrap: wrap; }
+  .cluster-shard-node .hint { margin-left: 0; }
 }
 
 

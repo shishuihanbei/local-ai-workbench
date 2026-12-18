@@ -2059,7 +2059,11 @@ def test_t4_39_pages_desktop_reload_mobile_and_permission(browser, e2e_server):
                 assert page.locator("#workspaceNav").get_attribute("data-workspace") == key
                 metrics = page.evaluate(
                     "() => ({docW: document.documentElement.scrollWidth, winW: window.innerWidth,"
-                    " tabs: document.querySelector('#workspaceSubnav .workspace-tab.active')?.dataset.workspaceTab || ''})"
+                    " tabs: document.querySelector('#workspaceSubnav .workspace-tab.active')?.dataset.workspaceTab || '',"
+                    " offenders: Array.from(document.querySelectorAll('body *')).filter(el => {"
+                    " const r = el.getBoundingClientRect();"
+                    " return r.width > 0 && r.height > 0 && (r.right > window.innerWidth + 1);"
+                    " }).slice(0, 8).map(el => el.tagName + '#' + el.id + '.' + String(el.className).slice(0, 40) + ':' + Math.round(el.getBoundingClientRect().right))})"
                 )
                 assert metrics["tabs"] == tab, f"移动端 {tab} 激活页签错：{metrics}"
                 assert metrics["docW"] <= metrics["winW"] + 3, f"移动端 {tab} 横向溢出：{metrics}"
