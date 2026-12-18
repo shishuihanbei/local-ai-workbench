@@ -241,6 +241,10 @@
       renderConversations();
     });
     $("#msgFindBtn")?.addEventListener("click", () => openMsgFind());
+    $("#clearMessagesBtn")?.addEventListener("click", () => {
+      if (S.cid) clearConversationMessages(S.cid);
+      else toast("先打开一段对话");
+    });
     $("#msgFindClose")?.addEventListener("click", () => closeMsgFind());
     $("#msgFindPrev")?.addEventListener("click", () => msgFindStep(-1));
     $("#msgFindNext")?.addEventListener("click", () => msgFindStep(1));

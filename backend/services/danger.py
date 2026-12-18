@@ -803,17 +803,20 @@ async def _preview_messages_clear(user: dict, target_id: str, payload: dict) -> 
                            (cid, int(user["id"])))
     if not conv:
         raise APIError(404, "对话不存在", CONVERSATION_NOT_FOUND)
+    title = str(conv.get("title") or "未命名对话")
     cnt = await fetch_one("SELECT COUNT(*) c, COALESCE(MAX(id),0) mx FROM messages WHERE conversation_id=?",
                           (cid,))
     count = int((cnt or {}).get("c") or 0)
     version = _ver({"cid": cid, "count": count, "max": int((cnt or {}).get("mx") or 0)})
     return {
         "title": "清空会话消息",
-        "object_name": conv.get("title") or "未命名对话",
+        "object_name": f"{title}（会话 #{cid}）",
         "impact_count": count,
-        "impact_scope": [f"删除会话内的全部 {count} 条消息", "会话本身保留在对话列表中"],
-        "summary": f"将永久清空该会话中的 {count} 条消息。",
-        "irreversible_consequence": "清空后消息内容无法恢复。",
+        "impact_scope": [f"清空会话 #{cid}「{title}」内的全部 {count} 条消息",
+                         "会话本身、标题和设置保留在对话列表中",
+                         "消息内容永久删除，无法恢复"],
+        "summary": f"将永久清空会话「{title}」中的 {count} 条消息。",
+        "irreversible_consequence": "清空后消息内容无法恢复；其他会话不受影响。",
         "risk": "high",
         "confirm_mode": "phrase",
         "confirm_phrase": "清空会话消息",
@@ -834,6 +837,7 @@ async def _execute_messages_clear(user: dict, target_id: str, payload: dict,
         row = await cur.fetchone()
         deleted = int(row["c"] if row else 0)
         await conn.execute("DELETE FROM messages WHERE conversation_id=?", (cid,))
+    await db.audit(user, "chat.messages.clear", target=str(cid), detail=f"deleted={deleted}")
     return {"ok": True, "cleared": "messages", "deleted_count": deleted}
 
 
@@ -863,6 +867,64 @@ async def _execute_revoke_others(user: dict, target_id: str, payload: dict,
     from ..security import revoke_user_sessions
     await revoke_user_sessions(int(user["id"]), keep_sid=user.get("sid"))
     return {"ok": True, "revoked": "other_sessions"}
+
+
+async def _preview_session_revoke(user: dict, target_id: str, payload: dict) -> dict:
+    await _require_admin(user, "users")
+    try:
+        sid = int(target_id)
+    except Exception:
+        raise APIError(404, "会话不存在", USER_NOT_FOUND)
+    row = await fetch_one(
+        "SELECT s.id,s.user_id,s.created_at,s.expires_at,s.ip,s.revoked,"
+        "u.username,u.role,u.admin_role_id,u.disabled FROM sessions s "
+        "JOIN users u ON u.id=s.user_id WHERE s.id=?", (sid,))
+    if not row:
+        raise APIError(404, "会话不存在", USER_NOT_FOUND)
+    ctx = await resolve_admin_role_context(user)
+    if row.get("role") == "admin":
+        target_role = await fetch_one(
+            "SELECT id,name,permissions,is_super FROM admin_roles WHERE id=?",
+            (int(row.get("admin_role_id") or 0),))
+        if not ctx.is_super:
+            if not row.get("admin_role_id") or not target_role:
+                raise APIError(403, "不能操作未绑定有效角色的管理员账号，请联系系统超级管理员",
+                               SUPER_ADMIN_ACCOUNT_PROTECTED)
+            if target_role.get("is_super"):
+                raise APIError(403, "不能操作系统超级管理员账号", SUPER_ADMIN_ACCOUNT_PROTECTED)
+            from ..security import effective_role_permissions
+            if not set(effective_role_permissions(target_role)).issubset(set(ctx.permissions or [])):
+                raise APIError(403, "不能操作权限高于自己的管理员账号", SUPER_ADMIN_ACCOUNT_PROTECTED)
+    live = not bool(row.get("revoked"))
+    return {
+        "title": "强制下线登录会话",
+        "object_name": f"{row.get('username') or row.get('user_id')} / 会话 #{sid}",
+        "impact_count": 1 if live else 0,
+        "impact_scope": [
+            f"撤销用户「{row.get('username') or row.get('user_id')}」的登录会话 #{sid}",
+            "该会话的登录令牌立即失效，需要重新登录" if live else "该会话已处于退出状态，本次不会产生新的变更",
+            "不会删除账号、对话记录或其他业务数据",
+            "如果这是当前管理员自己的会话，执行后当前页面也会退出登录",
+        ],
+        "summary": (f"将强制下线用户「{row.get('username')}」的会话 #{sid}。" if live
+                    else f"会话 #{sid} 已退出，无需重复撤销。"),
+        "irreversible_consequence": "被撤销的会话需要重新登录；未保存的临时页面状态可能丢失。",
+        "risk": "medium",
+        "confirm_mode": "ack",
+        "confirm_phrase": "",
+        "confirm_hint": "请勾选“我已了解后果”后确认",
+        "object_version": _ver(row),
+    }
+
+
+async def _execute_session_revoke(user: dict, target_id: str, payload: dict,
+                                  fresh: dict, preview: dict) -> dict:
+    await _require_admin(user, "users")
+    sid = int(target_id)
+    async with write_transaction() as conn:
+        await conn.execute("UPDATE sessions SET revoked=1 WHERE id=?", (sid,))
+    await db.audit(user, "session.revoke", str(sid), f"op=admin.session.revoke preview={preview.get('preview_id', '')}")
+    return {"ok": True, "revoked": "session", "session_id": sid}
 
 
 async def _preview_admin_delete_generic(user: dict, target_id: str, payload: dict,
@@ -4164,6 +4226,9 @@ OPS: dict[str, OpSpec] = {
     "admin.database.migrate.overwrite": OpSpec(
         "admin.database.migrate.overwrite", "high", "database",
         _preview_db_migrate_overwrite, _execute_db_migrate_overwrite),
+    "admin.session.revoke": OpSpec(
+        "admin.session.revoke", "medium", "users",
+        _preview_session_revoke, _execute_session_revoke),
 }
 
 

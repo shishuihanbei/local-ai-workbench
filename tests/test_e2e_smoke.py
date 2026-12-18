@@ -1334,7 +1334,7 @@ def test_confirm_danger_clear_all_real_browser_chain(browser, e2e_server):
 
 
 def _t2_confirm_dialog(page, phrase: str, *, expect_title: str = "", execute: bool = True,
-                       wrong_phrase: str = ""):
+                       wrong_phrase: str = "", expect_text: str = ""):
     page.wait_for_selector(".dg-overlay #dgTitle", state="visible", timeout=15000)
     if expect_title:
         deadline = time.time() + 15
@@ -1349,6 +1349,16 @@ def _t2_confirm_dialog(page, phrase: str, *, expect_title: str = "", execute: bo
         else:
             raise AssertionError(f"危险操作标题未出现「{expect_title}」：{page.inner_text('#dgTitle')}")
     page.wait_for_selector("#dgPhrase", state="visible", timeout=15000)
+    if expect_text:
+        deadline = time.time() + 10
+        body = ""
+        while time.time() < deadline:
+            body = page.inner_text(".dg-overlay")
+            if expect_text in body:
+                break
+            page.wait_for_timeout(150)
+        else:
+            raise AssertionError(f"确认弹窗缺少预期预览内容「{expect_text}」：{body[:400]}")
     assert page.is_visible("#dgPhrase")
     assert page.get_attribute("#dgConfirm", "disabled") is not None
     if wrong_phrase:
@@ -1702,7 +1712,8 @@ def test_t2_danger_ui_console_backup_delete_real_browser(browser, e2e_server):
         btn = f'[data-bdel="{name}"]'
         page.wait_for_selector(btn, state="visible", timeout=20000)
         page.click(btn)
-        _t2_confirm_dialog(page, "删除备份", expect_title="删除备份包", execute=False)
+        _t2_confirm_dialog(page, "删除备份", expect_title="删除备份包", execute=False,
+                           expect_text="当前唯一的整库备份")
         assert path.exists()
         page.click(btn)
         _t2_confirm_dialog(page, "删除备份", expect_title="删除备份包", wrong_phrase="删除")
@@ -1764,4 +1775,160 @@ def test_t2_danger_ui_console_share_delete_real_browser(browser, e2e_server):
         assert unexpected == [], f"分享包删除有 console 报错：{unexpected}"
     finally:
         path.unlink(missing_ok=True)
+        ctx.close()
+
+
+def test_t2_batch7_clear_messages_real_browser(browser, e2e_server):
+    """真实浏览器：用户端“清空消息”按钮完整闭环（预览/错短语/取消/执行/刷新/审计/旧 API 拒绝）。"""
+    base, api = e2e_server["base"], e2e_server["api"]
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option", state="attached", timeout=25000)
+        deadline = time.time() + 25
+        while time.time() < deadline and not page.input_value("#modelSelect"):
+            page.wait_for_timeout(200)
+        assert page.input_value("#modelSelect"), "模型下拉一直没选中任何模型"
+        _disable_agent(page)
+        prompt = "清空消息浏览器验收-" + uuid.uuid4().hex[:5]
+        page.fill("#messageInput", prompt)
+        page.press("#messageInput", "Enter")
+        _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+        page.wait_for_selector("#clearMessagesBtn", state="visible", timeout=15000)
+        page.wait_for_url("**/chat/*", timeout=15000)
+        cid = int(page.url.rstrip("/").split("/")[-1])
+        before = page.locator("#messages .msg").count()
+        assert before >= 2, f"发送后消息数异常：{before}"
+
+        # 打开弹窗核对预览内容、错误短语禁用，然后取消
+        page.click("#clearMessagesBtn")
+        page.wait_for_selector(".dg-overlay #dgTitle", state="visible", timeout=15000)
+        _wait_text(page, ".dg-overlay", f"会话 #{cid}", timeout=15)
+        page.wait_for_selector("#dgPhrase", state="visible", timeout=15000)
+        overlay = page.inner_text(".dg-overlay")
+        assert "全部" in overlay and "条消息" in overlay
+        assert "无法恢复" in overlay
+        assert page.get_attribute("#dgConfirm", "disabled") is not None
+        page.fill("#dgPhrase", "清空")
+        page.wait_for_timeout(350)
+        assert page.is_disabled("#dgConfirm"), "错误短语不应启用确认按钮"
+        page.click("#dgCancel")
+        page.wait_for_selector(".dg-overlay", state="detached", timeout=10000)
+        assert page.locator("#messages .msg").count() == before
+        msgs = httpx.get(base + f"/api/chat/conversations/{cid}/messages", headers=api, timeout=10).json()
+        assert len(msgs["items"]) == before
+
+        # 正确流程执行
+        page.click("#clearMessagesBtn")
+        _t2_confirm_dialog(page, "清空会话消息", expect_title="清空会话消息",
+                           wrong_phrase="清空", expect_text="无法恢复")
+        deadline = time.time() + 15
+        while time.time() < deadline and page.locator("#messages .msg").count() != 0:
+            page.wait_for_timeout(150)
+        assert page.locator("#messages .msg").count() == 0, "执行后消息未从页面清空"
+        _wait_text(page, "#currentMeta", "0 条消息", timeout=15)
+        msgs = httpx.get(base + f"/api/chat/conversations/{cid}/messages", headers=api, timeout=10).json()
+        assert msgs["items"] == []
+        convs = httpx.get(base + "/api/chat/conversations", headers=api, timeout=10).json()["items"]
+        assert any(int(c["id"]) == cid for c in convs), "清空消息不应删除会话本身"
+
+        # 刷新后状态保持
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=25000)
+        page.wait_for_selector("#clearMessagesBtn", state="visible", timeout=15000)
+        _wait_text(page, "#currentMeta", "0 条消息", timeout=15000)
+        assert page.locator("#messages .msg").count() == 0
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "chat.messages.clear"}, timeout=10).json()["items"]
+        assert any(r.get("target") == str(cid) for r in logs)
+        dlogs = httpx.get(base + "/api/admin/audit", headers=api,
+                          params={"action": "danger.execute"}, timeout=10).json()["items"]
+        assert any("chat.messages.clear" in str(r.get("detail")) for r in dlogs)
+
+        # 旧 API 直接绕过失败
+        old = httpx.post(base + f"/api/chat/conversations/{cid}/clear", headers=api, timeout=10)
+        assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+        unexpected = [e for e in errors if "502" not in e]
+        assert unexpected == [], f"清空消息浏览器流程有 console 报错：{unexpected}"
+    finally:
+        ctx.close()
+
+
+def test_t2_batch7_attachment_pending_and_bearer_boundary_real_browser(browser, e2e_server):
+    """真实浏览器：附件内部暂存清理归属校验；Bearer 危险路由拒绝直通且普通 API 正常。"""
+    base, api = e2e_server["base"], e2e_server["api"]
+    # 管理员上传一个暂存附件（浏览器当前会话身份）
+    r = httpx.post(base + "/api/chat/files", headers=api, timeout=15,
+                   files={"file": ("b7-admin-own.txt", b"pending cleanup own", "text/plain")})
+    assert r.status_code == 200, r.text
+    admin_fid = int(r.json()["id"])
+    # 第二个用户上传一个暂存附件，用于跨用户拒绝验证
+    uname = "b7u-" + uuid.uuid4().hex[:6]
+    r = httpx.post(base + "/api/users", headers=api, timeout=10, json={
+        "username": uname, "password": "T2batch7-pass-2026", "role": "user"})
+    assert r.status_code == 200, r.text
+    login = httpx.post(base + "/api/auth/login", timeout=10, json={
+        "username": uname, "password": "T2batch7-pass-2026"})
+    assert login.status_code == 200, login.text
+    utok = login.json()["access_token"]
+    uh = {"Authorization": "Bearer " + utok}
+    r = httpx.post(base + "/api/chat/files", headers=uh, timeout=15,
+                   files={"file": ("b7-user-other.txt", b"pending cleanup other", "text/plain")})
+    assert r.status_code == 200, r.text
+    user_fid = int(r.json()["id"])
+    # 第二个用户创建一个会话，供 Bearer 旧接口验证
+    r = httpx.post(base + "/api/chat/conversations", headers=uh, timeout=10, json={"title": "Bearer边界"})
+    assert r.status_code == 200, r.text
+    user_cid = int(r.json()["id"])
+
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        js = """async ({fid}) => {
+          try {
+            const data = await window.api(`/api/chat/files/${fid}/pending`, {method: 'DELETE'});
+            return {ok: true, data};
+          } catch (e) {
+            return {ok: false, status: e.status || 0, message: e.message || ''};
+          }
+        }"""
+        own = page.evaluate(js, {"fid": admin_fid})
+        assert own["ok"] and own["data"].get("ok"), own
+        assert httpx.get(base + f"/api/chat/files/{admin_fid}/status", headers=api, timeout=10).status_code == 404
+        # 当前登录用户尝试通过内部暂存清理删别人的文件：必须 404 且文件保留
+        other = page.evaluate(js, {"fid": user_fid})
+        assert other["ok"] is False and other["status"] == 404, other
+        assert httpx.get(base + f"/api/chat/files/{user_fid}/status", headers=uh, timeout=10).status_code == 200
+        # 审计记录
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "chat.file.pending_cleanup"}, timeout=10).json()["items"]
+        assert any(r.get("target") == f"file:{admin_fid}" for r in logs)
+
+        # 浏览器内用普通 Bearer 调用：危险旧路由必须 409，普通非危险 API 保持 200
+        bearer = page.evaluate("""async ({token, fid, cid}) => {
+          const j = async (r) => { try { return await r.json(); } catch { return {}; } };
+          const r1 = await fetch(`/api/chat/files/${fid}`, {method: 'DELETE',
+            headers: {Authorization: 'Bearer ' + token}});
+          const r2 = await fetch(`/api/chat/conversations/${cid}/clear`, {method: 'POST',
+            headers: {Authorization: 'Bearer ' + token}});
+          const r3 = await fetch('/api/chat/conversations',
+            {headers: {Authorization: 'Bearer ' + token}});
+          const r4 = await fetch('/api/chat/conversations', {method: 'POST',
+            headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+            body: JSON.stringify({title: '普通BearerAPI'})});
+          return {
+            fileLegacy: [r1.status, (await j(r1)).code],
+            clearLegacy: [r2.status, (await j(r2)).code],
+            list: r3.status, create: r4.status,
+          };
+        }""", {"token": utok, "fid": user_fid, "cid": user_cid})
+        assert bearer["fileLegacy"] == [409, "danger_confirmation_required"], bearer
+        assert bearer["clearLegacy"] == [409, "danger_confirmation_required"], bearer
+        assert bearer["list"] == 200 and bearer["create"] == 200, bearer
+        # 用户附件与旧接口调用后仍未被删除
+        assert httpx.get(base + f"/api/chat/files/{user_fid}/status", headers=uh, timeout=10).status_code == 200
+        # 预期内的 404/409 边界验证会被 Chromium 记为资源加载错误，不算脚本异常
+        unexpected = [e for e in errors
+                      if "Failed to load resource: the server responded with a status of 404" not in e
+                      and "Failed to load resource: the server responded with a status of 409" not in e]
+        assert unexpected == [], f"附件暂存清理/Bearer 边界流程有 console 报错：{unexpected}"
+    finally:
         ctx.close()

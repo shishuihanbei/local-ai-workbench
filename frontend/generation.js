@@ -402,6 +402,8 @@
               syncChatUrl(S.cid);
               renderConversations();
               if (typeof renderShareButton === "function") renderShareButton();
+              if ($("#msgFindBtn")) $("#msgFindBtn").hidden = false;
+              if ($("#clearMessagesBtn")) $("#clearMessagesBtn").hidden = false;
               if (wasNew) {
                 $("#currentTitle").textContent = message.replace(/\n/g, " ").slice(0, 30) || "新对话";
                 $("#currentMeta").textContent = "正在生成…";

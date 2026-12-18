@@ -696,6 +696,7 @@ async def sessions(admin: dict = Depends(admin_user)):
 
 @router.delete("/sessions/{sid}")
 async def kill_session(sid: int, request: Request, admin: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.session.revoke")
     row = await fetch_one(
         "SELECT s.id,u.id user_id,u.username,u.role,u.admin_role_id,u.disabled "
         "FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=?", (sid,))

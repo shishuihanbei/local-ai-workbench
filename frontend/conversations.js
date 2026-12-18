@@ -189,6 +189,7 @@
     if (syncUrl) syncChatUrl(null);
     renderShareButton();
     if ($("#msgFindBtn")) $("#msgFindBtn").hidden = true;
+    if ($("#clearMessagesBtn")) $("#clearMessagesBtn").hidden = true;
     closeMsgFind();
     updateContextBar();
     if (window.innerWidth <= 900) closeSidebar();
@@ -217,6 +218,7 @@
     setSkill(null);
     renderConversations();
     $("#welcome").hidden = true;
+    if ($("#clearMessagesBtn")) $("#clearMessagesBtn").hidden = true;
     $("#messages").innerHTML = `<div class="empty-line">加载对话中…</div>`;
     try {
       const d = await api(`/api/chat/conversations/${id}/messages`);
@@ -277,6 +279,7 @@
       scrollBottom(true);
       renderShareButton();
       if ($("#msgFindBtn")) $("#msgFindBtn").hidden = false;
+      if ($("#clearMessagesBtn")) $("#clearMessagesBtn").hidden = false;
       restoreComposerDraft();
       updateContextBar();
       if (window.innerWidth <= 900) closeSidebar();
@@ -345,6 +348,35 @@
       await loadConversations($("#convSearch").value.trim());
       toast("对话已删除");
     } catch (e) { toast(e.message); }
+  }
+
+  async function clearConversationMessages(id) {
+    if (!id || clearConversationMessages._busy) return;
+    clearConversationMessages._busy = true;
+    try {
+      const res = await ConfirmDanger.open({
+        operation: "chat.messages.clear",
+        target_id: String(id),
+        toast: false,
+      });
+      if (!res.confirmed) return;
+      const deleted = Number((res.result || {}).deleted_count || 0);
+      if (Number(id) === Number(S.cid)) {
+        S.messages = [];
+        S.lastUserMessage = "";
+        S.lastSkill = null;
+        closeMsgFind();
+        $("#messages").innerHTML = "";
+        $("#currentMeta").textContent = "0 条消息";
+        await openConversation(id, false);
+      }
+      await loadConversations($("#convSearch").value.trim());
+      toast(deleted ? `已清空 ${deleted} 条消息` : "会话消息已清空");
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      clearConversationMessages._busy = false;
+    }
   }
 
   function armDeleteButton(btn) {

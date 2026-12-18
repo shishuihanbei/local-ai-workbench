@@ -432,9 +432,9 @@ _GLOBAL_PREVIEW_OPS = {
 
 
 def test_preview_missing_target_contract_all_registered_ops(client, admin_token):
-    """全量 89 个操作：不存在的目标预览必须安全返回业务错误；全局操作无单一目标并正常出预览。"""
+    """全量注册操作（Batch7 扫描收口后 90 个）：不存在的目标预览必须安全返回业务错误；全局操作无单一目标并正常出预览。"""
     from backend.services import danger as danger_service
-    assert len(danger_service.OPS) == 89
+    assert len(danger_service.OPS) == 90
     h = H(admin_token)
     for op in sorted(danger_service.OPS):
         r = _pv(client, h, op, "987654321")
