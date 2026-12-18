@@ -204,12 +204,12 @@
     closeComposerPop();
     S.openedConversation++;
     const seq = S.openedConversation;
-    $("#messageInput").value = "";
-    autoResizeInput();
     if (S.lastRequest && Number(S.lastRequest.conversationId || 0) !== Number(id)) {
       S.lastRequest = null;
     }
     S.cid = Number(id);
+    restoreComposerDraft();
+    autoResizeInput();
     if (syncUrl) syncChatUrl(S.cid, true);
     S.lastUserMessage = "";
     S.lastSkill = null;

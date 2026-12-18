@@ -629,6 +629,12 @@ label > span, .form-label, .field > span { color: var(--ui-text-2); font-size: 1
   .form-grid { grid-template-columns: minmax(0, 1fr) !important; }
   .form-grid > * { min-width: 0; max-width: 100%; }
   .form-grid input, .form-grid select, .form-grid textarea { width: 100%; max-width: 100%; min-width: 0; }
+  .platform-grid { grid-template-columns: minmax(0, 1fr); }
+  .platform-card { min-width: 0; }
+  .platform-head { flex-wrap: wrap; align-items: flex-start; }
+  .platform-head label { flex-wrap: wrap; min-width: 0; }
+  .platform-head .badge { max-width: 100%; white-space: normal; }
+  .platform-actions { flex-wrap: wrap; }
 }
 
 /* ---------- 17. 大屏：控制内容宽度，避免无限拉伸 ---------- */
