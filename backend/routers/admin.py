@@ -23,7 +23,7 @@ from ..security import admin_user
 from ..services import (assist, branding, custom_tools, diagnose_bundle as diagnose_bundle_service,
                         image_gen, mcp_client, mcp_store, mcp_tools, moderation, presets,
                         secrets_store, skills, smart_routing, upstream)
-from .danger import reject_legacy_danger, require_confirmed_session
+from .danger import reject_legacy_danger
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -803,7 +803,7 @@ async def create_provider(body: ProviderBody, user: dict = Depends(admin_user)):
 async def update_provider(pid: int, body: ProviderPatch, request: Request,
                           user: dict = Depends(admin_user)):
     if "enabled" in body.model_dump(exclude_none=True) and not body.enabled:
-        require_confirmed_session(request, "admin.provider.disable")
+        reject_legacy_danger("admin.provider.disable")
     row = await fetch_one("SELECT * FROM providers WHERE id=?", (pid,))
     if not row:
         raise error(404, "供应商不存在", PROVIDER_NOT_FOUND)
@@ -825,7 +825,7 @@ async def update_provider(pid: int, body: ProviderPatch, request: Request,
 
 @router.delete("/providers/{pid}")
 async def delete_provider(pid: int, request: Request, user: dict = Depends(admin_user)):
-    require_confirmed_session(request, "admin.provider.delete")
+    reject_legacy_danger("admin.provider.delete")
     await execute("DELETE FROM providers WHERE id=?", (pid,))
     return {"ok": True}
 
@@ -1011,7 +1011,7 @@ async def create_route(body: RouteBody, user: dict = Depends(admin_user)):
 
 @router.delete("/routes/{rid}")
 async def delete_route(rid: int, request: Request, user: dict = Depends(admin_user)):
-    require_confirmed_session(request, "admin.route.delete")
+    reject_legacy_danger("admin.route.delete")
     await execute("DELETE FROM routes WHERE id=?", (rid,))
     return {"ok": True}
 

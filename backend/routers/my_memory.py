@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger
 from ..errors import error, MEMORY_CONTENT_REQUIRED, MEMORY_NOT_FOUND
 from ..config import load_config
 from ..db import audit, fetch_one
@@ -81,7 +81,7 @@ async def delete_item(memory_id: int, request: Request, user: dict = Depends(cur
         "SELECT id FROM memories WHERE id=? AND user_id=?", (memory_id, user["id"]))
     if not row:
         raise error(404, "记忆不存在", MEMORY_NOT_FOUND)
-    require_confirmed_session(request, "my.memory.delete")
+    reject_legacy_danger("my.memory.delete")
     await memory.delete(memory_id)
     await audit(user, "memory.my.delete", target=str(memory_id))
     return {"ok": True}
@@ -89,7 +89,7 @@ async def delete_item(memory_id: int, request: Request, user: dict = Depends(cur
 
 @router.post("/clear")
 async def clear(request: Request, user: dict = Depends(current_user)):
-    require_confirmed_session(request, "my.memory.clear")
+    reject_legacy_danger("my.memory.clear")
     total = await memory.clear_for_user(user["id"])
     await audit(user, "memory.my.clear", detail=f"{total}")
     return {"ok": True, "removed": total}

@@ -1510,3 +1510,258 @@ def test_t2_danger_ui_tool_service_front_icon_real_browser(browser, e2e_server):
         assert errors == [], f"控制台有 console 报错：{errors}"
     finally:
         ctx.close()
+
+
+def test_t2_danger_ui_attachment_delete_real_browser(browser, e2e_server):
+    """真实浏览器：用户端附件移除 -> ConfirmDanger 预览/错误短语/取消无副作用/正确执行/刷新/审计/旧 API。"""
+    base, api = e2e_server["base"], e2e_server["api"]
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option", state="attached", timeout=25000)
+        uploaded: list[int] = []
+
+        def _capture(resp):
+            try:
+                if resp.url.endswith("/api/chat/files/queue") and resp.status == 200:
+                    data = resp.json()
+                    fid = data.get("id") or (data.get("file") or {}).get("id")
+                    if fid:
+                        uploaded.append(int(fid))
+            except Exception:
+                pass
+
+        page.on("response", _capture)
+        page.set_input_files("#fileInput", {
+            "name": "e2e-待删附件.txt", "mimeType": "text/plain",
+            "buffer": b"delete me through confirm danger\nsecond line",
+        })
+        page.wait_for_selector("#attachList .attach-card", state="visible", timeout=15000)
+        _wait_text(page, "#attachList", "已解析", timeout=30)
+        deadline = time.time() + 15
+        while time.time() < deadline and not uploaded:
+            page.wait_for_timeout(150)
+        assert uploaded, "没有捕获到附件上传返回的 id"
+        fid = uploaded[-1]
+        assert httpx.get(base + f"/api/chat/files/{fid}/status", headers=api, timeout=10).status_code == 200
+
+        # 取消：弹窗关闭，附件卡片和后端记录都保留
+        page.click("#attachList .attach-remove")
+        _t2_confirm_dialog(page, "删除附件", expect_title="删除聊天附件", execute=False)
+        assert page.locator("#attachList .attach-card").count() == 1
+        assert httpx.get(base + f"/api/chat/files/{fid}/status", headers=api, timeout=10).status_code == 200
+
+        # 错误短语禁用，正确短语执行
+        page.click("#attachList .attach-remove")
+        _t2_confirm_dialog(page, "删除附件", expect_title="删除聊天附件", wrong_phrase="删除")
+        page.wait_for_selector("#attachList .attach-card", state="detached", timeout=15000)
+        assert httpx.get(base + f"/api/chat/files/{fid}/status", headers=api, timeout=10).status_code == 404
+        old = httpx.delete(base + f"/api/chat/files/{fid}", headers=api, timeout=10)
+        assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "chat.file.delete"}, timeout=10).json()
+        assert any(r.get("target") == f"file:{fid}" for r in logs["items"])
+
+        # 刷新页面后状态保持（没有复活附件，也不会再出现卡片）
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=25000)
+        page.wait_for_timeout(600)
+        assert page.locator("#attachList .attach-card").count() == 0
+        assert httpx.get(base + f"/api/chat/files/{fid}/status", headers=api, timeout=10).status_code == 404
+        assert errors == [], f"用户端附件删除有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def test_t2_danger_ui_console_requests_clear_real_browser(browser, e2e_server):
+    """真实浏览器：控制台调用记录清理入口（原 API-only）走 ConfirmDanger 完整流程。"""
+    base, api = e2e_server["base"], e2e_server["api"]
+    # 在隔离测试库里造一条调用记录，避免依赖其他用例是否先跑
+    dbs = sorted(Path(e2e_server["data_dir"]).glob("*.db"))
+    assert dbs, "隔离数据目录没有数据库文件"
+    trace = "e2e-clear-" + uuid.uuid4().hex[:8]
+    with sqlite3.connect(dbs[0]) as conn:
+        conn.execute(
+            "INSERT INTO requests(trace_id,user_id,status,provider,model,created_at) VALUES(?,?,?,?,?,?)",
+            (trace, 1, "ok", "local", "e2e-model", time.time()))
+        conn.commit()
+    before = httpx.get(base + "/api/admin/requests", headers=api, timeout=10).json()["total"]
+    assert before > 0, "没有可用于清理的调用记录"
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_console(page, base)
+        page.goto(base + "/console/#requests", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-requests", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        page.wait_for_selector("#reqClearBtn", state="visible", timeout=20000)
+        page.select_option("#reqClearDays", "0")
+        # 取消无副作用
+        page.click("#reqClearBtn")
+        _t2_confirm_dialog(page, "清理调用记录", expect_title="清理调用记录", execute=False)
+        assert httpx.get(base + "/api/admin/requests", headers=api, timeout=10).json()["total"] > 0
+        # 错误短语禁用，正确执行（清理全部）
+        page.click("#reqClearBtn")
+        _t2_confirm_dialog(page, "清理调用记录", expect_title="清理调用记录", wrong_phrase="清理")
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if httpx.get(base + "/api/admin/requests", headers=api, timeout=10).json()["total"] == 0:
+                break
+            page.wait_for_timeout(200)
+        assert httpx.get(base + "/api/admin/requests", headers=api, timeout=10).json()["total"] == 0
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "admin.requests.clear"}, timeout=10).json()
+        assert any(r.get("target") == "before_days=0" for r in logs["items"])
+        # 旧 API 直接绕过失败
+        old = httpx.delete(base + "/api/admin/requests", headers=api, params={"before_days": 0}, timeout=10)
+        assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+        # 刷新后列表仍为空
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-requests", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        body = _wait_text(page, "#reqRows", "没有匹配", timeout=15)
+        assert "没有匹配" in body, body[:120]
+        unexpected = [e for e in errors if "502" not in e]
+        assert unexpected == [], f"控制台调用记录清理有 console 报错：{unexpected}"
+    finally:
+        ctx.close()
+
+
+def test_t2_danger_ui_console_auth_secret_clear_real_browser(browser, e2e_server):
+    """真实浏览器：控制台登录方式密钥清除（原 API-only）走 ConfirmDanger，并要求刷新后仍生效。"""
+    base, api = e2e_server["base"], e2e_server["api"]
+    cfg_path = Path(e2e_server["data_dir"]) / "auth_providers.json"
+    old_raw = cfg_path.read_text("utf-8") if cfg_path.exists() else None
+    old_data = json.loads(old_raw) if old_raw else {}
+    data = dict(old_data)
+    entry = dict(data.get("qq") or {})
+    entry.update({"client_id": "e2e-client-id", "client_secret": "e2e-secret-value",
+                  "redirect_uri": "http://127.0.0.1/callback", "enabled": False})
+    data["qq"] = entry
+    cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_console(page, base)
+        page.goto(base + "/console/#auth", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-auth", state="visible", timeout=20000)
+        page.wait_for_timeout(900)
+        _dismiss_onboarding(page, timeout=4)
+        btn = '[data-auth-secret-clear="qq:client_secret"]'
+        page.wait_for_selector(btn, state="visible", timeout=20000)
+        # 取消无副作用
+        page.click(btn)
+        _t2_confirm_dialog(page, "清除登录密钥", expect_title="清除登录方式密钥", execute=False)
+        assert page.locator(btn).count() == 1
+        raw_now = json.loads(cfg_path.read_text("utf-8"))
+        assert raw_now["qq"].get("client_secret")
+        # 错误短语禁用，正确执行
+        page.click(btn)
+        _t2_confirm_dialog(page, "清除登录密钥", expect_title="清除登录方式密钥", wrong_phrase="清除")
+        page.wait_for_selector(btn, state="detached", timeout=15000)
+        raw_after = json.loads(cfg_path.read_text("utf-8"))
+        assert not raw_after["qq"].get("client_secret")
+        old = httpx.delete(base + "/api/admin/auth-providers/qq/secret/client_secret", headers=api, timeout=10)
+        assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "auth_config.qq.clear_secret"}, timeout=10).json()
+        assert any(r.get("target") == "client_secret" for r in logs["items"])
+        # 刷新后清除状态保持
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-auth", state="visible", timeout=20000)
+        page.wait_for_selector('.auth-card[data-auth-card="qq"]', state="visible", timeout=20000)
+        page.wait_for_timeout(300)
+        assert page.locator(btn).count() == 0
+        unexpected = [e for e in errors if "502" not in e]
+        assert unexpected == [], f"控制台密钥清除有 console 报错：{unexpected}"
+    finally:
+        if old_raw is None:
+            cfg_path.unlink(missing_ok=True)
+        else:
+            cfg_path.write_text(old_raw, "utf-8")
+        ctx.close()
+
+
+
+
+def test_t2_danger_ui_console_backup_delete_real_browser(browser, e2e_server):
+    """真实浏览器：备份页删除真实备份包入口走 ConfirmDanger，含唯一备份警示、取消/错短语/执行/审计/旧 API。"""
+    base, api = e2e_server["base"], e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    backup_dir = data_dir / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    name = "e2e-backup-" + uuid.uuid4().hex[:6] + ".zip"
+    path = backup_dir / name
+    path.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_console(page, base)
+        page.goto(base + "/console/#backup", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-backup", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        btn = f'[data-bdel="{name}"]'
+        page.wait_for_selector(btn, state="visible", timeout=20000)
+        page.click(btn)
+        _t2_confirm_dialog(page, "删除备份", expect_title="删除备份包", execute=False)
+        assert path.exists()
+        page.click(btn)
+        _t2_confirm_dialog(page, "删除备份", expect_title="删除备份包", wrong_phrase="删除")
+        page.wait_for_selector(btn, state="detached", timeout=15000)
+        assert not path.exists()
+        old = httpx.delete(base + f"/api/system/backups/{name}", headers=api, timeout=10)
+        assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "system.backup.delete"}, timeout=10).json()
+        assert any(r.get("target") == name for r in logs["items"])
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-backup", state="visible", timeout=20000)
+        page.wait_for_timeout(700)
+        _dismiss_onboarding(page, timeout=4)
+        assert page.locator(btn).count() == 0
+        unexpected = [e for e in errors if "502" not in e]
+        assert unexpected == [], f"备份删除有 console 报错：{unexpected}"
+    finally:
+        path.unlink(missing_ok=True)
+        ctx.close()
+
+
+def test_t2_danger_ui_console_share_delete_real_browser(browser, e2e_server):
+    """真实浏览器：分享包页删除入口走 ConfirmDanger，含取消/错短语/执行/刷新/审计/旧 API。"""
+    base, api = e2e_server["base"], e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    share_dir = data_dir / "shares"
+    share_dir.mkdir(parents=True, exist_ok=True)
+    name = "e2e-share-" + uuid.uuid4().hex[:6] + ".zip"
+    path = share_dir / name
+    path.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_console(page, base)
+        page.goto(base + "/console/#share", wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-share", state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        _dismiss_onboarding(page, timeout=4)
+        btn = f'[data-share-delete="{name}"]'
+        page.wait_for_selector(btn, state="visible", timeout=20000)
+        page.click(btn)
+        _t2_confirm_dialog(page, "删除分享包", expect_title="删除分享包", execute=False)
+        assert path.exists()
+        page.click(btn)
+        _t2_confirm_dialog(page, "删除分享包", expect_title="删除分享包", wrong_phrase="删除")
+        page.wait_for_selector(btn, state="detached", timeout=15000)
+        assert not path.exists()
+        old = httpx.delete(base + f"/api/system/shares/{name}", headers=api, timeout=10)
+        assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+        logs = httpx.get(base + "/api/admin/audit", headers=api,
+                         params={"action": "system.share.delete"}, timeout=10).json()
+        assert any(r.get("target") == name for r in logs["items"])
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#pane-share", state="visible", timeout=20000)
+        page.wait_for_timeout(700)
+        _dismiss_onboarding(page, timeout=4)
+        assert page.locator(btn).count() == 0
+        unexpected = [e for e in errors if "502" not in e]
+        assert unexpected == [], f"分享包删除有 console 报错：{unexpected}"
+    finally:
+        path.unlink(missing_ok=True)
+        ctx.close()

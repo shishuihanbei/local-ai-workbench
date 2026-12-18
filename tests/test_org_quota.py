@@ -59,9 +59,16 @@ def test_groups_roles_and_restricted_admin(client, admin_token):
     assert r.status_code == 200, r.text
     assert client.get("/api/admin/audit", headers=auth(token)).status_code == 200
 
-    # 角色仍被绑定，删除应被拒绝
-    assert client.delete(f"/api/users/roles/{rid}", headers=auth(admin_token)).status_code == 400
-    assert client.delete(f"/api/users/groups/{gid}", headers=auth(admin_token)).status_code == 200
+    # 角色仍被绑定，删除应被拒绝；旧接口统一 409，必须走 ConfirmDanger 预览校验
+    old = client.delete(f"/api/users/roles/{rid}", headers=auth(admin_token))
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    pv = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "admin.role.delete", "target_id": str(rid), "payload": {}})
+    assert pv.status_code == 400, pv.text
+    old = client.delete(f"/api/users/groups/{gid}", headers=auth(admin_token))
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    ok = run_danger(client, auth(admin_token), "admin.group.delete", str(gid))
+    assert ok.status_code == 200, ok.text
     users = client.get("/api/users", headers=auth(admin_token)).json()["items"]
     assert next(x for x in users if x["id"] == uid)["group_id"] is None
 

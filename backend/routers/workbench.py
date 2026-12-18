@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger
 from ..errors import (
     PLUGIN_UNSUPPORTED, SCHEDULED_TASK_NOT_FOUND, SHORTCUT_INVALID, SKILL_UNAVAILABLE, TASK_CONFLICT, TASK_RULE_INVALID, TASK_TIME_INVALID, TASK_TIME_PASSED, WORKBENCH_NOT_FOUND, WORKBENCH_SHARE_EXPIRED, WORKBENCH_SHARE_NOT_FOUND, error,
 )
@@ -310,7 +310,7 @@ async def delete_template(template_id: int, request: Request, user: dict = Depen
                           (template_id, int(user["id"])))
     if not row:
         raise error(404, "工作台不存在", WORKBENCH_NOT_FOUND)
-    require_confirmed_session(request, "workbench.template.delete")
+    reject_legacy_danger("workbench.template.delete")
     await execute("DELETE FROM workbench_templates WHERE id=?", (template_id,))
     await execute(
         "UPDATE workbench_active SET template_key='',updated_at=? "

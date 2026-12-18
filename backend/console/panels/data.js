@@ -85,6 +85,17 @@ document.addEventListener("click", async (ev) => {
   if (!t) return;
   try {
     if (t.id === "searchBtn") { S.reqPage = 1; await loadRequests(); }
+    else if (t.id === "reqClearBtn") {
+      const days = Number(($("reqClearDays") || {}).value || 7);
+      const res = await confirmDanger({
+        operation: "admin.requests.clear", target_id: "requests",
+        payload: { before_days: days }, toast: false,
+      });
+      if (!res.confirmed) return;
+      S.reqPage = 1;
+      await loadRequests();
+      uiToast(days > 0 ? `已清理 ${days} 天前的调用记录` : "已清理全部调用记录", "good");
+    }
     else if (t.id === "prevPage") { if (S.reqPage > 1) { S.reqPage--; await loadRequests(); } }
     else if (t.id === "nextPage") { if (S.reqPage * 20 < S.reqTotal) { S.reqPage++; await loadRequests(); } }
     else if (t.id === "frontendBtn" || t.id === "openFrontendPage") openFrontendPage();
@@ -351,6 +362,16 @@ document.addEventListener("click", async (ev) => {
         if (result) { result.className = "auth-result bad"; result.textContent = e.message; }
         else uiToast(e.message);
       } finally { t.disabled = false; }
+    }
+    else if (t.dataset.authSecretClear) {
+      const res = await confirmDanger({
+        operation: "admin.auth_secret.clear",
+        target_id: String(t.dataset.authSecretClear),
+        toast: false,
+      });
+      if (!res.confirmed) return;
+      await loadAuthProviders();
+      uiToast("已清除登录密钥，需要重新填写后才能恢复该登录方式", "good");
     }
     else if (t.dataset.authSave) {
       const card = t.closest(".auth-card");

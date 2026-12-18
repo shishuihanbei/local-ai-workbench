@@ -10,11 +10,12 @@ from fastapi.responses import FileResponse, HTMLResponse
 
 from ..errors import (
     error, FILE_CLEANED, FILE_EMPTY, FILE_EXPIRED, FILE_INVALID, FILE_NOT_FOUND,
-    FILE_PROCESS_FAILED, IMAGE_NOT_FOUND,
+    FILE_PROCESS_FAILED, IMAGE_NOT_FOUND, DANGER_CONFIRMATION_REQUIRED,
 )
 from ..config import EXPORT_DIR, TOOL_IMAGE_DIR, UPLOAD_DIR
 from ..db import audit, fetch_all, fetch_one
 from ..security import current_user
+from .danger import reject_legacy_danger
 from ..services import attachments, attachment_queue, docgen, library, preview, retention
 
 router = APIRouter(prefix="/api/chat/files", tags=["chat-files"])
@@ -114,11 +115,30 @@ async def download(file_id: int, user: dict = Depends(current_user)):
     return FileResponse(path, filename=row["name"], media_type=row.get("mime") or None)
 
 
+@router.delete("/{file_id}/pending")
+async def remove_pending(file_id: int, user: dict = Depends(current_user)):
+    """内部临时清理：只允许清理当前用户尚未被任何对话消息引用的暂存附件。"""
+    try:
+        result = await attachments.delete_owned(
+            user["id"], file_id, require_unreferenced=True)
+    except attachments.AttachmentNotFound:
+        raise error(404, "文件不存在", FILE_NOT_FOUND)
+    except attachments.AttachmentInUse:
+        raise error(409, "附件已被对话消息引用，不能作为临时文件清理；如需删除请使用确认流程",
+                    DANGER_CONFIRMATION_REQUIRED, extra={"operation": "chat.file.delete"})
+    except OSError as exc:
+        raise error(500, str(exc) or "附件清理失败", FILE_PROCESS_FAILED)
+    await audit(user, "chat.file.pending_cleanup", f"file:{file_id}",
+                f"name={result.get('name') or ''} size={result.get('size') or 0} "
+                f"file_removed={bool(result.get('file_removed'))}")
+    return {"ok": True, **result}
+
+
 @router.delete("/{file_id}")
 async def remove(file_id: int, user: dict = Depends(current_user)):
-    if not await attachments.delete(user["id"], file_id):
-        raise error(404, "文件不存在", FILE_NOT_FOUND)
-    return {"ok": True}
+    # 用户主动删除附件统一走 ConfirmDanger；Cookie 与 Bearer 均不可直调
+    reject_legacy_danger("chat.file.delete")
+    raise AssertionError("unreachable")
 
 
 async def _generated(user: dict, file_id: int) -> tuple[dict, Path]:

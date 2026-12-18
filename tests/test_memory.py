@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 
 from backend.services import memory
+from tests.conftest import run_danger
 
 
 def auth(token: str) -> dict[str, str]:
@@ -63,8 +64,12 @@ def test_memory_admin_toggle_and_crud(client, admin_token):
         assert r.status_code == 200, r.text
         assert "NAS" in r.json()["item"]["content"]
 
-        assert client.delete(f"/api/admin/memory/items/{mid}", headers=h).status_code == 200
-        assert client.delete(f"/api/admin/memory/items/{mid}", headers=h).status_code == 404
+        old = client.delete(f"/api/admin/memory/items/{mid}", headers=h)
+        assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+        assert run_danger(client, h, "admin.memory.delete", str(mid)).status_code == 200
+        pv = client.post("/api/danger/preview", headers=h, json={
+            "operation": "admin.memory.delete", "target_id": str(mid), "payload": {}})
+        assert pv.status_code == 404, pv.text
     finally:
         client.post("/api/admin/memory/toggle", headers=h, json={"enabled": False})
 

@@ -82,6 +82,9 @@ def test_chat_message_role_code(client, admin_token):
         (cid, "assistant", "hi", time.time())))
     r = client.post(f"/api/chat/conversations/{cid}/truncate",
                     headers=auth(admin_token), json={"message_id": 424242})
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "chat.message.truncate", "target_id": f"{cid}:424242", "payload": {}})
     assert r.status_code == 404, r.text
     assert r.json()["code"] == errors.MESSAGE_NOT_FOUND
 
@@ -93,6 +96,9 @@ def test_chat_message_role_code(client, admin_token):
         "SELECT id FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY id DESC", (cid,)))["id"]
     r = client.post(f"/api/chat/conversations/{cid}/truncate",
                     headers=auth(admin_token), json={"message_id": mid})
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "chat.message.truncate", "target_id": f"{cid}:{mid}", "payload": {}})
     assert r.status_code == 400, r.text
     assert r.json()["code"] == errors.MESSAGE_ROLE_INVALID
 

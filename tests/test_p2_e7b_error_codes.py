@@ -100,10 +100,16 @@ def test_memory_user_and_content_codes(client, admin_token):
 
 def test_memory_not_found_codes(client, admin_token):
     r = client.delete("/api/admin/memory/items/987654", headers=auth(admin_token))
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "admin.memory.delete", "target_id": "987654", "payload": {}})
     assert r.status_code == 404, r.text
     assert r.json()["code"] == errors.MEMORY_NOT_FOUND
 
     r = client.delete("/api/my/memory/items/987654", headers=auth(admin_token))
+    assert r.status_code in (404, 409)
+    r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "my.memory.delete", "target_id": "987654", "payload": {}})
     assert r.status_code == 404, r.text
     assert r.json()["code"] == errors.MEMORY_NOT_FOUND
 

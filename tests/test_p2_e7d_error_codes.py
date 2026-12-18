@@ -72,6 +72,9 @@ def test_cluster_node_not_found(client, admin_token):
 
 def test_apikey_not_found(client, admin_token):
     r = client.delete("/api/api-keys/987654", headers=auth(admin_token))
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "api_key.revoke", "target_id": "987654", "payload": {}})
     assert r.status_code == 404, r.text
     assert r.json()["code"] == errors.APIKEY_NOT_FOUND
 

@@ -5,7 +5,7 @@ import asyncio
 
 from fastapi.testclient import TestClient
 
-from conftest import auth
+from conftest import auth, run_danger
 
 
 def test_sensitivity_and_complexity():
@@ -44,7 +44,9 @@ def test_provider_can_be_disabled_then_reenabled(client: TestClient, admin_token
     name = "provider-toggle-test"
     for item in client.get("/api/admin/providers", headers=h).json()["items"]:
         if item["name"] == name:
-            client.delete(f"/api/admin/providers/{item['id']}", headers=h)
+            old = client.delete(f"/api/admin/providers/{item['id']}", headers=h)
+            assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+            assert run_danger(client, h, "admin.provider.delete", str(item["id"])).status_code == 200
 
     r = client.post("/api/admin/providers", headers=h, json={
         "name": name, "kind": "openai", "base_url": "https://example.com/v1",
@@ -55,6 +57,8 @@ def test_provider_can_be_disabled_then_reenabled(client: TestClient, admin_token
                if p["name"] == name)
     try:
         off = client.patch(f"/api/admin/providers/{pid}", headers=h, json={"enabled": False})
+        assert off.status_code == 409 and off.json()["code"] == "danger_confirmation_required"
+        off = run_danger(client, h, "admin.provider.disable", str(pid))
         assert off.status_code == 200, off.text
         item = next(p for p in client.get("/api/admin/providers", headers=h).json()["items"]
                     if p["id"] == pid)
@@ -67,7 +71,9 @@ def test_provider_can_be_disabled_then_reenabled(client: TestClient, admin_token
                     if p["id"] == pid)
         assert item["enabled"]
     finally:
-        client.delete(f"/api/admin/providers/{pid}", headers=h)
+        old = client.delete(f"/api/admin/providers/{pid}", headers=h)
+        assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+        assert run_danger(client, h, "admin.provider.delete", str(pid)).status_code == 200
 
 
 def test_provider_status_has_disable_action():

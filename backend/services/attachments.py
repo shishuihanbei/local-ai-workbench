@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import UPLOAD_DIR
-from ..db import execute, fetch_all, fetch_one
+from ..db import execute, fetch_all, fetch_one, parse_meta
 from . import executor
 
 log = logging.getLogger(__name__)
@@ -650,14 +650,122 @@ def context_block(rows: list[dict[str, Any]], skip_images: bool = False,
     return "\n\n".join(parts)
 
 
-async def delete(user_id: int, file_id: int) -> bool:
+class AttachmentNotFound(LookupError):
+    pass
+
+
+class AttachmentInUse(RuntimeError):
+    def __init__(self, refs: list[dict[str, Any]]):
+        super().__init__("附件仍被对话引用")
+        self.refs = refs
+
+
+def upload_file_path(row: dict[str, Any]) -> Path | None:
+    """返回附件在允许目录内的安全路径；非法存储名或符号链接/越界一律拒绝。"""
+    raw = str(row.get("stored_name") or "")
+    if not raw or Path(raw).name != raw or raw in (".", ".."):
+        return None
+    base = UPLOAD_DIR.resolve()
+    path = UPLOAD_DIR / raw
+    try:
+        if path.is_symlink():
+            return None
+        parent = path.parent.resolve()
+    except OSError:
+        return None
+    if parent != base:
+        return None
+    return path
+
+
+async def message_references(user_id: int, file_id: int) -> list[dict[str, Any]]:
+    """查找用户消息中仍引用该附件的地方（只读 messages.meta，不信任客户端）。"""
+    rows = await fetch_all(
+        "SELECT m.conversation_id, c.title, m.meta FROM messages m "
+        "JOIN conversations c ON c.id=m.conversation_id "
+        "WHERE c.user_id=? AND m.meta LIKE ? ORDER BY m.id DESC",
+        (user_id, f'%"attachments"%'))
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[int, int]] = set()
+    for row in rows:
+        try:
+            meta = parse_meta(row.get("meta"))
+        except Exception:
+            continue
+        if not isinstance(meta, dict):
+            continue
+        items = meta.get("attachments")
+        if not isinstance(items, list):
+            continue
+        if any(isinstance(it, dict) and str(it.get("id")) == str(file_id) for it in items):
+            key = (int(row.get("conversation_id") or 0), 0)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"conversation_id": int(row.get("conversation_id") or 0),
+                        "title": str(row.get("title") or "未命名对话")})
+    return out
+
+
+async def _restore_record(row: dict[str, Any]) -> None:
+    cols = [k for k in row.keys() if k != "rowid"]
+    values = [row.get(k) for k in cols]
+    placeholders = ",".join("?" for _ in cols)
+    await execute(
+        f"INSERT INTO uploads ({','.join(cols)}) VALUES ({placeholders})", tuple(values))
+
+
+async def delete_owned(user_id: int, file_id: int, *, require_unreferenced: bool = True) -> dict[str, Any]:
+    """用户主动删除附件：先原子移入隔离名，再删库；任一步失败都恢复记录和文件。"""
     row = await get(user_id, file_id)
     if not row:
-        return False
-    path = UPLOAD_DIR / str(row["stored_name"])
+        raise AttachmentNotFound("附件不存在")
+    refs = await message_references(user_id, file_id)
+    if require_unreferenced and refs:
+        raise AttachmentInUse(refs)
+    path = upload_file_path(row)
+    if path is None:
+        raise OSError("附件存储路径不合法")
+    trash = UPLOAD_DIR / f".deleting-{int(file_id)}-{uuid.uuid4().hex}"
+    moved = False
+    if path.exists():
+        try:
+            path.replace(trash)
+            moved = True
+        except OSError:
+            raise
     try:
-        path.unlink(missing_ok=True)
+        await execute("DELETE FROM uploads WHERE id=? AND user_id=?", (file_id, user_id))
     except Exception:
-        pass
-    await execute("DELETE FROM uploads WHERE id=?", (file_id,))
-    return True
+        if moved:
+            try:
+                trash.replace(path)
+            except OSError as exc:
+                log.error("附件删除失败且文件回滚失败 id=%s trash=%s err=%s", file_id, trash, exc)
+        raise
+    file_removed = False
+    if moved:
+        try:
+            trash.unlink()
+            file_removed = True
+        except OSError as exc:
+            # 物理文件删不掉：把记录和文件都恢复，保持数据库与磁盘一致
+            try:
+                await _restore_record(row)
+                trash.replace(path)
+            except Exception as restore_exc:
+                log.error("附件物理删除失败且恢复失败 id=%s trash=%s err=%s restore=%s",
+                          file_id, trash, exc, restore_exc)
+                raise OSError("附件物理文件删除失败，且恢复失败，请联系管理员") from restore_exc
+            raise OSError("附件物理文件删除失败，附件记录已保留") from exc
+    return {"id": int(file_id), "name": str(row.get("name") or ""),
+            "file_removed": file_removed, "size": int(row.get("size") or 0)}
+
+
+async def delete(user_id: int, file_id: int) -> bool:
+    """兼容旧服务层签名；内部调用仍走同一套受控清理逻辑。"""
+    try:
+        await delete_owned(user_id, file_id, require_unreferenced=False)
+        return True
+    except AttachmentNotFound:
+        return False

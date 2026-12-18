@@ -12,7 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import psutil
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from .danger import reject_legacy_danger, require_confirmed_session
+from .danger import reject_legacy_danger
 from ..errors import (
     APIError, AUTOSTART_FAILED, BACKUP_FILE_INVALID, BACKUP_NOT_FOUND, BACKUP_PACKAGE_FAILED,
     BACKUP_TOO_LARGE, CONFIG_INVALID, DANGER_CONFIRMATION_REQUIRED, FORBIDDEN, LOG_NOT_FOUND,
@@ -546,7 +546,7 @@ async def share_file(name: str, request: Request, user: dict = Depends(admin_use
 
 @router.delete("/shares/{name}")
 async def share_delete(name: str, request: Request, user: dict = Depends(admin_user)):
-    require_confirmed_session(request, "system.share.delete")
+    reject_legacy_danger("system.share.delete")
     try:
         backup.delete_share(name)
     except backup.BackupError as exc:
@@ -566,7 +566,7 @@ async def backup_file(name: str, request: Request, user: dict = Depends(admin_us
 
 @router.delete("/backups/{name}")
 async def delete_backup_file(name: str, request: Request, user: dict = Depends(admin_user)):
-    require_confirmed_session(request, "system.backup.delete")
+    reject_legacy_danger("system.backup.delete")
     try:
         backup.delete_backup(name)
     except backup.BackupError as exc:

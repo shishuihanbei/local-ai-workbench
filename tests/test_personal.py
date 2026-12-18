@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 
 from backend.config import load_config, save_config
+from tests.conftest import run_danger
 
 
 def auth(token: str) -> dict[str, str]:
@@ -101,7 +102,10 @@ def test_admin_kb_backup_keeps_personal_scope(client, admin_token):
     payload = r.json()
     item = next((x for x in payload["docs"] if x["title"] == "个人备份文档"), None)
     assert item and item["scope"] == "personal" and item["username"]
-    assert client.delete(f"/api/kb/{doc_id}", headers=auth(admin_token)).status_code == 200
+    old = client.delete(f"/api/kb/{doc_id}", headers=auth(admin_token))
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    ok = run_danger(client, auth(admin_token), "admin.kb.delete", str(doc_id))
+    assert ok.status_code == 200, ok.text
     r = client.post("/api/kb/restore", headers=auth(admin_token),
                     files={"file": ("kb.json", r.content, "application/json")})
     assert r.status_code == 200, r.text
@@ -121,7 +125,10 @@ def test_admin_only_public_kb(client, admin_token):
     assert any(d["id"] == doc_id for d in overview["docs"])
     hits = client.get("/api/kb/search", headers=h, params={"q": "公共知识库"}).json()["items"]
     assert any(x["doc_id"] == doc_id for x in hits)
-    assert client.delete(f"/api/kb/{doc_id}", headers=h).status_code == 200
+    old = client.delete(f"/api/kb/{doc_id}", headers=h)
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    ok = run_danger(client, h, "admin.kb.delete", str(doc_id))
+    assert ok.status_code == 200, ok.text
 
 
 def test_personal_kb_is_isolated_from_public_and_other_users(client, admin_token):
@@ -161,7 +168,10 @@ def test_personal_kb_is_isolated_from_public_and_other_users(client, admin_token
 
     # 别人不能删除，本人可以
     assert client.delete(f"/api/my/kb/{doc_id}", headers=auth(tok_b)).status_code == 404
-    assert client.delete(f"/api/my/kb/{doc_id}", headers=auth(tok_a)).status_code == 200
+    old = client.delete(f"/api/my/kb/{doc_id}", headers=auth(tok_a))
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    ok = run_danger(client, auth(tok_a), "my.kb.delete", str(doc_id))
+    assert ok.status_code == 200, ok.text
     assert client.get("/api/my/kb", headers=auth(tok_a)).json()["count"] == 0
 
 
@@ -176,7 +186,10 @@ def test_admin_can_delete_personal_kb(client, admin_token):
     assert detail["scope"] == "personal" and detail["username"]
     assert "管理员应该能删除" in detail["content"]
     assert client.get(f"/api/kb/doc/{doc_id}", headers=auth(tok)).status_code == 403
-    assert client.delete(f"/api/kb/{doc_id}", headers=auth(admin_token)).status_code == 200
+    old = client.delete(f"/api/kb/{doc_id}", headers=auth(admin_token))
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    ok = run_danger(client, auth(admin_token), "admin.kb.delete", str(doc_id))
+    assert ok.status_code == 200, ok.text
     assert client.get("/api/my/kb", headers=auth(tok)).json()["count"] == 0
 
 
@@ -231,7 +244,10 @@ def test_user_memory_requires_both_switches(client, admin_token):
         assert client.delete(f"/api/my/memory/items/{mid}",
                              headers=auth(tok_b)).status_code == 404
 
-        assert client.post("/api/my/memory/clear", headers=h, json={}).status_code == 200
+        old = client.post("/api/my/memory/clear", headers=h, json={})
+        assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+        ok = run_danger(client, h, "my.memory.clear", "all", {})
+        assert ok.status_code == 200, ok.text
         assert client.get("/api/my/memory", headers=h).json()["stats"]["total"] == 0
     finally:
         cfg = load_config()

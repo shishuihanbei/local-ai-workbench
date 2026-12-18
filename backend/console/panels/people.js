@@ -638,7 +638,10 @@ function authFieldHTML(field, item, value) {
   }
   const type = field.type === "number" ? "number" : (field.type === "password" ? "password" : "text");
   const ph = hasSecret ? "已保存，留空不修改" : (field.placeholder || "");
-  return `<div class="auth-field"><label>${esc(field.label)}${req}</label><input data-field="${esc(key)}" type="${type}" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off">${help}</div>`;
+  const clearBtn = hasSecret
+    ? `<button type="button" class="btn ghost small" data-auth-secret-clear="${esc(item.key)}:${esc(key)}">清除密钥</button>`
+    : "";
+  return `<div class="auth-field"><label>${esc(field.label)}${req}</label><div style="display:flex;gap:6px;align-items:center"><input data-field="${esc(key)}" type="${type}" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" style="flex:1;min-width:0">${clearBtn}</div>${help}</div>`;
 }
 
 function authFieldBlock(provider, fields, item, hidden, vendorKey = "", vendor = null) {

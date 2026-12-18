@@ -79,19 +79,3 @@ def reject_legacy_danger(operation: str) -> None:
         DANGER_CONFIRMATION_REQUIRED,
         extra={"operation": operation},
     )
-
-
-def require_confirmed_session(request: Request, operation: str) -> None:
-    """浏览器 Cookie 会话调用旧的危险接口时必须走确认流程。
-
-    Bearer API 客户端（自动化脚本/测试）保留既有直调能力，但仍经过原有的
-    权限与业务校验；浏览器会话不能绕过 ConfirmDanger 直接写库。
-    """
-    auth = (request.headers.get("authorization") or "").strip().lower()
-    if not auth.startswith("bearer "):
-        raise APIError(
-            409,
-            "该危险操作必须通过确认流程执行",
-            DANGER_CONFIRMATION_REQUIRED,
-            extra={"operation": operation},
-        )

@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger
 from ..errors import (
     APIKEY_INVALID, APIKEY_NOT_FOUND, FORBIDDEN, error,
 )
@@ -105,7 +105,7 @@ async def create_api_key(body: KeyBody, user: dict = Depends(current_user)):
 
 @router.delete("/api-keys/{key_id}")
 async def revoke_api_key(key_id: int, request: Request, user: dict = Depends(current_user)):
-    require_confirmed_session(request, "api_key.revoke")
+    reject_legacy_danger("api_key.revoke")
     ok = await apikeys.revoke(user, key_id, all_users=await _can_manage_all_keys(user))
     if not ok:
         raise error(404, "密钥不存在或无权操作", APIKEY_NOT_FOUND)

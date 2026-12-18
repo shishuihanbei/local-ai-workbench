@@ -128,8 +128,11 @@ def test_workbench_template_accepts_eight_quick(client, admin_token):
     tpl = r.json()
     assert len(tpl["quick"]) == 8
     assert tpl["quick"][-1]["label"] == "任务8"
-    r = client.delete(f"/api/workbench/templates/{tpl['id']}", headers=auth(admin_token))
-    assert r.status_code == 200
+    h = auth(admin_token)
+    r = client.delete(f"/api/workbench/templates/{tpl['id']}", headers=h)
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = run_danger(client, h, "workbench.template.delete", str(tpl["id"]))
+    assert r.status_code == 200, r.text
 
 
 def test_workbench_custom_template_and_share(client, admin_token):
@@ -196,8 +199,11 @@ def test_workbench_custom_template_and_share(client, admin_token):
     assert r.status_code == 404
 
     asyncio.run(execute("DELETE FROM workbench_shares WHERE token=?", (share["token"],)))
-    r = client.delete(f"/api/workbench/templates/{tpl['id']}", headers=auth(admin_token))
-    assert r.status_code == 200
+    h = auth(admin_token)
+    r = client.delete(f"/api/workbench/templates/{tpl['id']}", headers=h)
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = run_danger(client, h, "workbench.template.delete", str(tpl["id"]))
+    assert r.status_code == 200, r.text
     assert asyncio.run(fetch_one(
         "SELECT id FROM workbench_templates WHERE id=?", (tpl["id"],))) is None
 

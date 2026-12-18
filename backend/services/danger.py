@@ -40,6 +40,9 @@ from ..errors import (
     DANGER_PREVIEW_INVALID,
     DANGER_PREVIEW_STALE,
     DANGER_TARGET_MISSING,
+    DANGER_TARGET_IN_USE,
+    FILE_NOT_FOUND,
+    FILE_PROCESS_FAILED,
     DANGER_UNKNOWN_OPERATION,
     DANGER_VERSION_CONFLICT,
     CONVERSATION_NOT_FOUND,
@@ -49,6 +52,17 @@ from ..errors import (
     MEMORY_NOT_FOUND,
     APIKEY_NOT_FOUND,
     WORKBENCH_NOT_FOUND,
+    MESSAGE_NOT_FOUND,
+    MESSAGE_ROLE_INVALID,
+    USER_NOT_FOUND,
+    USER_GROUP_NOT_FOUND,
+    ADMIN_ROLE_NOT_FOUND,
+    ADMIN_ROLE_IN_USE,
+    ADMIN_ROLE_GRANT_DENIED,
+    SYSTEM_ROLE_IMMUTABLE,
+    SUPER_ADMIN_ACCOUNT_PROTECTED,
+    SELF_OPERATION_DENIED,
+    LAST_SUPER_ADMIN_REQUIRED,
 )
 from ..security import resolve_admin_role_context
 from . import apikeys, backup, database_admin as dba, kb, memory
@@ -622,13 +636,26 @@ async def _preview_backup_delete(user: dict, target_id: str, payload: dict) -> d
     await _require_admin(user, "backup")
     name = target_id.strip()
     state = await run_in_threadpool(_package_state, "system.backup.delete", name)
+    items = await run_in_threadpool(backup.packages)
+    target = next((it for it in items if it.get("name") == name), {})
+    kind = str(target.get("kind") or "backup")
+    same_kind = [it for it in items if it.get("kind") == kind]
+    scope = [f"删除{backup.KIND_LABELS.get(kind, '备份/迁移')}包 {name}",
+             f"文件大小：{_size_text(state['size'])}",
+             f"所在目录：{backup.KIND_DIRS.get(kind, backup.BACKUP_DIR)}",
+             "不会影响当前正在运行的数据；已暂存等待确认的恢复包使用独立副本，不受影响"]
+    if len(same_kind) <= 1:
+        scope.append(("这是当前唯一的整库备份；删除后本地将没有可用整库备份可恢复"
+                      if kind == "backup" else
+                      "这是当前唯一的该类迁移/分享包；删除后本地无法再次下载该包"))
+    else:
+        scope.append(f"同类包剩余 {len(same_kind) - 1} 份")
     return {
         "title": "删除备份包",
         "object_name": name,
         "impact_count": 1,
-        "impact_scope": [f"删除备份/迁移包 {name}", f"文件大小：{_size_text(state['size'])}",
-                         "不会影响当前正在运行的数据"],
-        "summary": f"将永久删除包文件 {name}（{_size_text(state['size'])}）。",
+        "impact_scope": scope,
+        "summary": f"将永久删除{backup.KIND_LABELS.get(kind, '备份/迁移')}包 {name}（{_size_text(state['size'])}）。",
         "irreversible_consequence": "备份包删除后无法从工作台恢复；如无其他副本将永久丢失。",
         "risk": "high",
         "confirm_mode": "phrase",
@@ -727,9 +754,9 @@ async def _preview_message_truncate(user: dict, target_id: str, payload: dict) -
         raise APIError(404, "对话不存在", CONVERSATION_NOT_FOUND)
     hit = await fetch_one("SELECT id,role FROM messages WHERE id=? AND conversation_id=?", (mid, cid))
     if not hit:
-        raise APIError(404, "消息不存在", DANGER_TARGET_MISSING)
+        raise APIError(404, "消息不存在", MESSAGE_NOT_FOUND)
     if hit["role"] != "user":
-        raise APIError(400, "只能从用户消息处重发", DANGER_TARGET_MISSING)
+        raise APIError(400, "只能从用户消息处重发", MESSAGE_ROLE_INVALID)
     cnt = await fetch_one(
         "SELECT COUNT(*) c, COALESCE(MAX(id),0) mx FROM messages WHERE conversation_id=? AND id>=?",
         (cid, mid))
@@ -933,10 +960,10 @@ async def _preview_group_delete(user: dict, target_id: str, payload: dict) -> di
     try:
         gid = int(target_id)
     except Exception:
-        raise APIError(404, "用户组不存在", DANGER_TARGET_MISSING)
+        raise APIError(404, "用户组不存在", USER_GROUP_NOT_FOUND)
     row = await fetch_one("SELECT * FROM user_groups WHERE id=?", (gid,))
     if not row:
-        raise APIError(404, "用户组不存在", DANGER_TARGET_MISSING)
+        raise APIError(404, "用户组不存在", USER_GROUP_NOT_FOUND)
     members = await fetch_one("SELECT COUNT(*) c FROM users WHERE group_id=?", (gid,))
     children = await fetch_one("SELECT COUNT(*) c FROM user_groups WHERE parent_id=?", (gid,))
     mc, cc = int((members or {}).get("c") or 0), int((children or {}).get("c") or 0)
@@ -972,21 +999,21 @@ async def _preview_role_delete(user: dict, target_id: str, payload: dict) -> dic
     try:
         rid = int(target_id)
     except Exception:
-        raise APIError(404, "管理员角色不存在", DANGER_TARGET_MISSING)
+        raise APIError(404, "管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
     row = await fetch_one("SELECT * FROM admin_roles WHERE id=?", (rid,))
     if not row:
-        raise APIError(404, "管理员角色不存在", DANGER_TARGET_MISSING)
+        raise APIError(404, "管理员角色不存在", ADMIN_ROLE_NOT_FOUND)
     if row.get("is_super"):
-        raise APIError(403, "系统超级角色只能通过本机 CLI 维护", DANGER_FORBIDDEN)
+        raise APIError(403, "系统超级角色只能通过本机 CLI 维护", SYSTEM_ROLE_IMMUTABLE)
     ctx = await resolve_admin_role_context(user)
     if not ctx.is_super:
         from ..security import effective_role_permissions
         if not set(effective_role_permissions(row)).issubset(set(ctx.permissions or [])):
-            raise APIError(403, "不能修改权限高于自己的管理员角色", DANGER_FORBIDDEN)
+            raise APIError(403, "不能修改权限高于自己的管理员角色", ADMIN_ROLE_GRANT_DENIED)
     members = await fetch_one("SELECT COUNT(*) c FROM users WHERE admin_role_id=?", (rid,))
     mc = int((members or {}).get("c") or 0)
     if mc:
-        raise APIError(409, f"还有 {mc} 名管理员绑定该角色，请先移除绑定", DANGER_TARGET_MISSING)
+        raise APIError(400, f"还有 {mc} 名管理员绑定该角色，请先移除绑定", ADMIN_ROLE_IN_USE)
     return {
         "title": "删除管理员角色",
         "object_name": row.get("name") or rid,
@@ -1010,7 +1037,7 @@ async def _execute_role_delete(user: dict, target_id: str, payload: dict,
         cur = await conn.execute("SELECT COUNT(*) c FROM users WHERE admin_role_id=?", (rid,))
         row = await cur.fetchone()
         if int(row["c"] if row else 0):
-            raise APIError(409, "还有管理员绑定该角色", DANGER_TARGET_MISSING)
+            raise APIError(400, "还有管理员绑定该角色，请先在用户页移除", ADMIN_ROLE_IN_USE)
         await conn.execute("DELETE FROM admin_roles WHERE id=?", (rid,))
     return {"ok": True, "deleted": "admin_role", "id": rid}
 
@@ -1020,26 +1047,33 @@ async def _preview_user_delete(user: dict, target_id: str, payload: dict) -> dic
     try:
         uid = int(target_id)
     except Exception:
-        raise APIError(404, "用户不存在", DANGER_TARGET_MISSING)
+        raise APIError(404, "用户不存在", USER_NOT_FOUND)
     if uid == int(user["id"]):
-        raise APIError(400, "不能删除自己的账号", DANGER_TARGET_MISSING)
+        raise APIError(400, "不能删除自己", SELF_OPERATION_DENIED)
     target = await fetch_one("SELECT * FROM users WHERE id=?", (uid,))
     if not target:
-        raise APIError(404, "用户不存在", DANGER_TARGET_MISSING)
+        raise APIError(404, "用户不存在", USER_NOT_FOUND)
     ctx = await resolve_admin_role_context(user)
+    target_role = None
     if target.get("role") == "admin":
+        target_role = await fetch_one("SELECT * FROM admin_roles WHERE id=?",
+                                      (target.get("admin_role_id") or 0,))
         if not ctx.is_super:
-            raise APIError(403, "普通管理员不能删除管理员账号", DANGER_FORBIDDEN)
-    if target.get("role") == "admin":
-        role = await fetch_one("SELECT * FROM admin_roles WHERE id=?",
-                               (target.get("admin_role_id") or 0,))
-        if role and role.get("is_super"):
+            from ..security import effective_role_permissions
+            if not target.get("admin_role_id") or not target_role:
+                raise APIError(403, "不能操作未绑定有效角色的管理员账号，请联系系统超级管理员",
+                               SUPER_ADMIN_ACCOUNT_PROTECTED)
+            if target_role.get("is_super"):
+                raise APIError(403, "不能操作系统超级管理员账号", SUPER_ADMIN_ACCOUNT_PROTECTED)
+            if not set(effective_role_permissions(target_role)).issubset(set(ctx.permissions or [])):
+                raise APIError(403, "不能操作权限高于自己的管理员账号", SUPER_ADMIN_ACCOUNT_PROTECTED)
+        if target_role and target_role.get("is_super"):
             last = await fetch_one(
                 "SELECT COUNT(*) c FROM users u JOIN admin_roles r ON u.admin_role_id=r.id "
                 "WHERE u.role='admin' AND u.id<>? AND COALESCE(u.disabled,0)=0 AND r.is_super=1",
                 (uid,))
             if int((last or {}).get("c") or 0) == 0:
-                raise APIError(409, "不能删除最后一个启用的超级管理员", DANGER_TARGET_MISSING)
+                raise APIError(400, "至少要保留一个启用的系统超级管理员", LAST_SUPER_ADMIN_REQUIRED)
     convs = await fetch_one("SELECT COUNT(*) c FROM conversations WHERE user_id=?", (uid,))
     keys = await fetch_one("SELECT COUNT(*) c FROM api_keys WHERE user_id=?", (uid,))
     cc, kc = int((convs or {}).get("c") or 0), int((keys or {}).get("c") or 0)
@@ -1064,7 +1098,7 @@ async def _execute_user_delete(user: dict, target_id: str, payload: dict,
     await _require_admin(user, "users")
     uid = int(target_id)
     if uid == int(user["id"]):
-        raise APIError(400, "不能删除自己的账号", DANGER_TARGET_MISSING)
+        raise APIError(400, "不能删除自己", SELF_OPERATION_DENIED)
     async with write_transaction() as conn:
         await conn.execute("UPDATE api_keys SET revoked=1 WHERE user_id=?", (uid,))
         await conn.execute("UPDATE sessions SET revoked=1 WHERE user_id=?", (uid,))
@@ -2713,6 +2747,78 @@ async def _execute_front_icon_delete(user, target_id, payload, fresh, preview):
     return {"ok": True, "id": iid, "icons": (await front_features.catalog())["icons"]}
 
 
+async def _preview_chat_file_delete(user, target_id, payload):
+    from . import attachments
+    try:
+        fid = int(str(target_id).strip())
+    except Exception:
+        raise APIError(404, "附件不存在", FILE_NOT_FOUND)
+    row = await attachments.get(int(user["id"]), fid)
+    if not row:
+        raise APIError(404, "附件不存在或无权操作", FILE_NOT_FOUND)
+    refs = await attachments.message_references(int(user["id"]), fid)
+    if refs:
+        names = "、".join(f"#{r['conversation_id']} {r['title']}" for r in refs[:3])
+        raise APIError(409, f"附件仍被 {len(refs)} 个对话引用（{names}），请先解除引用", DANGER_TARGET_IN_USE)
+    path = attachments.upload_file_path(row)
+    file_state = "不存在"
+    file_size = 0
+    if path is not None and path.exists():
+        try:
+            st = path.stat()
+            file_size = int(st.st_size)
+            file_state = f"存在（{file_size} 字节）"
+        except OSError:
+            file_state = "无法读取"
+    elif path is None:
+        raise APIError(409, "附件存储路径不合法，已拒绝删除", DANGER_TARGET_IN_USE)
+    text_len = len(str(row.get("text_content") or ""))
+    scope = [
+        f"删除附件「{row.get('name') or fid}」（#{fid}，{row.get('kind') or 'file'}，"
+        f"{int(row.get('size') or 0)} 字节）",
+        f"同时删除数据库记录与磁盘原件（{file_state}）；未发送到对话，当前没有被任何消息引用",
+        f"已提取文本 {text_len} 字会一并删除；已导入个人资料库的副本不受影响",
+        "附件删除后无法恢复，需要重新上传",
+    ]
+    return {
+        "title": "删除聊天附件",
+        "object_name": str(row.get("name") or f"附件 #{fid}"),
+        "impact_count": 1,
+        "impact_scope": scope,
+        "summary": f"将永久删除附件「{row.get('name') or fid}」及其磁盘原件。",
+        "irreversible_consequence": "附件记录和原件删除后无法恢复，需要重新上传。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除附件",
+        "confirm_hint": "请输入「删除附件」以确认",
+        "object_version": _ver({"id": fid, "user_id": row.get("user_id"),
+                                "stored_name": row.get("stored_name"),
+                                "name": row.get("name"), "size": row.get("size"),
+                                "parse_state": row.get("parse_state"),
+                                "text_len": text_len,
+                                "file_exists": file_state != "不存在",
+                                "file_size": file_size}),
+    }
+
+
+async def _execute_chat_file_delete(user, target_id, payload, fresh, preview):
+    from . import attachments
+    fid = int(str(target_id).strip())
+    row = (fresh or {}).get("_row") or await attachments.get(int(user["id"]), fid)
+    try:
+        result = await attachments.delete_owned(int(user["id"]), fid, require_unreferenced=True)
+    except attachments.AttachmentNotFound as exc:
+        raise APIError(409, "附件已被删除或状态已变化", DANGER_VERSION_CONFLICT) from exc
+    except attachments.AttachmentInUse as exc:
+        raise APIError(409, f"附件仍被 {len(exc.refs)} 个对话引用，不能删除", DANGER_TARGET_IN_USE) from exc
+    except OSError as exc:
+        raise APIError(500, str(exc) or "删除附件失败", FILE_PROCESS_FAILED) from exc
+    await db.audit(user, "chat.file.delete", f"file:{fid}",
+                   f"name={result.get('name') or ''} size={result.get('size') or 0} "
+                   f"file_removed={bool(result.get('file_removed'))}")
+    return {"ok": True, "deleted": "chat_file", **result}
+
+
 async def _job_for_owner(user, job_id):
     from . import gen_jobs
     job = await gen_jobs.get(job_id)
@@ -3507,17 +3613,34 @@ async def _preview_auth_secret_clear(user, target_id, payload):
     provider = provider.strip().lower()
     if provider not in auth_config.SCHEMAS or key not in auth_config.SECRET_KEYS.get(provider, ()):
         raise APIError(400, "不是该登录方式的密钥字段", DANGER_TARGET_MISSING)
+    env_map = {
+        "client_secret": "CLIENT_SECRET", "app_secret": "APP_SECRET",
+        "sms_key": "SMS_KEY", "sms_secret": "SMS_SECRET", "smtp_password": "SMTP_PASSWORD",
+    }
+    env_name = "WORKBENCH_" + provider.upper() + "_" + env_map.get(key, key.upper())
+    if os.getenv(env_name) not in (None, ""):
+        raise APIError(409, f"该密钥由环境变量 {env_name} 提供，清除文件配置不会生效；请修改环境变量",
+                       DANGER_TARGET_MISSING)
     data = auth_providers._file_settings() or {}
     entry = dict(data.get(provider) or {})
     if not entry.get(key):
         raise APIError(409, "该密钥当前未配置", DANGER_TARGET_MISSING)
+    info = auth_config.item(provider)
+    field_label = key
+    for f in auth_config._schema_fields(provider):
+        if f.get("key") == key:
+            field_label = f.get("label") or key
+            break
     return {
         "title": "清除登录方式密钥",
-        "object_name": f"{provider} / {key}",
+        "object_name": f"{info.get('label') or provider} / {field_label}（{key}）",
         "impact_count": 1,
         "impact_scope": [
-            f"清除登录方式 {provider} 的密钥字段 {key}",
-            "使用该登录方式的用户可能无法继续登录，直到重新配置",
+            f"清除登录方式「{info.get('label') or provider}」的密钥字段 {field_label}（{key}）",
+            f"当前登录方式状态：{'已启用' if info.get('enabled') else '未启用'}，"
+            f"配置{'完整' if info.get('ready') else '不完整'}",
+            "仅影响之后使用该登录方式的登录；已登录用户的现有会话不受影响",
+            "用户名密码登录始终保留，不会导致管理员锁死；重新填写密钥即可恢复该登录方式",
         ],
         "summary": "将清除该项登录配置中的密钥。",
         "irreversible_consequence": "密钥清除后无法恢复，需重新填写。",
@@ -3526,7 +3649,8 @@ async def _preview_auth_secret_clear(user, target_id, payload):
         "confirm_phrase": "清除登录密钥",
         "confirm_hint": "请输入「清除登录密钥」以确认",
         "object_version": _ver({"provider": provider, "key": key,
-                                "v": str(entry.get(key) or "")[-6:], "len": len(str(entry.get(key) or ""))}),
+                                "v": str(entry.get(key) or "")[-6:], "len": len(str(entry.get(key) or "")),
+                                "enabled": bool(info.get("enabled")), "ready": bool(info.get("ready"))}),
     }
 
 
@@ -3834,6 +3958,9 @@ OPS: dict[str, OpSpec] = {
     "media.job.cancel": OpSpec(
         "media.job.cancel", "medium", "agents",
         _preview_media_job_cancel, _execute_media_job_cancel),
+    "chat.file.delete": OpSpec(
+        "chat.file.delete", "medium", "user",
+        _preview_chat_file_delete, _execute_chat_file_delete),
     "admin.squad.member.remove": OpSpec(
         "admin.squad.member.remove", "medium", "squads",
         _preview_admin_squad_member_remove, _execute_admin_squad_member_remove),

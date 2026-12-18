@@ -74,7 +74,9 @@ def test_delete_during_parse_is_not_resurrected(client, admin_token):
     body = ("删除竞态测试正文 " + "填充内容 " * 4000).encode("utf-8")
     queued = _upload(client, tok, f"删除竞态{suffix}.txt", body, "text/plain", f"del-{suffix}")
     # 不等待解析，立刻删除
-    r = client.delete(f"/api/chat/files/{queued['id']}", headers=auth(tok))
+    legacy = client.delete(f"/api/chat/files/{queued['id']}", headers=auth(tok))
+    assert legacy.status_code == 409 and legacy.json()["code"] == "danger_confirmation_required"
+    r = client.delete(f"/api/chat/files/{queued['id']}/pending", headers=auth(tok))
     assert r.status_code in (200, 204), r.text
     # 再等足够久，确认解析任务没有把记录写回来
     time.sleep(1.5)

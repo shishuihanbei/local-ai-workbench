@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 
-from tests.conftest import auth
+from tests.conftest import auth, run_danger
 
 
 def _create_role(client, token, name, permissions):
@@ -63,7 +63,12 @@ def test_only_owner_or_api_module_can_revoke_key(client, admin_token, api_admin,
                       json={"name": "phase0-user-own"}).json()["item"]
     # 没有 api 权限的管理员不能撤销别人的 Key
     r = client.delete(f"/api/api-keys/{own['id']}", headers=auth(overview_admin))
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = client.post("/api/danger/preview", headers=auth(overview_admin), json={
+        "operation": "api_key.revoke", "target_id": str(own["id"]), "payload": {}})
     assert r.status_code == 404, r.text
-    # 有 api 权限的管理员可以撤销
+    # 有 api 权限的管理员可以走 ConfirmDanger 撤销
     r = client.delete(f"/api/api-keys/{own['id']}", headers=auth(api_admin))
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = run_danger(client, auth(api_admin), "api_key.revoke", str(own["id"]))
     assert r.status_code == 200, r.text

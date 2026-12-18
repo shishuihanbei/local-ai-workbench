@@ -347,6 +347,7 @@ DANGER_CONFIRMATION_REQUIRED = "danger_confirmation_required"
 DANGER_CONFIRM_MISMATCH = "danger_confirm_mismatch"
 DANGER_VERSION_CONFLICT = "danger_version_conflict"
 DANGER_TARGET_MISSING = "danger_target_missing"
+DANGER_TARGET_IN_USE = "danger_target_in_use"
 DANGER_FORBIDDEN = "danger_forbidden"
 DANGER_IDEMPOTENCY_CONFLICT = "danger_idempotency_conflict"
 DANGER_IN_PROGRESS = "danger_in_progress"
@@ -663,6 +664,7 @@ CODE_LABELS: dict[str, str] = {
     "danger_confirm_mismatch": "确认短语或确认条件不匹配",
     "danger_version_conflict": "操作对象已被修改，请重新获取预览",
     "danger_target_missing": "操作对象不存在或已被删除",
+    "danger_target_in_use": "操作对象仍被其他资源引用",
     "danger_forbidden": "没有执行该危险操作的权限",
     "danger_idempotency_conflict": "幂等标识与已有请求冲突",
     "danger_in_progress": "该危险操作正在执行中",

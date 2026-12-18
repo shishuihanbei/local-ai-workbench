@@ -121,6 +121,10 @@ def test_system_role_is_http_immutable(client, admin_token):
     assert r.status_code == 403, r.text
     assert r.json()["code"] == "system_role_immutable"
     r = client.delete(f"/api/users/roles/{super_role}", headers=auth(admin_token))
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == "danger_confirmation_required"
+    r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "admin.role.delete", "target_id": str(super_role), "payload": {}})
     assert r.status_code == 403, r.text
     assert r.json()["code"] == "system_role_immutable"
 
@@ -215,6 +219,10 @@ def test_users_admin_cannot_delete_super_account(client, admin_token):
     users = client.get("/api/users", headers=auth(token)).json()["items"]
     super_id = next(x["id"] for x in users if x["username"] == "admin")
     r = client.delete(f"/api/users/{super_id}", headers=auth(token))
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == "danger_confirmation_required"
+    r = client.post("/api/danger/preview", headers=auth(token), json={
+        "operation": "admin.user.delete", "target_id": str(super_id), "payload": {}})
     assert r.status_code == 403, r.text
     assert r.json()["code"] == "super_admin_account_protected"
 

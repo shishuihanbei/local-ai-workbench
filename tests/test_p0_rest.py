@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.db import execute, fetch_all, fetch_one
+from tests.conftest import run_danger
 
 
 def auth(token: str) -> dict[str, str]:
@@ -85,6 +86,9 @@ def test_batch_delete_only_own_conversations(client: TestClient, admin_token):
 
     r = client.post("/api/chat/conversations/batch-delete", headers=auth(tok_a),
                     json={"ids": mine[:2] + [other]})
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = run_danger(client, auth(tok_a), "chat.conversations.batch_delete", "",
+                   {"ids": mine[:2] + [other]})
     assert r.status_code == 200, r.text
     assert r.json()["deleted"] == 2
 
