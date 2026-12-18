@@ -613,6 +613,14 @@ label > span, .form-label, .field > span { color: var(--ui-text-2); font-size: 1
   .home-quick .home-action { flex: 1 1 calc(50% - 6px); justify-content: center; }
   .page-notice { flex-wrap: wrap; }
 }
+/* T4：窄屏下筛选工具条与扩展卡片必须换行，不能把页面撑出横向滚动 */
+@media (max-width: 720px) {
+  .status-line { flex-wrap: wrap; }
+  .status-line > * { min-width: 0; }
+  .market-search { min-width: 0; flex: 1 1 100%; }
+  #pane-market .status-line select { flex: 1 1 calc(50% - 8px); min-width: 0; }
+  .plugin-card { flex-wrap: wrap; }
+}
 
 /* ---------- 17. 大屏：控制内容宽度，避免无限拉伸 ---------- */
 @media (min-width: 2200px) {

@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import uuid
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -219,6 +220,9 @@ def test_t2_danger_ui_update_apply_real_browser(browser, e2e_server):
         "zipball_url": "http://127.0.0.1:1/never.zip",
     }]
     feed.write_text(json.dumps(release), encoding="utf-8")
+    # 测试期间更新源已改为固定有效 Release，刷新一次检查缓存，确保新版本立即生效
+    checked = httpx.get(base + "/api/system/update/check?force=1", headers=api, timeout=10)
+    assert checked.status_code == 200 and checked.json().get("has_update") is True, checked.text
     old = httpx.post(base + "/api/system/update/apply", headers=api,
                      json={"tag": "v999.0.0"}, timeout=10)
     assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
@@ -252,7 +256,15 @@ def test_t2_danger_ui_update_apply_real_browser(browser, e2e_server):
         assert any(r.get("target") == "v999.0.0" for r in logs["items"])
         assert errors == [], f"控制台有 console 报错：{errors}"
     finally:
-        feed.write_text("[]", encoding="utf-8")
+        feed.write_text(json.dumps([{
+            "tag_name": "v0.0.1", "name": "v0.0.1", "draft": False, "prerelease": False,
+            "body": "", "published_at": "", "html_url": "http://127.0.0.1:1/",
+            "zipball_url": "http://127.0.0.1:1/never.zip",
+        }]), encoding="utf-8")
+        try:
+            httpx.get(base + "/api/system/update/check?force=1", headers=api, timeout=10)
+        except Exception:
+            pass
         ctx.close()
 
 
@@ -373,7 +385,11 @@ def e2e_server():
     (ollama_dir / "bin" / "payload.bin").write_bytes(b"x" * 64)
     (data_dir / "models").mkdir(parents=True, exist_ok=True)
     (data_dir / "updates").mkdir(parents=True, exist_ok=True)
-    (data_dir / "updates" / "feed.json").write_text("[]", encoding="utf-8")
+    (data_dir / "updates" / "feed.json").write_text(json.dumps([{
+        "tag_name": "v0.0.1", "name": "v0.0.1", "draft": False, "prerelease": False,
+        "body": "", "published_at": "", "html_url": "http://127.0.0.1:1/",
+        "zipball_url": "http://127.0.0.1:1/never.zip",
+    }]), encoding="utf-8")
 
     env = dict(os.environ)
     env["WORKBENCH_DATA"] = str(data_dir)
@@ -1930,5 +1946,509 @@ def test_t2_batch7_attachment_pending_and_bearer_boundary_real_browser(browser, 
                       if "Failed to load resource: the server responded with a status of 404" not in e
                       and "Failed to load resource: the server responded with a status of 409" not in e]
         assert unexpected == [], f"附件暂存清理/Bearer 边界流程有 console 报错：{unexpected}"
+    finally:
+        ctx.close()
+
+
+# ---------------------------------------------------------------------------
+# T4：39 页全量验收（真实 Chromium，隔离服务，非静态 HTML 检查）
+# ---------------------------------------------------------------------------
+
+T4_WORKSPACES = [
+    ("observe", "运行与诊断", ["overview", "requests", "diagnose", "perf"]),
+    ("models", "模型中心", ["models", "downloads", "deploy", "cluster"]),
+    ("routing", "模型接入与路由", ["providers", "routes", "smart"]),
+    ("capability", "AI 能力中心", ["agents", "skills", "tools", "presets", "prompts", "market", "plugins"]),
+    ("knowledge", "知识与内容资产", ["kb", "library", "memory", "parsing"]),
+    ("people", "用户与协作", ["users", "partners", "squads", "announcements", "tickets", "conv-shares"]),
+    ("portal", "门户、安全与接入", ["org", "front", "moderation", "auth", "api", "network", "websearch"]),
+    ("ops", "系统运维", ["backup", "audit", "database", "share"]),
+]
+
+
+def _t4_evidence_dir() -> Path | None:
+    raw = os.getenv("T4_EVIDENCE_DIR")
+    return Path(raw) if raw else None
+
+
+def _console_api(responses: list[tuple[str, str, int]], after: int) -> list[dict]:
+    out = []
+    seen = set()
+    for i, (method, path, status) in enumerate(responses[after:], start=after):
+        if i < after or not path.startswith("/api/"):
+            continue
+        key = (method, path, status)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"method": method, "path": path, "status": status})
+    return out
+
+
+def test_t4_39_pages_desktop_reload_mobile_and_permission(browser, e2e_server):
+    """T4 39 页验收：唯一工作区归属、真实加载、API 读取、刷新恢复、移动端布局、受限权限深链。"""
+    base, headers = e2e_server["base"], e2e_server["api"]
+    expected_tabs = [t for _, _, tabs in T4_WORKSPACES for t in tabs]
+    assert len(expected_tabs) == len(set(expected_tabs)) == 39
+
+    ctx, page, errors = _new_page(browser)
+    responses: list[tuple[str, str, int]] = []
+    page.on("response", lambda res: responses.append((res.request.method, res.url.split(base, 1)[-1], res.status)))
+    evidence = {"base": base, "pages": {}, "mobile": {}, "permission": {}}
+    # 标记当前管理员已完成首次向导，避免刷新页面时弹窗遮挡后续页面交互
+    rr = httpx.post(base + "/api/onboarding/done", headers=headers, json={}, timeout=10)
+    assert rr.status_code in (200, 204), f"标记 onboarding done 失败：{rr.status_code} {rr.text}"
+    try:
+        _login_console(page, base)
+        assert page.locator("#navGroups .nav-workspace").count() == 8
+        for key, label, tabs in T4_WORKSPACES:
+            if page.locator("#obWizardModal.open").count():
+                _dismiss_onboarding(page, timeout=2)
+            page.click(f"#navGroups .nav-workspace[data-workspace='{key}']")
+            page.wait_for_selector(f"#workspaceNav[data-workspace='{key}']", timeout=10000)
+            assert page.inner_text("#workspaceNavTitle").strip() == label
+            sub = page.locator("#workspaceSubnav .workspace-tab").evaluate_all(
+                "els => els.map(el => el.dataset.workspaceTab)")
+            assert sub == tabs, f"{key} 子导航页签不符：{sub}"
+            for tab in tabs:
+                if page.locator("#obWizardModal.open").count():
+                    _dismiss_onboarding(page, timeout=2)
+                mark = len(responses)
+                page.click(f"#workspaceSubnav [data-workspace-tab='{tab}']")
+                page.wait_for_url(f"**/console/#{tab}", timeout=15000)
+                pane = page.locator(f"#pane-{tab}")
+                pane.wait_for(state="visible", timeout=20000)
+                page.wait_for_timeout(450)
+                active = page.locator("#workspaceSubnav .workspace-tab.active")
+                assert active.count() == 1 and active.get_attribute("data-workspace-tab") == tab
+                assert page.locator("#workspaceNav").get_attribute("data-workspace") == key
+                assert page.locator("main .tab-pane:visible").count() == 1
+                crumb = page.inner_text("#crumbName").strip()
+                assert crumb == active.inner_text().strip(), f"{tab} 面包屑不符：{crumb!r}"
+                api = _console_api(responses, mark)
+                bad = [x for x in api if x["status"] >= 500 or x["status"] == 403]
+                assert not bad, f"{tab} 页面加载出现异常 API：{bad}; all={api}"
+                # 刷新恢复：同一 hash、同一工作区、同一页面仍可见
+                page.reload(wait_until="domcontentloaded")
+                page.wait_for_selector("#workspaceNav", state="visible", timeout=20000)
+                if page.locator("#obWizardModal.open").count():
+                    _dismiss_onboarding(page, timeout=2)
+                pane.wait_for(state="visible", timeout=20000)
+                assert page.url.endswith("#" + tab), f"{tab} 刷新后 hash 丢失：{page.url}"
+                assert page.locator("#workspaceNav").get_attribute("data-workspace") == key
+                reload_active = page.locator("#workspaceSubnav .workspace-tab.active").get_attribute("data-workspace-tab")
+                assert reload_active == tab, f"{tab} 刷新后激活页签错：{reload_active}"
+                evidence["pages"][tab] = {
+                    "workspace": key,
+                    "label": label,
+                    "crumb": crumb,
+                    "api": api,
+                    "reload_ok": True,
+                }
+        assert errors == [], f"39 页桌面巡检产生 console 报错：{errors}"
+
+        # 移动端：39 页逐一直接深链加载并检查页面与工作区子导航不产生横向溢出
+        page.set_viewport_size({"width": 390, "height": 844})
+        for key, label, tabs in T4_WORKSPACES:
+            for tab in tabs:
+                page.goto(base + f"/console/#{tab}", wait_until="domcontentloaded")
+                page.wait_for_selector("#workspaceNav", state="visible", timeout=20000)
+                if page.locator("#obWizardModal.open").count():
+                    _dismiss_onboarding(page, timeout=2)
+                page.locator(f"#pane-{tab}").wait_for(state="visible", timeout=20000)
+                assert page.locator("#workspaceNav").get_attribute("data-workspace") == key
+                metrics = page.evaluate(
+                    "() => ({docW: document.documentElement.scrollWidth, winW: window.innerWidth,"
+                    " tabs: document.querySelector('#workspaceSubnav .workspace-tab.active')?.dataset.workspaceTab || ''})"
+                )
+                assert metrics["tabs"] == tab, f"移动端 {tab} 激活页签错：{metrics}"
+                assert metrics["docW"] <= metrics["winW"] + 3, f"移动端 {tab} 横向溢出：{metrics}"
+                evidence["mobile"][tab] = {"workspace": key, "overflow": metrics["docW"] - metrics["winW"]}
+        page.set_viewport_size({"width": 1280, "height": 900})
+        assert errors == [], f"39 页移动端巡检产生 console 报错：{errors}"
+        _ui03_shot(page, "t4-desktop-ops.png")
+
+        # 受限管理员：只给 overview 权限，可访问 overview/perf/diagnose，其余 36 页深链必须明确拒绝
+        suffix = uuid.uuid4().hex[:8]
+        username = f"t4-restricted-{suffix}"
+        password = "T4-restrict-2026"
+        r = httpx.post(base + "/api/users/roles", headers=headers,
+                       json={"name": f"T4 仅概览 {suffix}", "permissions": ["overview"]}, timeout=10)
+        assert r.status_code == 200, f"创建受限角色失败：{r.status_code} {r.text}"
+        role_id = r.json()["id"]
+        r = httpx.post(base + "/api/users", headers=headers,
+                       json={"username": username, "password": password, "role": "admin", "admin_role_id": role_id},
+                       timeout=10)
+        assert r.status_code == 200, f"创建受限管理员失败：{r.status_code} {r.text}"
+
+        rctx, rpage, rerrors = _new_page(browser)
+        try:
+            _login_console(rpage, base, username, password)
+            rlogin = httpx.post(base + "/api/auth/login", json={"username": username, "password": password}, timeout=10)
+            assert rlogin.status_code == 200, rlogin.text
+            rh0 = {"Authorization": "Bearer " + rlogin.json()["access_token"]}
+            assert httpx.post(base + "/api/onboarding/done", headers=rh0, json={}, timeout=10).status_code in (200, 204)
+            visible = rpage.locator("#workspaceSubnav .workspace-tab").evaluate_all(
+                "els => els.map(el => el.dataset.workspaceTab)")
+            assert set(visible) == {"overview", "perf", "diagnose"}, f"受限管理员可见页签异常：{visible}"
+            allowed = {"overview", "perf", "diagnose"}
+            for tab in expected_tabs:
+                if tab in allowed:
+                    continue
+                rpage.goto(base + f"/console/#{tab}", wait_until="domcontentloaded")
+                rpage.wait_for_selector("#pane-no-permission", state="visible", timeout=20000)
+                if rpage.locator("#obWizardModal.open").count():
+                    _dismiss_onboarding(rpage, timeout=2)
+                assert rpage.locator("#pane-no-permission").is_visible(), f"{tab} 未显示无权限页"
+                assert rpage.locator(f"#pane-{tab}").is_hidden(), f"{tab} 无权限仍显示业务页"
+                title = rpage.inner_text("#noPermTitle")
+                assert "需要权限" in title, f"{tab} 无权限标题异常：{title}"
+                evidence["permission"][tab] = {"denied": True, "title": title.strip()}
+            # 后端不依赖前端：受限管理员访问多个模块接口必须是 403
+            login = httpx.post(base + "/api/auth/login", json={"username": username, "password": password}, timeout=10)
+            assert login.status_code == 200, login.text
+            rh = {"Authorization": "Bearer " + login.json()["access_token"]}
+            assert httpx.get(base + "/api/admin/overview", headers=rh, timeout=10).status_code == 200
+            for path in ("/api/system/backup", "/api/users", "/api/admin/org", "/api/system/audit",
+                         "/api/admin/providers", "/api/admin/audit", "/api/admin/database/overview",
+                         "/api/admin/marketplace"):
+                res = httpx.get(base + path, headers=rh, timeout=10)
+                assert res.status_code == 403, f"受限管理员访问 {path} 应 403：{res.status_code} {res.text}"
+                evidence["permission"][f"api:{path}"] = res.status_code
+            assert rerrors == [], f"受限管理员巡检产生 console 报错：{rerrors}"
+        finally:
+            rctx.close()
+        out = _t4_evidence_dir()
+        if out:
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "t4-39-pages.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+            page.screenshot(path=str(out / "t4-39-pages-desktop.png"), full_page=True)
+    finally:
+        ctx.close()
+
+
+def _t4_cid_from_page(page) -> int:
+    if "/chat/" in page.url:
+        return int(page.url.split("/chat/")[-1].split("?")[0].split("&")[0])
+    if "cid=" in page.url:
+        return int(page.url.split("cid=")[-1].split("&")[0])
+    raise AssertionError(f"无法从 URL 读取会话 ID：{page.url}")
+
+
+def _t4_preview(base: str, headers: dict, operation: str, target_id: str) -> tuple[str, str]:
+    r = httpx.post(base + "/api/danger/preview", headers=headers, json={
+        "operation": operation, "target_id": str(target_id), "payload": {}}, timeout=15)
+    assert r.status_code == 200, f"危险操作预览失败 {operation}/{target_id}: {r.status_code} {r.text}"
+    p = r.json()
+    return p["confirm_mode"], (p.get("confirm_phrase") or "")
+
+
+def _t4_confirm_ui(page, phrase: str = "", *, cancel: bool = False):
+    page.wait_for_selector(".dg-overlay #dgContent", state="visible", timeout=20000)
+    if page.is_visible("#dgPhrase"):
+        want = phrase or page.get_attribute("#dgPhrase", "placeholder") or ""
+        page.fill("#dgPhrase", want)
+        deadline = time.time() + 15
+        while time.time() < deadline and page.is_disabled("#dgConfirm"):
+            page.wait_for_timeout(120)
+        assert not page.is_disabled("#dgConfirm"), "ConfirmDanger 确认短语不匹配，按钮仍禁用"
+    elif page.is_visible("#dgAck"):
+        page.check("#dgAck")
+    if cancel:
+        page.click("#dgCancel")
+    else:
+        page.click("#dgConfirm")
+    page.wait_for_selector(".dg-overlay", state="detached", timeout=25000)
+
+
+def test_t4_workflows_auth_chat_capabilities_workbench_real_browser(browser, e2e_server):
+    """T4 用户端业务流程实测：注册/登录、空态、多轮、重新生成、编辑重发（截断确认）、
+    能力面板（技能/资料库/智能体/通用助手/深度/格式/更多）、工作台任务与设置记忆。"""
+    base, headers = e2e_server["base"], e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    suffix = uuid.uuid4().hex[:6]
+    evidence = {"base": base, "flows": {}}
+
+    # UJ-01：开启注册后走真实注册界面创建普通用户，再验证登录
+    r = httpx.put(base + "/api/system/settings", headers=headers, json={"allow_register": True}, timeout=10)
+    assert r.status_code == 200, f"开启注册开关失败：{r.status_code} {r.text}"
+    reg_user = f"t4reg{suffix}"
+    reg_pass = "T4-reg-pass-2026"
+    rctx, rpage, rerrors = _new_page(browser)
+    try:
+        rpage.goto(base + "/", wait_until="domcontentloaded")
+        rpage.wait_for_selector("#authTabs", state="visible", timeout=20000)
+        rpage.click("[data-authmode='register']")
+        rpage.wait_for_selector("#authConfirmWrap", state="visible", timeout=5000)
+        rpage.fill("#authUser", reg_user)
+        rpage.fill("#authPass", reg_pass)
+        rpage.fill("#authConfirm", reg_pass)
+        rpage.click("#authSubmit")
+        rpage.wait_for_selector("#appView", state="visible", timeout=20000)
+        rpage.wait_for_selector("#welcome", state="visible", timeout=15000)
+        assert rpage.locator("#messages .msg").count() == 0, "新用户首次进入不应有历史消息"
+        me = httpx.post(base + "/api/auth/login", json={"username": reg_user, "password": reg_pass}, timeout=10)
+        assert me.status_code == 200 and me.json()["access_token"], me.text
+        evidence["flows"]["UJ-01"] = {"registered": True, "auto_login": True, "user": reg_user}
+        assert rerrors == [], f"注册流程有 console 报错：{rerrors}"
+    finally:
+        rctx.close()
+
+    # 准备能力面板可见的真实数据
+    sk = httpx.post(base + "/api/admin/skills", headers=headers, json={
+        "name": f"T4技能{suffix}", "hint": "E2E 能力验证", "icon": "list",
+        "prompt": "按要点回答", "enabled": True, "sort": 1}, timeout=10)
+    assert sk.status_code == 200, sk.text
+    skill_id = f"custom_{sk.json()['id']}"
+    ag = httpx.post(base + "/api/admin/agents", headers=headers, json={
+        "name": f"T4智能体{suffix}", "system_prompt": "你是 E2E 验证助手", "visibility": "private",
+        "enabled": True}, timeout=10)
+    assert ag.status_code == 200, ag.text
+    agent_id = ag.json()["id"]
+    lib = httpx.post(base + "/api/my/library/text", headers=headers,
+                     data={"title": f"T4资料{suffix}", "content": "T4 资料库选择验证正文"}, timeout=10)
+    assert lib.status_code == 200, lib.text
+    lib_id = lib.json()["id"]
+    rs = httpx.post(base + "/api/my/library/settings", headers=headers,
+                    json={"personal_enabled": True, "use_personal": True}, timeout=10)
+    assert rs.status_code == 200, rs.text
+    rm = httpx.post(base + "/api/admin/memory/toggle", headers=headers, json={"enabled": True}, timeout=10)
+    assert rm.status_code == 200, rm.text
+
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option", state="attached", timeout=25000)
+        deadline = time.time() + 25
+        while time.time() < deadline and not page.input_value("#modelSelect"):
+            page.wait_for_timeout(150)
+        assert page.input_value("#modelSelect"), "模型下拉未选中"
+        # UJ-02：空会话欢迎页
+        assert page.is_visible("#welcome"), "空会话欢迎区未显示"
+        assert page.locator("#messages .msg").count() == 0
+        evidence["flows"]["UJ-02"] = {"welcome": True, "empty": True}
+
+        # UJ-14~20：能力面板全部入口与选择/清除
+        page.click("#capBtn")
+        page.wait_for_selector("#capMenu", state="visible", timeout=10000)
+        agent_opts = page.locator("#agentSelect option").all_inner_texts()
+        assert any(f"T4智能体{suffix}" in x for x in agent_opts), f"智能体下拉未加载新智能体：{agent_opts}"
+        # 智能体选择
+        page.select_option("#agentSelect", str(agent_id))
+        page.wait_for_timeout(250)
+        assert f"T4智能体{suffix}" in page.inner_text("#capChips"), page.inner_text("#capChips")
+        page.click("#capChips [data-cap-clear='agent_sel']")
+        page.wait_for_timeout(200)
+        assert "T4智能体" not in page.inner_text("#capChips")
+        # 技能选择（点击 chip 会关闭能力面板，需重新打开）
+        if page.locator("#capMenu").is_hidden():
+            page.click("#capBtn")
+            page.wait_for_selector("#capMenu", state="visible", timeout=10000)
+        page.click("#skillBtn")
+        page.wait_for_selector("#skillMenu", state="visible", timeout=10000)
+        page.wait_for_selector(f"#skillList [data-skill-id='{skill_id}']", state="visible", timeout=10000)
+        page.click(f"#skillList [data-skill-id='{skill_id}']")
+        assert f"T4技能{suffix}" in page.inner_text("#capChips"), page.inner_text("#capChips")
+        assert f"T4技能{suffix}" in page.inner_text("#skillBtnLabel")
+        page.click("#capChips [data-cap-clear='skill']")
+        page.wait_for_timeout(200)
+        # 资料库选择
+        if page.locator("#capMenu").is_hidden():
+            page.click("#capBtn")
+            page.wait_for_selector("#capMenu", state="visible", timeout=10000)
+        page.click("#libBtn")
+        page.wait_for_selector("#libMenu", state="visible", timeout=10000)
+        page.wait_for_selector("#libPickerList [data-lib-pick]", state="visible", timeout=10000)
+        first_pick = page.locator("#libPickerList [data-lib-pick]").first
+        first_pick.check()
+        page.wait_for_timeout(250)
+        assert "资料 1 篇" in page.inner_text("#capChips"), page.inner_text("#capChips")
+        page.click("#libClear")
+        page.wait_for_timeout(200)
+        assert "资料" not in page.inner_text("#capChips")
+        # 通用助手开关（如果当前模型支持工具）
+        before_agent_mode = page.get_attribute("#agentBtn", "aria-pressed")
+        page.click("#agentBtn")
+        page.wait_for_timeout(200)
+        after_agent_mode = page.get_attribute("#agentBtn", "aria-pressed")
+        assert after_agent_mode in ("true", "false")
+        if after_agent_mode == "true":
+            assert "通用助手" in page.inner_text("#capChips")
+            page.click("#agentBtn")
+            page.wait_for_timeout(150)
+        # 深度增强开关：开启 -> 再关闭
+        page.click("#deepBtn")
+        page.wait_for_timeout(150)
+        assert page.get_attribute("#deepBtn", "aria-pressed") == "true"
+        page.click("#deepBtn")
+        page.wait_for_timeout(150)
+        assert page.get_attribute("#deepBtn", "aria-pressed") == "false"
+        # 输出格式：docx 选择 -> 清空回自动
+        page.select_option("#formatSelect", "docx")
+        page.wait_for_timeout(150)
+        assert "Word" in page.inner_text("#capChips")
+        page.select_option("#formatSelect", "")
+        page.wait_for_timeout(150)
+        # 更多能力 -> 能力发现弹层
+        page.click("#capMoreBtn")
+        page.wait_for_selector("#featureCenter", state="visible", timeout=10000)
+        assert "全部功能" in page.inner_text("#featureCenter")
+        page.click("#featureCenter button[data-close-feature-center]")
+        page.wait_for_selector("#featureCenter", state="hidden", timeout=5000)
+        if page.locator("#capMenu").is_visible():
+            page.click("#capClose")
+        page.wait_for_selector("#capMenu", state="hidden", timeout=5000)
+        evidence["flows"]["UJ-14"] = {"agent_selected": True}
+        evidence["flows"]["UJ-15"] = {"skill_selected": True}
+        evidence["flows"]["UJ-16"] = {"library_selected": True}
+        evidence["flows"]["UJ-17"] = {"toggled": True, "before": before_agent_mode, "after": after_agent_mode}
+        evidence["flows"]["UJ-18"] = {"deep_toggle": True}
+        evidence["flows"]["UJ-19"] = {"format": "docx->auto"}
+        evidence["flows"]["UJ-20"] = {"feature_center": True}
+
+        # UJ-04：多轮消息；UJ-07：重新生成；UJ-08：编辑重发
+        _disable_agent(page)
+        page.fill("#messageInput", "第一问：多轮上下文")
+        page.press("#messageInput", "Enter")
+        _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+        _wait_text(page, "#currentMeta", "已完成", timeout=20)
+        page.fill("#messageInput", "第二问：继续追问")
+        page.press("#messageInput", "Enter")
+        deadline = time.time() + 30
+        while time.time() < deadline and page.locator("#messages .msg").count() < 4:
+            page.wait_for_timeout(200)
+        assert page.locator("#messages .msg-user").count() == 2
+        assert page.locator("#messages .msg-assistant").count() == 2
+        body = page.inner_text("#messages")
+        assert "第一问：多轮上下文" in body and "第二问：继续追问" in body
+        cid = _t4_cid_from_page(page)
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=20000)
+        deadline = time.time() + 20
+        while time.time() < deadline and page.locator("#messages .msg").count() < 4:
+            page.wait_for_timeout(200)
+        assert page.locator("#messages .msg-user").count() == 2, "刷新后多轮用户消息丢失"
+        assert page.locator("#messages .msg-assistant").count() == 2, "刷新后多轮助手消息丢失"
+        evidence["flows"]["UJ-04"] = {"cid": cid, "messages": 4, "reload_restored": True}
+
+        # 重新生成：替换最后一条助手消息，不新增用户消息
+        page.locator("#messages .msg-assistant [data-regen]").last.click(force=True)
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if page.locator("#messages .msg-assistant").count() == 2 and "已完成" in page.inner_text("#currentMeta"):
+                break
+            page.wait_for_timeout(250)
+        assert page.locator("#messages .msg-user").count() == 2, "重新生成重复插入了用户消息"
+        assert page.locator("#messages .msg-assistant").count() == 2
+        conn = sqlite3.connect(data_dir / "workbench.db", timeout=10)
+        try:
+            rows = conn.execute("SELECT role,content FROM messages WHERE conversation_id=? ORDER BY id", (cid,)).fetchall()
+        finally:
+            conn.close()
+        assert len(rows) == 4, f"重新生成后消息条数异常：{rows}"
+        assert [x[0] for x in rows] == ["user", "assistant", "user", "assistant"], rows
+        evidence["flows"]["UJ-07"] = {"rows_after": 4, "no_duplicate_user": True}
+
+        # 编辑重发：取消保留；确认后触发 ConfirmDanger chat.message.truncate 并截断后续消息
+        first_user = page.locator("#messages .msg-user").first
+        mid = int(first_user.get_attribute("data-message-id"))
+        first_user.locator("[data-edit-msg]").click(force=True)
+        page.wait_for_selector(".msg-edit-input", state="visible", timeout=10000)
+        page.fill(".msg-edit-input", "第一问已编辑：截断重发")
+        page.click("[data-edit-cancel]")
+        page.wait_for_selector(".msg-edit", state="detached", timeout=5000)
+        assert page.locator("#messages .msg-user").count() == 2, "取消编辑不应删除消息"
+        first_user = page.locator("#messages .msg-user").first
+        first_user.locator("[data-edit-msg]").click(force=True)
+        page.fill(".msg-edit-input", "第一问已编辑：截断重发")
+        mode, phrase = _t4_preview(base, headers, "chat.message.truncate", f"{cid}:{mid}")
+        page.click("[data-edit-send]")
+        _t4_confirm_ui(page, phrase)
+        _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+        _wait_text(page, "#currentMeta", "已完成", timeout=20)
+        assert "第一问已编辑：截断重发" in page.inner_text("#messages")
+        assert "第二问：继续追问" not in page.inner_text("#messages"), "编辑重发后后续消息未截断"
+        conn = sqlite3.connect(data_dir / "workbench.db", timeout=10)
+        try:
+            rows = conn.execute("SELECT role,content FROM messages WHERE conversation_id=? ORDER BY id", (cid,)).fetchall()
+        finally:
+            conn.close()
+        assert len(rows) == 2 and rows[0][0] == "user" and "第一问已编辑" in rows[0][1], rows
+        evidence["flows"]["UJ-08"] = {"message_id": mid, "confirm_mode": mode, "rows_after": 2, "truncated": True}
+
+        # UJ-22/23：工作台四个视图 + 新建任务 + 刷新可见 + 删除（ConfirmDanger）
+        page.click("#workbenchBtn")
+        page.wait_for_selector("#workbenchDrawer", state="visible", timeout=15000)
+        for wt in ("overview", "tasks", "caps", "files"):
+            page.click(f"#wbTabs [data-wtab='{wt}']")
+            page.wait_for_timeout(250)
+            assert page.locator(f"#wpanel-{wt}").is_visible(), f"工作台 {wt} 视图未显示"
+        page.click("#wbTabs [data-wtab='tasks']")
+        page.click("#wbNewTask")
+        page.wait_for_selector("#wbTaskForm", state="visible", timeout=10000)
+        task_title = f"T4定时任务{suffix}"
+        page.fill("#wbTaskTitle", task_title)
+        page.fill("#wbTaskPrompt", "整理一份任务测试清单")
+        page.select_option("#wbTaskTrigger", "schedule")
+        page.select_option("#wbTaskFreq", "once")
+        run_at = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+        page.fill("#wbTaskRunAt", run_at)
+        page.click("#wbTaskSave")
+        page.wait_for_selector(f"#wbTaskList .wb-task:has-text('{task_title}')", state="visible", timeout=20000)
+        tasks = httpx.get(base + "/api/workbench/tasks", headers=headers, timeout=10).json()["items"]
+        task = next((x for x in tasks if x["title"] == task_title), None)
+        assert task and task.get("next_run_at"), tasks
+        task_id = task["id"]
+        conn = sqlite3.connect(data_dir / "workbench.db", timeout=10)
+        try:
+            row = conn.execute("SELECT id,title FROM scheduled_tasks WHERE id=?", (task_id,)).fetchone()
+        finally:
+            conn.close()
+        assert row and row[1] == task_title, row
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=20000)
+        page.click("#workbenchBtn")
+        page.wait_for_selector("#workbenchDrawer", state="visible", timeout=15000)
+        page.click("#wbTabs [data-wtab='tasks']")
+        page.wait_for_selector(f"#wbTaskList .wb-task:has-text('{task_title}')", state="visible", timeout=20000)
+        mode, phrase = _t4_preview(base, headers, "workbench.task.delete", str(task_id))
+        page.click(f"#wbTaskList [data-wb-del-task='{task_id}']")
+        _t4_confirm_ui(page, phrase)
+        page.wait_for_selector(f"#wbTaskList .wb-task:has-text('{task_title}')", state="detached", timeout=15000)
+        assert not any(x["id"] == task_id for x in httpx.get(base + "/api/workbench/tasks", headers=headers, timeout=10).json()["items"])
+        evidence["flows"]["UJ-22"] = {"views": ["overview", "tasks", "caps", "files"], "task_created": True}
+        evidence["flows"]["UJ-23"] = {"task_id": task_id, "reload_visible": True, "confirm_mode": mode, "deleted": True}
+        page.click("#workbenchDrawer header [data-close-workbench]")
+        page.wait_for_selector("#workbenchDrawer", state="hidden", timeout=10000)
+
+        # UJ-25：设置抽屉 + 记忆新增与清空（ConfirmDanger）
+        page.click("#userChip")
+        page.wait_for_selector("#settingsDrawer", state="visible", timeout=15000)
+        page.click("[data-dtab='memory']")
+        page.wait_for_selector("#myMemInput", state="visible", timeout=10000)
+        if not page.is_checked("#myMemToggle"):
+            page.click("#myMemToggle")
+            page.wait_for_timeout(400)
+        mem_text = f"T4记忆{suffix}：偏好简洁回答"
+        page.fill("#myMemInput", mem_text)
+        page.click("#myMemAdd")
+        page.wait_for_timeout(800)
+        mem_api = httpx.get(base + "/api/my/memory", headers=headers, timeout=10).json()
+        assert any(mem_text in str(x) for x in mem_api.get("items", [])), f"记忆未落库：{mem_api}"
+        mode, phrase = _t4_preview(base, headers, "my.memory.clear", "all")
+        page.click("#myMemClear")
+        _t4_confirm_ui(page, phrase)
+        page.wait_for_timeout(600)
+        mem_after = httpx.get(base + "/api/my/memory", headers=headers, timeout=10).json()
+        assert not any(mem_text in str(x) for x in mem_after.get("items", [])), f"记忆清空失败：{mem_after}"
+        page.click("#settingsDrawer .drawer-head [data-close-settings]")
+        page.wait_for_selector("#settingsDrawer", state="hidden", timeout=10000)
+        evidence["flows"]["UJ-25"] = {"memory_added_and_cleared": True, "confirm_mode": mode}
+
+        assert errors == [], f"T4 用户端流程有 console 报错：{errors}"
+        out = _t4_evidence_dir()
+        if out:
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "t4-workflows-chat-workbench.json").write_text(
+                json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
     finally:
         ctx.close()
