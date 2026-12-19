@@ -3762,6 +3762,88 @@ async def _execute_org_logo_delete(user, target_id, payload, fresh, preview):
     return res
 
 
+async def _preview_workbench_file_delete(user, target_id, payload):
+    from ..config import EXPORT_DIR
+    from . import retention
+    try:
+        fid = int(str(target_id).strip())
+    except Exception:
+        raise APIError(404, "生成文件不存在", FILE_NOT_FOUND)
+    row = await fetch_one(
+        "SELECT id,user_id,name,kind,stored_name,mime,size,created_at,expires_at,deleted_at,conversation_id,message_id "
+        "FROM generated_files WHERE id=? AND user_id=?", (fid, int(user["id"])))
+    if not row:
+        raise APIError(404, "生成文件不存在或无权操作", FILE_NOT_FOUND)
+    status = retention.expiry_fields(row.get("expires_at"), row.get("deleted_at") or 0)
+    if status.get("cleaned") or status.get("expired"):
+        raise APIError(409, "文件已到期或已被自动清理", DANGER_TARGET_MISSING)
+    stored = Path(str(row.get("stored_name") or "")).name
+    if not stored or stored != str(row.get("stored_name") or ""):
+        raise APIError(409, "文件存储路径不合法，已拒绝删除", DANGER_TARGET_IN_USE)
+    path = EXPORT_DIR / stored
+    exists = path.exists()
+    if exists:
+        try:
+            exists = path.is_file()
+        except OSError:
+            raise APIError(409, "文件状态异常，已拒绝删除", DANGER_TARGET_IN_USE)
+    refs = await fetch_one("SELECT COUNT(*) c FROM messages WHERE conversation_id=?",
+                           (row.get("conversation_id"),)) if row.get("conversation_id") else {"c": 0}
+    scope = [
+        f"删除生成文件「{row.get('name') or fid}」（#{fid}，{row.get('kind') or 'file'}，{int(row.get('size') or 0)} 字节）",
+        f"同时删除数据库索引并移除磁盘原件（{'存在' if exists else '已不存在'}）",
+        f"不会删除原对话与消息（相关对话约 {int((refs or {}).get('c') or 0)} 条消息），但消息中的文件卡片将标记为已删除",
+        "生成文件删除后无法恢复，需要重新生成",
+    ]
+    return {
+        "title": "删除生成文件",
+        "object_name": str(row.get("name") or f"文件 #{fid}"),
+        "impact_count": 1,
+        "impact_scope": scope,
+        "summary": f"将永久删除生成文件「{row.get('name') or fid}」及磁盘原件。",
+        "irreversible_consequence": "文件与索引删除后无法恢复，需要重新生成。",
+        "risk": "medium",
+        "confirm_mode": "phrase",
+        "confirm_phrase": "删除生成文件",
+        "confirm_hint": "请输入「删除生成文件」以确认",
+        "object_version": _ver({"id": fid, "user_id": row.get("user_id"), "stored_name": stored,
+                                "name": row.get("name"), "size": row.get("size"),
+                                "deleted_at": row.get("deleted_at") or 0,
+                                "conversation_id": row.get("conversation_id"),
+                                "message_id": row.get("message_id")}),
+    }
+
+
+async def _execute_workbench_file_delete(user, target_id, payload, fresh, preview):
+    from ..config import EXPORT_DIR
+    fid = int(str(target_id).strip())
+    row = await fetch_one(
+        "SELECT id,user_id,name,kind,stored_name,size,conversation_id,message_id "
+        "FROM generated_files WHERE id=? AND user_id=? AND deleted_at=0", (fid, int(user["id"])))
+    if not row:
+        raise APIError(409, "生成文件已被删除或状态已变化", DANGER_VERSION_CONFLICT)
+    stored = Path(str(row.get("stored_name") or "")).name
+    if not stored or stored != str(row.get("stored_name") or ""):
+        raise APIError(409, "文件存储路径不合法，已拒绝删除", DANGER_TARGET_IN_USE)
+    path = EXPORT_DIR / stored
+    removed = False
+    try:
+        if path.exists():
+            path.unlink()
+            removed = True
+    except OSError as exc:
+        raise APIError(500, str(exc) or "删除生成文件失败", FILE_PROCESS_FAILED) from exc
+    now = time.time()
+    async with write_transaction() as conn:
+        await conn.execute("UPDATE generated_files SET deleted_at=? WHERE id=? AND user_id=? AND deleted_at=0",
+                           (now, fid, int(user["id"])))
+    await db.audit(user, "workbench.file.delete", f"file:{fid}",
+                   f"name={row.get('name') or ''} size={int(row.get('size') or 0)} "
+                   f"kind={row.get('kind') or ''} file_removed={removed}")
+    return {"ok": True, "deleted": "generated_file", "id": fid, "name": row.get("name"),
+            "file_removed": removed}
+
+
 async def _preview_workbench_task_delete(user, target_id, payload):
     try:
         tid = int(target_id)
@@ -4077,6 +4159,9 @@ OPS: dict[str, OpSpec] = {
     "admin.org_logo.delete": OpSpec(
         "admin.org_logo.delete", "medium", "org",
         _preview_org_logo_delete, _execute_org_logo_delete),
+    "workbench.file.delete": OpSpec(
+        "workbench.file.delete", "medium", "user",
+        _preview_workbench_file_delete, _execute_workbench_file_delete),
     "workbench.task.delete": OpSpec(
         "workbench.task.delete", "medium", "user",
         _preview_workbench_task_delete, _execute_workbench_task_delete),

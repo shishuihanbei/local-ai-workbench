@@ -182,6 +182,57 @@ async def preview_generated(file_id: int, embed: bool = False,
     })
 
 
+@exports_router.delete("/generated/{file_id}")
+async def remove_generated(file_id: int, user: dict = Depends(current_user)):
+    # 删除生成文件统一走 ConfirmDanger（workbench.file.delete），不得绕过预览/短语/版本校验
+    reject_legacy_danger("workbench.file.delete")
+    raise AssertionError("unreachable")
+
+
+@exports_router.get("/uploads")
+async def list_uploads(user: dict = Depends(current_user), limit: int = 50):
+    """工作台文件列表里的“我的上传”：只列当前用户的上传文件，不含正文。"""
+    lim = max(1, min(int(limit or 50), 200))
+    rows = await fetch_all(
+        "SELECT id,name,kind,mime,size,created_at,parse_state,parse_error FROM uploads "
+        "WHERE user_id=? ORDER BY id DESC LIMIT ?", (int(user["id"]), lim))
+    items = []
+    for r in rows:
+        name = str(r.get("name") or "未命名")
+        suffix = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        items.append({
+            "id": int(r["id"]), "name": name, "kind": suffix or str(r.get("kind") or "file"),
+            "mime": str(r.get("mime") or ""), "size": int(r.get("size") or 0),
+            "created_at": float(r.get("created_at") or 0),
+            "parse_state": str(r.get("parse_state") or "done"),
+            "parse_error": str(r.get("parse_error") or ""),
+            "download_url": f"/api/chat/files/{int(r['id'])}",
+            "preview_url": f"/api/files/uploads/{int(r['id'])}/preview",
+        })
+    return {"items": items, "total": len(items)}
+
+
+@exports_router.get("/uploads/{file_id}/preview")
+async def preview_upload(file_id: int, embed: bool = False, user: dict = Depends(current_user)):
+    row = await attachments.get(int(user["id"]), int(file_id))
+    if not row:
+        raise error(404, "文件不存在", FILE_NOT_FOUND)
+    path = attachments.upload_file_path(row)
+    if path is None:
+        raise error(403, "文件存储路径不合法", FILE_INVALID)
+    if not path.exists():
+        raise error(404, "文件已清理", FILE_CLEANED)
+    name = str(row.get("name") or path.name)
+    suffix = name.rsplit(".", 1)[-1].lower() if "." in name else (path.suffix.lstrip(".") or "txt")
+    html = preview.html_for(path, suffix, name, f"/api/chat/files/{int(file_id)}", embed=embed)
+    return HTMLResponse(html, headers={
+        "Cache-Control": "no-store",
+        "X-Frame-Options": "SAMEORIGIN",
+        "Content-Security-Policy": ("default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
+                                    "frame-src 'self'; frame-ancestors 'self'"),
+    })
+
+
 @exports_router.get("/generated")
 async def list_generated(user: dict = Depends(current_user), limit: int = 50):
     now = time.time()

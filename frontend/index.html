@@ -259,6 +259,12 @@
       </button>
     </header>
 
+    <div class="net-status" id="netStatus" role="alert" aria-live="assertive" hidden>
+      <span class="net-status-dot" aria-hidden="true"></span>
+      <span id="netStatusText"></span>
+      <button class="btn small net-retry" id="netRetryBtn" type="button">重试</button>
+    </div>
+
     <div class="msg-find" id="msgFind" hidden>
       <svg><use href="#i-search"/></svg>
       <input id="msgFindInput" placeholder="在当前对话里查找…" autocomplete="off">
@@ -907,8 +913,12 @@
 
       <section class="wb-pane" id="wpanel-files" hidden>
         <div class="wb-action-row">
-          <div><b>生成文件</b><span>Word、Excel、PPT、PDF 都是真实文件，可直接下载。<i id="wbFilePolicy">默认保留 30 天，到期后自动删除</i></span></div>
-          <button class="btn ghost sm" type="button" id="wbRefreshFiles"><svg><use href="#i-refresh"/></svg>刷新</button>
+          <div><b>我的文件</b><span>上传文件与生成的 Word、Excel、PPT、PDF 都在这里，可预览、下载或经确认后删除。<i id="wbFilePolicy">默认保留 30 天，到期后自动删除</i></span></div>
+          <span class="wb-file-actions">
+            <label class="btn ghost sm" for="wbUploadInput">上传文件</label>
+            <input id="wbUploadInput" type="file" hidden>
+            <button class="btn ghost sm" type="button" id="wbRefreshFiles"><svg><use href="#i-refresh"/></svg>刷新</button>
+          </span>
         </div>
         <div class="wb-file-notice" id="wbFileNotice" hidden></div>
         <div class="wb-list" id="wbFileList"><div class="wb-empty">读取中…</div></div>

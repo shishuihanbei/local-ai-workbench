@@ -218,7 +218,7 @@
     document.addEventListener("click", (ev) => {
       const preview = ev.target.closest("[data-preview-file]");
       if (preview) {
-        openFilePreview(preview.dataset.previewFile, preview.dataset.fileName || "");
+        openFilePreview(preview.dataset.previewFile, preview.dataset.fileName || "", preview.dataset.previewBase || "/api/files/generated");
         return;
       }
       if (ev.target.closest("[data-close-preview]")) {

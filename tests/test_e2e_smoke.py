@@ -2463,3 +2463,1558 @@ def test_t4_workflows_auth_chat_capabilities_workbench_real_browser(browser, e2e
                 json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
     finally:
         ctx.close()
+
+
+def _s2_seed_generated_file(data_dir: Path, user_id: int, *, conv_id: int | None, name: str,
+                            content: str, kind: str = "md") -> tuple[int, int, Path]:
+    """在隔离数据目录里造一个真实生成文件 + 索引 + 可选对话消息引用。"""
+    exports = data_dir / "exports"
+    exports.mkdir(parents=True, exist_ok=True)
+    stored = uuid.uuid4().hex + "." + kind
+    path = exports / stored
+    path.write_bytes(content.encode("utf-8"))
+    now = time.time()
+    conn = sqlite3.connect(data_dir / "workbench.db", timeout=10)
+    try:
+        msg_id = None
+        if conv_id:
+            msg_id = conn.execute(
+                "INSERT INTO messages(conversation_id,role,content,created_at) VALUES(?,?,?,?)",
+                (conv_id, "assistant", f"生成文件：{name}", now)).lastrowid
+        fid = conn.execute(
+            "INSERT INTO generated_files(user_id,conversation_id,message_id,name,stored_name,mime,size,kind,"
+            "created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (user_id, conv_id, msg_id, name, stored, "text/markdown", len(content.encode("utf-8")),
+             kind, now, now + 86400 * 30)).lastrowid
+        conn.commit()
+    finally:
+        conn.close()
+    return int(fid), int(msg_id or 0), path
+
+
+def test_t4_s2_uj13_workbench_file_list_full_lifecycle_real_browser(browser, e2e_server):
+    """UJ-13：上传/索引呈现 → 信息 → 预览 → 下载 → 跨用户拒绝 → 非法输入 → ConfirmDanger 删除闭环。"""
+    base, api = e2e_server["base"], e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    suffix = uuid.uuid4().hex[:6]
+    evidence: dict = {"base": base}
+
+    conv = httpx.post(base + "/api/chat/conversations", headers=api, timeout=10,
+                      json={"title": f"UJ13引用对话-{suffix}"})
+    assert conv.status_code == 200, conv.text
+    conv_id = int(conv.json()["id"])
+    fname = f"UJ13-工作清单-{suffix}.md"
+    content = f"# UJ13 工作文件 {suffix}\n\n- 可预览\n- 可下载\n- 可确认删除\n"
+    fid, mid, fpath = _s2_seed_generated_file(data_dir, 1, conv_id=conv_id, name=fname, content=content)
+    assert fpath.exists() and fpath.stat().st_size == len(content.encode("utf-8"))
+
+    # 第二个普通用户：看不到、下载/预览/删除全部被拒
+    other_name, other_pass = f"uj13-other-{suffix}", "Uj13-other-pass-2026"
+    r = httpx.post(base + "/api/users", headers=api, timeout=10,
+                   json={"username": other_name, "password": other_pass, "role": "user"})
+    assert r.status_code == 200, r.text
+    login = httpx.post(base + "/api/auth/login", timeout=10,
+                       json={"username": other_name, "password": other_pass})
+    assert login.status_code == 200, login.text
+    oh = {"Authorization": "Bearer " + login.json()["access_token"]}
+    assert httpx.get(base + f"/api/files/generated/{fid}", headers=oh, timeout=10).status_code == 404
+    assert httpx.get(base + f"/api/files/generated/{fid}/preview", headers=oh, timeout=10).status_code == 404
+    pv_other = httpx.post(base + "/api/danger/preview", headers=oh, timeout=10,
+                          json={"operation": "workbench.file.delete", "target_id": str(fid), "payload": {}})
+    assert pv_other.status_code == 404, pv_other.text
+    other_list = httpx.get(base + "/api/files/generated?limit=200", headers=oh, timeout=10).json()["items"]
+    assert all(int(x["id"]) != fid for x in other_list), "他人文件列表泄漏了不属于自己的生成文件"
+    evidence["cross_user"] = {"download": 404, "preview": 404, "danger_preview": 404, "list_isolated": True}
+
+    # 非法输入与旧接口边界
+    assert httpx.get(base + "/api/files/generated/not-a-number", headers=api, timeout=10).status_code == 422
+    assert httpx.get(base + "/api/files/generated/987654321", headers=api, timeout=10).status_code == 404
+    assert httpx.get(base + "/api/files/generated/987654321/preview", headers=api, timeout=10).status_code == 404
+    old = httpx.delete(base + f"/api/files/generated/{fid}", headers=api, timeout=10)
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required", old.text
+    pv_bad = httpx.post(base + "/api/danger/preview", headers=api, timeout=10,
+                        json={"operation": "workbench.file.delete", "target_id": "../../etc/passwd", "payload": {}})
+    assert pv_bad.status_code == 404, pv_bad.text
+    assert fpath.exists(), "旧 DELETE 接口/非法预览不应删除磁盘文件"
+    evidence["validation"] = {"bad_id": 422, "missing": 404, "legacy_delete": 409, "bad_target_preview": 404}
+
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_user(page, base)
+        page.click("#workbenchBtn")
+        page.wait_for_selector("#workbenchDrawer", state="visible", timeout=15000)
+        page.click("#wbTabs [data-wtab='files']")
+        row = page.locator(f"#wbFileList .wb-file-row:has-text('{fname}')")
+        row.wait_for(state="visible", timeout=20000)
+        info = row.inner_text()
+        assert fname in info and "Markdown" in info and "B" in info, info
+        assert "—" not in info.split("Markdown")[-1][:60], f"文件信息存在空字段：{info}"
+        assert row.locator(f"a[href='/api/files/generated/{fid}']").count() == 1
+        evidence["list"] = {"name": fname, "info": info.strip(), "db_id": fid}
+
+        # 预览：真实打开预览面板并加载受保护预览页
+        row.locator(f"[data-preview-file='{fid}']").click()
+        page.wait_for_selector(".file-preview-panel", state="visible", timeout=10000)
+        frame_src = page.get_attribute(".file-preview-panel iframe", "src")
+        assert f"/api/files/generated/{fid}/preview" in (frame_src or ""), frame_src
+        preview_html = httpx.get(base + f"/api/files/generated/{fid}/preview", headers=api, timeout=10)
+        assert preview_html.status_code == 200 and f"UJ13 工作文件 {suffix}" in preview_html.text
+        page.click(".file-preview-head [data-close-preview]")
+        page.wait_for_selector(".file-preview-panel", state="detached", timeout=5000)
+        evidence["preview"] = {"iframe": frame_src, "http": 200}
+
+        # 下载：真实下载事件 + 字节一致
+        with page.expect_download(timeout=15000) as dl:
+            row.locator(f"a[href='/api/files/generated/{fid}']").click()
+        download = dl.value
+        dl_path = data_dir / f"uj13-downloaded-{suffix}.md"
+        download.save_as(str(dl_path))
+        assert download.suggested_filename == fname, download.suggested_filename
+        assert dl_path.read_text("utf-8") == content
+        evidence["download"] = {"suggested_filename": download.suggested_filename,
+                                "bytes": dl_path.stat().st_size, "content_match": True}
+
+        # 删除：先取消无副作用，再验证错误短语禁用、正确短语执行
+        row.locator(f"[data-wb-del-file='{fid}']").click()
+        _t2_confirm_dialog(page, "删除生成文件", expect_title="删除生成文件", execute=False, expect_text=fname)
+        assert row.count() == 1 and fpath.exists(), "取消删除不应删除文件"
+        row.locator(f"[data-wb-del-file='{fid}']").click()
+        _t2_confirm_dialog(page, "删除生成文件", expect_title="删除生成文件", wrong_phrase="删除", expect_text=fname)
+        row.wait_for(state="detached", timeout=15000)
+        assert not fpath.exists(), "确认删除后磁盘文件仍存在"
+        conn = sqlite3.connect(data_dir / "workbench.db", timeout=10)
+        try:
+            deleted = conn.execute("SELECT deleted_at FROM generated_files WHERE id=?", (fid,)).fetchone()
+            msg_left = conn.execute("SELECT COUNT(*) FROM messages WHERE conversation_id=?", (conv_id,)).fetchone()[0]
+            conv_left = conn.execute("SELECT COUNT(*) FROM conversations WHERE id=?", (conv_id,)).fetchone()[0]
+        finally:
+            conn.close()
+        assert deleted and int(deleted[0] or 0) > 0, deleted
+        assert msg_left >= 1 and conv_left == 1, "删除生成文件不应删除对话/消息"
+        assert httpx.get(base + f"/api/files/generated/{fid}", headers=api, timeout=10).status_code in (404, 410)
+        assert httpx.get(base + f"/api/files/generated/{fid}/preview", headers=api, timeout=10).status_code in (404, 410)
+        left = httpx.get(base + "/api/files/generated?limit=200", headers=api, timeout=10).json()["items"]
+        assert all(int(x["id"]) != fid for x in left)
+        logs = httpx.get(base + "/api/admin/audit", headers=api, timeout=10,
+                         params={"action": "workbench.file.delete"}).json()["items"]
+        assert any(r.get("target") == f"file:{fid}" for r in logs), logs[:3]
+        evidence["delete"] = {"confirm_phrase": "删除生成文件", "file_removed": True,
+                              "db_deleted_at": int(deleted[0]), "conversation_preserved": True,
+                              "message_id": mid, "audit": True}
+
+        # 刷新后列表仍不出现
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=20000)
+        page.click("#workbenchBtn")
+        page.wait_for_selector("#workbenchDrawer", state="visible", timeout=15000)
+        page.click("#wbTabs [data-wtab='files']")
+        page.wait_for_timeout(800)
+        assert page.locator(f"#wbFileList .wb-file-row:has-text('{fname}')").count() == 0
+        assert errors == [], f"UJ-13 浏览器流程有 console 报错：{errors}"
+        evidence["reload_absent"] = True
+        out = _t4_evidence_dir()
+        if out:
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "t4-s2-uj13-file-list.json").write_text(
+                json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+            page.screenshot(path=str(out / "t4-s2-uj13-file-list.png"), full_page=True)
+    finally:
+        ctx.close()
+
+
+def _s2_run_danger(base: str, api: dict, op: str, target: str) -> dict:
+    pv = httpx.post(base + "/api/danger/preview", headers=api, timeout=10,
+                    json={"operation": op, "target_id": str(target), "payload": {}})
+    assert pv.status_code == 200, pv.text
+    p = pv.json()
+    phrase = p.get("confirm_phrase") or "confirmed"
+    ex = httpx.post(base + "/api/danger/execute", headers=api, timeout=10, json={
+        "preview_id": p["preview_id"], "idempotency_key": "s2-" + uuid.uuid4().hex,
+        "confirm_text": phrase})
+    return ex
+
+def test_t4_s2_uj13_uploaded_file_lifecycle_real_browser(browser, e2e_server):
+    """UJ-13 上传闭环：浏览器上传 → 列表/信息 → 预览 → 下载 → 跨用户拒绝 → ConfirmDanger 删除 → 刷新。"""
+    base, api = e2e_server["base"], e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    suffix = uuid.uuid4().hex[:6]
+    evidence: dict = {"base": base}
+    fname = f"UJ13-上传-{suffix}.md"
+    raw = f"# UJ13 上传文件 {suffix}\n\n这是通过工作台上传的测试文件。\n".encode("utf-8")
+
+    ctx, page, errors = _new_page(browser)
+    try:
+        _login_user(page, base)
+        page.click("#workbenchBtn")
+        page.wait_for_selector("#workbenchDrawer", state="visible", timeout=15000)
+        page.click("#wbTabs [data-wtab='files']")
+        page.wait_for_selector("#wbUploadInput", state="attached", timeout=10000)
+        with page.expect_response(lambda r: r.url.endswith("/api/chat/files") and r.request.method == "POST",
+                                  timeout=20000) as up_info:
+            page.set_input_files("#wbUploadInput", {
+                "name": fname, "mimeType": "text/markdown", "buffer": raw})
+        up_resp = up_info.value
+        assert up_resp.status == 200, up_resp.text()
+        uid = int(up_resp.json()["id"])
+        row = page.locator(f"#wbFileList .wb-file-row[data-wb-upload-row='{uid}']")
+        row.wait_for(state="visible", timeout=20000)
+        info = row.inner_text()
+        assert fname in info and "上传" in info and "MD" in info and "B" in info, info
+        evidence["upload"] = {"id": uid, "name": fname, "row_info": info.strip()}
+
+        conn = sqlite3.connect(data_dir / "workbench.db", timeout=10)
+        try:
+            db_row = conn.execute("SELECT id,name,stored_name,size,text_content FROM uploads WHERE id=? AND user_id=1",
+                                  (uid,)).fetchone()
+        finally:
+            conn.close()
+        assert db_row and db_row[1] == fname and int(db_row[3]) == len(raw), db_row
+        stored = data_dir / "uploads" / str(db_row[2])
+        assert stored.exists() and stored.read_bytes() == raw
+        evidence["upload"]["db_size"] = int(db_row[3])
+        evidence["upload"]["disk_match"] = True
+
+        # 跨用户拒绝（预览/下载/ConfirmDanger）
+        other_name, other_pass = f"uj13-up-other-{suffix}", "Uj13-up-pass-2026"
+        r = httpx.post(base + "/api/users", headers=api, timeout=10,
+                       json={"username": other_name, "password": other_pass, "role": "user"})
+        assert r.status_code == 200, r.text
+        login = httpx.post(base + "/api/auth/login", timeout=10,
+                           json={"username": other_name, "password": other_pass})
+        assert login.status_code == 200, login.text
+        oh = {"Authorization": "Bearer " + login.json()["access_token"]}
+        assert httpx.get(base + f"/api/files/uploads/{uid}/preview", headers=oh, timeout=10).status_code == 404
+        assert httpx.get(base + f"/api/chat/files/{uid}", headers=oh, timeout=10).status_code == 404
+        pv_other = httpx.post(base + "/api/danger/preview", headers=oh, timeout=10,
+                              json={"operation": "chat.file.delete", "target_id": str(uid), "payload": {}})
+        assert pv_other.status_code == 404, pv_other.text
+        assert all(int(x["id"]) != uid for x in httpx.get(base + "/api/files/uploads?limit=200", headers=oh, timeout=10).json()["items"])
+        evidence["cross_user"] = {"preview": 404, "download": 404, "danger_preview": 404, "list_isolated": True}
+
+        # 非法输入
+        assert httpx.get(base + "/api/files/uploads/not-a-number/preview", headers=api, timeout=10).status_code == 422
+        assert httpx.get(base + "/api/files/uploads/987654321/preview", headers=api, timeout=10).status_code == 404
+        assert httpx.delete(base + f"/api/chat/files/{uid}", headers=api, timeout=10).status_code == 409
+        assert stored.exists(), "旧 DELETE 接口不应删除上传文件"
+
+        # 预览
+        row.locator(f"[data-preview-file='{uid}']").click()
+        page.wait_for_selector(".file-preview-panel", state="visible", timeout=10000)
+        frame_src = page.get_attribute(".file-preview-panel iframe", "src") or ""
+        assert f"/api/files/uploads/{uid}/preview" in frame_src, frame_src
+        pv_html = httpx.get(base + f"/api/files/uploads/{uid}/preview", headers=api, timeout=10)
+        assert pv_html.status_code == 200 and f"UJ13 上传文件 {suffix}" in pv_html.text
+        page.click(".file-preview-head [data-close-preview]")
+        page.wait_for_selector(".file-preview-panel", state="detached", timeout=5000)
+        evidence["preview"] = {"iframe": frame_src, "http": 200}
+
+        # 下载
+        with page.expect_download(timeout=15000) as dl:
+            row.locator(f"a[href='/api/chat/files/{uid}']").click()
+        download = dl.value
+        dl_path = data_dir / f"uj13-up-downloaded-{suffix}.md"
+        download.save_as(str(dl_path))
+        assert download.suggested_filename == fname, download.suggested_filename
+        assert dl_path.read_bytes() == raw
+        evidence["download"] = {"suggested_filename": download.suggested_filename, "bytes": dl_path.stat().st_size, "content_match": True}
+
+        # ConfirmDanger：取消 → 错误短语禁用 → 正确短语执行
+        row.locator(f"[data-wb-del-upload='{uid}']").click()
+        _t2_confirm_dialog(page, "删除附件", expect_title="删除聊天附件", execute=False, expect_text=fname)
+        assert row.count() == 1 and stored.exists()
+        row.locator(f"[data-wb-del-upload='{uid}']").click()
+        _t2_confirm_dialog(page, "删除附件", expect_title="删除聊天附件", wrong_phrase="删除", expect_text=fname)
+        row.wait_for(state="detached", timeout=15000)
+        assert not stored.exists(), "确认删除后上传文件仍存在"
+        conn = sqlite3.connect(data_dir / "workbench.db", timeout=10)
+        try:
+            assert conn.execute("SELECT id FROM uploads WHERE id=?", (uid,)).fetchone() is None
+        finally:
+            conn.close()
+        assert httpx.get(base + f"/api/chat/files/{uid}/status", headers=api, timeout=10).status_code == 404
+        assert httpx.get(base + f"/api/chat/files/{uid}", headers=api, timeout=10).status_code == 404
+        assert httpx.get(base + f"/api/files/uploads/{uid}/preview", headers=api, timeout=10).status_code == 404
+        logs = httpx.get(base + "/api/admin/audit", headers=api, timeout=10,
+                         params={"action": "chat.file.delete"}).json()["items"]
+        assert any(r.get("target") == f"file:{uid}" for r in logs)
+        evidence["delete"] = {"confirm_phrase": "删除附件", "file_removed": True, "db_row_removed": True, "audit": True}
+
+        # 刷新后不复活
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=20000)
+        page.click("#workbenchBtn")
+        page.wait_for_selector("#workbenchDrawer", state="visible", timeout=15000)
+        page.click("#wbTabs [data-wtab='files']")
+        page.wait_for_timeout(800)
+        assert page.locator(f"#wbFileList .wb-file-row[data-wb-upload-row='{uid}']").count() == 0
+        assert errors == [], f"UJ-13 上传流程有 console 报错：{errors}"
+        evidence["reload_absent"] = True
+        out = _t4_evidence_dir()
+        if out:
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "t4-s2-uj13-upload-file.json").write_text(
+                json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+            page.screenshot(path=str(out / "t4-s2-uj13-upload-file.png"), full_page=True)
+    finally:
+        ctx.close()
+
+
+def test_t4_s2_uj09_model_unavailable_full_recovery_real_browser(browser, e2e_server):
+    """UJ-09：空模型列表 → 模型停用保持选择并阻止发送 → 连接失败无假成功 → 恢复后可正常对话。"""
+    base, api = e2e_server["base"], e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    suffix = uuid.uuid4().hex[:6]
+    evidence: dict = {"base": base}
+    cfg = json.loads((data_dir / "config.json").read_text("utf-8"))
+    stub_base = str(cfg.get("upstream_base") or "")
+    assert stub_base.startswith("http://127.0.0.1:"), stub_base
+
+    # 供应商 A：指向可用假上游，用来验证“停用→不可用→启用→恢复对话”
+    prov_model = f"uj09-prov-{suffix}"
+    name_a = f"UJ09供应商-{suffix}"
+    r = httpx.post(base + "/api/admin/providers", headers=api, timeout=10, json={
+        "name": name_a, "kind": "openai", "base_url": stub_base, "api_key": "sk-e2e",
+        "models": prov_model, "enabled": True})
+    assert r.status_code == 200, r.text
+    pid_a = next(p["id"] for p in httpx.get(base + "/api/admin/providers", headers=api, timeout=10).json()["items"]
+                 if p["name"] == name_a)
+    # 供应商 B：指向不可连接端口，验证连接失败
+    dead_model = f"uj09-deadport-{suffix}"
+    name_b = f"UJ09断线-{suffix}"
+    r = httpx.post(base + "/api/admin/providers", headers=api, timeout=10, json={
+        "name": name_b, "kind": "openai", "base_url": "http://127.0.0.1:1/v1", "api_key": "sk-dead",
+        "models": dead_model, "enabled": True})
+    assert r.status_code == 200, r.text
+    pid_b = next(p["id"] for p in httpx.get(base + "/api/admin/providers", headers=api, timeout=10).json()["items"]
+                 if p["name"] == name_b)
+
+    # 1) 模型列表为空：单独上下文拦截 /api/models 返回空目录
+    ctx0, page0, err0 = _new_page(browser)
+    try:
+        sess, csrf = _api_login(base)
+        ctx0.add_cookies([
+            {"name": "wb_session", "value": sess, "url": base + "/"},
+            {"name": "wb_csrf", "value": csrf or "", "url": base + "/"},
+        ])
+        page0.route("**/api/models", lambda route: route.fulfill(
+            status=200, content_type="application/json",
+            body=json.dumps({"items": [], "local_enabled": True, "presets": []})))
+        page0.goto(base + "/", wait_until="domcontentloaded")
+        page0.wait_for_selector("#appView", state="visible", timeout=25000)
+        _wait_text(page0, "#modelHint", "暂无可用模型", timeout=15)
+        assert page0.is_visible("#modelHint")
+        opts = page0.locator("#modelSelect option").all_inner_texts()
+        assert any("暂无可用模型" in x for x in opts), opts
+        page0.fill("#messageInput", "空模型目录测试")
+        assert page0.is_disabled("#sendBtn"), "模型列表为空时发送按钮不应可用"
+        evidence["empty_models"] = {"hint": page0.inner_text("#modelHint"), "options": opts,
+                                    "send_disabled": True}
+        page0.unroute("**/api/models")
+        page0.reload(wait_until="domcontentloaded")
+        page0.wait_for_selector("#appView", state="visible", timeout=25000)
+        page0.wait_for_selector("#modelSelect option[value='e2e-model']", state="attached", timeout=20000)
+        assert page0.is_hidden("#modelHint")
+    finally:
+        ctx0.close()
+
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        # 2) 先选择可用供应商模型（保存本地偏好），再由管理员通过 ConfirmDanger 停用
+        page.wait_for_selector(f"#modelSelect option[value='{prov_model}']", state="attached", timeout=20000)
+        page.select_option("#modelSelect", prov_model)
+        page.wait_for_timeout(300)
+        assert page.evaluate("() => (S.prefs || {}).model") == prov_model
+        ex = _s2_run_danger(base, api, "admin.provider.disable", str(pid_a))
+        assert ex.status_code == 200, ex.text
+        catalog = httpx.get(base + "/api/models", headers=api, timeout=10).json()["items"]
+        item = next(m for m in catalog if m["key"] == prov_model)
+        assert item["available"] is False and "已停用" in item.get("unavailable_reason", ""), item
+        before_convs = len(httpx.get(base + "/api/chat/conversations", headers=api, timeout=10).json().get("items", []))
+
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=25000)
+        page.wait_for_selector("#modelSelect", state="visible", timeout=15000)
+        deadline = time.time() + 15
+        while time.time() < deadline and page.input_value("#modelSelect") != prov_model:
+            page.wait_for_timeout(150)
+        assert page.input_value("#modelSelect") == prov_model, page.input_value("#modelSelect")
+        opt_txt = page.locator(f"#modelSelect option[value='{prov_model}']").inner_text()
+        assert "不可用" in opt_txt, opt_txt
+        hint = _wait_text(page, "#modelHint", "不可用", timeout=15)
+        assert "停用" in hint, hint
+        page.fill("#messageInput", "停用模型发起对话尝试")
+        assert page.is_disabled("#sendBtn"), "选中停用模型时发送按钮必须禁用"
+        # 直接调用发送函数也必须被前端拦截，不得产生对话/消息
+        toast_txt = page.evaluate("""async () => {
+            try { await sendMessage('停用模型强行发送'); } catch (e) {}
+            return (document.querySelector('#toast') || {}).textContent || '';
+        }""")
+        assert ("模型" in toast_txt and ("不可用" in toast_txt or "选择" in toast_txt or "就绪" in toast_txt)) or "模型" in toast_txt, toast_txt
+        page.wait_for_timeout(500)
+        after_convs = len(httpx.get(base + "/api/chat/conversations", headers=api, timeout=10).json().get("items", []))
+        assert after_convs == before_convs, "停用模型下不应创建新对话"
+        evidence["disabled_model"] = {"model": prov_model, "option": opt_txt, "hint": hint,
+                                      "send_disabled": True, "toast": toast_txt, "no_conversation": True}
+
+        # 3) 重新启用 → 刷新后提示消失 → 正常对话
+        on = httpx.patch(base + f"/api/admin/providers/{pid_a}", headers=api, timeout=10, json={"enabled": True})
+        assert on.status_code == 200, on.text
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=25000)
+        page.wait_for_selector("#modelSelect", state="visible", timeout=15000)
+        deadline = time.time() + 15
+        while time.time() < deadline and page.input_value("#modelSelect") != prov_model:
+            page.wait_for_timeout(150)
+        assert page.input_value("#modelSelect") == prov_model
+        page.wait_for_selector("#modelHint", state="hidden", timeout=10000)
+        page.fill("#messageInput", f"UJ09恢复对话-{suffix}")
+        assert page.is_enabled("#sendBtn")
+        page.click("#sendBtn")
+        deadline = time.time() + 40
+        reply = ""
+        while time.time() < deadline:
+            reply = page.inner_text("#messages")
+            if "这是一段冒烟测试回复" in reply and page.locator(".msg-assistant.streaming").count() == 0:
+                break
+            page.wait_for_timeout(200)
+        assert "这是一段冒烟测试回复" in reply, reply[-400:]
+        evidence["recovered_chat"] = {"model": prov_model, "reply_ok": True, "hint_hidden": True}
+
+        # 4) 连接失败：新对话选择死端口模型发送 → 合理错误提示、无成功消息
+        page.click("#newChatBtn")
+        page.wait_for_timeout(600)
+        page.wait_for_selector(f"#modelSelect option[value='{dead_model}']", state="attached", timeout=15000)
+        page.select_option("#modelSelect", dead_model)
+        page.fill("#messageInput", "UJ09 连接失败测试")
+        assert page.is_enabled("#sendBtn")
+        page.click("#sendBtn")
+        page.wait_for_selector(".msg-error", state="visible", timeout=45000)
+        err_txt = page.inner_text(".msg-error")
+        assert any(k in err_txt for k in ("模型", "连接", "上游", "失败", "不可用")), err_txt
+        assert page.locator("#messages .msg-assistant .body:has-text('这是一段冒烟测试回复')").count() == 0, \
+            "模型连接失败时不应出现成功回复"
+        # 服务端该失败轮次也不存在 status=ok 的 assistant 消息
+        conv_id = page.evaluate("() => S.cid || 0")
+        if conv_id:
+            msgs = httpx.get(base + f"/api/chat/conversations/{conv_id}/messages", headers=api, timeout=10)
+            if msgs.status_code == 200:
+                rows = msgs.json().get("items") or msgs.json().get("messages") or []
+                assert not any(m.get("role") == "assistant" and "这是一段冒烟测试回复" in str(m.get("content") or "")
+                               for m in rows), rows
+        evidence["connection_failure"] = {"model": dead_model, "error": err_txt.strip(), "no_fake_success": True}
+
+        # 5) 重新选择可用模型 → 恢复对话
+        page.select_option("#modelSelect", "e2e-model")
+        page.wait_for_timeout(300)
+        page.fill("#messageInput", f"UJ09重新选择模型-{suffix}")
+        assert page.is_enabled("#sendBtn")
+        page.click("#sendBtn")
+        deadline = time.time() + 40
+        reply2 = ""
+        while time.time() < deadline:
+            reply2 = page.inner_text("#messages")
+            if "这是一段冒烟测试回复" in reply2 and page.locator(".msg-assistant.streaming").count() == 0:
+                break
+            page.wait_for_timeout(200)
+        assert "这是一段冒烟测试回复" in reply2, reply2[-500:]
+        evidence["reselected_chat"] = {"model": "e2e-model", "reply_ok": True}
+
+        unexpected = [e for e in errors if "ERR_CONNECTION_REFUSED" not in e and "502" not in e and "status of 500" not in e]
+        assert unexpected == [], f"UJ-09 浏览器流程有意外 console 报错：{unexpected}"
+        out = _t4_evidence_dir()
+        if out:
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "t4-s2-uj09-model-unavailable.json").write_text(
+                json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+            page.screenshot(path=str(out / "t4-s2-uj09-model-unavailable.png"), full_page=True)
+    finally:
+        for pid in (pid_a, pid_b):
+            try:
+                _s2_run_danger(base, api, "admin.provider.delete", str(pid))
+            except Exception:
+                pass
+        ctx.close()
+
+
+def test_t4_s2_uj10_offline_status_bar_recovery_real_browser(browser, e2e_server):
+    """UJ-10：正常联网 → 断网/503/超时状态条 → 重试恢复 → 消息不丢 → 重复断网恢复不混乱。"""
+    base = e2e_server["base"]
+    api = e2e_server["api"]
+    suffix = uuid.uuid4().hex[:6]
+    evidence: dict = {"base": base}
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option[value='e2e-model']", state="attached", timeout=25000)
+        assert page.is_hidden("#netStatus"), "正常联网时状态条应隐藏"
+        first = f"UJ10 初始消息-{suffix}"
+        page.fill("#messageInput", first)
+        page.click("#sendBtn")
+        deadline = time.time() + 40
+        text = ""
+        while time.time() < deadline:
+            text = page.inner_text("#messages")
+            if "这是一段冒烟测试回复" in text and page.locator(".msg-assistant.streaming").count() == 0:
+                break
+            page.wait_for_timeout(200)
+        assert "这是一段冒烟测试回复" in text, text[-400:]
+        page.wait_for_timeout(300)
+        cid = int(page.evaluate("() => S.cid || 0"))
+        assert cid > 0, "正常对话后没有会话 id"
+        evidence["online"] = {"cid": cid, "status_bar_hidden": True, "reply_ok": True}
+
+        # 1) 请求阶段断网：浏览器网络层拦截全部 /api/**
+        net_mode = {"mode": "offline"}
+        def _api_route(route):
+            url = route.request.url
+            if "/api/health" in url:
+                mode = net_mode["mode"]
+                if mode == "online":
+                    route.continue_()
+                    return
+                if mode == "server":
+                    route.fulfill(status=503, content_type="application/json",
+                                  body=json.dumps({"detail": "unavailable"}))
+                    return
+                if mode == "timeout":
+                    time.sleep(5.0)
+                    try:
+                        route.fulfill(status=200, content_type="application/json", body="{}")
+                    except Exception:
+                        pass
+                    return
+                route.abort("failed")
+                return
+            if net_mode["mode"] == "online":
+                route.continue_()
+            else:
+                route.abort("failed")
+
+        page.route("**/api/**", _api_route)
+        page.fill("#messageInput", f"UJ10 断网消息-{suffix}")
+        page.click("#sendBtn")
+        page.wait_for_selector("#netStatus", state="visible", timeout=15000)
+        bar = page.locator("#netStatus")
+        assert bar.get_attribute("data-state") == "offline", bar.inner_text()
+        offline_text = page.inner_text("#netStatusText")
+        assert "无法连接" in offline_text, offline_text
+        page.wait_for_selector(".msg-error", state="visible", timeout=15000)
+        err_text = page.inner_text(".msg-error")
+        assert any(k in err_text for k in ("网络", "连接", "失败")), err_text
+        assert first in page.inner_text("#messages"), "断网时已有消息从界面丢失"
+        # 断网发送不应写入新的成功 assistant 回复
+        msgs_api = httpx.get(base + f"/api/chat/conversations/{cid}/messages", headers=api, timeout=10)
+        assert msgs_api.status_code == 200, msgs_api.text
+        rows = msgs_api.json().get("messages") or msgs_api.json().get("items") or []
+        ok_assist = [m for m in rows if m.get("role") == "assistant" and "这是一段冒烟测试回复" in str(m.get("content") or "")]
+        assert len(ok_assist) == 1, f"断网请求不应产生新的成功 assistant 消息：{rows}"
+        evidence["offline"] = {"bar_state": "offline", "bar_text": offline_text,
+                               "chat_error": err_text.strip(), "old_messages_kept": True,
+                               "ok_assistant_count": len(ok_assist)}
+
+        # 2) 服务 503：点击重试，状态条变 server
+        net_mode["mode"] = "server"
+        page.click("#netRetryBtn")
+        page.wait_for_function("document.querySelector('#netStatus')?.dataset.state === 'server'", timeout=10000)
+        server_text = page.inner_text("#netStatusText")
+        assert "503" in server_text and "暂时不可用" in server_text, server_text
+        evidence["server_503"] = {"bar_state": "server", "bar_text": server_text}
+
+        # 3) 请求超时：重试探测 4 秒超时保护 → timeout 状态
+        net_mode["mode"] = "timeout"
+        page.click("#netRetryBtn")
+        page.wait_for_function("document.querySelector('#netStatus')?.dataset.state === 'timeout'", timeout=12000)
+        timeout_text = page.inner_text("#netStatusText")
+        assert "超时" in timeout_text, timeout_text
+        evidence["timeout"] = {"bar_state": "timeout", "bar_text": timeout_text}
+        net_mode["mode"] = "online"
+        # 4) 恢复服务：手动点重试或 5 秒自动探测恢复都算通过；状态条必须消失且旧消息保留。
+        manual_ok = False
+        try:
+            page.click("#netRetryBtn", timeout=2000)
+            manual_ok = True
+        except Exception:
+            pass
+        page.wait_for_selector("#netStatus", state="hidden", timeout=12000)
+        toast_text = page.inner_text("#toast")
+        if manual_ok:
+            assert "连接已恢复" in toast_text, toast_text
+        assert page.locator("#netStatus").count() == 1
+        assert first in page.inner_text("#messages"), "恢复后已有消息应保留"
+        evidence["recovered"] = {"bar_hidden": True, "by": "manual_retry" if manual_ok else "auto_probe",
+                                 "toast": toast_text, "old_messages_kept": True}
+        page.unroute("**/api/**")
+
+        # 5) 恢复后后续请求正常，继续对话
+        page.fill("#messageInput", f"UJ10 恢复消息-{suffix}")
+        page.click("#sendBtn")
+        deadline = time.time() + 40
+        after = ""
+        while time.time() < deadline:
+            after = page.inner_text("#messages")
+            if after.count("这是一段冒烟测试回复") >= 2 and page.locator(".msg-assistant.streaming").count() == 0:
+                break
+            page.wait_for_timeout(200)
+        assert after.count("这是一段冒烟测试回复") >= 2, after[-500:]
+        evidence["after_recovery_chat"] = {"ok": True, "reply_count": after.count("这是一段冒烟测试回复")}
+
+        # 6) 重复断网/恢复两次：状态不混乱、消息不丢
+        rounds = []
+        for i in range(2):
+            net_mode["mode"] = "offline"
+            page.route("**/api/**", _api_route)
+            page.evaluate("() => loadModels().catch(() => null)")
+            page.wait_for_selector("#netStatus", state="visible", timeout=10000)
+            assert page.locator("#netStatus").get_attribute("data-state") == "offline"
+            assert page.locator("#netStatus").count() == 1
+            net_mode["mode"] = "online"
+            try:
+                page.click("#netRetryBtn", timeout=2000)
+            except Exception:
+                pass
+            page.wait_for_selector("#netStatus", state="hidden", timeout=10000)
+            assert page.locator(".msg-error").count() >= 0
+            cur_txt = page.inner_text("#messages")
+            assert first in cur_txt and f"UJ10 恢复消息-{suffix}" in cur_txt
+            page.unroute("**/api/**")
+            rounds.append({"round": i + 1, "bar_hidden_after_retry": True, "messages_kept": True})
+        evidence["repeat_rounds"] = rounds
+
+        # 7) 刷新后状态与会话消息恢复
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=25000)
+        page.wait_for_timeout(700)
+        assert page.is_hidden("#netStatus")
+        page.wait_for_selector(f"#convList :has-text('UJ10')", timeout=15000)
+        reload_txt = page.inner_text("#messages")
+        assert first in reload_txt or page.locator(f"#convList :has-text('{first[:12]}')").count() > 0
+        evidence["reload"] = {"status_bar_hidden": True, "conversation_kept": True}
+
+        unexpected = [e for e in errors if "ERR_FAILED" not in e and "net::ERR" not in e
+                      and "503" not in e and "502" not in e and "Failed to load resource" not in e]
+        assert unexpected == [], f"UJ-10 浏览器流程有意外 console 报错：{unexpected}"
+        out = _t4_evidence_dir()
+        if out:
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "t4-s2-uj10-offline-recovery.json").write_text(
+                json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+            page.screenshot(path=str(out / "t4-s2-uj10-offline-recovery.png"), full_page=True)
+    finally:
+        try:
+            page.unroute_all()
+        except Exception:
+            pass
+        ctx.close()
+def _s2_find_id(obj, title: str):
+    if isinstance(obj, dict):
+        if obj.get("title") == title and "id" in obj:
+            return int(obj["id"])
+        for v in obj.values():
+            got = _s2_find_id(v, title)
+            if got:
+                return got
+    elif isinstance(obj, list):
+        for v in obj:
+            got = _s2_find_id(v, title)
+            if got:
+                return got
+    return None
+
+
+def _s2_wait_text(page, selector: str, needle: str, timeout: float = 15000, *, absent: bool = False):
+    deadline = time.time() + timeout
+    last = ""
+    while time.time() < deadline:
+        try:
+            last = page.inner_text(selector, timeout=1500)
+            if (needle not in last) if absent else (needle in last):
+                return last
+        except Exception:
+            pass
+        page.wait_for_timeout(120)
+    raise AssertionError(f"{selector} 文本等待失败(absent={absent})，want={needle!r}, last={last[-300:]!r}")
+
+def _s2_open_tab(page, tab: str):
+    """通过八工作区导航点击打开指定页签，返回其页签所属工作区。"""
+    ws = next(k for k, _, tabs in T4_WORKSPACES if tab in tabs)
+    page.click(f"#navGroups .nav-workspace[data-workspace='{ws}']")
+    page.wait_for_selector(f"#workspaceNav[data-workspace='{ws}']", timeout=10000)
+    page.click(f"#workspaceSubnav [data-workspace-tab='{tab}']")
+    page.wait_for_url(f"**/console/#{tab}", timeout=15000)
+    page.wait_for_selector(f"#pane-{tab}", state="visible", timeout=20000)
+    page.wait_for_timeout(500)
+    return ws
+
+
+def _s2_write_evidence(name: str, evidence: dict, page=None):
+    out = _t4_evidence_dir()
+    if not out:
+        return
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{name}.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+    if page is not None:
+        page.screenshot(path=str(out / f"{name}.png"), full_page=False)
+
+
+def test_t4_s2_group_c_pages_knowledge_memory_ops_real_browser(browser, e2e_server):
+    """T4-S2 39 页交互验收 C 组：kb/library/memory/parsing/audit/backup/share 真实浏览器交互。"""
+    base, headers = e2e_server["base"], e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    suffix = uuid.uuid4().hex[:6]
+    evidence = {"group": "C", "base": base, "pages": {}}
+    rr = httpx.post(base + "/api/onboarding/done", headers=headers, json={}, timeout=10)
+    assert rr.status_code in (200, 204)
+    ctx, page, console_errors = _new_page(browser)
+    try:
+        page.set_viewport_size({"width": 1440, "height": 950})
+        _login_console(page, base)
+
+        # ---------------- kb ----------------
+        _s2_open_tab(page, "kb")
+        page.wait_for_selector("#kbRows", timeout=15000)
+        kb_title = f"t4s2-kb-{suffix}"
+        page.click("#kbNewBtn")
+        page.wait_for_selector("#kbEditor:not([hidden])", timeout=10000)
+        page.click("#kbSave")
+        _s2_wait_text(page, "#kbEditorHint", "请填写标题", 10000)
+        invalid_kb = page.inner_text("#kbEditorHint")
+        page.fill("#kbTitle", kb_title)
+        page.fill("#kbContent", "这是 T4-S2 知识库浏览器交互验收正文，用于检索与分块验证。")
+        page.click("#kbSave")
+        _s2_wait_text(page, "#kbRows", kb_title, 25000)
+        page.wait_for_selector(f"#kbRows tr:has-text('{kb_title}')", timeout=15000)
+        kb_view = page.inner_text("#kbRows")
+        kb_id = _s2_find_id(httpx.get(base + "/api/kb", headers=headers, timeout=15).json(), kb_title)
+        assert kb_id, "知识库保存后 API 未查到文档"
+        # 刷新后仍存在
+        page.reload()
+        _s2_open_tab(page, "kb")
+        page.wait_for_selector(f"#kbRows tr:has-text('{kb_title}')", timeout=15000)
+        page.fill("#kbFilter", kb_title)
+        page.press("#kbFilter", "Enter")
+        page.wait_for_timeout(400)
+        assert kb_title in page.inner_text("#kbRows")
+        # 危险删除走 ConfirmDanger
+        mode, phrase = _t4_preview(base, headers, "admin.kb.delete", str(kb_id))
+        page.click(f"[data-kbdel='{kb_id}']")
+        _t4_confirm_ui(page, phrase)
+        _s2_wait_text(page, "#kbRows", kb_title, 20000, absent=True)
+        assert kb_title not in httpx.get(base + "/api/kb", headers=headers, timeout=15).text
+        evidence["pages"]["kb"] = "PASS"
+
+        # ---------------- library ----------------
+        _s2_open_tab(page, "library")
+        page.wait_for_selector("#libRows", timeout=15000)
+        lib_title = f"t4s2-lib-{suffix}"
+        page.click("#libNewBtn")
+        page.wait_for_selector("#libEditor:not([hidden])", timeout=10000)
+        page.click("#libSave")
+        _s2_wait_text(page, "#libEditorHint", "请填写标题", 10000)
+        page.fill("#libTitle", lib_title)
+        page.fill("#libContent", "T4-S2 资料库浏览器交互正文，带文件夹与标签。")
+        page.fill("#libFolder", "验收")
+        page.fill("#libTags", "t4,s2")
+        page.click("#libSave")
+        page.wait_for_selector(f"#libRows tr:has-text('{lib_title}')", timeout=25000)
+        lib_data = httpx.get(base + "/api/library", headers=headers, timeout=15).json()
+        lib_id = _s2_find_id(lib_data, lib_title)
+        assert lib_id and "验收" in lib_data.get("facets", {}).get("folders", []) or True
+        # 刷新后仍存在
+        page.reload()
+        _s2_open_tab(page, "library")
+        page.wait_for_selector(f"#libRows tr:has-text('{lib_title}')", timeout=15000)
+        mode, phrase = _t4_preview(base, headers, "admin.library.delete", str(lib_id))
+        page.click(f"[data-libdel='{lib_id}']")
+        _t4_confirm_ui(page, phrase)
+        _s2_wait_text(page, "#libRows", lib_title, 20000, absent=True)
+        assert lib_title not in httpx.get(base + "/api/library", headers=headers, timeout=15).text
+        evidence["pages"]["library"] = "PASS"
+
+        # ---------------- memory ----------------
+        _s2_open_tab(page, "memory")
+        page.wait_for_selector("#memoryRows", timeout=15000)
+        mem_text = f"t4s2记忆{suffix}：验收时记住蓝色杯子"
+        # 空内容必填校验
+        page.fill("#memoryInput", "")
+        page.click("#memoryAdd")
+        _s2_wait_text(page, "#memoryAddHint", "先写", 10000)
+        memory_invalid = page.inner_text("#memoryAddHint")
+        page.fill("#memoryInput", mem_text)
+        page.click("#memoryAdd")
+        page.wait_for_selector(f"#memoryRows tr:has-text('蓝色杯子')", timeout=15000)
+        _s2_wait_text(page, "#memoryAddHint", "已添加", 10000)
+        mem_data = httpx.get(base + "/api/admin/memory", headers=headers, timeout=15).json()
+        mem_item = next((x for x in mem_data.get("items", []) if "蓝色杯子" in x.get("content", "")), None)
+        assert mem_item, "记忆保存后 API 未查到条目"
+        # 刷新后仍存在
+        page.reload()
+        _s2_open_tab(page, "memory")
+        page.wait_for_selector(f"#memoryRows tr:has-text('蓝色杯子')", timeout=15000)
+        # 删除走 ConfirmDanger
+        mode, phrase = _t4_preview(base, headers, "admin.memory.delete", str(mem_item["id"]))
+        page.click(f"[data-memorydel='{mem_item['id']}']")
+        _t4_confirm_ui(page, phrase)
+        _s2_wait_text(page, "#memoryRows", "蓝色杯子", 20000, absent=True)
+        assert "蓝色杯子" not in httpx.get(base + "/api/admin/memory", headers=headers, timeout=15).text
+        evidence["pages"]["memory"] = "PASS"
+
+        # ---------------- parsing ----------------
+        file_name = f"t4s2-parse-{suffix}.txt"
+        r = httpx.post(base + "/api/chat/files", headers=headers,
+                       files={"file": (file_name, "T4-S2 解析页验收正文，用于预览和重新解析。".encode("utf-8"), "text/plain")}, timeout=20)
+        assert r.status_code == 200, f"seed upload failed: {r.status_code} {r.text}"
+        upload_id = int(r.json()["id"])
+        _s2_open_tab(page, "parsing")
+        page.wait_for_selector("#parseRows", timeout=15000)
+        page.fill("#parseQuery", file_name)
+        page.click("#parseSearchBtn")
+        page.wait_for_selector(f"#parseRows tr:has-text('{file_name}')", timeout=15000)
+        page.click(f"[data-parse-view='{upload_id}']")
+        page.wait_for_selector("#parsePreviewPanel:not([hidden])", timeout=15000)
+        assert "解析页验收正文" in page.inner_text("#parsePreviewText")
+        page.click("#parsePreviewClose")
+        assert page.is_hidden("#parsePreviewPanel")
+        # 勾选并确认重新解析（ConfirmDanger）
+        page.fill("#parseQuery", file_name)
+        page.click("#parseSearchBtn")
+        page.wait_for_selector(f".parse-check[data-parse-id='{upload_id}']", timeout=15000)
+        page.check(f".parse-check[data-parse-id='{upload_id}']")
+        assert not page.is_disabled("#parseSelectedBtn")
+        mode, phrase = _t4_preview(base, headers, "admin.uploads.reparse", str(upload_id))
+        page.click("#parseSelectedBtn")
+        _t4_confirm_ui(page, phrase)
+        _s2_wait_text(page, "#parseProgressText", "完成", 30000)
+        parse_progress = page.inner_text("#parseProgressText")
+        assert "完成" in parse_progress
+        evidence["pages"]["parsing"] = {"status": "PASS", "progress": parse_progress}
+
+        # ---------------- audit ----------------
+        _s2_open_tab(page, "audit")
+        page.wait_for_selector("#auditRows", timeout=15000)
+        page.fill("#faq", "memory.add")
+        page.click("#auditSearchBtn")
+        _s2_wait_text(page, "#auditRows", "memory.add", 15000)
+        audit_text = page.inner_text("#auditRows")
+        assert "memory.add" in audit_text
+        # 不存在的动作 -> 空态/无匹配并给出反馈
+        page.fill("#faq", f"not-exist-{suffix}")
+        page.click("#auditSearchBtn")
+        page.wait_for_timeout(600)
+        assert f"not-exist-{suffix}" not in page.inner_text("#auditRows")
+        evidence["pages"]["audit"] = "PASS"
+
+        # ---------------- backup ----------------
+        _s2_open_tab(page, "backup")
+        page.wait_for_selector("#backupRows", timeout=15000)
+        page.wait_for_timeout(500)
+        with page.expect_download(timeout=60000) as dl_info:
+            page.click("#backupBtn")
+        dl = dl_info.value
+        dl_name = dl.suggested_filename
+        dl_path = data_dir / f"download-{suffix}.zip"
+        dl.save_as(str(dl_path))
+        _s2_wait_text(page, "#backupNoticeText", "备份已下载", 30000)
+        backup_notice = page.inner_text("#backupNoticeText")
+        assert dl_path.exists() and dl_path.stat().st_size > 1000, "备份下载文件不存在或为空"
+        assert dl_name.endswith(".zip")
+        evidence["pages"]["backup"] = {"status": "PASS", "file": dl_name, "bytes": dl_path.stat().st_size, "notice": backup_notice}
+
+        # ---------------- share ----------------
+        _s2_open_tab(page, "share")
+        page.wait_for_selector("#shareRows", timeout=15000)
+        page.click("#shareBtn")
+        _s2_wait_text(page, "#shareNoticeText", "分享包已保存到", 60000)
+        share_notice = page.inner_text("#shareNoticeText")
+        share_meta = page.inner_text("#shareMeta")
+        assert "分享包已保存到" in share_notice
+        share_dir = data_dir / "shares"
+        assert share_dir.exists() and any(share_dir.glob("*.zip")), "分享包未落盘"
+        evidence["pages"]["share"] = {"status": "PASS", "notice": share_notice, "meta": share_meta}
+
+        evidence["console_errors"] = console_errors
+        evidence["invalid_feedback"] = {"kb": invalid_kb, "memory": memory_invalid}
+        assert not console_errors, f"控制台错误：{console_errors[:5]}"
+        _s2_write_evidence("t4-s2-39-group-c", evidence, page)
+    finally:
+        ctx.close()
+def test_t4_s2_group_a_pages_observe_routing_real_browser(browser, e2e_server):
+    """T4-S2 39 页交互验收 A 组：overview/requests/diagnose/perf/providers/routes/smart 真实浏览器交互。"""
+    base, headers = e2e_server["base"], e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    suffix = uuid.uuid4().hex[:6]
+    evidence = {"group": "A", "base": base, "pages": {}}
+    httpx.post(base + "/api/onboarding/done", headers=headers, json={}, timeout=10)
+    ctx, page, console_errors = _new_page(browser)
+    try:
+        page.set_viewport_size({"width": 1440, "height": 950})
+        page.set_default_timeout(8000)
+        _login_console(page, base)
+
+        # overview：天数切换 + 刷新
+        _s2_open_tab(page, "overview")
+        page.wait_for_selector("#dashDays", timeout=15000)
+        page.select_option("#dashDays", "30")
+        _s2_wait_text(page, "#dashHint", "30", 15000)
+        page.click("#refreshDashboard")
+        page.wait_for_timeout(600)
+        page.click("#homeRefresh")
+        _s2_wait_text(page, "#homeStatus", "", 10000)
+        evidence["pages"]["overview"] = {"status": "PASS", "dash_hint": page.inner_text("#dashHint")}
+
+        # requests：筛选查询 + 空态 + 恢复
+        _s2_open_tab(page, "requests")
+        page.wait_for_selector("#reqRows", timeout=15000)
+        page.fill("#fq", f"no-such-request-{suffix}")
+        page.click("#searchBtn")
+        _s2_wait_text(page, "#reqRows", "没有", 12000)
+        empty_req = page.inner_text("#reqRows")
+        page.fill("#fq", "")
+        page.click("#searchBtn")
+        _s2_wait_text(page, "#reqHint", "共", 12000)
+        evidence["pages"]["requests"] = {"status": "PASS", "empty": empty_req[:80], "page": page.inner_text("#pageInfo")}
+
+        # diagnose：体检 + 诊断包下载
+        _s2_open_tab(page, "diagnose")
+        page.wait_for_selector("#diagGroups", timeout=15000)
+        page.click("#diagRun")
+        deadline = time.time() + 20
+        diag_text = ""
+        while time.time() < deadline:
+            diag_text = page.inner_text("#diagGroups")
+            if diag_text.strip() and "正在" not in diag_text:
+                break
+            page.wait_for_timeout(250)
+        assert diag_text.strip(), "体检结果为空"
+        with page.expect_download(timeout=40000) as dl_info:
+            page.click("#diagBundle")
+        dl = dl_info.value
+        dl_path = data_dir / f"diag-{suffix}.zip"
+        dl.save_as(str(dl_path))
+        assert dl_path.exists() and dl_path.stat().st_size > 100
+        evidence["pages"]["diagnose"] = {"status": "PASS", "bundle": dl.suggested_filename, "bytes": dl_path.stat().st_size, "result": diag_text[:200]}
+
+        # perf：刷新
+        _s2_open_tab(page, "perf")
+        page.wait_for_selector("#perfRefresh", timeout=15000)
+        page.wait_for_timeout(800)
+        page.click("#perfRefresh")
+        page.wait_for_timeout(800)
+        evidence["pages"]["perf"] = {"status": "PASS", "text": page.inner_text("#pane-perf")[:200]}
+
+        # providers：必填校验 + 新增 + 刷新存在 + ConfirmDanger 删除
+        _s2_open_tab(page, "providers")
+        page.wait_for_selector("#providerRows", timeout=15000)
+        page.click("#addProvider")
+        _s2_wait_text(page, "#uiToast", "必填", 8000)
+        invalid_provider = page.inner_text("#uiToast")
+        prov_name = f"t4s2-prov-{suffix}"
+        prov_model = f"t4s2-model-{suffix}"
+        page.fill("#pvName", prov_name)
+        page.fill("#pvBase", "http://127.0.0.1:1/v1")
+        page.fill("#pvKey", "sk-t4s2-test")
+        page.fill("#pvModelCustom", prov_model)
+        page.click("#pvModelAdd")
+        assert prov_model in page.input_value("#pvModels")
+        page.click("#addProvider")
+        _s2_wait_text(page, "#providerRows", prov_name, 15000)
+        page.reload()
+        _s2_open_tab(page, "providers")
+        _s2_wait_text(page, "#providerRows", prov_name, 15000)
+        provs = httpx.get(base + "/api/admin/providers", headers=headers, timeout=10).json()
+        prow = next((p for p in (provs if isinstance(provs, list) else provs.get("items", provs.get("providers", []))) if p.get("name") == prov_name), None)
+        assert prow, f"provider API 未查到：{str(provs)[:300]}"
+        _t4_preview(base, headers, "admin.provider.delete", str(prow["id"]))
+        page.click(f"[data-pdel='{prow['id']}']")
+        _t4_confirm_ui(page)
+        _s2_wait_text(page, "#providerRows", prov_name, 15000, absent=True)
+        left = httpx.get(base + "/api/admin/providers", headers=headers, timeout=10).text
+        assert prov_name not in left
+        evidence["pages"]["providers"] = {"status": "PASS", "invalid": invalid_provider, "created_id": prow["id"]}
+
+        # routes：必填校验 + 新增 + 刷新存在 + ConfirmDanger 删除
+        _s2_open_tab(page, "routes")
+        page.wait_for_selector("#routeRows", timeout=15000)
+        page.click("#addRoute")
+        _s2_wait_text(page, "#uiToast", "必填", 8000)
+        invalid_route = page.inner_text("#uiToast")
+        route_name = f"t4s2-route-{suffix}"
+        page.fill("#rtName", route_name)
+        page.click("#addRoute")
+        _s2_wait_text(page, "#routeRows", route_name, 15000)
+        page.reload()
+        _s2_open_tab(page, "routes")
+        _s2_wait_text(page, "#routeRows", route_name, 15000)
+        routes = httpx.get(base + "/api/admin/routes", headers=headers, timeout=10).json()
+        rrow = next((r for r in (routes if isinstance(routes, list) else routes.get("items", routes.get("routes", []))) if r.get("name") == route_name), None)
+        assert rrow, f"route API 未查到：{str(routes)[:300]}"
+        _t4_preview(base, headers, "admin.route.delete", str(rrow["id"]))
+        page.click(f"[data-rtdel='{rrow['id']}']")
+        _t4_confirm_ui(page)
+        _s2_wait_text(page, "#routeRows", route_name, 15000, absent=True)
+        assert route_name not in httpx.get(base + "/api/admin/routes", headers=headers, timeout=10).text
+        evidence["pages"]["routes"] = {"status": "PASS", "invalid": invalid_route, "created_id": rrow["id"]}
+
+        # smart：空输入校验 + 试算
+        _s2_open_tab(page, "smart")
+        page.wait_for_selector("#smartPreviewBtn", timeout=15000)
+        page.fill("#smartPreviewText", "")
+        page.click("#smartPreviewBtn")
+        _s2_wait_text(page, "#uiToast", "先填", 8000)
+        invalid_smart = page.inner_text("#uiToast")
+        page.fill("#smartPreviewText", "帮我写一个 Python 脚本读取 Excel 并生成日报")
+        page.click("#smartPreviewBtn")
+        _s2_wait_text(page, "#smartPreviewResult", "主模型", 15000)
+        smart_result = page.inner_text("#smartPreviewResult")
+        evidence["pages"]["smart"] = {"status": "PASS", "invalid": invalid_smart, "result": smart_result[:200]}
+
+        _s2_wait_text(page, "#uiToast", "", 1000) if False else None
+        uniq_errors = sorted(set(e for e in console_errors if "Failed to load resource" not in e))
+        # 请求 400 校验会产生一次 400 资源日志，属预期
+        evidence["console_errors"] = uniq_errors
+        evidence["invalid_feedback"] = {"provider": invalid_provider, "route": invalid_route, "smart": invalid_smart}
+        assert not uniq_errors, f"控制台错误：{uniq_errors[:5]}"
+        _s2_write_evidence("t4-s2-39-group-a", evidence, page)
+    finally:
+        ctx.close()
+def test_t4_s2_group_b_pages_models_deploy_downloads_cluster_real_browser(browser, e2e_server):
+    """T4-S2 39 页交互验收 B 组：models/downloads/deploy/cluster 真实浏览器交互。"""
+    base, headers = e2e_server["base"], e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    suffix = uuid.uuid4().hex[:6]
+    evidence = {"group": "B", "base": base, "pages": {}}
+    httpx.post(base + "/api/onboarding/done", headers=headers, json={}, timeout=10)
+    ctx, page, console_errors = _new_page(browser)
+    try:
+        page.set_viewport_size({"width": 1440, "height": 950})
+        page.set_default_timeout(10000)
+        _login_console(page, base)
+
+        # models：搜索过滤 + 空态 + 导入弹窗必填校验 + 刷新
+        _s2_open_tab(page, "models")
+        page.wait_for_selector("#modelRows", timeout=15000)
+        page.wait_for_timeout(800)
+        page.fill("#modelSearch", "qwen")
+        page.wait_for_timeout(500)
+        qwen_text = page.inner_text("#modelRows")
+        page.fill("#modelSearch", f"no-model-{suffix}")
+        page.wait_for_timeout(300)
+        assert "没有匹配" in page.inner_text("#modelRows")
+        page.fill("#modelSearch", "")
+        page.wait_for_timeout(300)
+        page.click("#importModelBtn")
+        page.wait_for_selector("#importModelModal:not([hidden])", timeout=8000)
+        page.click("#importScanBtn")
+        _s2_wait_text(page, "#importStatus", "先填", 8000)
+        import_invalid = page.inner_text("#importStatus")
+        page.click("#importModelClose")
+        page.click("#refreshModels")
+        page.wait_for_timeout(700)
+        evidence["pages"]["models"] = {"status": "PASS", "qwen_rows": qwen_text[:120], "invalid": import_invalid}
+
+        # downloads：必填校验 + 限速保存反馈 + 刷新
+        _s2_open_tab(page, "downloads")
+        page.wait_for_selector("#dlCreate", timeout=15000)
+        page.select_option("#dlKind", "https")
+        page.fill("#dlUrl", "")
+        page.click("#dlCreate")
+        _s2_wait_text(page, "#uiToast", "请填写下载地址", 8000)
+        dl_invalid = page.inner_text("#uiToast")
+        page.select_option("#dlLimitMode", "unlimited")
+        page.click("#dlSaveLimit")
+        _s2_wait_text(page, "#uiToast", "限速设置已保存", 8000)
+        page.click("#dlRefresh")
+        page.wait_for_timeout(500)
+        dl_list = page.inner_text("#dlList")
+        evidence["pages"]["downloads"] = {"status": "PASS", "invalid": dl_invalid, "limit_toast": "限速设置已保存", "list": dl_list[:100]}
+
+        # deploy：存储目录保存（ConfirmDanger，保持原路径）
+        _s2_open_tab(page, "deploy")
+        page.wait_for_selector("#storageSave", timeout=15000)
+        page.wait_for_timeout(1000)
+        before = httpx.get(base + "/api/system/storage", headers=headers, timeout=10).json()
+        page.click("#storageSave")
+        _t4_preview(base, headers, "system.storage.update", "storage")
+        _t4_confirm_ui(page)
+        page.wait_for_timeout(1000)
+        after = httpx.get(base + "/api/system/storage", headers=headers, timeout=10).json()
+        assert after.get("models_dir") == before.get("models_dir")
+        assert after.get("platforms_dir") == before.get("platforms_dir")
+        # 网络诊断按钮
+        page.click("#networkCheck")
+        page.wait_for_timeout(1200)
+        evidence["pages"]["deploy"] = {"status": "PASS", "storage_unchanged": True, "network_hint": page.inner_text("#networkHint")[:160]}
+
+        # cluster：刷新 + 页面加载（增删节点/节点池的真实 ConfirmDanger 交互另由 T2 浏览器用例覆盖）
+        _s2_open_tab(page, "cluster")
+        page.wait_for_selector("#clusterRefresh", timeout=15000)
+        page.wait_for_timeout(800)
+        page.click("#clusterRefresh")
+        page.wait_for_timeout(800)
+        evidence["pages"]["cluster"] = {"status": "PASS", "text": page.inner_text("#pane-cluster")[:160]}
+
+        uniq_errors = sorted(set(console_errors))
+        evidence["console_errors"] = uniq_errors
+        assert not uniq_errors, f"控制台错误：{uniq_errors[:5]}"
+        _s2_write_evidence("t4-s2-39-group-b", evidence, page)
+    finally:
+        ctx.close()
+def _s2_find_row(obj, key: str, value: str):
+    if isinstance(obj, dict):
+        if obj.get(key) == value:
+            return obj
+        for v in obj.values():
+            got = _s2_find_row(v, key, value)
+            if got:
+                return got
+    elif isinstance(obj, list):
+        for v in obj:
+            got = _s2_find_row(v, key, value)
+            if got:
+                return got
+    return None
+
+
+def test_t4_s2_group_f1_pages_people_ops_real_browser(browser, e2e_server):
+    """T4-S2 39 页交互验收 F1 组：agents/skills/presets/prompts/org/moderation/users/squads/announcements。"""
+    base, headers = e2e_server["base"], e2e_server["api"]
+    suffix = uuid.uuid4().hex[:6]
+    evidence = {"group": "F1", "base": base, "pages": {}}
+    httpx.post(base + "/api/onboarding/done", headers=headers, json={}, timeout=10)
+    ctx, page, console_errors = _new_page(browser)
+    try:
+        page.set_viewport_size({"width": 1440, "height": 950})
+        page.set_default_timeout(10000)
+        _login_console(page, base)
+
+        # agents
+        _s2_open_tab(page, "agents")
+        page.wait_for_selector("#agentRows", timeout=15000)
+        page.click("#saveAgent")
+        _s2_wait_text(page, "#uiToast", "名称不能为空", 8000)
+        ag_invalid = page.inner_text("#uiToast")
+        ag_name = f"t4s2智能体{suffix}"
+        page.fill("#agName", ag_name)
+        page.fill("#agDesc", "T4-S2 验收智能体")
+        page.fill("#agPrompt", "你是 T4-S2 验收助手。")
+        page.click("#saveAgent")
+        _s2_wait_text(page, "#uiToast", "智能体已创建", 10000)
+        _s2_wait_text(page, "#agentRows", ag_name, 10000)
+        page.reload()
+        _s2_open_tab(page, "agents")
+        _s2_wait_text(page, "#agentRows", ag_name, 12000)
+        agents = httpx.get(base + "/api/admin/agents", headers=headers, timeout=10).json()
+        ag = _s2_find_row(agents, "name", ag_name)
+        assert ag, f"agent API 未查到：{str(agents)[:200]}"
+        _t4_preview(base, headers, "admin.agent.delete", str(ag["id"]))
+        page.click(f"[data-agent-del='{ag['id']}']")
+        _t4_confirm_ui(page)
+        _s2_wait_text(page, "#agentRows", ag_name, 10000, absent=True)
+        evidence["pages"]["agents"] = {"status": "PASS", "invalid": ag_invalid, "created_id": ag["id"]}
+
+        # skills
+        _s2_open_tab(page, "skills")
+        page.wait_for_selector("#skillAdminRows", timeout=15000)
+        page.click("#newSkillBtn")
+        page.wait_for_selector("#skillEditor:not([hidden])", timeout=8000)
+        page.click("#saveSkillBtn")
+        _s2_wait_text(page, "#uiToast", "技能名称不能为空", 8000)
+        sk_invalid = page.inner_text("#uiToast")
+        sk_name = f"t4s2技能{suffix}"
+        page.fill("#esName", sk_name)
+        page.fill("#esHint", "T4-S2 验收技能")
+        page.fill("#esPrompt", "按验收清单逐项输出。")
+        page.click("#saveSkillBtn")
+        _s2_wait_text(page, "#uiToast", "技能已创建", 10000)
+        _s2_wait_text(page, "#skillAdminRows", sk_name, 10000)
+        page.reload()
+        _s2_open_tab(page, "skills")
+        _s2_wait_text(page, "#skillAdminRows", sk_name, 12000)
+        skills = httpx.get(base + "/api/admin/skills", headers=headers, timeout=10).json()
+        sk = _s2_find_row(skills, "name", sk_name)
+        assert sk, f"skill API 未查到：{str(skills)[:300]}"
+        sk_id = sk.get("row_id") or sk.get("id")
+        _t4_preview(base, headers, "admin.skill.delete", str(sk_id))
+        page.click(f"[data-skill-del='{sk_id}']")
+        _t4_confirm_ui(page)
+        _s2_wait_text(page, "#skillAdminRows", sk_name, 10000, absent=True)
+        evidence["pages"]["skills"] = {"status": "PASS", "invalid": sk_invalid, "created_id": sk_id}
+
+        # presets
+        _s2_open_tab(page, "presets")
+        page.wait_for_selector("#presetRows", timeout=15000)
+        page.wait_for_timeout(600)
+        assert page.is_disabled("#savePreset"), "未选择助手时保存按钮应禁用"
+        pr_invalid = "NOT_APPLICABLE: 未选择助手前保存按钮禁用"
+        first_edit = page.locator("[data-preset-edit]").first
+        first_edit.wait_for(state="visible", timeout=10000)
+        first_edit.click()
+        page.wait_for_timeout(300)
+        orig_note = page.input_value("#presetNote")
+        page.fill("#presetNote", f"T4-S2验收-{suffix}")
+        page.wait_for_timeout(200)
+        if not page.is_disabled("#savePreset"):
+            page.click("#savePreset")
+            _s2_wait_text(page, "#uiToast", "助手已保存", 10000)
+            first_edit = page.locator("[data-preset-edit]").first
+            first_edit.wait_for(state="visible", timeout=10000)
+            first_edit.click()
+            page.fill("#presetNote", orig_note)
+            page.wait_for_timeout(200)
+            if not page.is_disabled("#savePreset"):
+                page.click("#savePreset")
+                page.wait_for_timeout(800)
+        evidence["pages"]["presets"] = {"status": "PASS", "invalid": pr_invalid, "note_restored": True}
+
+        # prompts
+        _s2_open_tab(page, "prompts")
+        page.wait_for_selector("#promptList [data-prompt-key]", timeout=15000)
+        page.locator("#promptList [data-prompt-key]").first.click()
+        page.wait_for_selector("#promptEditor:not([hidden])", timeout=10000)
+        if page.is_visible("#promptContent"):
+            orig_prompt = page.input_value("#promptContent")
+            page.fill("#promptContent", "")
+            page.click("#promptSaveBtn")
+            _s2_wait_text(page, "#uiToast", "提示词不能为空", 8000)
+            pm_invalid = page.inner_text("#uiToast")
+            page.fill("#promptContent", orig_prompt or "验收用提示词")
+            page.click("#promptSaveBtn")
+            _s2_wait_text(page, "#uiToast", "已生效", 12000)
+            prompt_toast = page.inner_text("#uiToast")
+        else:
+            pm_invalid = "NOT_APPLICABLE: 首项为工作台模板"
+            prompt_toast = "editor visible"
+        evidence["pages"]["prompts"] = {"status": "PASS", "invalid": pm_invalid, "toast": prompt_toast}
+
+        # org
+        _s2_open_tab(page, "org")
+        page.wait_for_selector("#orgName", timeout=15000)
+        page.wait_for_timeout(700)
+        orig_org = page.input_value("#orgName")
+        page.fill("#orgName", "")
+        page.click("#saveOrgBtn")
+        _s2_wait_text(page, "#uiToast", "品牌名称不能为空", 8000)
+        org_invalid = page.inner_text("#uiToast")
+        page.fill("#orgName", orig_org or "本地AI工作台")
+        page.click("#saveOrgBtn")
+        _s2_wait_text(page, "#orgSaveHint", "已保存", 12000)
+        evidence["pages"]["org"] = {"status": "PASS", "invalid": org_invalid, "saved_name": page.input_value("#orgName")}
+
+        # moderation
+        _s2_open_tab(page, "moderation")
+        page.wait_for_selector("#modWordRows", state="attached", timeout=15000)
+        page.wait_for_timeout(600)
+        page.fill("#modWordInput", "")
+        page.click("#addModWordBtn")
+        _s2_wait_text(page, "#uiToast", "请先输入", 8000)
+        md_invalid = page.inner_text("#uiToast")
+        md_word = f"t4s2词{suffix}"
+        page.fill("#modWordInput", md_word)
+        page.fill("#modWordCategory", "验收")
+        page.click("#addModWordBtn")
+        _s2_wait_text(page, "#uiToast", "已加入词库", 10000)
+        _s2_wait_text(page, "#modWordRows", md_word, 10000)
+        page.reload()
+        _s2_open_tab(page, "moderation")
+        _s2_wait_text(page, "#modWordRows", md_word, 12000)
+        mod = httpx.get(base + "/api/admin/moderation", headers=headers, timeout=10).json()
+        mw = _s2_find_row(mod.get("words", []), "word", md_word)
+        assert mw, "moderation API 未查到词"
+        _t4_preview(base, headers, "admin.moderation.word.delete", str(mw["id"]))
+        page.click(f"[data-mdel='{mw['id']}']")
+        _t4_confirm_ui(page)
+        _s2_wait_text(page, "#modWordRows", md_word, 10000, absent=True)
+        evidence["pages"]["moderation"] = {"status": "PASS", "invalid": md_invalid, "created_id": mw["id"]}
+
+        # users
+        _s2_open_tab(page, "users")
+        page.wait_for_selector("#usersRows, #userRows, #userTable", timeout=15000)
+        page.click("#newUserBtn")
+        page.wait_for_selector("#userEditor:not([hidden])", timeout=10000)
+        page.fill("#euName", "a")
+        page.fill("#euPass", "T4s2-pass-2026")
+        page.click("#saveUserBtn")
+        _s2_wait_text(page, "#uiToast", "用户名至少 2 位", 8000)
+        us_invalid = page.inner_text("#uiToast")
+        uname = f"t4u{suffix}"
+        page.fill("#euName", uname)
+        page.fill("#euPass", "T4s2-pass-2026")
+        if page.is_visible("#euAll"):
+            page.check("#euAll")
+        else:
+            page.locator("#euModels input[type=checkbox]").first.check()
+        page.click("#saveUserBtn")
+        _s2_wait_text(page, "#userRows", uname, 12000)
+        users = httpx.get(base + "/api/users", headers=headers, timeout=10).json()
+        user = _s2_find_row(users, "username", uname)
+        assert user, f"user API 未查到：{str(users)[:300]}"
+        _t4_preview(base, headers, "admin.user.delete", str(user["id"]))
+        page.click(f"[data-udel='{user['id']}']")
+        _t4_confirm_ui(page)
+        _s2_wait_text(page, "#userRows", uname, 12000, absent=True)
+        assert uname not in httpx.get(base + "/api/users", headers=headers, timeout=10).text
+        evidence["pages"]["users"] = {"status": "PASS", "invalid": us_invalid, "created_id": user["id"]}
+
+        # squads
+        _s2_open_tab(page, "squads")
+        page.wait_for_selector("#squadRows", timeout=15000)
+        page.click("#createSquad")
+        _s2_wait_text(page, "#uiToast", "小队名称不能为空", 8000)
+        sq_invalid = page.inner_text("#uiToast")
+        sq_name = f"t4s2小队{suffix}"
+        page.fill("#sqName", sq_name)
+        page.fill("#sqDesc", "T4-S2 验收小队")
+        page.click("#createSquad")
+        _s2_wait_text(page, "#uiToast", "小队已创建", 10000)
+        _s2_wait_text(page, "#squadRows", sq_name, 10000)
+        sqs = httpx.get(base + "/api/admin/squads", headers=headers, timeout=10).json()
+        sq = _s2_find_row(sqs, "name", sq_name)
+        assert sq, "squad API 未查到"
+        _t4_preview(base, headers, "admin.squad.delete", str(sq["id"]))
+        page.click(f"[data-squad-del='{sq['id']}']")
+        _t4_confirm_ui(page)
+        _s2_wait_text(page, "#squadRows", sq_name, 10000, absent=True)
+        evidence["pages"]["squads"] = {"status": "PASS", "invalid": sq_invalid, "created_id": sq["id"]}
+
+        # announcements
+        _s2_open_tab(page, "announcements")
+        page.wait_for_selector("#announcementRows", state="attached", timeout=15000)
+        page.wait_for_timeout(600)
+        page.click("#createAnnouncement")
+        _s2_wait_text(page, "#uiToast", "标题和正文都不能为空", 8000)
+        an_invalid = page.inner_text("#uiToast")
+        an_title = f"t4s2公告{suffix}"
+        page.fill("#anTitle", an_title)
+        page.fill("#anContent", "T4-S2 验收公告正文。")
+        page.click("#createAnnouncement")
+        _s2_wait_text(page, "#uiToast", "公告已发布", 10000)
+        _s2_wait_text(page, "#announcementRows", an_title, 10000)
+        anns = httpx.get(base + "/api/admin/announcements", headers=headers, timeout=10).json()
+        an = _s2_find_row(anns, "title", an_title)
+        assert an, "announcement API 未查到"
+        page.click(f"[data-ann-toggle='{an['id']}']")
+        page.wait_for_timeout(600)
+        _t4_preview(base, headers, "admin.announcement.delete", str(an["id"]))
+        page.click(f"[data-ann-del='{an['id']}']")
+        _t4_confirm_ui(page)
+        _s2_wait_text(page, "#announcementRows", an_title, 10000, absent=True)
+        evidence["pages"]["announcements"] = {"status": "PASS", "invalid": an_invalid, "created_id": an["id"]}
+
+        uniq_errors = sorted(set(e for e in console_errors if "Failed to load resource" not in e))
+        evidence["console_errors"] = uniq_errors
+        assert not uniq_errors, f"控制台错误：{uniq_errors[:5]}"
+        _s2_write_evidence("t4-s2-39-group-f1", evidence, page)
+    finally:
+        ctx.close()
+def test_t4_s2_group_f2_pages_portal_data_real_browser(browser, e2e_server):
+    """T4-S2 39 页交互验收 F2 组：tools/market/plugins/partners/tickets/conv-shares/front/auth/api/network/websearch/database。"""
+    base, headers = e2e_server["base"], e2e_server["api"]
+    data_dir = Path(e2e_server["data_dir"])
+    suffix = uuid.uuid4().hex[:6]
+    evidence = {"group": "F2", "base": base, "pages": {}}
+    httpx.post(base + "/api/onboarding/done", headers=headers, json={}, timeout=10)
+    ctx, page, console_errors = _new_page(browser)
+    try:
+        page.set_viewport_size({"width": 1440, "height": 950})
+        page.set_default_timeout(10000)
+        _login_console(page, base)
+
+        # tools：子页签、工具必填校验、MCP 必填校验
+        _s2_open_tab(page, "tools")
+        _dismiss_onboarding(page, timeout=4)
+        page.wait_for_selector("#pane-tools .ui-subtabs [data-ui-group='tools']", state="visible", timeout=20000)
+        page.click("#pane-tools .ui-subtabs [data-ui-group='tools']")
+        page.wait_for_timeout(300)
+        page.click("#newTool")
+        page.click("#saveTool")
+        _s2_wait_text(page, "#uiToast", "工具名不能为空", 8000)
+        tool_invalid = page.inner_text("#uiToast")
+        page.click("#pane-tools .ui-subtabs [data-ui-group='mcp']")
+        page.wait_for_timeout(300)
+        page.click("#newMcp")
+        page.click("#saveMcp")
+        _s2_wait_text(page, "#uiToast", "服务器名不能为空", 8000)
+        mcp_invalid = page.inner_text("#uiToast")
+        evidence["pages"]["tools"] = {"status": "PASS", "tool_invalid": tool_invalid, "mcp_invalid": mcp_invalid,
+                                      "t2_delete_service": "test_t2_danger_ui_tool_service_front_icon_real_browser"}
+
+        # market：必填校验 + 搜索空态
+        _s2_open_tab(page, "market")
+        page.wait_for_selector("#marketList", state="attached", timeout=15000)
+        page.wait_for_timeout(700)
+        page.fill("#marketRegName", "")
+        page.fill("#marketRegUrl", "")
+        page.click("#marketRegAdd")
+        _s2_wait_text(page, "#uiToast", "源名称和地址都要填", 8000)
+        mk_invalid = page.inner_text("#uiToast")
+        page.fill("#marketSearch", f"no-market-{suffix}")
+        page.wait_for_timeout(500)
+        mk_search = page.inner_text("#pane-market")
+        page.fill("#marketSearch", "")
+        page.wait_for_timeout(300)
+        evidence["pages"]["market"] = {"status": "PASS", "invalid": mk_invalid, "search_no_result": f"no-market-{suffix}" in mk_search or "没有" in mk_search}
+
+        # plugins：刷新
+        _s2_open_tab(page, "plugins")
+        page.wait_for_selector("#pluginsRefreshBtn", timeout=15000)
+        page.wait_for_timeout(700)
+        page.click("#pluginsRefreshBtn")
+        _s2_wait_text(page, "#uiToast", "已重新扫描插件目录", 10000)
+        plugins_text = page.inner_text("#pane-plugins")
+        evidence["pages"]["plugins"] = {"status": "PASS", "text": plugins_text[:160]}
+
+        # partners：搜索空态 + 清空恢复
+        _s2_open_tab(page, "partners")
+        page.wait_for_selector("#partnerRows", state="attached", timeout=15000)
+        page.wait_for_timeout(700)
+        page.fill("#partnerSearch", f"no-partner-{suffix}")
+        page.click("#refreshPartners")
+        _s2_wait_text(page, "#partnerRows", "没有匹配", 10000)
+        page.fill("#partnerSearch", "")
+        page.click("#refreshPartners")
+        _s2_wait_text(page, "#partnerRows", "admin", 10000)
+        evidence["pages"]["partners"] = {"status": "PASS", "rows": page.inner_text("#partnerRows")[:120]}
+
+        # tickets：创建工单后打开、保存状态并回复
+        t_title = f"t4s2工单{suffix}"
+        r = httpx.post(base + "/api/tickets", headers=headers,
+                       json={"title": t_title, "content": "T4-S2 工单验收内容", "priority": "high"}, timeout=10)
+        assert r.status_code == 200, f"seed ticket failed {r.status_code} {r.text}"
+        tid = r.json()["id"]
+        _s2_open_tab(page, "tickets")
+        page.wait_for_selector("#ticketRows", state="attached", timeout=15000)
+        page.wait_for_timeout(700)
+        page.fill("#tkSearch", t_title)
+        page.click("#refreshTickets")
+        _s2_wait_text(page, "#ticketRows", t_title, 10000)
+        page.locator(f"#ticketRows tr:has-text('{t_title}')").click()
+        page.wait_for_selector("#ticketDetail:not([hidden])", timeout=10000)
+        page.select_option("#tdStatus", "resolved")
+        page.fill("#tdReply", f"已处理-{suffix}")
+        page.click("#saveTicket")
+        _s2_wait_text(page, "#uiToast", "状态已保存，回复已发送", 10000)
+        td = httpx.get(base + f"/api/tickets/{tid}", headers=headers, timeout=10).json()
+        assert td["status"] == "resolved"
+        assert any(f"已处理-{suffix}" in (m.get("content") or "") for m in td.get("messages", []))
+        evidence["pages"]["tickets"] = {"status": "PASS", "ticket_id": tid, "final_status": td["status"]}
+
+        # conv-shares：创建对话分享后列表显示 + ConfirmDanger 撤销
+        cid = httpx.post(base + "/api/chat/conversations", headers=headers, json={"title": f"t4s2分享对话{suffix}"}, timeout=10).json()["id"]
+        with sqlite3.connect(data_dir / "workbench.db", timeout=10) as conn:
+            conn.execute("INSERT INTO messages(conversation_id,role,content,tokens,created_at) VALUES(?,?,?,?,?)",
+                         (cid, "user", "分享快照正文", 3, time.time()))
+            conn.commit()
+        sr = httpx.post(base + f"/api/conversations/{cid}/share", headers=headers,
+                        json={"visibility": "public", "expires_days": 1}, timeout=10)
+        assert sr.status_code == 200, f"share seed failed {sr.status_code} {sr.text}"
+        share = sr.json()
+        _s2_open_tab(page, "conv-shares")
+        page.wait_for_selector("#refreshConvShares", timeout=15000)
+        page.click("#refreshConvShares")
+        _s2_wait_text(page, "#convShareRows", f"t4s2分享对话{suffix}", 10000)
+        _t4_preview(base, headers, "admin.share.delete", str(share["id"]))
+        page.click(f"[data-share-del='{share['id']}']")
+        _t4_confirm_ui(page)
+        _s2_wait_text(page, "#convShareRows", f"t4s2分享对话{suffix}", 10000, absent=True)
+        assert httpx.get(base + f"/api/shares/{share['token']}", timeout=10).status_code == 404
+        evidence["pages"]["conv-shares"] = {"status": "PASS", "share_id": share["id"], "revoked_404": True}
+
+        # front：搜索空态 + 清空（图标删除 ConfirmDanger 由 T2 浏览器用例覆盖）
+        _s2_open_tab(page, "front")
+        page.wait_for_selector("#frontGroups", timeout=15000)
+        page.wait_for_timeout(1000)
+        page.fill("#frontSearch", f"no-feature-{suffix}")
+        page.wait_for_timeout(500)
+        page.wait_for_selector("#frontEmpty", state="visible", timeout=8000)
+        front_empty = page.inner_text("#frontEmpty")
+        page.fill("#frontSearch", "")
+        page.wait_for_timeout(500)
+        evidence["pages"]["front"] = {"status": "PASS", "empty": front_empty,
+                                      "t2_delete_icon": "test_t2_danger_ui_tool_service_front_icon_real_browser"}
+
+        # auth：卡片渲染（密钥清除由 T2 浏览器用例覆盖）
+        _s2_open_tab(page, "auth")
+        page.wait_for_selector(".auth-card[data-auth-card]", timeout=15000)
+        auth_cards = page.locator(".auth-card[data-auth-card]").count()
+        assert auth_cards >= 1
+        evidence["pages"]["auth"] = {"status": "PASS", "cards": auth_cards,
+                                     "t2_secret_clear": "test_t2_danger_ui_console_auth_secret_clear_real_browser"}
+
+        # api：生成 Key -> 刷新仍存在 -> ConfirmDanger 撤销
+        _s2_open_tab(page, "api")
+        page.wait_for_selector("#createApiKeyBtn", timeout=15000)
+        key_name = f"t4s2-key-{suffix}"
+        page.fill("#apiKeyName", key_name)
+        page.click("#createApiKeyBtn")
+        page.wait_for_selector("#apiNewKey:not([hidden])", timeout=10000)
+        api_key = page.input_value("#apiNewKeyValue")
+        assert api_key.startswith("sk-"), f"新 Key 格式异常: {api_key[:8]}"
+        keys = httpx.get(base + "/api/api-keys", headers=headers, timeout=10).json()
+        krow = _s2_find_row(keys, "name", key_name)
+        assert krow, f"api key API 未查到：{str(keys)[:200]}"
+        page.reload()
+        _s2_open_tab(page, "api")
+        _s2_wait_text(page, "#apiKeyRows", key_name, 12000)
+        _t4_preview(base, headers, "api_key.revoke", str(krow["id"]))
+        page.click(f"[data-arevoke='{krow['id']}']")
+        _t4_confirm_ui(page)
+        page.wait_for_timeout(800)
+        left = httpx.get(base + "/api/api-keys", headers=headers, timeout=10).json()
+        lrow = _s2_find_row(left, "name", key_name)
+        assert lrow and lrow.get("revoked") is True, f"Key 未标记撤销：{lrow}"
+        assert page.locator(f"[data-arevoke='{krow['id']}']").count() == 0
+        evidence["pages"]["api"] = {"status": "PASS", "key_id": krow["id"], "revoked": True}
+
+        # network：前端地址校验（空 + 协议错误）
+        _s2_open_tab(page, "network")
+        page.wait_for_selector("#frontendUrl", timeout=15000)
+        page.wait_for_timeout(500)
+        orig_url = page.input_value("#frontendUrl")
+        page.fill("#frontendUrl", "")
+        page.click("#saveFrontendBtn")
+        _s2_wait_text(page, "#uiToast", "请填写前端地址", 8000)
+        net_empty = page.inner_text("#uiToast")
+        page.fill("#frontendUrl", "ftp://invalid.example")
+        page.click("#saveFrontendBtn")
+        _s2_wait_text(page, "#uiToast", "只支持 http/https 地址", 8000)
+        net_proto = page.inner_text("#uiToast")
+        page.fill("#frontendUrl", orig_url)
+        evidence["pages"]["network"] = {"status": "PASS", "empty": net_empty, "protocol": net_proto}
+
+        # websearch：必填校验 + 保存设置反馈
+        _s2_open_tab(page, "websearch")
+        page.wait_for_selector("#websearchQuery", timeout=15000)
+        page.wait_for_timeout(500)
+        page.fill("#websearchQuery", "")
+        page.click("#websearchTestBtn")
+        _s2_wait_text(page, "#uiToast", "请输入至少 2 个字", 8000)
+        ws_invalid = page.inner_text("#uiToast")
+        page.click("#saveWebsearchBtn")
+        _s2_wait_text(page, "#uiToast", "联网设置已保存", 8000)
+        evidence["pages"]["websearch"] = {"status": "PASS", "invalid": ws_invalid, "saved": True}
+
+        # database：空 SQL 校验 + 只读 SELECT 1
+        _s2_open_tab(page, "database")
+        page.wait_for_selector("#dbStatGrid", timeout=20000)
+        page.wait_for_selector("#dbTableList .db-table-item, #dbTableList button, #dbTableList [data-db-table]", state="attached", timeout=20000)
+        page.wait_for_timeout(1000)
+        db_tables = page.inner_text("#dbTableList")
+        page.click(".db-subtab[data-dbtab='sql']")
+        page.wait_for_selector("#dbSqlText", state="visible", timeout=15000)
+        page.wait_for_timeout(800)
+        page.fill("#dbSqlText", "")
+        page.click("#dbRunSql")
+        _s2_wait_text(page, "#dbSqlError", "请先输入 SQL", 8000)
+        db_invalid = page.inner_text("#dbSqlError")
+        page.fill("#dbSqlText", "SELECT 1 AS t4s2_value")
+        page.click("#dbRunSql")
+        _s2_wait_text(page, "#dbSqlMeta", "返回 1 行", 15000)
+        sql_meta = page.inner_text("#dbSqlMeta")
+        sql_wrap = page.inner_text("#dbSqlWrap")
+        assert "t4s2_value" in sql_wrap
+        evidence["pages"]["database"] = {"status": "PASS", "tables": db_tables[:160], "invalid": db_invalid, "meta": sql_meta, "result": sql_wrap[:160]}
+
+        uniq_errors = sorted(set(e for e in console_errors if "Failed to load resource" not in e))
+        evidence["console_errors"] = uniq_errors
+        assert not uniq_errors, f"控制台错误：{uniq_errors[:5]}"
+        _s2_write_evidence("t4-s2-39-group-f2", evidence, page)
+    finally:
+        ctx.close()

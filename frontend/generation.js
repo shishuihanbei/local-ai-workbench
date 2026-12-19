@@ -341,16 +341,25 @@
     waitTimer = setInterval(showWait, 1000);
 
     try {
-      const res = await fetch("/api/chat/stream", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrf,
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
+      let res;
+      try {
+        res = await fetch("/api/chat/stream", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrf,
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+      } catch (e) {
+        /* 用户主动停止/空闲超时也算 AbortError：只在非主动取消时标记服务状态条 */
+        if (e.name !== "AbortError" && typeof noteNetFailure === "function") noteNetFailure(0, e);
+        throw e;
+      }
+      if (res.status >= 500 && typeof noteNetFailure === "function") noteNetFailure(res.status, null);
+      else if (res.ok && (S.netState || "online") !== "online" && typeof setNetState === "function") setNetState("online");
       if (res.status === 401) { showAuth(); throw streamError("登录已失效，请重新登录", "auth", "unauthorized"); }
       if (!res.ok) {
         let data = null;
@@ -796,6 +805,7 @@
   }
 
   let ctxTimer = 0;
+  let ctxSeq = 0;
   function scheduleContextBar() {
     clearTimeout(ctxTimer);
     ctxTimer = setTimeout(() => { updateContextBar().catch(() => {}); }, 600);
@@ -804,6 +814,7 @@
   async function updateContextBar() {
     const meter = $("#ctxMeter");
     if (!meter) return;
+    const seq = ++ctxSeq;
     renderParamChips();
     const draft = ($("#messageInput")?.value || "").trim();
     if (!S.cid && !draft) { meter.hidden = true; return; }
@@ -812,6 +823,9 @@
       if (S.cid) q.set("cid", String(S.cid));
       if (draft) q.set("draft", draft.slice(0, 2000));
       const d = await api("/api/chat/context?" + q.toString());
+      // 请求期间用户可能已清空输入或又改了草稿：丢弃过期结果，避免把上下文条按旧状态显示/隐藏。
+      if (seq !== ctxSeq) return;
+      if (!S.cid && !($("#messageInput")?.value || "").trim()) { meter.hidden = true; return; }
       const ctx = Number(d.ctx) || 8192;
       const used = Number(d.used) || 0;
       const ratio = ctx ? used / ctx : 0;
