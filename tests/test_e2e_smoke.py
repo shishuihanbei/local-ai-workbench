@@ -2188,14 +2188,26 @@ def test_t4_workflows_auth_chat_capabilities_workbench_real_browser(browser, e2e
     rctx, rpage, rerrors = _new_page(browser)
     try:
         rpage.goto(base + "/", wait_until="domcontentloaded")
+        rpage.wait_for_selector("#authView", state="visible", timeout=20000)
         rpage.wait_for_selector("#authTabs", state="visible", timeout=20000)
         rpage.click("[data-authmode='register']")
         rpage.wait_for_selector("#authConfirmWrap", state="visible", timeout=5000)
+        # 确认注册模式（按钮文案由 setAuthMode 同步切换）再提交，避免慢环境下表单仍处于登录模式
+        rpage.wait_for_function(
+            "() => (document.querySelector('#authSubmit')?.textContent || '').includes('注册')",
+            timeout=5000)
         rpage.fill("#authUser", reg_user)
         rpage.fill("#authPass", reg_pass)
         rpage.fill("#authConfirm", reg_pass)
         rpage.click("#authSubmit")
-        rpage.wait_for_selector("#appView", state="visible", timeout=20000)
+        try:
+            rpage.wait_for_selector("#appView", state="visible", timeout=30000)
+        except Exception as exc:
+            err_loc = rpage.locator("#authError")
+            err_text = err_loc.inner_text() if err_loc.count() else ""
+            raise AssertionError(
+                f"注册提交后未进入应用：#authError={err_text!r} url={rpage.url} errors={rerrors}"
+            ) from exc
         rpage.wait_for_selector("#welcome", state="visible", timeout=15000)
         assert rpage.locator("#messages .msg").count() == 0, "新用户首次进入不应有历史消息"
         me = httpx.post(base + "/api/auth/login", json={"username": reg_user, "password": reg_pass}, timeout=10)
