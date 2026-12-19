@@ -384,7 +384,10 @@
         signal: opts.signal,
       });
     } catch (err) {
-      if (opts.skipNetStatus !== true && !(err && err.name === "AbortError" && opts.signal?.aborted)) {
+      // 仅在当前仍为在线时把业务请求失败记为离线；已处于超时/503 等更具体状态时，
+      // 后台轮询（loadModels 等）的失败不能覆盖状态条，统一交给 health 探测更新，避免状态来回跳。
+      if (opts.skipNetStatus !== true && (S.netState || "online") === "online"
+          && !(err && err.name === "AbortError" && opts.signal?.aborted)) {
         noteNetFailure(0, err);
       }
       throw err;

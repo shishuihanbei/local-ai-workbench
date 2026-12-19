@@ -3038,6 +3038,11 @@ def test_t4_s2_uj10_offline_status_bar_recovery_real_browser(browser, e2e_server
         timeout_text = page.inner_text("#netStatusText")
         assert "超时" in timeout_text, timeout_text
         evidence["timeout"] = {"bar_state": "timeout", "bar_text": timeout_text}
+        # 回归：超时状态下后台业务请求失败（如 30 秒 loadModels 轮询）不得把 timeout 覆盖成 offline
+        page.evaluate("() => Promise.resolve(api('/api/models')).catch(() => {})")
+        page.wait_for_timeout(400)
+        assert page.locator("#netStatus").get_attribute("data-state") == "timeout", \
+            f"后台请求失败不应覆盖超时状态：{page.locator('#netStatus').get_attribute('data-state')} / {page.inner_text('#netStatusText')}"
         net_mode["mode"] = "online"
         # 4) 恢复服务：手动点重试或 5 秒自动探测恢复都算通过；状态条必须消失且旧消息保留。
         manual_ok = False
