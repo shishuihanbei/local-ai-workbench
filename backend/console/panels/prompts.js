@@ -3,6 +3,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "../shared/api.js";
 import { esc, uiToast, confirmInline, $ } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 const PROMPT_GROUP_ORDER = ["core", "skill", "plugin", "format", "workbench", "agent"];
 const PROMPT_GROUP_LABEL = {
@@ -363,11 +364,10 @@ async function savePromptDraft() {
 async function resetPromptDraft() {
   const item = S.promptDetail;
   if (!item || item.external) return;
-  const ok = await confirmInline("恢复默认会写入默认内容并生成一个新版本，确定继续吗？", "恢复默认");
-  if (!ok) return;
   try {
-    const res = await api("/api/admin/prompts/" + encodeURIComponent(item.key) + "/reset", { method: "POST" });
-    uiToast(`已恢复默认，修订 #${res.revision}`);
+    const res = await confirmDanger({ operation: "admin.prompt.reset", target_id: String(item.key) });
+    if (!res.confirmed) return;
+    uiToast(`已恢复默认，修订 #${res.result.revision}`);
     await loadPromptsPage();
   } catch (e) { uiToast(e.message, "bad"); }
 }
@@ -375,11 +375,12 @@ async function resetPromptDraft() {
 async function restorePromptVersion(version) {
   const item = S.promptDetail;
   if (!item) return;
-  const ok = await confirmInline(`恢复 v${version} 会以该版本内容生成一个新版本，确定继续吗？`, "恢复");
-  if (!ok) return;
   try {
-    const res = await api(`/api/admin/prompts/${encodeURIComponent(item.key)}/restore/${version}`, { method: "POST" });
-    uiToast(`已恢复到 v${version}，修订 #${res.revision}`);
+    const res = await confirmDanger({
+      operation: "admin.prompt.restore", target_id: String(item.key), payload: { version },
+    });
+    if (!res.confirmed) return;
+    uiToast(`已恢复到 v${version}，修订 #${res.result.revision}`);
     await loadPromptsPage();
   } catch (e) { uiToast(e.message, "bad"); }
 }
@@ -507,9 +508,8 @@ async function toggleSkillAdmin(id, enabled) {
 }
 
 async function deleteSkillAdmin(id) {
-  const item = (S.skillAdmin || []).find((x) => x.row_id === Number(id));
-  if (!(await confirmInline(`删除技能「${(item && item.name) || id}」？删除后用户端立即不可见。`, "删除"))) return;
-  await api(`/api/admin/skills/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.skill.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   uiToast("技能已删除");
   await loadSkillsAdmin();
 }
@@ -609,11 +609,18 @@ async function importAgentSkill() {
   const path = ($("asPath").value || "").trim().replace(/^"|"$/g, "");
   if (!path) { uiToast("请先填写技能目录或 .zip 的路径", "bad"); return; }
   $("asImportBtn").disabled = true;
+  const overwrite = $("asOverwrite").checked;
   try {
-    const item = await api("/api/admin/agent-skills/import", {
-      method: "POST",
-      body: JSON.stringify({ path, overwrite: $("asOverwrite").checked }),
-    });
+    const item = overwrite
+      ? (await confirmDanger({
+          operation: "admin.agent_skill.import", target_id: "import",
+          payload: { path, overwrite: true }, toast: false,
+        })).result
+      : await api("/api/admin/agent-skills/import", {
+          method: "POST",
+          body: JSON.stringify({ path, overwrite: false }),
+        });
+    if (!item) return;
     uiToast(`已导入「${item.name}」，待审批`);
     $("asPath").value = "";
     await loadAgentSkills();
@@ -641,11 +648,11 @@ async function approveAgentSkill() {
 
 async function rejectAgentSkill() {
   if (!S.asOpen) return;
-  if (!(await confirmInline(`拒绝「${S.asOpen}」？拒绝后不会出现在用户端，文件仍保留可复查。`, "拒绝"))) return;
   try {
-    await api(`/api/admin/agent-skills/${encodeURIComponent(S.asOpen)}/reject`, {
-      method: "POST", body: JSON.stringify({ note: "" }),
+    const res = await confirmDanger({
+      operation: "admin.agent_skill.reject", target_id: String(S.asOpen), payload: { note: "" },
     });
+    if (!res.confirmed) return;
     uiToast("已拒绝");
     $("asDetail").hidden = true;
     await loadAgentSkills();
@@ -663,9 +670,9 @@ async function toggleAgentSkill(slug, enabled) {
 }
 
 async function deleteAgentSkill(slug) {
-  if (!(await confirmInline(`删除 Agent Skill「${slug}」？导入的副本会被删掉，原始目录不受影响。`, "删除"))) return;
   try {
-    await api(`/api/admin/agent-skills/${encodeURIComponent(slug)}`, { method: "DELETE" });
+    const res = await confirmDanger({ operation: "admin.agent_skill.delete", target_id: String(slug) });
+    if (!res.confirmed) return;
     uiToast("已删除");
     $("asDetail").hidden = true;
     await loadAgentSkills();

@@ -127,8 +127,8 @@ def _release_info(rel: dict | None) -> dict | None:
         "body": rel.get("body") or "",
         "published_at": rel.get("published_at") or "",
         "html_url": rel.get("html_url") or "",
-        "zip_url": rel.get("zipball_url") or f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
-        "download_url": f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
+        "zip_url": rel.get("zip_url") or rel.get("zipball_url") or f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
+        "download_url": rel.get("zip_url") or rel.get("zipball_url") or f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
         "source": rel.get("source") or "release",
     }
 
@@ -173,6 +173,17 @@ async def _fetch_releases(force: bool = False) -> list[dict]:
     now = time.time()
     if not force and _CHECK_CACHE[1] and now - _CHECK_CACHE[0] < _CHECK_TTL:
         return list((_CHECK_CACHE[1] or {}).get("releases") or [])
+    feed_file = str(os.environ.get("WORKBENCH_UPDATE_FEED_FILE") or "").strip()
+    if feed_file:
+        # 隔离测试/离线演练注入更新源；不设置该环境变量时永远走真实 GitHub API
+        try:
+            data = json.loads(Path(feed_file).read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise UpdateError(f"更新测试源不可读：{exc}") from exc
+        if not isinstance(data, list) or not data:
+            raise UpdateError("更新测试源没有可用 Release")
+        _CHECK_CACHE = (now, {"releases": list(data)})
+        return list(data)
     merged: dict[str, dict] = {}
     errors: list[str] = []
     try:

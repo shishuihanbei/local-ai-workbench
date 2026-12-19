@@ -4,10 +4,11 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from .danger import reject_legacy_danger
 from ..errors import (
     ATTACHMENT_NOT_FOUND, ATTACHMENT_SOURCE_MISSING, UPLOAD_CONFLICT, UPLOAD_PARSE_FAILED, UPLOAD_PENDING_EMPTY, UPLOAD_TASK_NOT_FOUND, error,
 )
@@ -108,7 +109,8 @@ async def job_status(job_id: str, user: dict = Depends(admin_user)):
 
 
 @router.post("/reparse")
-async def reparse(body: ReparseBody, user: dict = Depends(admin_user)):
+async def reparse(body: ReparseBody, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.uploads.reparse")
     ids = [int(x) for x in body.ids if int(x) > 0]
     if not ids:
         limit = max(1, min(int(body.limit or 50), 200))

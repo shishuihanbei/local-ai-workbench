@@ -209,8 +209,11 @@ def test_object_deleted_after_preview_rejected(client, admin_token):
     cid = _make_conversation(client, h, _uid("会话"))
     pv = _preview(client, h, "chat.conversation.delete", str(cid)).json()
     assert pv["confirm_mode"] == "ack"
-    # Bearer 客户端保持旧接口直调能力；删除后预览必须失效
-    assert client.delete(f"/api/chat/conversations/{cid}", headers=h).status_code == 200
+    # 旧接口（含 Bearer）也必须被 ConfirmDanger 封堵；直接从库中模拟对象消失
+    legacy = client.delete(f"/api/chat/conversations/{cid}", headers=h)
+    assert legacy.status_code == 409 and legacy.json()["code"] == "danger_confirmation_required"
+    asyncio.run(dbmod.execute("DELETE FROM messages WHERE conversation_id=?", (cid,)))
+    asyncio.run(dbmod.execute("DELETE FROM conversations WHERE id=?", (cid,)))
     ex = _execute(client, h, pv["preview_id"], confirm="ack")
     assert ex.status_code == 409, ex.text
     assert ex.json()["code"] == "danger_version_conflict"

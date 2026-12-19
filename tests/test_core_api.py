@@ -10,6 +10,9 @@ def auth(token: str) -> dict[str, str]:
     return {"Authorization": "Bearer " + token}
 
 
+from tests.conftest import run_danger
+
+
 def test_health_is_public(client):
     r = client.get("/api/health")
     assert r.status_code == 200
@@ -368,15 +371,22 @@ def test_storage_paths_default_to_program_root(client, admin_token, tmp_path):
         platforms = tmp_path / "platforms"
         r = client.put("/api/system/storage", headers=auth(admin_token),
                        json={"models_dir": str(models), "platforms_dir": str(platforms)})
+        assert r.status_code == 409
+        from tests.conftest import run_danger
+        r = run_danger(client, auth(admin_token), "system.storage.update", "storage",
+                       {"models_dir": str(models), "platforms_dir": str(platforms)})
         assert r.status_code == 200, r.text
-        body = r.json()
+        body = r.json().get("result", r.json())
         assert body["models_dir"] == str(models) and models.is_dir()
         assert body["platforms_dir"] == str(platforms) and platforms.is_dir()
         assert body["llama_dir"] == str(platforms / "llama.cpp")
 
-        r = client.put("/api/system/storage", headers=auth(admin_token),
-                       json={"models_dir": "relative/models"})
-        assert r.status_code == 400
+        r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+            "operation": "system.storage.update", "target_id": "storage",
+            "payload": {"models_dir": "relative/models"}})
+        bad = client.put("/api/system/storage", headers=auth(admin_token),
+                         json={"models_dir": "relative/models"})
+        assert bad.status_code == 409
     finally:
         cfg = cfgmod.load_config()
         for key, value in old.items():
@@ -783,6 +793,9 @@ def test_kb_text_search_settings_and_delete(client, admin_token):
 
     for doc_id in (doc["id"], other["id"]):
         r = client.delete(f"/api/kb/{doc_id}", headers=auth(admin_token))
+        assert r.status_code == 409, r.text
+        assert r.json()["code"] == "danger_confirmation_required"
+        r = run_danger(client, auth(admin_token), "admin.kb.delete", str(doc_id))
         assert r.status_code == 200, r.text
     assert client.get("/api/kb", headers=auth(admin_token)).json()["count"] == before
 
@@ -805,5 +818,8 @@ def test_kb_text_search_settings_and_delete(client, admin_token):
     rows = client.get("/api/kb", headers=auth(admin_token)).json()["docs"]
     for row in rows:
         if row["title"] in ("退款政策 FAQ", "售后会议纪要"):
-            client.delete(f"/api/kb/{row['id']}", headers=auth(admin_token))
+            old = client.delete(f"/api/kb/{row['id']}", headers=auth(admin_token))
+            assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+            ok = run_danger(client, auth(admin_token), "admin.kb.delete", str(row["id"]))
+            assert ok.status_code == 200, ok.text
     assert client.get("/api/kb", headers=auth(admin_token)).json()["count"] == before

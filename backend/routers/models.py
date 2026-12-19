@@ -18,6 +18,7 @@ from ..config import load_config, model_file_path, model_row_path, save_config
 from ..db import (MODEL_CATALOG_EXTRAS, MODEL_SEED, OLLAMA_MODEL_CATALOG, audit, execute, executemany,
                   fetch_all, fetch_one, model_repo, model_url)
 from ..security import admin_user, current_user
+from .danger import reject_legacy_danger
 from ..errors import (
     MODEL_BUSY, MODEL_CANCEL_NOT_SUPPORTED, MODEL_COPY_PRESENT,
     MODEL_DOWNLOAD_ACTIVE, MODEL_DOWNLOAD_FAILED, MODEL_DOWNLOAD_INCOMPLETE,
@@ -345,6 +346,7 @@ class DefaultBody(BaseModel):
 @router.post("/cleanup-partials")
 async def cleanup_partials(user: dict = Depends(admin_user)):
     """清理没下完的本地文件：GGUF 的 .part、半截仓库目录和 Ollama 孤儿分片。"""
+    reject_legacy_danger("models.cleanup.partials")
     cfg = load_config()
     freed = 0
     removed: list[str] = []
@@ -1280,6 +1282,7 @@ async def _discard_copy(key: str, row: dict, cfg: dict) -> dict:
 @router.post("/{key}/discard")
 async def discard_model(key: str, user: dict = Depends(admin_user)):
     """只删本地副本（GGUF / 仓库目录 / Ollama tag），模型清单行保留，可重新下载。"""
+    reject_legacy_danger("admin.model.discard")
     row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
     if not row:
         raise error(404, "模型不存在", MODEL_NOT_FOUND)
@@ -1298,6 +1301,7 @@ async def delete_model(key: str, remove_file: bool = False, user: dict = Depends
 
     导入的外部模型例外：移出清单永远不碰原文件，所以不需要先删副本。
     """
+    reject_legacy_danger("admin.model.delete")
     row = await fetch_one("SELECT * FROM models WHERE key=?", (key,))
     if not row:
         raise error(404, "模型不存在", MODEL_NOT_FOUND)

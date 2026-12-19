@@ -2,6 +2,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "../shared/api.js";
 import { esc, uiToast, $, confirmInline } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 let TOOL_ROWS = [];
 let TOOL_SELECTED = 0;
@@ -556,9 +557,8 @@ async function toggleTool(id, enabled) {
 }
 
 async function deleteTool(id) {
-  const ok = await confirmInline("删除后要重新配一遍，确定删？", "删除工具");
-  if (!ok) return;
-  await api(`/api/admin/tools/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.tool.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   uiToast("已删除");
   TOOL_SELECTED = 0;
   await loadToolsAdmin();
@@ -836,9 +836,8 @@ async function callMcpTool(tool) {
 
 async function deleteMcpServer() {
   if (!MCP_SELECTED) return;
-  const ok = await confirmInline("删除后这个服务器的工具会从对话里消失，确定删？", "删除服务器");
-  if (!ok) return;
-  await api(`/api/admin/mcp/${MCP_SELECTED}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.mcp.delete", target_id: String(MCP_SELECTED) });
+  if (!res.confirmed) return;
   uiToast("已删除");
   blankMcpForm();
   await loadMcpServers();
@@ -882,12 +881,11 @@ document.addEventListener("click", (ev) => {
   const del = ev.target.closest("[data-mcp-del]");
   if (del) {
     const id = Number(del.dataset.mcpDel);
-    confirmInline("删除后这个服务器的工具会从对话里消失，确定删？", "删除服务器").then((ok) => {
-      if (!ok) return;
-      api(`/api/admin/mcp/${id}`, { method: "DELETE" })
-        .then(() => { if (MCP_SELECTED === id) blankMcpForm(); return loadMcpServers(); })
-        .catch((e) => uiToast(e.message, "bad"));
-    });
+    confirmDanger({ operation: "admin.mcp.delete", target_id: String(id) }).then((res) => {
+      if (!res.confirmed) return;
+      if (MCP_SELECTED === id) blankMcpForm();
+      return loadMcpServers();
+    }).catch((e) => uiToast(e.message, "bad"));
     return;
   }
   const tryBtn = ev.target.closest("[data-mcp-try]");
@@ -1060,11 +1058,15 @@ async function poolRowOp(kind, op, id) {
   }
   if (op === "del") {
     if (rows.length <= 1) { uiToast("至少要留一条服务", "bad"); return; }
-    const name = poolFind(kind, id).name || id;
-    const ok = await confirmInline(`删掉「${name}」？`, "删除服务");
-    if (!ok) return;
-    cfg.services = rows.filter((s) => s.id !== id);
-    if (poolEdit(kind) === id) poolSetEdit(kind, cfg.services[0].id);
+    const res = await confirmDanger({
+      operation: "admin.tool_service.delete",
+      target_id: `${kind}:${id}`,
+      payload: { kind, service_id: id },
+    });
+    if (!res.confirmed) return;
+    uiToast("工具服务已删除", "good");
+    if (kind === "img") await loadImageConfig(); else await loadVideoConfig();
+    return;
   }
   if (op === "up" || op === "down") {
     const i = rows.findIndex((s) => s.id === id);
@@ -1715,9 +1717,9 @@ async function starMedia(id, on) {
 }
 
 async function deleteMedia(id) {
-  const ok = await confirmInline("删除后磁盘文件也会一起清掉，确定删？", "删除素材");
-  if (!ok) return;
-  await api(`/api/media/library/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "media.asset.delete", target_id: String(id) });
+  if (!res.confirmed) return;
+  uiToast("素材已删除");
   await loadMediaLibrary();
 }
 
@@ -1908,9 +1910,12 @@ async function inspectManifest() {
 
 async function importManifest() {
   const body = manifestBody();
-  const r = await api("/api/admin/media/manifests/import", {
-    method: "POST", body: JSON.stringify(body),
+  const res = await confirmDanger({
+    operation: "admin.media.manifest.import", target_id: body.kind,
+    payload: body, toast: false,
   });
+  if (!res.confirmed) return;
+  const r = res.result || {};
   const item = r.item || {};
   const insp = item.inspection || {};
   const lines = [
@@ -1935,12 +1940,8 @@ async function setManifestStatus(id, status) {
 }
 
 async function deleteManifest(id) {
-  const row = MANIFEST_ROWS.find((it) => String(it.id) === String(id));
-  if (row) {
-    const ok = await confirmInline(`删除清单「${row.name}」？`, "删除清单");
-    if (!ok) return;
-  }
-  await api(`/api/admin/media/manifests/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.media.manifest.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   uiToast("已删除");
   await loadMediaManifests();
 }
@@ -1979,13 +1980,17 @@ document.addEventListener("click", (ev) => {
   if (cancel) {
     cancel.disabled = true;
     cancel.textContent = "取消中…";
-    api(`/api/media/jobs/${encodeURIComponent(cancel.dataset.jobCancel)}`, { method: "DELETE" })
-      .then(() => uiToast("已请求取消"))
-      .catch((e) => {
-        uiToast(e.message, "bad");
-        cancel.disabled = false;
-        cancel.textContent = "取消任务";
-      });
+    confirmDanger({
+      operation: "media.job.cancel",
+      target_id: String(cancel.dataset.jobCancel),
+    }).then((res) => {
+      if (!res.confirmed) { cancel.disabled = false; cancel.textContent = "取消任务"; return; }
+      uiToast("已请求取消");
+    }).catch((e) => {
+      uiToast(e.message, "bad");
+      cancel.disabled = false;
+      cancel.textContent = "取消任务";
+    });
   }
 });
 

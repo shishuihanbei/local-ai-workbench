@@ -1512,7 +1512,16 @@ html[data-theme="dark"] .mention-chip { background: color-mix(in srgb, var(--bra
    能力面板 / @ 提及弹层是 absolute 定位（锚在 Composer 上方），不参与高度计算，
    也不会被裁剪 —— 所以这里没有给 .composer 加 overflow。 */
 @media (orientation: landscape) and (max-height: 560px) {
-  .composer-wrap { padding: 0 10px max(6px, env(safe-area-inset-bottom)); }
+  .composer-wrap { position: relative; padding: 0 10px max(6px, env(safe-area-inset-bottom)); }
+  /* 上下文条在附件解析完成 / 发送后才出现；矮横屏里让它浮在 Composer 上方，不再挤占消息区高度，
+     避免同一状态因出现时机不同在 161px / 139px 之间抖。消息区底部留出可滚过的空间。 */
+  .ctx-meter {
+    position: absolute; left: 10px; right: 10px; bottom: 100%;
+    max-width: none; margin: 0; padding: 2px 6px;
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
+    border-radius: 10px 10px 0 0;
+  }
+  .messages { padding-bottom: 28px; }
   .composer { min-height: 0; padding: 7px 11px 5px; }
   .composer-input-row { min-height: 32px; }
   .composer textarea {
@@ -1587,4 +1596,32 @@ html[data-theme="dark"] .cap-subpanel .lib-picker-search { background: var(--ui-
 @media (prefers-reduced-motion: reduce) {
   .composer, .cap-menu, .cap-switch, .cap-switch i { transition: none; }
   .composer-state-dot { animation: none; }
+}
+
+/* UJ-10 顶部服务状态条：不遮挡输入与消息，窄屏自动换行 */
+.net-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 16px 0;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, #d9480f 35%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, #d9480f 10%, var(--panel));
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.net-status[hidden] { display: none !important; }
+.net-status[data-state="server"] { border-color: color-mix(in srgb, #b7791f 40%, var(--border)); background: color-mix(in srgb, #b7791f 12%, var(--panel)); }
+.net-status[data-state="timeout"] { border-color: color-mix(in srgb, #6b46c1 35%, var(--border)); background: color-mix(in srgb, #6b46c1 10%, var(--panel)); }
+.net-status-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: #d9480f; }
+.net-status[data-state="server"] .net-status-dot { background: #b7791f; }
+.net-status[data-state="timeout"] .net-status-dot { background: #6b46c1; }
+#netStatusText { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.net-status .net-retry { flex: 0 0 auto; min-height: 32px; }
+@media (max-width: 560px) {
+  .net-status { margin: 8px 10px 0; flex-wrap: wrap; }
+  #netStatusText { flex-basis: calc(100% - 24px); }
+  .net-status .net-retry { width: 100%; min-height: 40px; }
 }

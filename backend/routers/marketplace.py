@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from ..db import audit
@@ -16,6 +16,7 @@ from ..errors import (MARKET_DOWNLOAD_FAILED, MARKET_INSTALL_FAILED, MARKET_ITEM
                       error)
 from ..security import admin_user
 from ..services import marketplace
+from .danger import reject_legacy_danger
 
 router = APIRouter(prefix="/api/admin/marketplace", tags=["marketplace"])
 
@@ -119,7 +120,9 @@ async def patch_registry(rid: int, body: RegistryPatch,
 
 
 @router.delete("/registries/{rid}")
-async def delete_registry(rid: int, user: dict = Depends(admin_user)) -> dict[str, Any]:
+async def delete_registry(rid: int, request: Request,
+                          user: dict = Depends(admin_user)) -> dict[str, Any]:
+    reject_legacy_danger("admin.market.registry.delete")
     try:
         marketplace.remove_registry(rid)
     except KeyError as exc:
@@ -129,7 +132,9 @@ async def delete_registry(rid: int, user: dict = Depends(admin_user)) -> dict[st
 
 
 @router.post("/install")
-async def install(body: InstallBody, user: dict = Depends(admin_user)) -> dict[str, Any]:
+async def install(body: InstallBody, request: Request,
+                  user: dict = Depends(admin_user)) -> dict[str, Any]:
+    reject_legacy_danger("admin.market.install")
     item = marketplace.find_item(body.slug, body.type)
     if not item:
         raise error(404, "市场里没有这个扩展", MARKET_ITEM_NOT_FOUND)
@@ -143,7 +148,9 @@ async def install(body: InstallBody, user: dict = Depends(admin_user)) -> dict[s
 
 
 @router.delete("/installed/{slug}")
-async def uninstall(slug: str, type: str = "", user: dict = Depends(admin_user)) -> dict[str, Any]:
+async def uninstall(slug: str, request: Request, type: str = "",
+                    user: dict = Depends(admin_user)) -> dict[str, Any]:
+    reject_legacy_danger("admin.market.uninstall")
     kinds = [type] if type else ["skill", "agent"]
     removed = ""
     for kind in kinds:

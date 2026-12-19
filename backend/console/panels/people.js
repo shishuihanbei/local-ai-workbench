@@ -3,6 +3,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "../shared/api.js";
 import { esc, uiToast, confirmInline, $ } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 function allowedCell(u) {
   const list = Array.isArray(u.allowed_models) ? u.allowed_models : [];
@@ -403,7 +404,8 @@ async function removeBrandLogo() {
   const btn = $("brandLogoRemoveBtn");
   btn.disabled = true;
   try {
-    await api("/api/admin/org/logo", { method: "DELETE" });
+    const res = await confirmDanger({ operation: "admin.org_logo.delete", target_id: "brand-logo", toast: false });
+    if (!res.confirmed) return;
     if (!S.branding) S.branding = {};
     S.branding.brand_logo_url = "";
     renderBrandLogo("");
@@ -516,15 +518,14 @@ async function toggleModerationWord(id) {
 }
 
 async function deleteModerationWord(id) {
-  const w = (S.modWords || []).find((x) => String(x.id) === String(id));
-  if (!(await confirmInline(`从词库删除“${w ? w.word : ""}”？`, "确认删除"))) return;
-  await api("/api/admin/moderation/words/" + id, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.moderation.word.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   await loadModerationPage();
 }
 
 async function clearModerationHits() {
-  if (!(await confirmInline("清空全部内容安全命中记录？", "确认清空"))) return;
-  await api("/api/admin/moderation/hits", { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.moderation.hits.clear", target_id: "all" });
+  if (!res.confirmed) return;
   uiToast("命中记录已清空");
   await loadModerationPage();
 }
@@ -637,7 +638,10 @@ function authFieldHTML(field, item, value) {
   }
   const type = field.type === "number" ? "number" : (field.type === "password" ? "password" : "text");
   const ph = hasSecret ? "已保存，留空不修改" : (field.placeholder || "");
-  return `<div class="auth-field"><label>${esc(field.label)}${req}</label><input data-field="${esc(key)}" type="${type}" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off">${help}</div>`;
+  const clearBtn = hasSecret
+    ? `<button type="button" class="btn ghost small" data-auth-secret-clear="${esc(item.key)}:${esc(key)}">清除密钥</button>`
+    : "";
+  return `<div class="auth-field"><label>${esc(field.label)}${req}</label><div style="display:flex;gap:6px;align-items:center"><input data-field="${esc(key)}" type="${type}" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" style="flex:1;min-width:0">${clearBtn}</div>${help}</div>`;
 }
 
 function authFieldBlock(provider, fields, item, hidden, vendorKey = "", vendor = null) {
@@ -899,8 +903,8 @@ async function createApiKey() {
 }
 
 async function revokeApiKey(id) {
-  if (!(await confirmInline("撤销这个 API Key？使用它的程序会立刻无法调用。", "确认撤销"))) return;
-  await api("/api/api-keys/" + id, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "api_key.revoke", target_id: String(id) });
+  if (!res.confirmed) return;
   await loadApi();
 }
 

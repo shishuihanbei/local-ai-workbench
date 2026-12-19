@@ -176,8 +176,12 @@ def test_remove_icon(client, admin_token, tmp_path, monkeypatch):
     monkeypatch.setattr(shortcuts, "_remove_windows_app", lambda: None)
     client.post("/api/system/shortcuts", headers=auth(admin_token))
     assert (desktop / "AI 工作台.wbapp").exists()
-    off = client.delete("/api/system/shortcuts", headers=auth(admin_token))
-    assert off.status_code == 200 and off.json()["ok"] is True
+    assert client.delete("/api/system/shortcuts", headers=auth(admin_token)).status_code == 409
+    from tests.conftest import run_danger
+    off = run_danger(client, auth(admin_token), "system.shortcuts.remove", "shortcuts")
+    assert off.status_code == 200, off.text
+    body = off.json().get("result", off.json())
+    assert body["ok"] is True
     assert not (desktop / "AI 工作台.wbapp").exists()
 
 

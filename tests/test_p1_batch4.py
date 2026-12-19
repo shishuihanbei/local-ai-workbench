@@ -130,7 +130,10 @@ def test_mcp_admin_crud_and_probe_error(client, admin_token):
     assert bad.status_code == 400 and "连接失败" in bad.json()["detail"]
 
     del_r = client.delete(f"/api/admin/mcp/{sid}", headers=auth(admin_token))
-    assert del_r.status_code == 200
+    assert del_r.status_code == 409
+    from tests.conftest import run_danger
+    del_r = run_danger(client, auth(admin_token), "admin.mcp.delete", sid)
+    assert del_r.status_code == 200, del_r.text
 
 
 def test_mcp_builtin_tools_enter_agent_ctx(monkeypatch):

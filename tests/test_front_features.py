@@ -90,8 +90,20 @@ def test_front_icon_upload_apply_delete(client, admin_token):
     assert plib["icon_data"].startswith("data:image/png;base64,")
 
     r = client.delete(f"/api/admin/front-icons/{iid}", headers=auth(admin_token))
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    # 仍被功能引用时危险确认拒绝删除，防止误删正在使用的资源
+    pv = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "admin.front_icon.delete", "target_id": str(iid), "payload": {}})
+    assert pv.status_code == 409
+    for x in items:
+        if x["key"] == "docgen":
+            x["icon_id"] = 0
+    assert client.put("/api/admin/front-features", headers=auth(admin_token), json={"items": items}).status_code == 200
+    from tests.conftest import run_danger
+    r = run_danger(client, auth(admin_token), "admin.front_icon.delete", str(iid))
     assert r.status_code == 200, r.text
-    assert r.json()["icons"] == []
+    body = r.json().get("result", r.json())
+    assert body["icons"] == []
     after_delete = client.get("/api/admin/front-features", headers=auth(admin_token)).json()
     lib2 = next(x for x in after_delete["items"] if x["key"] == "docgen")
     assert lib2["icon_id"] == 0

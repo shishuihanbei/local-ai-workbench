@@ -17,6 +17,7 @@ from ..errors import (
 from ..db import audit
 from ..security import admin_user
 from ..services import database_admin as dba, executor
+from .danger import reject_legacy_danger
 
 router = APIRouter(prefix="/api/admin/database", tags=["database-admin"])
 
@@ -161,6 +162,7 @@ async def update_row(table: str, body: RowBody, connection: str = "local",
 @router.delete("/table/{table}/row")
 async def delete_row(table: str, body: RowBody, connection: str = "local",
                      user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.database.row.delete")
     try:
         result = await executor.run_blocking(dba.delete_row, connection, table, body.key)
         await audit(user, "database.row.delete", target=f"{connection}:{table}", detail="delete by primary key")
@@ -185,6 +187,7 @@ async def create_table(body: CreateTableBody, user: dict = Depends(admin_user)):
 @router.post("/table/{table}/rename")
 async def rename_table(table: str, body: RenameTableBody, connection: str = "local",
                        user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.database.table.rename")
     try:
         result = await executor.run_blocking(dba.rename_table, connection, table, body.new_name)
         await audit(user, "database.table.rename", target=f"{connection}:{table}",
@@ -197,6 +200,7 @@ async def rename_table(table: str, body: RenameTableBody, connection: str = "loc
 @router.post("/table/{table}/truncate")
 async def truncate_table(table: str, body: ConfirmTableBody, connection: str = "local",
                          user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.database.table.truncate")
     try:
         result = await executor.run_blocking(dba.truncate_table, connection, table, body.confirm)
         await audit(user, "database.table.truncate", target=f"{connection}:{table}",
@@ -209,6 +213,7 @@ async def truncate_table(table: str, body: ConfirmTableBody, connection: str = "
 @router.delete("/table/{table}")
 async def drop_table(table: str, body: ConfirmTableBody, connection: str = "local",
                      user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.database.table.drop")
     try:
         result = await executor.run_blocking(dba.drop_table, connection, table, body.confirm)
         await audit(user, "database.table.drop", target=f"{connection}:{table}")
@@ -219,6 +224,8 @@ async def drop_table(table: str, body: ConfirmTableBody, connection: str = "loca
 
 @router.post("/query")
 async def run_query(body: QueryBody, user: dict = Depends(admin_user)):
+    if body.allow_write:
+        reject_legacy_danger("admin.database.query.write")
     try:
         result = await executor.run_blocking(
             dba.run_query, body.connection, body.sql, body.allow_write, body.limit)
@@ -240,6 +247,7 @@ async def health(connection: str = "local", user: dict = Depends(admin_user)):
 
 @router.post("/vacuum")
 async def vacuum(connection: str = "local", user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.database.vacuum")
     try:
         result = await executor.run_blocking(dba.vacuum, connection)
         await audit(user, "database.vacuum", target=connection, detail=f"saved={result.get('saved')}")
@@ -250,6 +258,7 @@ async def vacuum(connection: str = "local", user: dict = Depends(admin_user)):
 
 @router.post("/repair-foreign-keys")
 async def repair_foreign_keys(connection: str = "local", user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.database.repair_foreign_keys")
     try:
         result = await executor.run_blocking(dba.repair_foreign_keys, connection)
     except Exception as exc:
@@ -322,6 +331,7 @@ async def update_connection(connection_id: str, body: ConnectionBody,
 
 @router.delete("/connections/{connection_id}")
 async def remove_connection(connection_id: str, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.database.connection.delete")
     try:
         dba.delete_connection(connection_id)
         await audit(user, "database.connection.delete", target=connection_id)
@@ -396,6 +406,8 @@ async def migration_preflight(body: MigrateBody, user: dict = Depends(admin_user
 @router.post("/migrate")
 async def start_migration(body: MigrateBody, user: dict = Depends(admin_user)):
     global _ACTIVE_JOB
+    if body.overwrite:
+        reject_legacy_danger("admin.database.migrate.overwrite")
     if _ACTIVE_JOB and _ACTIVE_JOB in _JOBS and _JOBS[_ACTIVE_JOB].get("status") == "running":
         raise error(409, "已有迁移任务在运行，请等它完成或失败后再试", DB_MIGRATION_RUNNING)
     try:

@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import time
 
+from tests.conftest import run_danger
+
 
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": "Bearer " + token}
@@ -89,10 +91,15 @@ def test_upload_records_text_and_reparse_job(client, admin_token):
     assert body["text"] == ""
     assert body["parse_error"]
 
-    r = client.post("/api/admin/uploads/reparse", headers=auth(admin_token),
-                    json={"ids": [text_file["id"]], "only_empty": False})
+    assert client.post("/api/admin/uploads/reparse", headers=auth(admin_token),
+                       json={"ids": [text_file["id"]], "only_empty": False}).status_code == 409
+    h = auth(admin_token)
+    payload = {"ids": [text_file["id"]], "only_empty": False}
+    r = run_danger(client, h, "admin.uploads.reparse", str(text_file["id"]), payload)
     assert r.status_code == 200, r.text
-    job_id = r.json()["id"]
+    body = r.json()
+    job_data = body.get("result") if isinstance(body.get("result"), dict) else body
+    job_id = job_data["id"]
 
     deadline = time.time() + 8
     while time.time() < deadline:
@@ -118,10 +125,14 @@ def test_upload_records_text_and_reparse_job(client, admin_token):
     assert r.status_code == 200
     assert not any(x["id"] == empty_file["id"] for x in r.json()["items"])
 
-    r = client.post("/api/admin/uploads/reparse", headers=auth(admin_token),
-                    json={"ids": [empty_file["id"]], "only_empty": False})
+    assert client.post("/api/admin/uploads/reparse", headers=auth(admin_token),
+                       json={"ids": [empty_file["id"]], "only_empty": False}).status_code == 409
+    payload = {"ids": [empty_file["id"]], "only_empty": False}
+    r = run_danger(client, h, "admin.uploads.reparse", str(empty_file["id"]), payload)
     assert r.status_code == 200, r.text
-    job_id = r.json()["id"]
+    body = r.json()
+    job_data = body.get("result") if isinstance(body.get("result"), dict) else body
+    job_id = job_data["id"]
     deadline = time.time() + 8
     while time.time() < deadline:
         job = client.get(f"/api/admin/uploads/jobs/{job_id}", headers=auth(admin_token)).json()

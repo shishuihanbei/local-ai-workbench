@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger
 from ..errors import (
     error, CONFIRM_REQUIRED, EMBEDDING_UNAVAILABLE, FILE_TOO_LARGE, FILE_TYPE_UNSUPPORTED,
     KB_BACKUP_INVALID, KB_CONTENT_REQUIRED, KB_DOC_NOT_FOUND, KB_EXTRACT_FAILED,
@@ -190,7 +190,7 @@ async def delete(doc_id: int, request: Request, user: dict = Depends(admin_user)
     row = await fetch_one("SELECT title,scope,user_id FROM kb_docs WHERE id=?", (doc_id,))
     if not row:
         raise error(404, "文档不存在", KB_DOC_NOT_FOUND)
-    require_confirmed_session(request, "admin.kb.delete")
+    reject_legacy_danger("admin.kb.delete")
     await kb.delete_document(doc_id)
     await audit(user, "kb.delete", row["title"],
                 f"scope={row['scope']} user={row['user_id']}")
@@ -384,8 +384,9 @@ class RechunkBody(BaseModel):
 
 
 @router.post("/rechunk")
-async def rechunk(body: RechunkBody, user: dict = Depends(admin_user)):
+async def rechunk(body: RechunkBody, request: Request, user: dict = Depends(admin_user)):
     """按新的切块字数重建全部文档的块：把现有块按顺序拼回原文再重切。"""
+    reject_legacy_danger("admin.kb.rechunk")
     if not body.confirm:
         raise error(400, "需要确认后才会重建：这会替换所有知识库文档的分块", CONFIRM_REQUIRED)
     cfg = load_config()
@@ -619,7 +620,7 @@ async def my_delete(doc_id: int, request: Request, user: dict = Depends(current_
         (doc_id, user["id"]))
     if not row:
         raise error(404, "个人文档不存在", KB_DOC_NOT_FOUND)
-    require_confirmed_session(request, "my.kb.delete")
+    reject_legacy_danger("my.kb.delete")
     await kb.delete_document(doc_id)
     await audit(user, "kb.my.delete", row["title"])
     return {"ok": True}

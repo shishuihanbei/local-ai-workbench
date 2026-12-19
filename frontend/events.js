@@ -218,7 +218,7 @@
     document.addEventListener("click", (ev) => {
       const preview = ev.target.closest("[data-preview-file]");
       if (preview) {
-        openFilePreview(preview.dataset.previewFile, preview.dataset.fileName || "");
+        openFilePreview(preview.dataset.previewFile, preview.dataset.fileName || "", preview.dataset.previewBase || "/api/files/generated");
         return;
       }
       if (ev.target.closest("[data-close-preview]")) {
@@ -241,6 +241,10 @@
       renderConversations();
     });
     $("#msgFindBtn")?.addEventListener("click", () => openMsgFind());
+    $("#clearMessagesBtn")?.addEventListener("click", () => {
+      if (S.cid) clearConversationMessages(S.cid);
+      else toast("先打开一段对话");
+    });
     $("#msgFindClose")?.addEventListener("click", () => closeMsgFind());
     $("#msgFindPrev")?.addEventListener("click", () => msgFindStep(-1));
     $("#msgFindNext")?.addEventListener("click", () => msgFindStep(1));

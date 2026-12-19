@@ -3,6 +3,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "./shared/api.js";
 import { esc, uiToast, gb, mb, $ } from "./shared/dom.js";
+import { confirmDanger } from "./shared/danger.js";
 import { translate as tr } from "./shared/i18n.js";
 
 function adviceFit(fit) {
@@ -1284,12 +1285,15 @@ async function saveStorage() {
   const btn = $("storageSave");
   const old = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "保存中…";
+  btn.textContent = "正在准备…";
   try {
-    const st = await api("/api/system/storage", {
-      method: "PUT",
-      body: JSON.stringify({ models_dir: models, platforms_dir: platforms }),
+    const res = await confirmDanger({
+      operation: "system.storage.update",
+      target_id: "storage",
+      payload: { models_dir: models, platforms_dir: platforms },
     });
+    if (!res.confirmed) { btn.disabled = false; btn.textContent = old; return; }
+    const st = res.result || {};
     renderStorage(st);
     if ($("storageMsg")) $("storageMsg").textContent = "已保存；正在运行的服务重启后会按新目录加载模型。";
     uiToast("存储位置已保存");
@@ -1375,7 +1379,14 @@ async function toggleAutostart(on) {
   const label = btn ? btn.textContent : "";
   if (btn) { btn.disabled = true; btn.textContent = on ? "正在写入…" : "正在关闭…"; }
   try {
-    const st = await api("/api/system/autostart", { method: on ? "POST" : "DELETE" });
+    let st;
+    if (on) {
+      st = await api("/api/system/autostart", { method: "POST" });
+    } else {
+      const res = await confirmDanger({ operation: "system.autostart.disable", target_id: "autostart" });
+      if (!res.confirmed) { if (btn) { btn.disabled = false; btn.textContent = label; } return; }
+      st = res.result || {};
+    }
     renderAutostart(st);
     uiToast(st.message || (on ? "已开启开机自启" : "已关闭开机自启"), "good");
   } catch (e) {
@@ -1532,7 +1543,9 @@ async function removeShortcuts() {
   const label = btn ? btn.textContent : "";
   if (btn) { btn.disabled = true; btn.textContent = "正在删除…"; }
   try {
-    const st = await api("/api/system/shortcuts", { method: "DELETE" });
+    const res = await confirmDanger({ operation: "system.shortcuts.remove", target_id: "shortcuts" });
+    if (!res.confirmed) { if (btn) { btn.disabled = false; btn.textContent = label; } return; }
+    const st = res.result || {};
     renderShortcuts(st);
     uiToast(st.message || "已删除桌面快捷方式", "good");
   } catch (e) {

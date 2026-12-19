@@ -1593,7 +1593,8 @@ body.guide-open { overflow: hidden; }
 
 /* ---------------------------------------------------------------- 多机算力池 */
 .hero-cluster { background: linear-gradient(135deg, #1f335f 0%, #2f4e86 55%, #3d6a9e 100%); }
-.cluster-grid { display: grid; grid-template-columns: 1fr; gap: 20px; align-items: start; }
+.cluster-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.cluster-grid > * { min-width: 0; }
 .cluster-node-table td { vertical-align: middle; }
 .cluster-node-table { min-width: 860px; }
 /* 操作列钉在右边：表格窄时也能直接点测试 / 证书 / 删除，不必先横向拖到底。 */
@@ -1665,6 +1666,19 @@ body.guide-open { overflow: hidden; }
 .cluster-empty { text-align: center; color: var(--muted); padding: 26px 10px !important; }
 @media (max-width: 980px) {
   .cluster-member-row { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 720px) {
+  .cluster-pair-code { flex-wrap: wrap; }
+  .cluster-pair-code span.mono { font-size: 24px; letter-spacing: 4px; overflow-wrap: anywhere; }
+  .cluster-shard-check { grid-template-columns: 1fr; }
+  .cluster-resource-item { white-space: normal; overflow-wrap: anywhere; }
+  .cluster-node-metrics span { white-space: normal; }
+  .cluster-shard-form { flex-direction: column; align-items: stretch; gap: 10px; }
+  .cluster-shard-form label { flex-wrap: wrap; width: 100%; min-width: 0; }
+  .cluster-shard-form select, .cluster-shard-form input { min-width: 0; max-width: 100%; }
+  .cluster-shard-form select { flex: 1 1 0; width: 100%; }
+  .cluster-shard-node { flex-wrap: wrap; }
+  .cluster-shard-node .hint { margin-left: 0; }
 }
 
 

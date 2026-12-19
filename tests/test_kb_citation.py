@@ -5,7 +5,7 @@ import asyncio
 import time
 from pathlib import Path
 
-from tests.conftest import auth
+from tests.conftest import run_danger,  auth
 
 
 def _make_user(client, admin_token, name):
@@ -52,7 +52,9 @@ def test_search_returns_chunk_locator(client, admin_token):
     assert len(top["snippet"]) <= 220
     assert "到账" in top["snippet"]
 
-    client.delete(f"/api/kb/{doc['id']}", headers=h)
+    old = client.delete(f"/api/kb/{doc['id']}", headers=h)
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    assert run_danger(client, h, "admin.kb.delete", str(doc["id"])).status_code == 200
 
 
 def test_chunk_view_neighbours_and_scope(client, admin_token):

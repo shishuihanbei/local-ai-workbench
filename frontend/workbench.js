@@ -812,14 +812,25 @@
       </button>`).join("") : `<div class="wb-empty">还没有对话</div>`;
   }
 
-  function renderWbFiles(items, box, compact = false) {
+  function renderWbFiles(items, box, compact = false, uploads = []) {
     if (!box) return;
     const rows = Array.isArray(items) ? items : [];
-    if (!rows.length) {
-      box.innerHTML = `<div class="wb-empty">还没有生成文件。聊天时选择 Word / Excel / PPT / PDF 等格式，文件会出现在这里。</div>`;
+    const ups = Array.isArray(uploads) ? uploads : [];
+    if (!rows.length && !ups.length) {
+      box.innerHTML = `<div class="wb-empty">还没有文件。可以点右上角「上传文件」，或在聊天时选择 Word / Excel / PPT / PDF 等格式，文件会出现在这里。</div>`;
       return;
     }
-    box.innerHTML = rows.map((f) => {
+    const upHtml = ups.map((f) => `<div class="wb-file-row upload" data-wb-upload-row="${esc(f.id)}" title="上传附件">
+        <span class="wb-ico">${wbShort(f.kind)}</span>
+        <div class="wb-main"><b>${esc(f.name)}</b><small>上传 · ${esc(wbFormatLabel(f.kind))} · ${esc(fmtBytes(f.size))} · ${esc(fmtTime(f.created_at))}</small></div>
+        <span class="file-actions">
+          <button type="button" class="file-act" data-preview-file="${esc(f.id)}" data-preview-base="/api/files/uploads" data-file-name="${esc(f.name)}">
+            <svg><use href="#i-file"/></svg>预览</button>
+          <a class="btn ghost sm" href="/api/chat/files/${esc(f.id)}" download="${esc(f.name)}">下载</a>
+          <button type="button" class="btn ghost sm danger" data-wb-del-upload="${esc(f.id)}" data-file-name="${esc(f.name)}">删除</button>
+        </span>
+      </div>`).join("");
+    const genHtml = rows.map((f) => {
       const expiry = fileExpiry(f);
       const extra = expiry.text ? ` · <span class="file-expiry">${esc(expiry.text)}</span>` : "";
       const action = expiry.download
@@ -827,6 +838,7 @@
              <button type="button" class="file-act" data-preview-file="${esc(f.id)}" data-file-name="${esc(f.name)}">
                <svg><use href="#i-file"/></svg>预览</button>
              <a class="btn ghost sm" href="/api/files/generated/${f.id}" download="${esc(f.name)}">下载</a>
+             <button type="button" class="btn ghost sm danger" data-wb-del-file="${esc(f.id)}" data-file-name="${esc(f.name)}">删除</button>
            </span>`
         : `<span class="badge ${expiry.state === "cleaned" ? "bad" : "warn"}">${esc(expiry.badge)}</span>`;
       return `<div class="wb-file-row ${expiry.state}" title="${esc(expiry.title)}">
@@ -835,11 +847,15 @@
         ${action}
       </div>`;
     }).join("");
+    box.innerHTML = upHtml + genHtml;
   }
 
   async function loadWbFiles() {
-    const d = await api("/api/files/generated?limit=100");
-    renderWbFiles(d.items || [], $("#wbFileList"));
+    const [d, up] = await Promise.all([
+      api("/api/files/generated?limit=100"),
+      api("/api/files/uploads?limit=100").catch(() => ({ items: [] })),
+    ]);
+    renderWbFiles(d.items || [], $("#wbFileList"), false, up.items || []);
     const policy = $("#wbFilePolicy");
     if (policy) policy.textContent = `默认保留 ${Number(d.days) || 30} 天，到期后自动删除`;
     const notice = $("#wbFileNotice");
@@ -1162,22 +1178,69 @@
   }
 
   async function deleteWbTask(id, btn) {
-    if (btn.dataset.armed !== "1") {
-      btn.dataset.armed = "1";
-      btn.textContent = "再点一次删除";
-      setTimeout(() => {
-        if (btn.isConnected) {
-          btn.dataset.armed = "";
-          btn.textContent = "删除";
-        }
-      }, 3200);
+    if (typeof window.confirmDanger !== "function") { toast("确认组件未就绪，请刷新页面"); return; }
+    let res;
+    try {
+      res = await window.confirmDanger({ operation: "workbench.task.delete", target_id: String(id), toast: false });
+    } catch (e) {
+      toast(e.message || "删除失败");
       return;
     }
+    if (!res.confirmed) return;
     try {
-      await api(`/api/workbench/tasks/${id}`, { method: "DELETE" });
       toast("任务已删除");
       await loadWorkbench();
       setWbTab("tasks");
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+
+  async function deleteWbUpload(id, btn) {
+    if (typeof window.confirmDanger !== "function") { toast("确认组件未就绪，请刷新页面"); return; }
+    let res;
+    try {
+      res = await window.confirmDanger({ operation: "chat.file.delete", target_id: String(id), toast: false });
+    } catch (e) {
+      toast(e.message || "删除失败");
+      return;
+    }
+    if (!res.confirmed) return;
+    try {
+      toast("上传文件已删除");
+      await loadWbFiles();
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+
+  async function uploadWbFile(file) {
+    if (!file) return toast("请选择要上传的文件");
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    try {
+      await formApi("/api/chat/files", fd);
+      toast("文件已上传");
+      await loadWbFiles();
+    } catch (e) {
+      toast(e.message || "上传失败");
+    }
+  }
+
+  async function deleteWbFile(id, btn) {
+    if (typeof window.confirmDanger !== "function") { toast("确认组件未就绪，请刷新页面"); return; }
+    let res;
+    try {
+      res = await window.confirmDanger({ operation: "workbench.file.delete", target_id: String(id), toast: false });
+    } catch (e) {
+      toast(e.message || "删除失败");
+      return;
+    }
+    if (!res.confirmed) return;
+    try {
+      toast("文件已删除");
+      await loadWbFiles();
+      loadWorkbench().catch(() => {});
     } catch (e) {
       toast(e.message);
     }
@@ -1247,6 +1310,11 @@
     if ($(sel)) $(sel).addEventListener("change", updateWbFreqFields);
   });
   if ($("#wbRefreshFiles")) $("#wbRefreshFiles").addEventListener("click", () => loadWbFiles().catch((e) => toast(e.message)));
+  if ($("#wbUploadInput")) $("#wbUploadInput").addEventListener("change", async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    await uploadWbFile(f);
+  });
   if ($("#wbNewChat")) $("#wbNewChat").addEventListener("click", () => { closeWorkbench(); newChat(); });
   if ($("#wbHeroBrowse")) $("#wbHeroBrowse").addEventListener("click", () => {
     $("#wbTemplateSection").scrollIntoView({ block: "start", behavior: "smooth" });
@@ -1375,6 +1443,10 @@
     }
     const del = ev.target.closest("[data-wb-del-task]");
     if (del) { await deleteWbTask(Number(del.dataset.wbDelTask), del); return; }
+    const delFile = ev.target.closest("[data-wb-del-file]");
+    if (delFile) { await deleteWbFile(Number(delFile.dataset.wbDelFile), delFile); return; }
+    const delUpload = ev.target.closest("[data-wb-del-upload]");
+    if (delUpload) { await deleteWbUpload(Number(delUpload.dataset.wbDelUpload), delUpload); return; }
   });
 
   document.addEventListener("keydown", (ev) => {

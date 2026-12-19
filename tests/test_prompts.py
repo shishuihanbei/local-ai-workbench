@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 
+from tests.conftest import run_danger
+
+
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": "Bearer " + token}
 
@@ -85,6 +88,8 @@ def test_prompt_save_version_preview_reset_hot_reload(client, admin_token):
     assert preview["tokens"] > 0
 
     r = client.post("/api/admin/prompts/format.md/reset", headers=auth(admin_token))
+    assert r.status_code == 409, r.text
+    r = run_danger(client, auth(admin_token), "admin.prompt.reset", "format.md")
     assert r.status_code == 200, r.text
     assert "PYTEST_MARK_2026" not in docgen.prompt_hint("md")
     after = client.get("/api/admin/prompts/format.md", headers=auth(admin_token)).json()
@@ -111,6 +116,9 @@ def test_prompt_restore_creates_new_version(client, admin_token):
         f"/api/admin/prompts/skill.polish/restore/{first_version}",
         headers=auth(admin_token),
     )
+    assert r.status_code == 409, r.text
+    r = run_danger(client, auth(admin_token), "admin.prompt.restore", "skill.polish",
+                   {"version": first_version})
     assert r.status_code == 200, r.text
     latest = client.get("/api/admin/prompts/skill.polish", headers=auth(admin_token)).json()
     assert latest["content"].endswith("先给结论。")

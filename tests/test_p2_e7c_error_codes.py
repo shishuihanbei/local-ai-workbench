@@ -110,6 +110,9 @@ def test_user_self_and_missing_codes(client, admin_token):
     assert r.json()["code"] == errors.SELF_OPERATION_DENIED
 
     r = client.delete("/api/users/987654", headers=auth(admin_token))
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "admin.user.delete", "target_id": "987654", "payload": {}})
     assert r.status_code == 404, r.text
     assert r.json()["code"] == errors.USER_NOT_FOUND
 
@@ -124,8 +127,14 @@ def test_group_and_role_codes(client, admin_token):
     assert r.status_code == 400, r.text
     assert r.json()["code"] == errors.USER_GROUP_NAME_TAKEN
     r = client.delete(f"/api/users/groups/{gid}", headers=auth(admin_token))
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    from tests.conftest import run_danger
+    r = run_danger(client, auth(admin_token), "admin.group.delete", str(gid))
     assert r.status_code == 200, r.text
     r = client.delete(f"/api/users/groups/{gid}", headers=auth(admin_token))
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "admin.group.delete", "target_id": str(gid), "payload": {}})
     assert r.status_code == 404, r.text
     assert r.json()["code"] == errors.USER_GROUP_NOT_FOUND
 
@@ -142,8 +151,13 @@ def test_group_and_role_codes(client, admin_token):
     assert r.status_code == 400, r.text
     assert r.json()["code"] == errors.PERMISSION_REQUIRED
     r = client.delete(f"/api/users/roles/{rid}", headers=auth(admin_token))
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = run_danger(client, auth(admin_token), "admin.role.delete", str(rid))
     assert r.status_code == 200, r.text
     r = client.delete("/api/users/roles/987654", headers=auth(admin_token))
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "admin.role.delete", "target_id": "987654", "payload": {}})
     assert r.status_code == 404, r.text
     assert r.json()["code"] == errors.ADMIN_ROLE_NOT_FOUND
 

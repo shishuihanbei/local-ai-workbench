@@ -1,7 +1,8 @@
 /* 知识库切块与检索可视化：策略说明、切块预览、检索试验、重建分块。 */
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api } from "../shared/api.js";
-import { esc, uiToast, $, confirmInline } from "../shared/dom.js";
+import { esc, uiToast, $ } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 async function loadRagPanel() {
   if (!$("ragSize")) return;
@@ -77,10 +78,14 @@ async function runRagSearch() {
 
 async function rebuildChunks() {
   const size = Number($("ragSize").value) || 420;
-  const ok = await confirmInline(`把全部知识库文档按当前 ${size} 字重新切块？这会替换现有分块，已入库的正文不受影响。`, "重新切块");
-  if (!ok) return;
-  const r = await api("/api/kb/rechunk", { method: "POST", body: { confirm: true } });
-  uiToast(`已重建 ${r.docs} 篇 / ${r.chunks} 块（${r.size} 字）`);
+  const res = await confirmDanger({
+    operation: "admin.kb.rechunk",
+    target_id: "all",
+    payload: { size },
+  });
+  if (!res.confirmed) return;
+  const r = res.result || {};
+  uiToast(`已重建 ${r.docs || 0} 篇 / ${r.chunks || 0} 块（${r.size || size} 字）`);
   await loadKbPage();
 }
 

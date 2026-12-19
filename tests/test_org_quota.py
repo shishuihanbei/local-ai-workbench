@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 
-from tests.conftest import auth
+from tests.conftest import auth, run_danger
 
 
 def _create_group(client, token, name="测试组"):
@@ -59,9 +59,16 @@ def test_groups_roles_and_restricted_admin(client, admin_token):
     assert r.status_code == 200, r.text
     assert client.get("/api/admin/audit", headers=auth(token)).status_code == 200
 
-    # 角色仍被绑定，删除应被拒绝
-    assert client.delete(f"/api/users/roles/{rid}", headers=auth(admin_token)).status_code == 400
-    assert client.delete(f"/api/users/groups/{gid}", headers=auth(admin_token)).status_code == 200
+    # 角色仍被绑定，删除应被拒绝；旧接口统一 409，必须走 ConfirmDanger 预览校验
+    old = client.delete(f"/api/users/roles/{rid}", headers=auth(admin_token))
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    pv = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "admin.role.delete", "target_id": str(rid), "payload": {}})
+    assert pv.status_code == 400, pv.text
+    old = client.delete(f"/api/users/groups/{gid}", headers=auth(admin_token))
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    ok = run_danger(client, auth(admin_token), "admin.group.delete", str(gid))
+    assert ok.status_code == 200, ok.text
     users = client.get("/api/users", headers=auth(admin_token)).json()["items"]
     assert next(x for x in users if x["id"] == uid)["group_id"] is None
 
@@ -78,6 +85,10 @@ def test_daily_token_quota_blocks_chat(client, admin_token):
                f"VALUES('pytest-quota',{uid},5,strftime('%s','now'))",
         "allow_write": True,
     })
+    assert r.status_code == 409, r.text
+    r = run_danger(client, auth(admin_token), "admin.database.query.write", "local", {
+        "sql": f"INSERT INTO requests(trace_id,user_id,total_tokens,created_at) "
+               f"VALUES('pytest-quota',{uid},5,strftime('%s','now'))"})
     assert r.status_code == 200, r.text
 
     login = client.post("/api/auth/login", json={
@@ -166,7 +177,8 @@ def test_org_branding_watermark_and_permission(client, admin_token):
     assert bad.status_code == 400
     assert "PNG" in bad.json()["detail"]
 
-    assert client.delete("/api/admin/org/logo", headers=auth(admin_token)).status_code == 200
+    assert client.delete("/api/admin/org/logo", headers=auth(admin_token)).status_code == 409
+    assert run_danger(client, auth(admin_token), "admin.org_logo.delete", "brand-logo").status_code == 200
     assert client.get("/api/branding/logo").status_code == 404
 
     rid = _create_role(client, admin_token, "企业管理员", ["org"])

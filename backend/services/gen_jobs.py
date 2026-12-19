@@ -205,8 +205,8 @@ async def _worker(job: dict[str, Any]) -> None:
         _SLOTS[kind] = max(0, _SLOTS.get(kind, 1) - 1)
         job["finished_at"] = job.get("finished_at") or time.time()
         job.pop("_runner", None)
-        job.pop("_task", None)
         await _finish(job)
+        job.pop("_task", None)
 
 
 async def _finish(job: dict[str, Any]) -> None:
@@ -244,7 +244,20 @@ async def get(job_id: str) -> dict[str, Any] | None:
         return None
     live = _ACTIVE.get(job_id)
     if live:
-        return public(live)
+        task = live.get("_task")
+        if (live.get("status") in ("succeeded", "failed", "cancelled")
+                and task is not None and not task.done()):
+            # 终态必须先落库再对外可见，避免调用方看到 succeeded 后立即退出事件循环，
+            # 导致 _finish 里的 _save 被取消、重启后库里仍是 running。
+            try:
+                await asyncio.shield(task)
+            except BaseException:
+                pass
+            live = _ACTIVE.get(job_id)
+            if live:
+                return public(live)
+        else:
+            return public(live)
     hot = _RECENT.get(job_id)
     if hot:
         return dict(hot)

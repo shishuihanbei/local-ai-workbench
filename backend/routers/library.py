@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger
 from ..errors import (
     error, LIBRARY_BACKUP_INVALID, LIBRARY_CONTENT_REQUIRED,
     LIBRARY_DOC_NOT_FOUND, LIBRARY_QUOTA_EXCEEDED,
@@ -124,7 +124,7 @@ async def delete(doc_id: int, request: Request, user: dict = Depends(admin_user)
         "SELECT title,scope,user_id FROM kb_docs WHERE id=? AND module='library'", (doc_id,))
     if not row:
         raise error(404, "资料不存在", LIBRARY_DOC_NOT_FOUND)
-    require_confirmed_session(request, "admin.library.delete")
+    reject_legacy_danger("admin.library.delete")
     await kb.delete_document(doc_id)
     await audit(user, "library.delete", row["title"],
                 f"scope={row['scope']} user={row['user_id']}")
@@ -352,7 +352,7 @@ async def my_delete(doc_id: int, request: Request, user: dict = Depends(current_
         "AND scope='personal' AND user_id=?", (doc_id, user["id"]))
     if not row:
         raise error(404, "个人资料不存在", LIBRARY_DOC_NOT_FOUND)
-    require_confirmed_session(request, "my.library.delete")
+    reject_legacy_danger("my.library.delete")
     await kb.delete_document(doc_id)
     await audit(user, "library.my.delete", row["title"], f"id={doc_id}")
     return {"ok": True}

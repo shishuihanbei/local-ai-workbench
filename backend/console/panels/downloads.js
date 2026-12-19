@@ -1,6 +1,7 @@
 /* 控制台 · 下载任务：多源下载、分段并发、断点续传、限速 */
 import { api } from "../shared/api.js";
 import { $, confirmInline, esc, uiToast } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 const S = { data: null, timer: null, busy: false, creating: false, kind: "https" };
 
@@ -166,9 +167,8 @@ async function createTask() {
 
 async function act(action, id) {
   if (action === "remove") {
-    const ok = await confirmInline("删除这条下载任务记录？已下载的文件不会自动删除。", "删除记录");
-    if (!ok) return;
-    await api(`/api/admin/downloads/${id}`, { method: "DELETE" });
+    const res = await confirmDanger({ operation: "admin.download.delete", target_id: String(id) });
+    if (!res.confirmed) return;
   } else {
     await api(`/api/admin/downloads/${id}/${action}`, { method: "POST" });
   }

@@ -5,7 +5,7 @@ import asyncio
 import time
 from datetime import datetime, timedelta
 
-from conftest import auth
+from conftest import auth, run_danger
 
 
 def test_event_matching_and_labels():
@@ -97,7 +97,8 @@ def test_event_task_create_and_validation(client, admin_token):
     assert task["trigger_mode"] == "event"
     assert task["next_run_at"] in (None, "")
     assert "事件" in task["trigger_text"]
-    client.delete(f"/api/workbench/tasks/{task['id']}", headers=auth(admin_token))
+    assert client.delete(f"/api/workbench/tasks/{task['id']}", headers=auth(admin_token)).status_code == 409
+    assert run_danger(client, auth(admin_token), "workbench.task.delete", str(task["id"])).status_code == 200
 
     r = client.post("/api/workbench/tasks", json={**base, "event_key": "未知事件"},
                     headers=auth(admin_token))
@@ -114,7 +115,8 @@ def test_event_task_create_and_validation(client, admin_token):
     assert r.status_code == 200, r.text
     cond = r.json()
     assert cond["condition"].startswith("今天的动态")
-    client.delete(f"/api/workbench/tasks/{cond['id']}", headers=auth(admin_token))
+    assert client.delete(f"/api/workbench/tasks/{cond['id']}", headers=auth(admin_token)).status_code == 409
+    assert run_danger(client, auth(admin_token), "workbench.task.delete", str(cond["id"])).status_code == 200
 
     r = client.post("/api/workbench/tasks", json={
         "title": "非法投递", "prompt": "测试", "trigger_mode": "schedule",
@@ -132,7 +134,8 @@ def test_event_task_create_and_validation(client, admin_token):
     webhook = r.json()
     assert webhook["notify_channel"] == "webhook"
     assert webhook["notify_format"] == "feishu"
-    client.delete(f"/api/workbench/tasks/{webhook['id']}", headers=auth(admin_token))
+    assert client.delete(f"/api/workbench/tasks/{webhook['id']}", headers=auth(admin_token)).status_code == 409
+    assert run_danger(client, auth(admin_token), "workbench.task.delete", str(webhook["id"])).status_code == 200
 
 
 def test_emit_event_matches_only_same_kind_and_user(client, admin_token, monkeypatch):

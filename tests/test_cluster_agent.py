@@ -6,6 +6,7 @@ import time
 
 from backend.db import execute, fetch_one
 from backend.services import agent_link
+from tests.conftest import run_danger
 
 
 def auth(token: str) -> dict[str, str]:
@@ -182,7 +183,10 @@ def test_maintenance_skips_node_in_routing(client, admin_token):
     assert r.status_code == 400
     assert r.json()["code"] == "cluster_bad_request"
 
-    client.delete(f"/api/admin/cluster/pools/{pool_id}", headers=auth(admin_token))
+    r = client.delete(f"/api/admin/cluster/pools/{pool_id}", headers=auth(admin_token))
+    assert r.status_code == 409
+    r = run_danger(client, auth(admin_token), "cluster.pool.delete", str(pool_id))
+    assert r.status_code == 200, r.text
     _run(execute("DELETE FROM cluster_nodes WHERE id=?", (node_id,)))
     _CLAIMS.pop(node_id, None)
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger
 from ..errors import error, MEMORY_CONTENT_REQUIRED, MEMORY_NOT_FOUND, USER_NOT_FOUND
 from ..config import load_config, save_config
 from ..db import audit, fetch_all, fetch_one
@@ -78,7 +78,7 @@ async def edit_item(memory_id: int, body: UpdateBody, user: dict = Depends(admin
 
 @router.delete("/items/{memory_id}")
 async def delete_item(memory_id: int, request: Request, user: dict = Depends(admin_user)):
-    require_confirmed_session(request, "admin.memory.delete")
+    reject_legacy_danger("admin.memory.delete")
     if not await memory.delete(memory_id):
         raise error(404, "记忆不存在", MEMORY_NOT_FOUND)
     await audit(user, "memory.delete", target=str(memory_id))

@@ -471,7 +471,7 @@ function attUploadOne(item) {
     }
     if (seq !== S.openedConversation || !S.attachments.includes(item)) {
       // 上传返回时用户已切走：尊重后端删除规则，清掉这条未提交附件。
-      fetch(`/api/chat/files/${data.id}`, {
+      fetch(`/api/chat/files/${data.id}/pending`, {
         method: "DELETE", credentials: "same-origin",
         headers: { "X-CSRF-Token": cookie("wb_csrf") },
       }).catch(() => {});
@@ -605,19 +605,25 @@ async function removeAttachment(localId) {
   item.state = "removing";
   renderAttachments();
   try {
-    const res = await fetch(`/api/chat/files/${item.id}`, {
-      method: "DELETE",
-      credentials: "same-origin",
-      headers: { "X-CSRF-Token": cookie("wb_csrf") },
+    const res = await confirmDanger({
+      operation: "chat.file.delete",
+      target_id: String(item.id),
+      toast: false,
     });
-    if (!res.ok && res.status !== 404) {
-      let data = null;
-      try { data = await res.json(); } catch {}
-      throw new Error(errorText(data, `移除失败（${res.status}）`));
+    if (!res.confirmed) {
+      if (!S.attachments.includes(item)) return;
+      item.state = previous || "done";
+      item.error = "";
+      renderAttachments();
+      return;
     }
     removeLocalItem(item);
   } catch (e) {
     if (!S.attachments.includes(item)) return;
+    if (Number(e && e.status) === 404) {
+      removeLocalItem(item);
+      return;
+    }
     item.state = previous || "failed";
     item.error = `移除失败：${e.message || "请稍后再试"}`;
     renderAttachments();
@@ -636,7 +642,7 @@ async function clearPendingAttachments(removeRemote = true) {
   saveAttachmentsSession();
   renderAttachments();
   if (!removeRemote) return;
-  await Promise.all(remoteIds.map((id) => fetch(`/api/chat/files/${id}`, {
+  await Promise.all(remoteIds.map((id) => fetch(`/api/chat/files/${id}/pending`, {
     method: "DELETE", credentials: "same-origin",
     headers: { "X-CSRF-Token": cookie("wb_csrf") },
   }).catch(() => {})));

@@ -15,6 +15,7 @@ from ..db import audit, execute, fetch_all, fetch_one
 from ..security import (SESSION_COOKIE, admin_permissions, admin_user, current_user, session_user,
                         user_from_any_token)
 from ..services import collab
+from .danger import reject_legacy_danger
 
 admin_router = APIRouter(prefix="/api/admin", tags=["collab-admin"])
 router = APIRouter(prefix="/api", tags=["collab"])
@@ -203,7 +204,8 @@ async def patch_agent(aid: int, body: AgentPatch, user: dict = Depends(admin_use
 
 
 @admin_router.delete("/agents/{aid}")
-async def delete_agent(aid: int, user: dict = Depends(admin_user)):
+async def delete_agent(aid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.agent.delete")
     row = await fetch_one("SELECT name FROM agents WHERE id=?", (aid,))
     if not row:
         raise error(404, "智能体不存在", AGENT_NOT_FOUND)
@@ -283,7 +285,8 @@ async def patch_squad(sid: int, body: SquadPatch, user: dict = Depends(admin_use
 
 
 @admin_router.delete("/squads/{sid}")
-async def delete_squad(sid: int, user: dict = Depends(admin_user)):
+async def delete_squad(sid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.squad.delete")
     row = await fetch_one("SELECT name FROM squads WHERE id=?", (sid,))
     if not row:
         raise error(404, "小队不存在", SQUAD_NOT_FOUND)
@@ -298,7 +301,8 @@ async def admin_add_member(sid: int, body: MemberBody, user: dict = Depends(admi
 
 
 @admin_router.delete("/squads/{sid}/members/{uid}")
-async def admin_remove_member(sid: int, uid: int, user: dict = Depends(admin_user)):
+async def admin_remove_member(sid: int, uid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.squad.member.remove")
     return await _remove_squad_member(sid, uid, user)
 
 
@@ -308,7 +312,8 @@ async def admin_add_squad_agent(sid: int, body: SquadAgentBody, user: dict = Dep
 
 
 @admin_router.delete("/squads/{sid}/agents/{aid}")
-async def admin_remove_squad_agent(sid: int, aid: int, user: dict = Depends(admin_user)):
+async def admin_remove_squad_agent(sid: int, aid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.squad.agent.remove")
     await execute("DELETE FROM squad_agents WHERE squad_id=? AND agent_id=?", (sid, aid))
     return {"ok": True}
 
@@ -401,7 +406,8 @@ async def patch_announcement(aid: int, body: AnnouncementPatch, user: dict = Dep
 
 
 @admin_router.delete("/announcements/{aid}")
-async def delete_announcement(aid: int, user: dict = Depends(admin_user)):
+async def delete_announcement(aid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.announcement.delete")
     row = await fetch_one("SELECT title FROM announcements WHERE id=?", (aid,))
     if not row:
         raise error(404, "公告不存在", NOTICE_NOT_FOUND)
@@ -498,7 +504,8 @@ async def admin_shares(limit: int = Query(100, ge=1, le=300), user: dict = Depen
 
 
 @admin_router.delete("/shares/{share_id}")
-async def admin_delete_share(share_id: int, user: dict = Depends(admin_user)):
+async def admin_delete_share(share_id: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.share.delete")
     row = await fetch_one("SELECT title FROM conversation_shares WHERE id=?", (share_id,))
     if not row:
         raise error(404, "分享不存在", SHARE_NOT_FOUND)
@@ -554,7 +561,8 @@ async def patch_my_squad(sid: int, body: SquadPatch, user: dict = Depends(curren
 
 
 @router.delete("/squads/{sid}")
-async def delete_my_squad(sid: int, user: dict = Depends(current_user)):
+async def delete_my_squad(sid: int, request: Request, user: dict = Depends(current_user)):
+    reject_legacy_danger("my.squad.delete")
     squad = await _require_squad(sid, user, allow_admin=False)
     if squad["owner_id"] != user["id"]:
         raise error(403, "只有小队长可以删除小队", SQUAD_FORBIDDEN)
@@ -571,7 +579,8 @@ async def add_my_squad_member(sid: int, body: MemberBody, user: dict = Depends(c
 
 
 @router.delete("/squads/{sid}/members/{uid}")
-async def remove_my_squad_member(sid: int, uid: int, user: dict = Depends(current_user)):
+async def remove_my_squad_member(sid: int, uid: int, request: Request, user: dict = Depends(current_user)):
+    reject_legacy_danger("my.squad.member.remove")
     squad = await _require_squad(sid, user, allow_admin=False)
     if squad["owner_id"] != user["id"]:
         raise error(403, "只有小队长可以移除成员", SQUAD_FORBIDDEN)
@@ -587,7 +596,8 @@ async def add_my_squad_agent(sid: int, body: SquadAgentBody, user: dict = Depend
 
 
 @router.delete("/squads/{sid}/agents/{aid}")
-async def remove_my_squad_agent(sid: int, aid: int, user: dict = Depends(current_user)):
+async def remove_my_squad_agent(sid: int, aid: int, request: Request, user: dict = Depends(current_user)):
+    reject_legacy_danger("my.squad.agent.remove")
     squad = await _require_squad(sid, user, allow_admin=False)
     if squad["owner_id"] != user["id"]:
         raise error(403, "只有小队长可以解绑智能体", SQUAD_FORBIDDEN)
@@ -687,7 +697,8 @@ async def my_shares(user: dict = Depends(current_user)):
 
 
 @router.delete("/shares/{share_id}")
-async def delete_my_share(share_id: int, user: dict = Depends(current_user)):
+async def delete_my_share(share_id: int, request: Request, user: dict = Depends(current_user)):
+    reject_legacy_danger("my.share.revoke")
     row = await fetch_one("SELECT owner_id,title FROM conversation_shares WHERE id=?", (share_id,))
     if not row:
         raise error(404, "分享不存在", SHARE_NOT_FOUND)

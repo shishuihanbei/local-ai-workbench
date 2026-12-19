@@ -11,6 +11,7 @@ from backend.config import load_config, save_config
 from backend.application.chat_run import _build_context
 from backend.application.schemas import ChatBody
 from backend.services import attachments
+from tests.conftest import run_danger
 
 
 def auth(token: str) -> dict[str, str]:
@@ -80,7 +81,10 @@ def test_personal_library_only_owner_can_delete(client, admin_token):
     # 管理员可以统一查看并删除个人资料
     detail = client.get(f"/api/library/doc/{doc_id}", headers=auth(admin_token)).json()
     assert detail["scope"] == "personal" and "端子 1" in detail["content"]
-    assert client.delete(f"/api/library/{doc_id}", headers=auth(admin_token)).status_code == 200
+    old = client.delete(f"/api/library/{doc_id}", headers=auth(admin_token))
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    ok = run_danger(client, auth(admin_token), "admin.library.delete", str(doc_id))
+    assert ok.status_code == 200, ok.text
     assert client.get("/api/my/library", headers=auth(tok_a)).json()["count"] == 0
 
 
@@ -377,7 +381,10 @@ def test_library_backup_restore_roundtrip(client, admin_token):
     doc_id = r.json()["id"]
     backup = client.get("/api/library/export", headers=auth(admin_token))
     assert backup.status_code == 200
-    assert client.delete(f"/api/library/{doc_id}", headers=auth(admin_token)).status_code == 200
+    old = client.delete(f"/api/library/{doc_id}", headers=auth(admin_token))
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    ok = run_danger(client, auth(admin_token), "admin.library.delete", str(doc_id))
+    assert ok.status_code == 200, ok.text
     restored = client.post("/api/library/restore", headers=auth(admin_token),
                            files={"file": ("library.json", backup.content, "application/json")})
     assert restored.status_code == 200, restored.text
@@ -386,5 +393,7 @@ def test_library_backup_restore_roundtrip(client, admin_token):
     assert restored_id is not None
     restored = next(x for x in rows if x["id"] == restored_id)
     assert restored["folder"] == "备份验收" and restored["tags"] == "备份,恢复"
-    client.delete(f"/api/library/{restored_id}", headers=auth(admin_token))
+    old = client.delete(f"/api/library/{restored_id}", headers=auth(admin_token))
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    assert run_danger(client, auth(admin_token), "admin.library.delete", str(restored_id)).status_code == 200
 

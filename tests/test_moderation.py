@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from tests.conftest import run_danger
+
 
 class _FakeOpenAI(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -109,7 +111,8 @@ def test_moderation_tables_and_word_crud(client, admin_token):
 
     for w in listed:
         r = client.delete(f"/api/admin/moderation/words/{w['id']}", headers=headers)
-        assert r.status_code == 200, r.text
+        assert r.status_code == 409, r.text
+        assert run_danger(client, headers, "admin.moderation.word.delete", w["id"]).status_code == 200
 
 
 def test_chat_input_block_and_hit(client, admin_token, moderation_cfg):
@@ -223,8 +226,15 @@ def test_openai_pool_output_replace_nonstream_and_stream(client, admin_token, mo
 
         asyncio.run(execute("DELETE FROM requests"))
         asyncio.run(execute("DELETE FROM spans"))
-        client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
-        client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        from tests.conftest import run_danger
+        r = client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+        assert r.status_code == 409
+        r = run_danger(client, headers, "cluster.pool.delete", str(pool["id"]))
+        assert r.status_code == 200, r.text
+        r = client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        assert r.status_code == 409
+        r = run_danger(client, headers, "cluster.node.delete", str(node["id"]))
+        assert r.status_code == 200, r.text
         server.shutdown()
         thread.join(timeout=2)
 

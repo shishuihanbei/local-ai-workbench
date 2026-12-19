@@ -10,9 +10,10 @@ import mimetypes
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 
+from .danger import reject_legacy_danger
 from ..db import audit
 from ..errors import (
     error, MEDIA_ASSET_NOT_FOUND, MEDIA_FILE_NOT_FOUND, MEDIA_GENERATE_FAILED,
@@ -41,7 +42,7 @@ async def get_config(user: dict = Depends(admin_user)):
 
 
 @router.post("/config")
-async def save_config(body: dict, user: dict = Depends(admin_user)):
+async def save_config(body: dict, request: Request, user: dict = Depends(admin_user)):
     """分开保存：只传 image 就只改图片，只传 video 就只改视频。"""
     out: dict = {}
     if isinstance(body.get("image"), dict):
@@ -50,6 +51,12 @@ async def save_config(body: dict, user: dict = Depends(admin_user)):
         except ValueError as exc:
             raise error(400, str(exc), VIDEO_CONFIG_INVALID)
     if isinstance(body.get("video"), dict):
+        services = body["video"].get("services")
+        if isinstance(services, list):
+            existing = {str(s.get("id")) for s in video_gen.services()}
+            sent = {str(s.get("id") or "") for s in services if isinstance(s, dict)}
+            if existing - sent:
+                reject_legacy_danger("admin.tool_service.delete")
         try:
             out["video"] = video_gen.public(video_gen.save(body["video"]))
         except ValueError as exc:
@@ -262,7 +269,8 @@ async def retry_job(job_id: str, user: dict = Depends(current_user)):
 
 
 @router.delete("/jobs/{job_id}")
-async def cancel_job(job_id: str, user: dict = Depends(current_user)):
+async def cancel_job(job_id: str, request: Request, user: dict = Depends(current_user)):
+    reject_legacy_danger("media.job.cancel")
     job = await gen_jobs.get(job_id)
     if not job or not await _mine(job_id, user):
         raise error(404, "生成任务不存在或已被清理", MEDIA_JOB_NOT_FOUND)
@@ -286,7 +294,8 @@ async def patch_asset(asset_id: int, body: dict, user: dict = Depends(current_us
 
 
 @router.delete("/library/{asset_id}")
-async def drop_asset(asset_id: int, user: dict = Depends(current_user)):
+async def drop_asset(asset_id: int, request: Request, user: dict = Depends(current_user)):
+    reject_legacy_danger("media.asset.delete")
     if not await media.delete_asset(asset_id, user_id=int(user.get("id") or 0)):
         raise error(404, "素材不存在", MEDIA_ASSET_NOT_FOUND)
     return {"ok": True}
