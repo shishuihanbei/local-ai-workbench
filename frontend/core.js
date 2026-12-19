@@ -320,7 +320,8 @@
     S.netRetrying = true;
     renderNetStatus();
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 4000);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, 4000);
     try {
       const res = await fetch("/api/health", { credentials: "same-origin", cache: "no-store", signal: ctl.signal });
       if (!res.ok) {
@@ -336,7 +337,10 @@
       }
       return true;
     } catch (e) {
-      noteNetFailure(0, e);
+      // 自身 4 秒超时主动 abort 时，部分 Chromium 把取消的 fetch 报成 TypeError("Failed to fetch")，
+      // 不能据此误判为“离线”；显式标记超时，其余错误再按 AbortError/离线分类。
+      if (timedOut || (e && e.name === "AbortError")) setNetState("timeout", NET_TEXT.timeout);
+      else noteNetFailure(0, e);
       return false;
     } finally {
       clearTimeout(timer);
