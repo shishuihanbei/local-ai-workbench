@@ -571,5 +571,6 @@ def test_failed_update_stops_new_service_before_restoring(tmp_path, monkeypatch)
     start_calls = [i for i, c in enumerate(calls) if isinstance(c, tuple) and c[0] in ("start.ps1", "start.sh")]
     assert len(stop_calls) == 2 and len(start_calls) == 1
     assert stop_calls[1] < calls.index("restore") < start_calls[0], calls
-    # Windows 下重启旧版本仍必须带原端口
-    assert ("-Port", "9112") == calls[start_calls[0]][1][-2:]
+    # Windows 下重启旧版本仍必须带原端口；POSIX 由 start_script_args/env 单测覆盖
+    if update_runner.os.name == "nt":
+        assert ("-Port", "9112") == calls[start_calls[0]][1][-2:]
