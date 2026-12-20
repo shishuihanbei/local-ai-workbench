@@ -17,11 +17,11 @@ RestartSec=5
 TimeoutStopSec=20
 KillSignal=SIGINT
 
-# 基础加固：只允许写数据目录和临时目录
+# 基础加固：只允许写数据目录、模型目录和部署平台目录（platforms 下放 llama.cpp 与下载缓存）
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
-ReadWritePaths=-__APP_DIR__/data -__APP_DIR__/models -__APP_DIR__/llama
+ReadWritePaths=-__APP_DIR__/data -__APP_DIR__/models -__APP_DIR__/llama -__APP_DIR__/platforms
 
 [Install]
 WantedBy=multi-user.target

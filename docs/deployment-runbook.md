@@ -59,7 +59,7 @@ Start-Process .\LocalAIWorkbench-0.21.12.0-setup.exe -Wait -ArgumentList @(
 
 ### 1.6 Linux / macOS / NAS
 
-按 [Linux 安装](install-linux.md)、[macOS 安装](install-macos.md)、[NAS 安装](install-nas.md) 操作；开机自启脚本在包内 `scripts/install-systemd.sh`、`scripts/install-launchd.sh`。本阶段未在 Linux/macOS/NAS 实机执行验收，不能把 Windows 结果当作这些平台的通过证据。
+按 [Linux 安装](install-linux.md)、[macOS 安装](install-macos.md)、[NAS 安装](install-nas.md) 操作；开机自启脚本在包内 `scripts/install-systemd.sh`、`scripts/install-launchd.sh`。T7 已在 Linux（Ubuntu 22.04 容器环境，非 systemd 裸机）完成安装、登录、真实读写、端口切换、进程强杀恢复、备份恢复与卸载验证；macOS 与 NAS 仍无实机证据，不能把 Windows 或容器结果当作这些平台的通过证据。
 
 ## 2. 首次启动指南
 
