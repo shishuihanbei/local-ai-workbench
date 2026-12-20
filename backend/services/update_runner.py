@@ -59,11 +59,31 @@ def write_status(path: Path, state: str, message: str, progress: int, extra: dic
 
 
 def read_port(root: Path) -> int:
+    """运行端口以 data/workbench.port 为准，config.json 的 port 只是默认值。"""
+    try:
+        raw = (root / "data" / "workbench.port").read_text(encoding="utf-8").strip()
+        if raw:
+            return int(raw)
+    except Exception:
+        pass
     try:
         cfg = json.loads((root / "data" / "config.json").read_text(encoding="utf-8"))
         return int(cfg.get("port") or 9100)
     except Exception:
         return 9100
+
+
+def start_script_args(port: int) -> list[str]:
+    """Windows 启动脚本显式带上原端口；POSIX 由 start_script_env 传 PORT。"""
+    if os.name == "nt":
+        return ["-NoBrowser", "-Port", str(int(port))]
+    return []
+
+
+def start_script_env(port: int) -> dict[str, str] | None:
+    if os.name == "nt":
+        return None
+    return {"PORT": str(int(port))}
 
 
 def port_open(port: int) -> bool:
@@ -74,7 +94,8 @@ def port_open(port: int) -> bool:
         return False
 
 
-def run_script(root: Path, name: str, args: list[str], log_path: Path) -> None:
+def run_script(root: Path, name: str, args: list[str], log_path: Path,
+               env_extra: dict[str, str] | None = None) -> None:
     script = root / name
     if not script.exists():
         raise RuntimeError(f"找不到启动脚本：{name}")
@@ -88,8 +109,13 @@ def run_script(root: Path, name: str, args: list[str], log_path: Path) -> None:
     # 改成写临时文件，父进程退出即可返回。
     out_path = log_path.with_name(log_path.name + f".{name}.out")
     err_path = log_path.with_name(log_path.name + f".{name}.err")
+    env = None
+    if env_extra:
+        env = dict(os.environ)
+        env.update(env_extra)
+        log(log_path, "环境：" + " ".join(f"{k}={v}" for k, v in env_extra.items()))
     with open(out_path, "wb") as out, open(err_path, "wb") as err:
-        proc = subprocess.run(cmd, cwd=str(root), stdout=out, stderr=err, timeout=300)
+        proc = subprocess.run(cmd, cwd=str(root), stdout=out, stderr=err, timeout=300, env=env)
     for path, label in ((out_path, ""), (err_path, "错误输出：")):
         try:
             text = read_script_output(path).strip()
@@ -205,7 +231,7 @@ def rollback_main(root: Path, backup: Path, target: str, status: Path, log_path:
         restore_backup(backup, root, status, log_path)
         write_status(status, "restarting", "代码已恢复，正在启动备份版本…", 96, extra)
         run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
-                   ["-NoBrowser"] if os.name == "nt" else [], log_path)
+                   start_script_args(port), log_path, env_extra=start_script_env(port))
         version = wait_health(port, "")
         write_status(status, "done", f"已回滚到 {target}（服务版本 {version or '启动待确认'}），页面即将刷新",
                      100, {**extra, "error": "", "restored": True, "current": version})
@@ -216,7 +242,7 @@ def rollback_main(root: Path, backup: Path, target: str, status: Path, log_path:
         write_status(status, "error", f"回滚失败：{exc}", 0, {**extra, "error": str(exc)})
         try:
             run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
-                       ["-NoBrowser"] if os.name == "nt" else [], log_path)
+                       start_script_args(port), log_path, env_extra=start_script_env(port))
         except Exception:
             pass
         return 1
@@ -260,7 +286,7 @@ def main() -> int:
         copy_tree(stage, root, status, 82, 95, log_path)
         write_status(status, "restarting", "代码已替换，正在启动新版本…", 96, extra)
         run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
-                   ["-NoBrowser"] if os.name == "nt" else [], log_path)
+                   start_script_args(port), log_path, env_extra=start_script_env(port))
         version = wait_health(port, args.target)
         if version.lstrip("vV") != args.target.lstrip("vV"):
             raise RuntimeError(f"新服务没有按要求启动，健康检查版本：{version or '无响应'}")
@@ -276,9 +302,15 @@ def main() -> int:
         write_status(status, "error", f"更新失败：{exc}", 0, {**extra, "error": str(exc)})
         try:
             write_status(status, "restoring", "更新失败，正在回滚旧版本…", 5, extra)
+            # 新版本可能已经启动（例如健康检查版本不符），必须先停掉它，
+            # 否则恢复旧代码后 start.ps1 会报告“已在运行”，实际还跑着新版本。
+            stop_args = ["-KeepPid", str(os.getpid())] if os.name == "nt" else []
+            run_script(root, "stop.ps1" if os.name == "nt" else "stop.sh", stop_args, log_path)
+            if not wait_port_closed(port):
+                raise RuntimeError(f"端口 {port} 仍在监听，新服务没有完全停止")
             restore_backup(backup, root, status, log_path)
             run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
-                       ["-NoBrowser"] if os.name == "nt" else [], log_path)
+                       start_script_args(port), log_path, env_extra=start_script_env(port))
             old = wait_health(port, "")
             write_status(status, "error", f"更新失败，已回滚到旧版本（{old or '启动待确认'}）：{exc}",
                          0, {**extra, "error": str(exc), "restored": True})

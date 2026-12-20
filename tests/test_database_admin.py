@@ -93,6 +93,28 @@ def test_database_sql_read_only_and_write_switch(client, admin_token):
     assert "只读" in r.text or "写" in r.text
 
 
+def test_database_sql_errors_return_readable_400(client, admin_token):
+    """T5 真实 SQL 控制台复现：不存在表/语法错误应返回 400 可读原因，而不是 500。"""
+    h = auth(admin_token)
+    r = client.post("/api/admin/database/query", headers=h,
+                    json={"connection": "local", "sql": "SELECT * FROM t5_no_such_table_xyz;"})
+    assert r.status_code == 400, r.text
+    body = r.json()
+    assert "SQL 执行失败" in body["detail"]
+    assert "t5_no_such_table_xyz" in body["detail"]
+
+    r = client.post("/api/admin/database/query", headers=h,
+                    json={"connection": "local", "sql": "SELECT * FROM"})
+    assert r.status_code == 400, r.text
+    assert "SQL 执行失败" in r.json()["detail"]
+
+    # 写模式下语法错误同样应是可读 400，且不留下部分写入
+    r = danger(client, h, "admin.database.query.write", "local",
+               {"sql": "INSERT INTO no_such_t5_table(key, value) VALUES ('x', 'y')"})
+    assert r.status_code == 400, r.text
+    assert "SQL 执行失败" in r.json()["detail"]
+
+
 def test_database_connection_and_sqlite_migration(client, admin_token, tmp_path):
     h = auth(admin_token)
     target = tmp_path / "migrated.db"
