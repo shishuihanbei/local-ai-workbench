@@ -24,7 +24,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from ..config import BASE_DIR, load_config
+from ..config import BASE_DIR, DATA_DIR, load_config
 from ..version import VERSION
 from . import updater
 
@@ -38,6 +38,14 @@ def _out(text: str = "") -> None:
 
 
 def _port() -> int:
+    """实际监听端口：优先 data/workbench.port（-Port 启动时只写这个文件），再看 config。"""
+    try:
+        raw = (Path(DATA_DIR) / "workbench.port").read_text("utf-8").strip()
+        port = int(raw)
+        if port > 0:
+            return port
+    except Exception:
+        pass
     try:
         return int(load_config().get("port") or 9100)
     except Exception:

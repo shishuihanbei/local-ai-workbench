@@ -84,6 +84,10 @@ Type: filesandordirs; Name: "{app}\.venv"
 Type: filesandordirs; Name: "{app}\data\cache"
 Type: filesandordirs; Name: "{app}\data\logs"
 Type: filesandordirs; Name: "{app}\__pycache__"
+; T6 实测：首次启动生成的桌面入口和“只建一次”标记若不清理，卸载后会留下指向已删 open.ps1 的失效图标
+Type: files; Name: "{userdesktop}\AI 工作台.wbapp"
+Type: files; Name: "{userdesktop}\AI 工作台.url"
+Type: files; Name: "{app}\data\.desktop_shortcuts"
 
 [Code]
 function InitializeSetup(): Boolean;
@@ -98,4 +102,16 @@ begin
   end
   else if ResultCode <> 0 then
     MsgBox('没检测到 Python。安装完成后请先装 Python 3.10–3.13（勾选 Add to PATH），再运行工作台。', mbInformation, MB_OK);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+begin
+  // 卸载时撤掉首次启动注册的 .wbapp 文件类型；用户数据（workbench.db/models/downloads）不动
+  if CurUninstallStep = usPostUninstall then
+  begin
+    Exec('reg.exe', 'delete "HKCU\Software\Classes\AIWorkbench.App" /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('reg.exe', 'delete "HKCU\Software\Classes\.wbapp" /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
 end;

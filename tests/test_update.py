@@ -511,6 +511,19 @@ def test_read_port_prefers_runtime_port_file(tmp_path):
     assert update_runner.read_port(tmp_path) == 9100
 
 
+def test_update_cli_port_prefers_runtime_port_file(tmp_path, monkeypatch):
+    """T6：自定义端口启动后 update.bat 的进度/健康检查/控制台地址也要跟随实际端口。"""
+    from backend.services import update_cli
+
+    monkeypatch.setattr(update_cli, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(update_cli, "load_config", lambda: {"port": 9100})
+    assert update_cli._port() == 9100
+    (tmp_path / "workbench.port").write_text("9210\n", encoding="utf-8")
+    assert update_cli._port() == 9210
+    (tmp_path / "workbench.port").write_text("bad", encoding="utf-8")
+    assert update_cli._port() == 9100
+
+
 def test_start_script_args_keep_custom_port(monkeypatch):
     monkeypatch.setattr(update_runner.os, "name", "nt")
     assert update_runner.start_script_args(9112) == ["-NoBrowser", "-Port", "9112"]

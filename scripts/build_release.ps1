@@ -31,18 +31,21 @@ if (Test-Path $payload) { Remove-Item -LiteralPath $payload -Recurse -Force }
 New-Item -ItemType Directory -Path $payload -Force | Out-Null
 
 # 运行工作台需要的东西；data/models/platforms 是运行时产物，不打包
-$dirs = @("agent", "backend", "frontend", "deploy", "plugins")
+$dirs = @("agent", "backend", "frontend", "deploy", "plugins", "docs")
 $files = @(
     "run.py",
-    "requirements.txt", "requirements-dev.txt", "requirements-ocr.txt",
+    "requirements.txt", "requirements-ocr.txt",
     "start.ps1", "start.bat", "stop.ps1", "stop.bat", "restart.ps1", "restart.bat",
     "update.bat", "update.sh", "update.command",
     "uninstall.ps1", "uninstall.bat", "uninstall.sh",
-    "open.ps1", "open.sh", "start.sh", "start-macos.command", "stop.sh",
+    "open.ps1", "open.sh", "start.sh", "start-macos.command", "stop.sh", "restart.sh",
     "reset-password.py", "reset-password.bat", "reset-password.sh",
+    "recover-admin-role.py",
     "README.md", "CHANGELOG.md", "LICENSE", "SECURITY.md",
     "docker-compose.yml", "Dockerfile", ".dockerignore"
 )
+# 仅随包发布文档里引用的运维脚本；评测/性能等开发脚本不入包
+$opsScripts = @("install-systemd.sh", "install-launchd.sh")
 
 $xd = @("__pycache__", ".pytest_cache", "node_modules", "data", "tests")
 $xf = @("*.pyc", "*.pyo", "*.log", "*.bak", "*.pid", "*.port", "*.tmp", "config.json", "secret.key")
@@ -54,6 +57,13 @@ foreach ($d in $dirs) {
 }
 foreach ($f in $files) {
     if (Test-Path $f) { Copy-Item -LiteralPath $f -Destination $payload -Force }
+}
+foreach ($f in $opsScripts) {
+    $src = Join-Path "scripts" $f
+    if (Test-Path $src) {
+        New-Item -ItemType Directory -Path (Join-Path $payload "scripts") -Force | Out-Null
+        Copy-Item -LiteralPath $src -Destination (Join-Path $payload "scripts") -Force
+    }
 }
 
 # 运行时目录先占位，start.ps1 会往里写

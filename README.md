@@ -123,14 +123,16 @@ Linux / macOS：
 
 两者内容一样，都是 `start.ps1` 那套自举逻辑，只是前者多了快捷方式和卸载入口。前提只有一条：机器上有 Python 3.10–3.13（装的时候勾 `Add python.exe to PATH`）。
 
-卸载：开始菜单「卸载 本地 AI 工作台」，或安装目录里的 `unins000.exe`。卸载会先停服务，然后删掉 `.venv`、`data\cache`、`data\logs`（这几项几百 MB，纯运行期垃圾）；**`models\`、`downloads\`、`data\workbench.db` 会保留**，重装后模型和对话还在。要彻底清空，卸载后手动删掉安装目录。
+卸载：开始菜单「卸载 本地 AI 工作台」，或安装目录里的 `unins000.exe`。卸载会先停服务，然后删掉 `.venv`、`data\cache`、`data\logs`、桌面 `.wbapp` 入口与 `.wbapp` 注册表类型（T6 修复）；**`models\`、`downloads\`、`data\workbench.db`、`secret.key`、`config.json`、`uploads`、`backups` 会保留**，重装后模型、对话和配置还在。要彻底清空，卸载后手动删掉安装目录。
+
+> 完整部署与运维（首次启动、管理员初始化、Provider、备份恢复、升级回滚、排障、日志、卸载、迁移、安全）见 [`docs/deployment-runbook.md`](docs/deployment-runbook.md)；安装包/绿色版内已随包附带 `docs/`。
 
 自己出包（改完代码要发版时）：
 
 ```powershell
 .\scripts\build_release.ps1                 # 出 dist\payload + 绿色版 zip + sha256
 .\scripts\build_release.ps1 -NoZip          # 只要 payload，给安装器用
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.20.7.0 deploy\windows\local-ai-workbench.iss
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.21.12.0 deploy\windows\local-ai-workbench.iss
 ```
 
 打包脚本只读 `backend/version.py` 里的 `VERSION`，不会自己改版本号；`dist\` 已在 `.gitignore` 里，产物不入库。
@@ -403,8 +405,9 @@ llama.cpp、Ollama、LM Studio、vLLM 在部署页是**同一套按钮、同一�
 
 根目录新增 `uninstall.bat`（Windows）/ `uninstall.sh`（Linux、macOS），用法与 `start.bat`、`stop.bat` 一致——双击或 `./uninstall.sh`，停服务、关引擎、撤自启、删图标、删目录一次做完，连控制台前端和 `.venv` 一起清掉：
 
-- 默认要手输 `UNINSTALL` 确认，防误双击；`-DryRun` 只列出会删什么；
-- `-KeepModels` 保留 `models/` 与各引擎自己的 `models`，`-KeepData` 保留 `data/`（账号、知识库、日志、配置），两个都加就是“只删程序”；
+- 默认要手输 `UNINSTALL` 确认，防误双击；`-DryRun` / `--dry-run` 只列出会删什么，不改文件、不删脚本；
+- `-KeepModels` 保留 `models/` 与各引擎自己的 `models`，`-KeepData` 保留 `data/`（账号、知识库、日志、配置、上传、备份），两个都加就是“只删程序”；**T6 修复后 `-DryRun`、取消确认和 `-KeepData/-KeepModels` 都不会被批次脚本误删卸载脚本或保留的数据**；
+- **不加 Keep 参数时会真删 `data\` 和 `models\`**，执行前请先按「备份、迁移与恢复」做整库备份并确认提示；
 - 只结束可执行文件位于工作台目录里的进程，**不碰**系统里单独安装的 Ollama / LM Studio；开机自启项（Windows 启动文件夹的 `LocalAI-Workbench.cmd`、Linux 的 `local-ai-workbench.service` / crontab、macOS 的 LaunchAgent）与桌面图标一并撤掉；
 - 控制台「整机卸载」面板显示本机 `uninstall.bat` 的完整路径，可一键复制；
 - 这是**整机**卸载；只想换某个引擎时用卡片上的「卸载」，它只删 `platforms/<引擎>` 并保留你自己下载的模型。
@@ -745,7 +748,7 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 | GET | `/api/system/shares` | 分享包列表（管理员） |
 | GET/DELETE | `/api/system/shares/{name}` | 下载或删除分享包（管理员） |
 | POST | `/api/system/open-share-folder` | 打开分享包目录（管理员，仅本机访问） |
-| POST | `/api/system/restore` | 上传 zip 恢复备份（管理员，自动先备份当前数据） |
+| POST | `/api/system/restore` | **旧直传恢复已关闭**（409 `danger_confirmation_required`）；恢复必须走 `/api/system/restore/stage` 上传暂存 → `/api/danger/preview`（operation=`system.restore`）→ `/api/danger/execute` 输入确认短语「恢复数据」 |
 | GET/PUT | `/api/system/file-retention` | 查看/修改生成文档保留天数（管理员，1–365 天） |
 | POST | `/api/system/file-retention/cleanup` | 立即清理已到期的生成文档（管理员） |
 | GET | `/api/kb` | 全部知识库概览；`scope=all/global/personal`、`user_id`、`q` 筛选，返回公共+个人统计（管理员） |
@@ -892,7 +895,7 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 
 1. **一键整库备份**：下载完整备份，包含 SQLite 一致性快照 `workbench.db`、`secret.key`、`config.json`、`auth_providers.json` 和 `manifest.json`；只备份数据库与配置，不打包 `uploads` / `audio` / `exports` / `media` 目录。
 2. **一键迁移（整机迁移包）**：生成整机迁移包并保存到 `data/migrations/`，包含工作台程序（`backend` / `frontend`）、启动脚本、上述数据库与配置，以及 `data/uploads`、`data/audio`、`data/exports`（如果存在）；不包含模型、`.venv`、llama.cpp 二进制、日志、历史备份和 `data/media`。它用于换电脑时把程序和数据一起搬走；一键备份只用于数据存档，不包含程序。页面直接显示保存路径，可打开文件夹或下载到浏览器；新电脑解压后双击「一键迁移-双击我.bat」，会自动调整本地模型目录并启动。
-3. **上传恢复**：上传备份 zip，恢复账号、对话、调用记录和配置；确认步骤在页面内完成，不使用系统弹窗。
+3. **上传恢复**：上传备份 zip 到暂存区，经预览确认后输入确认短语 **`恢复数据`** 执行（ConfirmDanger，错误短语或取消无副作用）；恢复前自动生成 `pre-restore-*.zip` 安全备份，恢复后需要重启服务；旧的 `POST /api/system/restore` 直传已关闭（409）。
 4. **生成文档保留策略**：设置聊天生成文件的保留天数（1–365 天，默认 30 天），显示当前占用、3 天内到期和等待清理数量；保存后按文件生成时间重算到期时间并立即清理，也可手动点「立即清理过期」。
 
 备份细节：
@@ -918,7 +921,10 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 - `DELETE /api/system/backups/{name}`：删除指定备份
 - `GET/POST /api/system/migration`：生成整机迁移包；`?save=1` 保存到 `data/migrations/` 并返回保存路径
 - `POST /api/system/open-migration-folder`：打开迁移包默认目录
-- `POST /api/system/restore`：上传 zip 恢复
+- `POST /api/system/restore/stage`：上传备份到暂存区（返回 `stage_id`）
+- `POST /api/danger/preview`（`operation=system.restore`，`target_id=stage_id`）：生成确认预览与短语
+- `POST /api/danger/execute`：输入确认短语「恢复数据」执行恢复（需 `preview_id` 与 `idempotency_key`）
+- `POST /api/system/restore`：旧直传接口已关闭，固定返回 409
 
 以上接口均要求管理员。
 
@@ -941,7 +947,7 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 
 ## 数据库版本
 
-`data/workbench.db` 内有 `schema_migrations` 表，启动时按版本号执行迁移，不再依赖零散的 `ALTER TABLE`。新增迁移写在 `backend/db.py` 的 `MIGRATIONS` 列表里，必须按顺序追加，不改已执行过的迁移。当前最新是 43（`media_manifests` 创作清单：模型 / 工作流 manifest 与体检结果）；42 是 `mcp_tools` MCP 工具级审批清单 + 服务器 `tool_gate` 开关；41 是 `marketplace` 扩展源与安装记录；40 是 `agent_templates`；39 是 `agent_skills`；38 是 `model_source_kind` 模型来源类型；37 是 `model_file_path` 模型文件路径；36 是 `cluster_mtls`，节点独立证书 / 吊销 / 轮换字段；35 是 `cluster_agent` 节点代理的配对 / 令牌 / 遥测 / 维护态字段；34 是 `media_layer` 媒体素材表 `media_assets`；33 是 `cluster_cooldown` 算力节点冷却；32 是 `audit_trace` 审计 Trace；31 是 `mcp_servers`；30 是 `tool_roles` 工具角色；29 是 `message_feedback` 消息反馈；28 是 `custom_tools` 自定义工具；27 是 `model_presets` 模型预设；26 是 `hybrid_assist` 任务运行路由字段与云端补强审计表 `assist_logs`；25 是 `task_p2_triggers` 任务触发与投递；24 是 `task_agent_fields`；23 是 `front_features` 前台功能开关；22 是 `prompt_center`；21 是 `generated_file_expiry`；20 是 `upload_parse_state`；19 是 `workbench_multi_skills`；18 是 `workbench_capabilities`；17 是 `workbench_templates`；16 是 `task_web`；15 是 `workbench_tasks`；此前 14 是生成本地文件、13 是协作套件、12 是内容安全、11 是算力池。
+`data/workbench.db` 内有 `schema_migrations` 表，启动时按版本号执行迁移，不再依赖零散的 `ALTER TABLE`。新增迁移写在 `backend/db.py` 的 `MIGRATIONS` 列表里，必须按顺序追加，不改已执行过的迁移。当前最新是 47（`danger_operations` ConfirmDanger 危险操作预览/执行与审计）；46 是 `transcribe_usage`；45 是 `attachment_parse_queue`；44 是 `admin_role_hardening`；43 是 `media_manifests` 创作清单：模型 / 工作流 manifest 与体检结果；42 是 `mcp_tools` MCP 工具级审批清单 + 服务器 `tool_gate` 开关；41 是 `marketplace` 扩展源与安装记录；40 是 `agent_templates`；39 是 `agent_skills`；38 是 `model_source_kind` 模型来源类型；37 是 `model_file_path` 模型文件路径；36 是 `cluster_mtls`，节点独立证书 / 吊销 / 轮换字段；35 是 `cluster_agent` 节点代理的配对 / 令牌 / 遥测 / 维护态字段；34 是 `media_layer` 媒体素材表 `media_assets`；33 是 `cluster_cooldown` 算力节点冷却；32 是 `audit_trace` 审计 Trace；31 是 `mcp_servers`；30 是 `tool_roles` 工具角色；29 是 `message_feedback` 消息反馈；28 是 `custom_tools` 自定义工具；27 是 `model_presets` 模型预设；26 是 `hybrid_assist` 任务运行路由字段与云端补强审计表 `assist_logs`；25 是 `task_p2_triggers` 任务触发与投递；24 是 `task_agent_fields`；23 是 `front_features` 前台功能开关；22 是 `prompt_center`；21 是 `generated_file_expiry`；20 是 `upload_parse_state`；19 是 `workbench_multi_skills`；18 是 `workbench_capabilities`；17 是 `workbench_templates`；16 是 `task_web`；15 是 `workbench_tasks`；此前 14 是生成本地文件、13 是协作套件、12 是内容安全、11 是算力池。
 
 评测云端补强和通用 Agent 时，先启动服务，再用同一批用例跑：
 
@@ -959,17 +965,17 @@ curl "http://127.0.0.1:9100/v1/chat/completions" \
 .\\.venv\\Scripts\\python.exe -m pytest -q
 ```
 
-当前基线 **1093 passed / 3 skipped**（约 3 分 30 秒），覆盖健康检查、管理员初始化/登录、模型分类清单、未登录拦截、备份内容与恢复往返、迁移包和分享包内容校验、协作套件、文档生成、工作台定时任务的计划计算与增删改查，空闲占用相关的探活客户端、节点退避、硬件型号缓存、平台检测的事件失效与版本子进程缓存、引擎清单缓存、配置缓存保存后立即可见也有独立用例；媒体这一层从契约到调度都有用例：媒体条目与大小上限、任务状态机与重试规则、五种视频方言与四种生图服务的请求体、逐条 Key 的掩码 / 保持 / 清除、复杂度打分与「简单走免费、复杂走付费」、固定服务仍兜底、失败自动换下一条与全失败汇总、FFmpeg 探测与降级、素材库增删改查，以及 GPU 调度这一条线：设备扫描与核显判据、显存预算与层数估算（含用最小 GGUF 头构造的用例）、装载登记 / 停止释放 / 换模型释放的预留账本、预留账本按设备汇总、多卡挑卡与计划候选、诊断页的 GPU / 预留 / 装载优先分组断言、降档后按实际层数登记、纯 CPU 与「运行时自陈 CPU」不登记、进程被杀后预留自愈、诊断排序与挑卡一致、构建选择不挑 CUDA 包、跨厂商通用探测（读不到厂商也按 Vulkan 候选并标 guess）、DXGI 漏枚举设备由注册表补齐与跨来源去重、已装 llama.cpp 后端运行库识别与 CPU 构建错配提示、运行时后端日志解析、运行时设备枚举（Vulkan 双卡含 uma / CUDA 单卡 / 无枚举返回空）、Apple 统一内存的设备类型与「只扣一次」预算、Ollama 的 CPU 与指定 NVIDIA 卡环境变量映射、界面只剩简体中文（无语言开关、无英文词表）、Agent Skill 导入这一条线（frontmatter 解析与多行块拒绝、目录与 ZIP 导入、路径穿越 / 绝对路径 / 符号链接 / 缺 description 全拒、失败不落暂存目录、待审批不进菜单、批准后注入正文、停用即撤、未批准不能启用、危险权限默认不授予、删除副本不动源目录）、GBK / UTF-8 控制台输出解码、上游空闲保护开关往返与聊天输入 / 输出 token 拆分、编辑重发使用当前会话 ID；更新这一层：下载阶段取消后状态收口为 cancelled 且临时包清掉、代码替换开始后拒绝取消、取消接口写 cancelling、服务重启后卡住的 cancelling 自动收口、取消按钮与状态常量存在于页面；节点代理这一层：配对码一次性与按 IP 限流、注册 → 批准 → 领令牌、库里只存令牌哈希、心跳写入遥测与在线状态、维护态不被心跳改回在线且调度跳过、恢复后清掉维护备注、管理接口 on / maintenance 两种字段名、缺参数返回 400、老显卡利用率 `[N/A]` 仍保留显卡、超时无心跳记离线、代理节点不进 HTTP 探测；遥测这一层：未知值不冒充 0、unsupported 原样透传、GPU 曲线键别名与降采样、时间范围映射、采样间隔随前后台自适应、聚合跨桶落库与冷启动回读；下载这一层：分段下载字节精确、SHA 不符删文件、服务器不支持 Range 退回单流、429 退避后完成、暂停后续传、取消清理分段、限速设置持久化、Provider URL 生成、HF 下载 revision 固定与镜像 drift 拒绝、ETag→SHA-256 白名单、ACPI 温度兜底与权限拒绝；算力池断流这一层：只回 role 就掉线会换备用副本、已吐出正文再掉线不重试且不写第二遍，网页聊天与 OpenAI 兼容 API 各一组；副本池这一层：资源汇总忽略离线 / 空遥测、三副本轮询各接一次、维护副本不计入可用且满副本在有闲置副本时被跳过；节点证书这一层：mTLS 配对签发与 claim 只给一次私钥、证书绑定后主端口令牌不可绕过、吊销后拒绝、换证书换指纹、强制模式拦截纯令牌节点、下载包内容与代理密钥头校验。
+当前基线 **1551 passed / 132 skipped**（T6 交付基线实测；其中约 133 条异步用例因本机测试环境未装 pytest-asyncio 跳过，CI 的 3.10/3.12 环境会实际执行），覆盖健康检查、管理员初始化/登录、模型分类清单、未登录拦截、备份内容与恢复往返、迁移包和分享包内容校验、协作套件、文档生成、工作台定时任务的计划计算与增删改查，空闲占用相关的探活客户端、节点退避、硬件型号缓存、平台检测的事件失效与版本子进程缓存、引擎清单缓存、配置缓存保存后立即可见也有独立用例；媒体这一层从契约到调度都有用例：媒体条目与大小上限、任务状态机与重试规则、五种视频方言与四种生图服务的请求体、逐条 Key 的掩码 / 保持 / 清除、复杂度打分与「简单走免费、复杂走付费」、固定服务仍兜底、失败自动换下一条与全失败汇总、FFmpeg 探测与降级、素材库增删改查，以及 GPU 调度这一条线：设备扫描与核显判据、显存预算与层数估算（含用最小 GGUF 头构造的用例）、装载登记 / 停止释放 / 换模型释放的预留账本、预留账本按设备汇总、多卡挑卡与计划候选、诊断页的 GPU / 预留 / 装载优先分组断言、降档后按实际层数登记、纯 CPU 与「运行时自陈 CPU」不登记、进程被杀后预留自愈、诊断排序与挑卡一致、构建选择不挑 CUDA 包、跨厂商通用探测（读不到厂商也按 Vulkan 候选并标 guess）、DXGI 漏枚举设备由注册表补齐与跨来源去重、已装 llama.cpp 后端运行库识别与 CPU 构建错配提示、运行时后端日志解析、运行时设备枚举（Vulkan 双卡含 uma / CUDA 单卡 / 无枚举返回空）、Apple 统一内存的设备类型与「只扣一次」预算、Ollama 的 CPU 与指定 NVIDIA 卡环境变量映射、界面只剩简体中文（无语言开关、无英文词表）、Agent Skill 导入这一条线（frontmatter 解析与多行块拒绝、目录与 ZIP 导入、路径穿越 / 绝对路径 / 符号链接 / 缺 description 全拒、失败不落暂存目录、待审批不进菜单、批准后注入正文、停用即撤、未批准不能启用、危险权限默认不授予、删除副本不动源目录）、GBK / UTF-8 控制台输出解码、上游空闲保护开关往返与聊天输入 / 输出 token 拆分、编辑重发使用当前会话 ID；更新这一层：下载阶段取消后状态收口为 cancelled 且临时包清掉、代码替换开始后拒绝取消、取消接口写 cancelling、服务重启后卡住的 cancelling 自动收口、取消按钮与状态常量存在于页面、自定义端口优先读 data/workbench.port；节点代理这一层：配对码一次性与按 IP 限流、注册 → 批准 → 领令牌、库里只存令牌哈希、心跳写入遥测与在线状态、维护态不被心跳改回在线且调度跳过、恢复后清掉维护备注、管理接口 on / maintenance 两种字段名、缺参数返回 400、老显卡利用率 `[N/A]` 仍保留显卡、超时无心跳记离线、代理节点不进 HTTP 探测；遥测这一层：未知值不冒充 0、unsupported 原样透传、GPU 曲线键别名与降采样、时间范围映射、采样间隔随前后台自适应、聚合跨桶落库与冷启动回读；下载这一层：分段下载字节精确、SHA 不符删文件、服务器不支持 Range 退回单流、429 退避后完成、暂停后续传、取消清理分段、限速设置持久化、Provider URL 生成、HF 下载 revision 固定与镜像 drift 拒绝、ETag→SHA-256 白名单、ACPI 温度兜底与权限拒绝；算力池断流这一层：只回 role 就掉线会换备用副本、已吐出正文再掉线不重试且不写第二遍，网页聊天与 OpenAI 兼容 API 各一组；副本池这一层：资源汇总忽略离线 / 空遥测、三副本轮询各接一次、维护副本不计入可用且满副本在有闲置副本时被跳过；节点证书这一层：mTLS 配对签发与 claim 只给一次私钥、证书绑定后主端口令牌不可绕过、吊销后拒绝、换证书换指纹、强制模式拦截纯令牌节点、下载包内容与代理密钥头校验；T6 交付这一层：打包包含 docs/运维脚本/restart.sh/recover-admin-role.py 且不含 requirements-dev.txt、安装器卸载清理桌面 .wbapp 与注册表类型但保留数据、删除脚本/卸载脚本在 DryRun/取消/Keep 模式下不误删用户数据、运维手册覆盖 15 类操作。
 
-另有 5 条**浏览器交互冒烟**（Playwright），真起一个服务、真开浏览器点一遍：用户端登录、发消息收到流式回复、设置抽屉、控制台改品牌、分享页只读。它们默认跳过，因为要装浏览器内核：
+另有 43 条**浏览器交互冒烟**（Playwright），真起一个服务、真开浏览器点一遍：用户端登录、发消息收到流式回复、设置抽屉、控制台改品牌、分享页只读等。它们默认跳过，因为要装浏览器内核：
 
 ```powershell
 .\\.venv\\Scripts\\python.exe -m playwright install chromium
 $env:WORKBENCH_E2E="1"
-.\\.venv\\Scripts\\python.exe -m pytest -q tests/test_e2e_smoke.py   # 期望 5 passed
+.\\.venv\\Scripts\\python.exe -m pytest -q tests/test_e2e_smoke.py   # 期望 43 passed
 ```
 
-CI 里三个 job：`test`（3.10/3.12 跑 pytest）、`frontend`（`node --check` + 每个脚本仍被页面引用）、`e2e`（装浏览器跑上面这 5 条）。
+CI 里三个 job：`test`（3.10/3.12 跑 pytest）、`frontend`（`node --check` + 每个脚本仍被页面引用）、`e2e`（装浏览器跑上面这 43 条）。
 
 ## 拷贝到另一台机器
 

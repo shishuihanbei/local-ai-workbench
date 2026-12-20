@@ -166,6 +166,11 @@ foreach ($dir in $iconDirs) {
 
 Say "  [5/5] 删目录" "Cyan"
 $fail = @()
+# “首次启动只建一次桌面图标”的运行期标记不是用户数据；清掉它，以后重装才能重新生成图标
+$marker = Join-Path $DataDir ".desktop_shortcuts"
+if (Test-Path -LiteralPath $marker) {
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+}
 # 卸载脚本自己不能一边跑一边被删，留给最后延时清理
 $selfNames = @("uninstall.ps1", "uninstall.bat", "uninstall.sh")
 Get-ChildItem -LiteralPath $Root -Force | ForEach-Object {
