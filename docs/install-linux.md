@@ -144,3 +144,48 @@ sudo bash scripts/install-systemd.sh /opt/local-ai-workbench
 | 权限错误 | 整个目录归运行用户，不要用 root 跑前台 |
 | 上传大文件 413 | 调大 Nginx `client_max_body_size` |
 | 模型在另一台机器 | 填局域网地址，确认对方监听 `0.0.0.0` 且放行端口 |
+
+## 8. 实机验收记录（Ubuntu 22.04.5 LTS x86_64）
+
+以下结论来自 T8 阶段在 Ubuntu 22.04.5 / x86_64 / Python 3.12.11 上的真实部署，不是容器或模拟结果。
+
+### 8.1 从 zip/压缩包解压后必须先补可执行位
+
+GitHub 归档包（`codeload`/`releases` 的 zip）不保留权限位，解压后直接执行会报 `Permission denied`：
+
+```bash
+chmod +x *.sh update.command open.sh
+```
+
+升级回滚（`./update.sh --restore`）恢复的备份同样是 zip 内容，回滚之后如果还要继续执行 `update.sh`，仍需要再补一次可执行位。
+
+### 8.2 自定义端口在升级后保持
+
+运行端口以 `data/workbench.port` 为准，`data/config.json` 的 `port` 只是默认值。用 `PORT=9400 ./start.sh` 启动的实例，升级后仍在 9400 监听。
+
+从 **0.21.12.0 及更早** 的版本首次升级时，升级执行器由旧版本自身复制运行，旧版只读 `config.json`，自定义端口会回落到默认 9100。升级到含该修复的版本之后，再升级即正常保留端口。
+
+### 8.3 数据库损坏时服务拒绝启动
+
+把 `data/workbench.db` 截断后启动，服务不会静默重建空库，而是直接报错退出：
+
+```text
+sqlite3.DatabaseError: database disk image is malformed
+ERROR:    Application startup failed. Exiting.
+```
+
+此时用 `data/updates/backups/` 里的备份或 `data-backup-*` 覆盖 `data/workbench.db`，再 `./start.sh` 即可恢复；恢复后 `PRAGMA quick_check` 返回 `ok`，历史会话与上传文件均可继续访问。
+
+### 8.4 本地模型（llama.cpp + GGUF）部署位置
+
+把 llama.cpp 产物放到 `platforms/` 下即可，例如 `platforms/llama.cpp/bin/llama-server`，启动：
+
+```bash
+cd platforms/llama.cpp
+LD_LIBRARY_PATH=$PWD/bin ./bin/llama-server \
+  -m /path/to/model.gguf --host 127.0.0.1 --port 18300 -c 2048 -t 2 --no-webui
+```
+
+在控制台「模型」里新增 OpenAI 兼容 Provider，`base_url` 填 `http://127.0.0.1:18300/v1` 即可。2 vCPU 纯 CPU 跑 Qwen2.5-0.5B-Instruct Q4_K_M：首字约 0.34 s、单轮 0.8 s、第二轮携带上下文 0.57 s。
+
+`platforms/` 已在 `deploy/local-ai-workbench.service` 的 `ReadWritePaths` 中，systemd 以 `ProtectSystem=full` 运行时仍可写入。
