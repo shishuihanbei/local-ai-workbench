@@ -189,3 +189,15 @@ LD_LIBRARY_PATH=$PWD/bin ./bin/llama-server \
 在控制台「模型」里新增 OpenAI 兼容 Provider，`base_url` 填 `http://127.0.0.1:18300/v1` 即可。2 vCPU 纯 CPU 跑 Qwen2.5-0.5B-Instruct Q4_K_M：首字约 0.34 s、单轮 0.8 s、第二轮携带上下文 0.57 s。
 
 `platforms/` 已在 `deploy/local-ai-workbench.service` 的 `ReadWritePaths` 中，systemd 以 `ProtectSystem=full` 运行时仍可写入。
+
+### 8.5 6 小时长稳与整机重启后的恢复（2026-12-21）
+
+在 2 vCPU / 3.9 GiB 的 Ubuntu 22.04.5 x86_64 上，`v0.21.12.0` + llama.cpp（Qwen2.5-0.5B Q4_K_M）连续运行 6 小时（02:05:32 → 08:05:32，360 个 60 秒样本）：
+
+- 0 个失败样本；`/api/health`、首页、控制台、会话列表、上传下载回读、只读 `PRAGMA quick_check` 全部正常，SSE 72/72 `status=ok`。
+- 服务进程 PID 全程未变、无重启；CPU 累计 33.9 s（约 0.16% 单核）；RSS 101.9 → 112.5 MiB，逐小时增速递减，6 小时内未见平台期，24 小时观察仍需补做。
+- 数据库消息数增长与 SSE 轮次严格吻合（82 → 226，72 轮 × 2 条），说明流式落库无丢失。
+
+同一实例还经历了 1 次**平台侧非计划整机重启**（进程被强制终止后主机重启，无优雅退出）：重启后 `PRAGMA quick_check=ok`，`data/workbench.db-wal` 中的 45 KB 未提交事务被正常回放，会话与消息完整，重新启动 `./start.sh`、登录、上传下载与真实对话均正常。据此可以确认：进程被强制终止不会导致库损坏，但**这不等于断电测试**，断电/掉盘场景仍需独立设备验证。
+
+注意：`systemd` 守护与开机自启在无 PID1 systemd 的环境里无法验证；该环境下主机重启后服务不会自动拉起，需手工 `./start.sh`（或由宿主平台守护）。
