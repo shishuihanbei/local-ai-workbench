@@ -84,8 +84,9 @@ async def create_conversation(body: ConversationBody, user: dict = Depends(curre
     now = time.time()
     cid = await execute(
         "INSERT INTO conversations(user_id,title,model,system_prompt,created_at,updated_at) VALUES(?,?,?,?,?,?)",
-        (user["id"], (body.title or "新对话")[:120], "", body.system_prompt, now, now))
-    return {"id": cid}
+        (user["id"], (body.title or "新对话")[:120], str(body.model or "")[:120],
+         body.system_prompt, now, now))
+    return {"id": cid, "model": str(body.model or "")[:120]}
 
 
 @router.post("/chat/conversations/clear-all")
@@ -127,7 +128,10 @@ async def patch_conversation(cid: int, body: ConversationBody, user: dict = Depe
     if body.pinned is not None:
         await execute("UPDATE conversations SET pinned=? WHERE id=?",
                       (1 if body.pinned else 0, cid))
-    return {"ok": True, "pinned": None if body.pinned is None else bool(body.pinned)}
+    if body.model is not None:
+        await execute("UPDATE conversations SET model=? WHERE id=?", (str(body.model)[:120], cid))
+    return {"ok": True, "pinned": None if body.pinned is None else bool(body.pinned),
+            "model": None if body.model is None else str(body.model)[:120]}
 
 
 @router.delete("/chat/conversations/{cid}")

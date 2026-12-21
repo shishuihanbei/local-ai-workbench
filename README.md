@@ -139,7 +139,7 @@ Linux / macOS：
 
 ### Docker / NAS
 
-已发布多架构镜像（`linux/amd64` + `linux/arm64`），不用本地构建：
+镜像由 `.github/workflows/docker.yml` 在 `main` 分支和 `v*` 标签上构建：构建作业先在 `linux/amd64` 上起容器跑健康检查，通过后再推送 `linux/amd64` + `linux/arm64` 多架构镜像到 GHCR。功能分支不会触发该工作流，所以本仓库的分支验证里没有容器实机证据；`arm64` 镜像只是构建产物，没有在 arm64 硬件上运行验收过。下面是使用方式（容器 / NAS 路径未在 Windows 与 Linux 实机上做过端到端验收，网络与数据卷行为可能因宿主机而异）：
 
 ```bash
 docker run -d --name local-ai-workbench -p 9100:9100 \
@@ -148,7 +148,7 @@ docker run -d --name local-ai-workbench -p 9100:9100 \
   ghcr.io/shishuihanbei/local-ai-workbench:latest
 ```
 
-在仓库目录也可以直接 `docker compose up -d`，compose 已带数据卷、模型卷、健康检查和 `WORKBENCH_SERVE_FRONTEND=1`。
+在仓库目录也可以直接 `docker compose up -d`，compose 已带数据卷、模型卷、健康检查和 `WORKBENCH_SERVE_FRONTEND=1`（同样未经实机验收）。
 
 - 镜像不含模型，首次启动后在控制台「模型」页下载；`/models` 挂到宿主目录可复用已有 GGUF。
 - `data/` 必须挂到持久目录并纳入备份，`secret.key` 与 `workbench.db` 一起保留，否则已加密的供应商 Key 无法解密。

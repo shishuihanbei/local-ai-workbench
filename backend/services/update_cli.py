@@ -18,10 +18,12 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import sys
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 from ..config import BASE_DIR, DATA_DIR, load_config
@@ -67,6 +69,47 @@ def _health(port: int) -> str:
         return ""
 
 
+def _wait_version(port: int, expect: str, seconds: float = 15.0) -> str:
+    """等服务真的切到期望版本再报结果。
+
+    回滚/更新刚重启时，健康检查可能还是旧进程的应答；旧实现把这个瞬时值
+    直接当成「当前版本」打印，运维会以为已经切到目标版本（T8 的 B-02）。
+    这里在有限时间内轮询，取最后一次读到的版本，调用方再按期望值判定文案。
+    """
+    expect = str(expect or "").lstrip("vV")
+    deadline = time.time() + max(0.0, seconds)
+    got = ""
+    while True:
+        got = _health(port)
+        if expect and got.lstrip("vV") == expect:
+            return got
+        if time.time() >= deadline:
+            return got
+        time.sleep(0.5)
+
+
+def _call_with_run(fn, run: str, *args):
+    """给支持 run 令牌的 updater 入口传令牌；老桩函数（只有位置参数）照旧调用。"""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "run" in params:
+        return fn(*args, run=run)
+    return fn(*args)
+
+
+def _watch_run(port: int, run: str, seconds: int = 420) -> dict:
+    """按本轮 run 令牌等终态；兼容只接受 (port, seconds) 的旧桩函数。"""
+    try:
+        params = inspect.signature(_watch).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "run" in params:
+        return _watch(port, seconds=seconds, run=run)
+    return _watch(port, seconds=seconds)
+
+
 def _line(progress: int, message: str) -> None:
     bar_len = 24
     filled = max(0, min(bar_len, int(bar_len * max(0, min(100, progress)) / 100)))
@@ -75,17 +118,23 @@ def _line(progress: int, message: str) -> None:
     sys.stdout.flush()
 
 
-def _watch(port: int, seconds: int = 420) -> dict:
+def _watch(port: int, seconds: int = 420, run: str = "") -> dict:
     """等执行器把状态写到终态，顺便把进度打到终端。
 
     「更新进程已退出」这类结论可能是查询 PID 时的一时误判（Windows 上执行器刚由 WMI
     创建时可能查不到），真实更新还在跑。遇到它先等 3 秒再看一次，别急着报失败。
+
+    `run` 是本轮令牌：status.json 是跨轮复用的文件，只认本轮写下的状态，
+    否则上一轮失败留下的 `restored=True` 会被当成本轮结果。
     """
     deadline = time.time() + seconds
     last = ""
     retried = False
     while time.time() < deadline:
         st = updater.get_status()
+        if run and str(st.get("run") or "") != run:
+            time.sleep(0.4)
+            continue
         state = str(st.get("state") or "")
         msg = str(st.get("message") or "")
         progress = int(st.get("progress") or 0)
@@ -199,15 +248,23 @@ def cmd_restore(name: str = "") -> int:
         _out("已取消，什么都没改。")
         return 0
 
-    ok, message, _info = updater.start_rollback(chosen["name"])
+    run = uuid.uuid4().hex[:12]
+    ok, message, _info = _call_with_run(updater.start_rollback, run, chosen["name"])
     if not ok:
         _out(f"没能开始回滚：{message}")
         return 1
     _out("开始回滚，请保持这个窗口开着…\n")
-    status = _watch(_port())
+    status = _watch_run(_port(), run)
     if status.get("state") == DONE_STATE:
         port = _port()
-        got = _health(port) or str(status.get("current") or "")
+        got = _wait_version(port, version) or str(status.get("current") or "")
+        if version and got.lstrip("vV") != version.lstrip("vV"):
+            # 代码已经恢复、服务也起来了，但健康检查报告的版本与目标不一致：
+            # 不要打印成「已回滚到 X」，让运维按明确指令复核。
+            _out(f"回滚动作已完成，但健康检查报告的版本是 {got or '无响应'}，"
+                 f"与目标 {version} 不一致，请运行 update.bat --status 复核。")
+            _out(f"控制台：{_console_url(port)}")
+            return 0
         _out(f"已回滚，当前版本 {got or '已启动'}。")
         _out(f"控制台：{_console_url(port)}")
         return 0
@@ -259,23 +316,26 @@ def cmd_update(auto: bool = False) -> int:
             _out("已取消，什么都没改。")
             return 0
 
-    ok, message = updater.start_update(tag)
+    run = uuid.uuid4().hex[:12]
+    ok, message = _call_with_run(updater.start_update, run, tag)
     if not ok:
         _out(f"没能开始更新：{message}")
         return 1
     _out(f"开始更新到 {tag}，请保持这个窗口开着…\n")
-    status = _watch(_port())
+    status = _watch_run(_port(), run)
     if status.get("state") == DONE_STATE:
         port = _port()
-        version = _health(port) or str(status.get("current") or "")
+        version = _wait_version(port, tag) or str(status.get("current") or "")
         _out(f"更新完成，当前版本 {version or '已启动'}。")
         _out(f"控制台：{_console_url(port)}")
         return 0
     reason = str(status.get("error") or status.get("message") or "未知原因")
-    if status.get("restored"):
+    # 只有本轮真的走过「停服 → 恢复旧代码 → 重启」才会写 restored=True。
+    # 坏包在停服前就被拒时 restored 保持 False，这里必须如实报失败，不能提示已回滚。
+    if status.get("restored") is True:
         _out(f"更新没有成功，已经自动回滚到上一个版本：{reason}")
     else:
-        _out(f"更新失败：{reason}")
+        _out(f"更新失败，当前程序未改动（没有执行回滚）：{reason}")
         _out(f"详细日志：{Path(BASE_DIR) / 'data' / 'updates' / 'apply.log'}")
     return 1
 

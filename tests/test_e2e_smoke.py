@@ -2199,14 +2199,29 @@ def test_t4_workflows_auth_chat_capabilities_workbench_real_browser(browser, e2e
         rpage.fill("#authUser", reg_user)
         rpage.fill("#authPass", reg_pass)
         rpage.fill("#authConfirm", reg_pass)
+        # 慢 runner 上曾出现“两次输入的密码不一致”：先确认填进去的值没有被模式切换/自动填充改写，
+        # 把失败点前移到测试侧，便于区分“产品竞态”与“输入被动过”。
+        got_user = rpage.input_value("#authUser")
+        got_pass = rpage.input_value("#authPass")
+        got_confirm = rpage.input_value("#authConfirm")
+        assert (got_pass, got_confirm) == (reg_pass, reg_pass), (
+            "注册表单密码字段在提交前被改写："
+            f"user={got_user!r} pass={got_pass!r} confirm={got_confirm!r}")
         rpage.click("#authSubmit")
         try:
             rpage.wait_for_selector("#appView", state="visible", timeout=30000)
         except Exception as exc:
             err_loc = rpage.locator("#authError")
             err_text = err_loc.inner_text() if err_loc.count() else ""
+            shot = Path(tempfile.gettempdir()) / f"register-fail-{suffix}.png"
+            try:
+                rpage.screenshot(path=str(shot), full_page=True)
+            except Exception:
+                shot = Path("")
             raise AssertionError(
-                f"注册提交后未进入应用：#authError={err_text!r} url={rpage.url} errors={rerrors}"
+                f"注册提交后未进入应用：#authError={err_text!r} url={rpage.url} "
+                f"errors={rerrors} pass={rpage.input_value('#authPass')!r} "
+                f"confirm={rpage.input_value('#authConfirm')!r} screenshot={shot}"
             ) from exc
         rpage.wait_for_selector("#welcome", state="visible", timeout=15000)
         assert rpage.locator("#messages .msg").count() == 0, "新用户首次进入不应有历史消息"

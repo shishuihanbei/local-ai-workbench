@@ -319,6 +319,19 @@ def main() -> int:
             write_status(status, "error",
                          f"更新失败且回滚失败，请手动覆盖安装：{exc}；回滚错误：{restore_exc}",
                          0, {**extra, "error": str(exc), "restore_error": str(restore_exc)})
+        # 失败路径也必须回收暂存目录与更新包：旧实现只在成功分支清理，
+        # 每次失败都会在 data/updates/ 留下 stage-*，久了会占满磁盘并干扰下次升级。
+        for path, label in ((stage, "暂存目录"), (zip_path, "更新包")):
+            if not path:
+                continue
+            try:
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    path.unlink(missing_ok=True)
+                log(log_path, f"已清理{label}：{path}")
+            except Exception as clean_exc:
+                log(log_path, f"清理{label}失败：{clean_exc}")
         return 1
 
 
