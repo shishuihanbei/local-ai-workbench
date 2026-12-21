@@ -179,6 +179,27 @@ def should_copy(name: str) -> bool:
     return name not in PROTECTED and not name.endswith(PROTECTED_SUFFIX)
 
 
+def journal_module(root: Path):
+    """拿到根目录下的 update_journal（只依赖标准库）。
+
+    执行器被复制到 data/updates 后运行，sys.path[0] 是 data/updates，
+    这里显式把 root 加进来；拿不到就返回 None，由调用方退回旧的非事务替换。
+    """
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        import update_journal  # noqa: PLC0415
+
+        return update_journal
+    except Exception:
+        return None
+
+
+def _replace(src: Path, dst: Path) -> None:
+    """把 src 换到 dst。同盘 rename 是原子的；测试在这一层注入中断。"""
+    os.replace(src, dst)
+
+
 def copy_tree(src: Path, root: Path, status: Path, progress_start: int, progress_end: int,
               log_path: Path) -> None:
     items = [p for p in sorted(src.iterdir(), key=lambda p: p.name) if should_copy(p.name)]
@@ -200,7 +221,81 @@ def copy_tree(src: Path, root: Path, status: Path, progress_start: int, progress
         write_status(status, "applying", f"正在替换程序文件（{idx}/{total}）…", pct)
 
 
-def restore_backup(backup: Path, root: Path, status: Path, log_path: Path) -> None:
+def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start: int,
+                             progress_end: int, log_path: Path, *, target: str = "",
+                             backup: Path | None = None,
+                             from_version: str = "") -> list[str]:
+    """事务化替换程序文件：先完整预拷贝，再逐个 rename 换位。
+
+    与旧的“删一个、拷一个”相比，被杀时不会出现“旧文件已删、新文件只写了一半”：
+    - 预拷贝阶段完全不动 root；
+    - 交换阶段每一步都是 rename（原子），旧版本先进 swap-old，失败/被杀可原样挪回。
+    事务日志写在 data/updates/update-transaction.json，由启动时的
+    update_journal.recover_incomplete 负责收尾。
+    """
+    journal = journal_module(root)
+    items = [p for p in sorted(src.iterdir(), key=lambda p: p.name) if should_copy(p.name)]
+    if not items:
+        raise RuntimeError("更新包为空")
+    names = [p.name for p in items]
+    updates = root / "data" / "updates"
+    prepare = updates / f"prepare-{int(time.time())}"
+    stash_root = updates / "swap-old"
+
+    if journal:
+        journal.cleanup_stale(root)
+        journal.write(root, phase="preparing", target=target, from_version=from_version,
+                      backup=str(backup or ""), prepare_dir=str(prepare),
+                      items=names, swapped=[], current="", started_at=time.time(),
+                      owner_pid=os.getpid(),
+                      created=[n for n in names if not (root / n).exists()])
+
+    # 1) 预拷贝：新版本先完整落到旁边的目录，root 不动
+    if prepare.exists():
+        shutil.rmtree(prepare, ignore_errors=True)
+    prepare.mkdir(parents=True, exist_ok=True)
+    for item in items:
+        dest = prepare / item.name
+        if item.is_dir():
+            shutil.copytree(item, dest)
+        else:
+            shutil.copy2(item, dest)
+    log(log_path, f"新版本已完整预拷贝到 {prepare.name}，开始替换 {len(items)} 项")
+    if journal:
+        journal.write(root, phase="prepared")
+
+    # 2) 交换：旧版本先挪到 swap-old，再把新版本 rename 到位
+    stash_root.mkdir(parents=True, exist_ok=True)
+    swapped: list[str] = []
+    total = len(items)
+    for idx, item in enumerate(items, 1):
+        name = item.name
+        if journal:
+            journal.write(root, phase="swapping", current=name)
+        dest = root / name
+        keep = stash_root / name
+        if keep.is_dir():
+            shutil.rmtree(keep, ignore_errors=True)
+        elif keep.exists():
+            keep.unlink()
+        if dest.exists():
+            _replace(dest, keep)
+        _replace(prepare / name, dest)
+        swapped.append(name)
+        if journal:
+            journal.write(root, swapped=swapped, current="")
+        pct = progress_start + int((progress_end - progress_start) * idx / total)
+        write_status(status, "applying", f"正在替换程序文件（{idx}/{total}）…", pct)
+
+    if journal:
+        journal.write(root, phase="swapped")
+    shutil.rmtree(prepare, ignore_errors=True)
+    log(log_path, "程序文件替换完成（事务阶段 swapped）")
+    return swapped
+
+
+def restore_backup(backup: Path, root: Path, status: Path, log_path: Path,
+                   *, target: str = "", from_version: str = "") -> None:
     if not backup.exists():
         raise RuntimeError("没有找到更新前备份，无法自动回滚")
     restore_root = root / "data" / "updates" / f"restore-{int(time.time())}"
@@ -209,7 +304,9 @@ def restore_backup(backup: Path, root: Path, status: Path, log_path: Path) -> No
     restore_root.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(backup) as z:
         z.extractall(restore_root)
-    copy_tree(restore_root, root, status, 5, 55, log_path)
+    # 回滚同样走事务替换：回滚途中被杀也能靠启动恢复把文件挪回一致状态
+    apply_tree_transactional(restore_root, root, status, 5, 55, log_path,
+                             target=target, backup=backup, from_version=from_version)
     shutil.rmtree(restore_root, ignore_errors=True)
     log(log_path, "已从备份恢复旧代码")
 
@@ -228,7 +325,7 @@ def rollback_main(root: Path, backup: Path, target: str, status: Path, log_path:
         if not wait_port_closed(port):
             raise RuntimeError(f"端口 {port} 仍在监听，旧服务没有完全停止")
         write_status(status, "restoring", "正在从备份恢复程序文件…", 20, extra)
-        restore_backup(backup, root, status, log_path)
+        restore_backup(backup, root, status, log_path, target=target)
         write_status(status, "restarting", "代码已恢复，正在启动备份版本…", 96, extra)
         run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
                    start_script_args(port), log_path, env_extra=start_script_env(port))
@@ -236,9 +333,16 @@ def rollback_main(root: Path, backup: Path, target: str, status: Path, log_path:
         write_status(status, "done", f"已回滚到 {target}（服务版本 {version or '启动待确认'}），页面即将刷新",
                      100, {**extra, "error": "", "restored": True, "current": version})
         log(log_path, f"回滚完成：{version}")
+        journal = journal_module(root)
+        if journal:
+            journal.finish(root, target=target, restored=True)
         return 0
     except Exception as exc:
         log(log_path, f"回滚失败：{exc}")
+        journal = journal_module(root)
+        if journal:
+            undone = journal.undo(root)
+            log(log_path, f"回滚途中失败，已把文件挪回替换前状态：{undone}")
         write_status(status, "error", f"回滚失败：{exc}", 0, {**extra, "error": str(exc)})
         try:
             run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
@@ -283,7 +387,9 @@ def main() -> int:
         if not wait_port_closed(port):
             raise RuntimeError(f"端口 {port} 仍在监听，旧服务没有完全停止")
         write_status(status, "applying", "正在替换程序文件…", 82, extra)
-        copy_tree(stage, root, status, 82, 95, log_path)
+        apply_tree_transactional(stage, root, status, 82, 95, log_path,
+                                 target=args.target, backup=backup,
+                                 from_version=extra.get("from_version", ""))
         write_status(status, "restarting", "代码已替换，正在启动新版本…", 96, extra)
         run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
                    start_script_args(port), log_path, env_extra=start_script_env(port))
@@ -294,12 +400,20 @@ def main() -> int:
                      {**extra, "error": "", "restored": False,
                       "current": args.target.lstrip("vV")})
         log(log_path, f"更新完成：{version}")
+        journal = journal_module(root)
+        if journal:
+            journal.finish(root, target=args.target, restored=False)
         shutil.rmtree(stage, ignore_errors=True)
         zip_path.unlink(missing_ok=True)
         return 0
     except Exception as exc:
         log(log_path, f"更新失败：{exc}")
         write_status(status, "error", f"更新失败：{exc}", 0, {**extra, "error": str(exc)})
+        journal = journal_module(root)
+        if journal:
+            undone = journal.undo(root)
+            if undone["restored"] or undone["missing"]:
+                log(log_path, f"替换阶段失败，已把文件挪回旧版本：{undone}")
         try:
             write_status(status, "restoring", "更新失败，正在回滚旧版本…", 5, extra)
             # 新版本可能已经启动（例如健康检查版本不符），必须先停掉它，
@@ -308,12 +422,14 @@ def main() -> int:
             run_script(root, "stop.ps1" if os.name == "nt" else "stop.sh", stop_args, log_path)
             if not wait_port_closed(port):
                 raise RuntimeError(f"端口 {port} 仍在监听，新服务没有完全停止")
-            restore_backup(backup, root, status, log_path)
+            restore_backup(backup, root, status, log_path, target=args.target)
             run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
                        start_script_args(port), log_path, env_extra=start_script_env(port))
             old = wait_health(port, "")
             write_status(status, "error", f"更新失败，已回滚到旧版本（{old or '启动待确认'}）：{exc}",
                          0, {**extra, "error": str(exc), "restored": True})
+            if journal:
+                journal.finish(root, target=args.target, restored=True)
         except Exception as restore_exc:
             log(log_path, f"回滚也失败：{restore_exc}")
             write_status(status, "error",

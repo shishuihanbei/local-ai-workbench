@@ -148,19 +148,30 @@ def test_kill_during_db_write_rolls_back_uncommitted_transaction(data_dir: Path)
 
 
 def test_kill_during_update_copy_never_reports_success(data_dir: Path):
-    """升级替换文件途中被杀：状态停在 applying，不能出现“已更新到新版本”。"""
+    """升级替换文件途中被杀：状态停在 applying，不能出现“已更新到新版本”。
+
+    T12 起替换改成了事务化：旧版本先进 swap-old，新版本再 rename 到位，
+    并且启动时会把旧文件挪回来。这里同时验证“不误报成功”和“下次启动能恢复”。
+    """
     killed = _run_child("kill_update_copy", data_dir)
     assert killed.returncode != 0
 
     status = json.loads((data_dir / "update-status.json").read_text(encoding="utf-8"))
-    assert status["state"] in {"applying", "restarting"}, status
+    assert status["state"] in {"applying", "restarting", "restored"}, status
     assert status["state"] != "done"
     assert status.get("current") != "9.9.9"
     root = data_dir / "_update_root"
-    assert (root / "app" / "a.py").read_text(encoding="utf-8") == "NEW", "被杀前已替换的文件会留在新版本"
-    assert (root / "app" / "b.py").read_text(encoding="utf-8") == "OLD-B", "未替换的文件仍是旧版本，属于半更新状态"
-    stage = data_dir / "_update_stage"
-    assert stage.exists(), "被杀后暂存目录仍在（下次启动/下次升级负责回收）"
+    journal = json.loads((root / "data" / "updates" / "update-transaction.json")
+                        .read_text(encoding="utf-8"))
+    assert journal["phase"] in {"preparing", "prepared", "swapping", "swapped"}, journal
+
+    # 被杀后立刻由启动恢复接管：旧文件必须完整回来，不能留半新半旧
+    from update_journal import recover_incomplete
+
+    result = recover_incomplete(root)
+    assert result["action"] == "recovered", result
+    assert (root / "app" / "a.py").read_text(encoding="utf-8") == "OLD"
+    assert (root / "app" / "b.py").read_text(encoding="utf-8") == "OLD-B"
 
 
 def test_orphan_stage_zip_without_meta_is_cleaned():

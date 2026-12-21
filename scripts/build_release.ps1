@@ -33,7 +33,7 @@ New-Item -ItemType Directory -Path $payload -Force | Out-Null
 # 运行工作台需要的东西；data/models/platforms 是运行时产物，不打包
 $dirs = @("agent", "backend", "frontend", "deploy", "plugins", "docs")
 $files = @(
-    "run.py",
+    "run.py", "update_journal.py",
     "requirements.txt", "requirements-ocr.txt",
     "start.ps1", "start.bat", "stop.ps1", "stop.bat", "restart.ps1", "restart.bat",
     "update.bat", "update.sh", "update.command",

@@ -179,12 +179,21 @@ def _kill_update_copy(data: Path) -> None:
     update_runner.run_script = lambda *a, **k: None
     update_runner.wait_port_closed = lambda *a, **k: True
     update_runner.read_port = lambda *a, **k: 9999
+    update_runner.wait_health = lambda *a, **k: "9.9.9"
 
-    def dying_copy_tree(src: Path, dst: Path, st: Path, start: int, end: int, lp: Path) -> None:
-        shutil.copy2(src / "app" / "a.py", dst / "app" / "a.py")
-        _die()
+    # T12 起替换走事务化 rename：第 2 次 replace 是“把新版本换到位”，
+    # 在第 1 次（旧目录已挪进 swap-old）之后、第 2 次之前强杀，
+    # 能复现“旧版本已挪走、新版本还没到位”的中间态。
+    real_replace = update_runner._replace
+    calls = {"n": 0}
 
-    update_runner.copy_tree = dying_copy_tree
+    def dying_replace(src: Path, dst: Path) -> None:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            _die()
+        real_replace(src, dst)
+
+    update_runner._replace = dying_replace
     sys.argv = ["update_runner", "--root", str(root), "--stage", str(stage),
                 "--target", "9.9.9", "--backup", str(backup_zip), "--zip", str(pkg_zip),
                 "--status", str(status), "--log", str(log_path)]

@@ -21,6 +21,18 @@ def test_build_release_ships_docs_and_ops_scripts():
     assert '"requirements-dev.txt"' not in ps
 
 
+def test_release_ships_update_journal_for_transactional_upgrade():
+    """T12：升级事务日志模块必须随包发布。
+
+    更新执行器（data/updates/apply_update.py）会在运行时 import 程序根目录的
+    update_journal；少了它就会静默退回非事务替换，被强杀后留下新旧混合目录。
+    """
+    ps = _text("scripts/build_release.ps1")
+    assert '"update_journal.py"' in ps, "build_release.ps1 必须把 update_journal.py 打进包里"
+    dockerfile = _text("Dockerfile")
+    assert "COPY update_journal.py" in dockerfile, "容器里也要有，否则 run.py 启动恢复直接 skip"
+
+
 def test_installer_uninstall_cleans_shell_entry_but_keeps_user_data():
     iss = _text("deploy/windows/local-ai-workbench.iss")
     assert '{userdesktop}\\AI 工作台.wbapp' in iss

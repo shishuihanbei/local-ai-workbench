@@ -8,14 +8,35 @@ import sys
 import webbrowser
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
 
-import uvicorn  # noqa: E402
 
-from backend.config import load_config  # noqa: E402
+def _recover_interrupted_update(root: Path) -> None:
+    """导入 backend 之前先把被强杀中断的升级事务恢复完。
+
+    升级替换文件途中进程被杀时，程序目录可能是“新旧混合”状态：直接 import
+    backend 有可能起不来。这里只依赖标准库（update_journal），先把旧文件挪回原位，
+    再启动服务；恢复结果写进 data/updates/status.json，控制台能看到“已自动恢复”。
+    """
+    try:
+        import update_journal  # noqa: PLC0415
+
+        result = update_journal.recover_incomplete(root)
+        action = str(result.get("action") or "none")
+        if action != "none":
+            print(f"[update-recovery] {action}: {result}", file=sys.stderr)
+    except Exception as exc:  # 恢复失败不能挡住启动本身
+        print(f"[update-recovery] skipped: {exc}", file=sys.stderr)
 
 
 def main() -> None:
+    import uvicorn  # noqa: PLC0415
+
+    _recover_interrupted_update(ROOT)
+
+    from backend.config import load_config  # noqa: PLC0415
+
     cfg = load_config()
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default=cfg.get("host", "0.0.0.0"))
