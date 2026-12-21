@@ -26,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from ..config import BASE_DIR, DATA_DIR, LOG_DIR, load_config, model_file_path, model_row_path, save_config
 from ..db import audit, fetch_all, fetch_one
 from .. import ollama_tags
+from ..version import VERSION
 from ..security import (PERMISSION_MODULES, admin_permissions, admin_user, any_user_or_none,
                         current_user, permission_for_path, user_from_any_token)
 from ..services import (autostart, backup, deploy_advice, gpu_memory, hardware, inference_devices,
@@ -233,7 +234,7 @@ async def info(user: dict = Depends(current_user)):
     tunnel_status["frontend_url"] = _redact_url_userinfo(tunnel_status.get("frontend_url"))
     return {
         "app": {
-            "version": "0.7.88",
+            "version": VERSION,
             "uptime": round(time.time() - START_TS, 1),
             "panel_port": cfg["port"],
             "python": sys.version.split()[0],

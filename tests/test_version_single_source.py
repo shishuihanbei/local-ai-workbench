@@ -37,3 +37,12 @@ def test_backup_manifest_uses_single_version():
 def test_openapi_version_matches(client):
     spec = client.get("/api/openapi.json").json()
     assert spec["info"]["version"] == version_mod.VERSION
+
+
+def test_system_info_reports_single_version(client, admin_token):
+    """控制台「系统信息」也曾写死 0.7.88，必须与唯一来源一致。"""
+    from tests.conftest import auth
+
+    r = client.get("/api/system/info", headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    assert r.json()["app"]["version"] == version_mod.VERSION
