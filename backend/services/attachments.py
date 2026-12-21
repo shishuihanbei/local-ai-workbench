@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -457,6 +458,40 @@ def engine_status() -> dict[str, Any]:
     }
 
 
+def _atomic_write(path: Path, raw: bytes) -> None:
+    """先写 ``.part`` 再改名：上传途中进程被杀，目录里只会有半个 ``.part``，
+    不会出现“文件名已入库、内容写了一半”的正式附件。"""
+    part = path.with_name(path.name + ".part")
+    try:
+        part.write_bytes(raw)
+        os.replace(part, path)
+    except BaseException:
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def cleanup_partial_uploads(max_age: int = 3600) -> int:
+    """清理被强杀留下的上传半成品；返回删除个数。"""
+    removed = 0
+    now = time.time()
+    try:
+        entries = list(UPLOAD_DIR.glob("*.part"))
+    except OSError:
+        return 0
+    for part in entries:
+        try:
+            if now - part.stat().st_mtime < max_age:
+                continue
+            part.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 async def save(user_id: int, filename: str, mime: str, raw: bytes) -> dict[str, Any]:
     name = Path(filename or "未命名").name[:180] or "未命名"
     suffix = name.rsplit(".", 1)[-1].lower() if "." in name else "txt"
@@ -470,7 +505,7 @@ async def save(user_id: int, filename: str, mime: str, raw: bytes) -> dict[str, 
     parse_error = "" if (text or "").strip() else "未提取到正文，可检查文件是否扫描版或图片是否清晰"
     stored = f"{user_id}-{uuid.uuid4().hex}.{suffix}"
     path = UPLOAD_DIR / stored
-    path.write_bytes(raw)
+    _atomic_write(path, raw)
     row_id = await execute(
         "INSERT INTO uploads(user_id,name,stored_name,mime,size,kind,text_content,created_at,"
         "parsed_at,parse_ms,parse_error,parse_state,parse_state_at) "
@@ -511,7 +546,7 @@ async def save_queued(user_id: int, filename: str, mime: str, raw: bytes,
             return public(existing)
     stored = f"{user_id}-{uuid.uuid4().hex}.{suffix}"
     path = UPLOAD_DIR / stored
-    await asyncio.to_thread(path.write_bytes, raw)
+    await asyncio.to_thread(_atomic_write, path, raw)
     now = time.time()
     try:
         row_id = await execute(

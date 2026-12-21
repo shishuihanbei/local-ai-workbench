@@ -202,6 +202,13 @@ async def lifespan(app: FastAPI):
     except Exception:
         log.exception("生成文档自动清理启动失败")
     try:
+        from .services import attachments
+        removed = attachments.cleanup_partial_uploads()
+        if removed:
+            log.info("已清理上传半成品文件 %s 个", removed)
+    except Exception:
+        log.exception("清理上传半成品文件失败")
+    try:
         from .services import scheduler
         await scheduler.start()
     except Exception:
