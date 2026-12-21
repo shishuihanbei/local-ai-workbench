@@ -104,8 +104,16 @@ def _db_snapshot(dest: Path) -> None:
 def _cleanup_dir(folder: Path, keep: int) -> None:
     if not folder.exists():
         return
-    files = sorted(folder.glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
-    for path in files[keep:]:
+    # 并发备份时多个线程会同时清理：另一个线程可能刚删掉列表里的文件，
+    # 所以取 mtime 必须容忍 FileNotFoundError，不能因为“文件已经不在了”让整次备份失败。
+    entries: list[tuple[float, Path]] = []
+    for path in folder.glob("*.zip"):
+        try:
+            entries.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    entries.sort(key=lambda item: item[0], reverse=True)
+    for _, path in entries[keep:]:
         try:
             path.unlink()
         except OSError:

@@ -56,6 +56,23 @@ def test_parallel_backups_produce_independent_valid_packages(admin_token, tmp_pa
     assert not list(backup.BACKUP_DIR.glob("*.part"))
 
 
+def test_parallel_backups_with_cleanup_pressure(tmp_path: Path):
+    """备份目录已满员时并发备份：清理与新建同时进行，不能因为“文件已被另一个线程删掉”而失败。"""
+    import zipfile
+
+    for i in range(backup.KEEP_BACKUPS + 4):
+        old = backup.BACKUP_DIR / f"workbench-backup-20200101-0000{i:02d}-seed{i}.zip"
+        with zipfile.ZipFile(old, "w") as z:
+            z.writestr("manifest.json", "{}")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        paths = list(pool.map(lambda _: backup.create_backup(), range(4)))
+
+    for p in paths:
+        assert p.exists(), f"并发清理把刚建好的备份删掉了：{p}"
+        backup._inspect(p)
+
+
 def test_backup_while_database_is_being_written_stays_consistent(admin_token):
     stop = threading.Event()
 
