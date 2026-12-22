@@ -146,6 +146,12 @@ curl.exe -s -H "Authorization: Bearer <token>" http://127.0.0.1:9100/api/system/
 
 备份包内容（T6 实测）：`workbench.db`（SQLite 在线安全快照）、`config.json`、`auth_providers.json`、`secret.key`、`manifest.json`（含应用版本、schema 版本、文件清单）。**不包含** `data/uploads`、`data/audio`、`data/exports`、`data/media`、`models/`、日志与历史备份。
 
+> ⚠️ **数据库备份 ≠ 业务文件备份（重要）**
+>
+> - 整库备份**只**覆盖数据库与登录/配置文件；`POST /api/system/restore` 恢复时也只还原数据库和 `secret.key`、`config.json`、`auth_providers.json`。
+> - 附件、图片、音频、导出物、素材（`data/uploads`、`data/audio`、`data/exports`、`data/media`）**不会**随备份包自动恢复；恢复后可能出现“数据库里有记录、磁盘上没有文件”的情况。
+> - 需要连附件一起搬走时，请使用**整机迁移包**（见 7.2），或手动复制上述目录；只靠“备份 + 恢复”无法还原整套业务文件。
+
 建议同时手动备份：
 
 - `data/uploads`、`data/audio`、`data/exports`、`data/media`（如开启了相关功能）；
@@ -172,6 +178,8 @@ curl.exe -s -H "Authorization: Bearer <token>" http://127.0.0.1:9100/api/system/
 4. 确认成功后，系统自动创建恢复前安全备份 `pre-restore-<时间>.zip`（保存在 `data/backups`），然后用备份覆盖当前数据库与配置文件，返回 `restart_required: true`。
 5. 手动停止并重新启动服务（第 4 节），确认版本/健康检查/登录/历史会话/知识库正常。
 6. 备份包不含上传附件本体：若附件在 `data/uploads` 且未丢失则恢复后仍可访问；跨机恢复必须另外复制 `data/uploads`（以及需要保留的 `audio/exports/media/models`）。
+
+> ⚠️ **恢复范围**：本流程只还原数据库与 `secret.key`/`config.json`/`auth_providers.json`；**不还原**附件与媒体文件。恢复前请先确认这些目录已在原位置（同机恢复）或已单独复制（跨机恢复），否则界面会出现记录在、文件缺失的状态。需要连同业务文件一起恢复时，请改用整机迁移包（7.2）。
 
 ### 8.2 命令行/API 等价流程（维护者）
 

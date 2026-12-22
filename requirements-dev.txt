@@ -1,5 +1,8 @@
 # 开发与测试依赖（运行时不需要）
 pytest==8.3.4
+# 异步用例（@pytest.mark.asyncio）必须靠它才会被执行；缺了它 pytest 会把
+# async def 用例静默跳过（T13 审查 F-05 / T14 C-4：曾有 53 条从未执行）。
+pytest-asyncio==0.24.0
 
 # 浏览器交互冒烟（tests/test_e2e_smoke.py）
 # 只在设了 WORKBENCH_E2E=1 时才跑，见 README「自动化测试」

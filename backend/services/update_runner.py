@@ -245,9 +245,10 @@ def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start
     if journal:
         journal.cleanup_stale(root)
         journal.write(root, phase="preparing", target=target, from_version=from_version,
+                      to_version=target.lstrip("vV"),
                       backup=str(backup or ""), prepare_dir=str(prepare),
                       items=names, swapped=[], current="", started_at=time.time(),
-                      owner_pid=os.getpid(),
+                      **journal.owner_identity(),
                       created=[n for n in names if not (root / n).exists()])
 
     # 1) 预拷贝：新版本先完整落到旁边的目录，root 不动
@@ -396,19 +397,30 @@ def main() -> int:
         version = wait_health(port, args.target)
         if version.lstrip("vV") != args.target.lstrip("vV"):
             raise RuntimeError(f"新服务没有按要求启动，健康检查版本：{version or '无响应'}")
+        # C-1：先落“提交点”，再写成功状态。
+        # 提交点一旦落盘，之后被强杀只会收尾，不会回退；写入失败则抛异常走回滚。
+        journal = journal_module(root)
+        if journal:
+            journal.commit(root, target=args.target, to_version=args.target.lstrip("vV"),
+                           version=str(version or ""))
         write_status(status, "done", f"已更新到 {args.target}，页面即将自动刷新", 100,
                      {**extra, "error": "", "restored": False,
                       "current": args.target.lstrip("vV")})
         log(log_path, f"更新完成：{version}")
-        journal = journal_module(root)
         if journal:
-            journal.finish(root, target=args.target, restored=False)
+            journal.finish(root, target=args.target, restored=False,
+                           to_version=args.target.lstrip("vV"))
         shutil.rmtree(stage, ignore_errors=True)
         zip_path.unlink(missing_ok=True)
         return 0
     except Exception as exc:
         log(log_path, f"更新失败：{exc}")
-        write_status(status, "error", f"更新失败：{exc}", 0, {**extra, "error": str(exc)})
+        journal_failed = type(exc).__name__ == "JournalWriteError"
+        if journal_failed:
+            log(log_path, "事务日志写入失败：升级中止，不会继续替换程序文件")
+        write_status(status, "error", f"更新失败：{exc}", 0,
+                     {**extra, "error": str(exc),
+                      **({"journal_write_failed": True} if journal_failed else {})})
         journal = journal_module(root)
         if journal:
             undone = journal.undo(root)
@@ -427,7 +439,8 @@ def main() -> int:
                        start_script_args(port), log_path, env_extra=start_script_env(port))
             old = wait_health(port, "")
             write_status(status, "error", f"更新失败，已回滚到旧版本（{old or '启动待确认'}）：{exc}",
-                         0, {**extra, "error": str(exc), "restored": True})
+                         0, {**extra, "error": str(exc), "restored": True,
+                             **({"journal_write_failed": True} if journal_failed else {})})
             if journal:
                 journal.finish(root, target=args.target, restored=True)
         except Exception as restore_exc:

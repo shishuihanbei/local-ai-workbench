@@ -1,5 +1,25 @@
 # 更新日志
 
+## 未发布 — T14 升级事务收尾与测试可信度（2026-12-22）
+
+> 本节为待发布改动：`backend/version.py` 仍是 0.21.12.0，版本号在正式发版时统一递增，本轮不冻结版本。
+> 对应 T13 独立审查的六项放行条件 C-1~C-6；详细边界见 [`docs/release-notes-t14.md`](docs/release-notes-t14.md)。
+
+### 修复
+
+- **C-1 升级成功不再被回退**：事务日志新增 `committed` 提交点，位置在“新服务健康检查通过”之后、“写成功状态 / 清理旧文件”之前。提交点之后被强杀，启动恢复只做收尾（保留新版本、清理 swap-old、补齐状态），不再把成功升级当未完成事务回退。顺带补齐两类窗口：`journal=done` 但状态文件没写成 done 时自动补齐；`status=done` 但 journal 未收尾时只收尾。
+- **C-2 事务持有者身份校验**：日志记录 `owner_instance`（进程启动时间戳：Windows `GetProcessTimes`、Linux `/proc/<pid>/stat`）。恢复时同时核对 PID 与启动时间，PID 被复用时按“原持有者已退出”处理；读不到身份信息时保守保留存活保护（绝不在可能还在运行的升级上动手）。
+- **C-3 事务日志写入失败必须显式失败**：`update_journal.write` 改为 fsync + 原子替换，失败抛 `JournalWriteError`；进入文件替换前写不进去就中止升级，状态标 `journal_write_failed`，不再“日志丢了但文件继续换”。收尾写入失败保持 `committed`，下次启动只收尾不回退。
+- **C-4 异步用例真正执行**：`requirements-dev.txt` 增补 `pytest-asyncio==0.24.0`，`pytest.ini` 设 `asyncio_mode = strict`。此前 53 条带 `@pytest.mark.asyncio` 的用例因缺插件被静默跳过（CI 绿灯同样没覆盖）。补上后暴露出 `test_agent_semi.py` 一条与实现相反的旧断言（`fallback_in_context=True` 时半自主材料本就预置在 system prompt），按真实契约改正并加“不得重复注入”断言。
+- **C-5 备份恢复边界写清**：`docs/deployment-runbook.md` 第 7、8 节加显式告警——数据库备份只含数据库与配置，不含附件/音频/导出/媒体；恢复接口同样只覆盖数据库与三个配置文件。需要连业务文件迁移请用整机迁移包。
+- **C-6 环境验收边界写清**：新增 `docs/release-notes-t14.md`，逐项标注已完成 / BLOCKED / NOT_RUN / NOT_APPLICABLE / PARTIAL，明确“CI 全绿 ≠ 全平台验收”。
+
+### 测试
+
+- 新增 `tests/test_t14_upgrade_completion.py`（9 条：提交点前后强杀、done 状态补齐、日志写入失败、替换失败回滚、`write()` 抛错语义）与 `tests/test_t14_owner_identity.py`（6 条：真实存活 owner、PID 复用、老日志保守降级、已退出、身份稳定性）。
+- 原 53 条异步用例按 node id 精确执行：**53 passed / 0 failed / 0 skipped**。
+- 全量非 E2E：**1670 passed / 80 skipped / 0 failed**（skipped 只剩 E2E 门禁与真实环境限制；此前 133 skipped 中有 53 条是缺插件被静默跳过）。
+
 ## 未发布 — T11 收尾（2026-12-21）
 
 > 本节为待发布改动：backend/version.py 仍是 0.21.12.0，版本号在正式发版时统一递增，本轮不冻结版本。

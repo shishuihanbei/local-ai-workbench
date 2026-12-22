@@ -11,15 +11,26 @@
 3. swapping：每个顶层条目先把自己旧版本 rename 到 data/updates/swap-old/<name>，
    再把预拷贝的新版本 rename 到原位（同盘 rename 是原子的，不会出现半个文件）；
 4. swapped：全部替换完成，等新服务健康检查；
-5. done：升级成功，清理换下来的旧文件。
-任何一步被强杀，日志都留在磁盘上，下次启动由 :func:`recover_incomplete` 把旧文件挪回原位，
-并在 status.json 里写成“已自动恢复”，绝不留“已更新成功”的假状态。
+5. committed（T14 新增的**提交点**）：新服务健康检查通过，事务不可再回退；
+6. done：清理换下来的旧文件。
+
+三处关键语义（T14 修正 C-1/C-2/C-3）：
+
+- **提交点**：``committed`` 一旦落盘，之后再被强杀也只会“收尾”，不会回退到旧版本。
+  旧实现把 status 写成 done 之后才写 journal，两步之间被强杀会让恢复逻辑把已经
+  成功升级的目录当成未完成事务回退——这是 T13 的 F-01。
+- **owner 身份**：日志同时记录 ``owner_pid`` 与 ``owner_instance``（进程启动时间戳，
+  跨平台尽力获取）。PID 存活但身份不符（PID 复用）按“原持有者已退出”处理；
+  取不到身份信息时保守地保留存活保护，绝不因为读不到就贸然回退正在运行的升级。
+- **写入必须成功**：:func:`write` 失败会抛 :class:`JournalWriteError`，调用方必须
+  在进入 swapping 前确认状态已落盘，失败就中止升级（T13 的 F-03）。
 """
 from __future__ import annotations
 
 import json
 import os
 import shutil
+import sys
 import time
 from pathlib import Path
 
@@ -29,8 +40,12 @@ LOG_NAME = "update-recovery.log"
 PREPARE_PREFIX = "prepare-"
 SWAP_DIR = "swap-old"
 
-# 这些阶段表示“事务还没收尾”，启动时必须处理
-UNFINISHED = {"preparing", "prepared", "swapping", "swapped"}
+# 这些阶段表示“事务还没收尾”，启动时必须处理（committed 只收尾，不回退）
+UNFINISHED = {"preparing", "prepared", "swapping", "swapped", "committed"}
+
+
+class JournalWriteError(RuntimeError):
+    """事务日志写不进去。调用方必须把它当成“升级失败”，不能继续替换文件。"""
 
 
 def updates_dir(root: str | Path) -> Path:
@@ -65,7 +80,11 @@ def read(root: str | Path) -> dict:
 
 
 def write(root: str | Path, **fields) -> dict:
-    """原子写事务日志：先写 .tmp 再 replace，避免日志本身被写坏。"""
+    """原子写事务日志：先写 .tmp、fsync 再 replace，失败抛 :class:`JournalWriteError`。
+
+    旧实现把异常吞掉，结果是“日志没落盘但文件替换继续”，崩溃后无从恢复（T13 F-03）。
+    现在改为显式失败：调用方必须在进入 swapping 之前确认写入成功。
+    """
     path = journal_path(root)
     data = read(root)
     data.update(fields)
@@ -73,10 +92,15 @@ def write(root: str | Path, **fields) -> dict:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(JOURNAL_NAME + ".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        payload = json.dumps(data, ensure_ascii=False, indent=2)
+        with tmp.open("w", encoding="utf-8") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except Exception as exc:
-        log(root, f"写事务日志失败：{exc}")
+        log(root, f"写事务日志失败（phase={fields.get('phase')}）：{exc}")
+        raise JournalWriteError(f"事务日志写入失败：{exc}") from exc
     return data
 
 
@@ -151,19 +175,41 @@ def undo(root: str | Path) -> dict:
     except Exception:
         pass
 
-    write(root, phase=("needs_manual" if missing else "undone"), current="")
+    try:
+        write(root, phase=("needs_manual" if missing else "undone"), current="")
+    except JournalWriteError:
+        # 回退本身已经把文件挪回去了；日志写不进去只影响审计，不能让启动崩掉
+        log(root, "回退完成，但事务日志未能更新（磁盘/权限问题）")
     log(root, f"事务回退：恢复 {restored}，删除新增 {removed}，缺失 {missing}")
     return {"restored": restored, "removed": removed, "missing": missing}
 
 
-def finish(root: str | Path, **extra) -> None:
-    """升级成功收尾：删除换下来的旧文件和空目录，日志写成 done 留作审计。"""
+def commit(root: str | Path, **extra) -> dict:
+    """提交点：新版本已通过健康检查，之后无论怎么被强杀都不再回退。
+
+    写入失败会抛 :class:`JournalWriteError` —— 调用方此时应中止升级并回滚，
+    绝不能把“提交状态没落盘”当成成功。
+    """
+    return write(root, phase="committed", committed_at=time.time(), **extra)
+
+
+def finish(root: str | Path, **extra) -> bool:
+    """升级成功收尾：删除换下来的旧文件和空目录，日志写成 done 留作审计。
+
+    收尾失败不影响“新版本已经在跑”的事实：日志停在 committed，下次启动的
+    :func:`recover_incomplete` 会把它当作“只差收尾”再收一次，不会回退。
+    """
     root = Path(root)
     updates = updates_dir(root)
     _remove(updates / SWAP_DIR)
     for path in updates.glob(PREPARE_PREFIX + "*"):
         _remove(path)
-    write(root, phase="done", current="", **extra)
+    try:
+        write(root, phase="done", current="", **extra)
+    except JournalWriteError:
+        log(root, "收尾时事务日志未能写成 done，保持 committed，下次启动会重新收尾")
+        return False
+    return True
 
 
 def _write_status(root: str | Path, *, state: str, message: str, error: str, **extra) -> None:
@@ -183,6 +229,99 @@ def _write_status(root: str | Path, *, state: str, message: str, error: str, **e
         os.replace(tmp, path)
     except Exception as exc:
         log(root, f"写更新状态失败：{exc}")
+
+
+def process_instance(pid: int) -> str:
+    """返回进程的稳定身份标识（启动时间戳），取不到返回 ""。
+
+    PID 会被系统复用，单靠 PID 判断“执行器是否还活着”会把无关新进程当成它（T13 F-02）。
+    - Windows：`GetProcessTimes` 的创建时间（FILETIME）；
+    - Linux：`/proc/<pid>/stat` 第 22 个字段 `starttime`；
+    - 其他平台（macOS 等）：不猜，返回 ""，由 :func:`owner_state` 走保守降级。
+    """
+    if pid <= 0:
+        return ""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(0x1000, False, int(pid))
+            if not handle:
+                return ""
+            try:
+                creation = wintypes.FILETIME()
+                exit_t = wintypes.FILETIME()
+                kernel_t = wintypes.FILETIME()
+                user_t = wintypes.FILETIME()
+                ok = kernel32.GetProcessTimes(
+                    handle, ctypes.byref(creation), ctypes.byref(exit_t),
+                    ctypes.byref(kernel_t), ctypes.byref(user_t))
+                if not ok:
+                    return ""
+                value = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
+                return f"win:{value}"
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return ""
+    if sys.platform.startswith("linux"):
+        try:
+            raw = Path(f"/proc/{int(pid)}/stat").read_text(encoding="utf-8", errors="replace")
+            # comm 字段可能包含空格与括号，取最后一个 ')' 之后的字段再数
+            tail = raw[raw.rfind(")") + 2:].split()
+            starttime = tail[19]          # 整个 stat 的第 22 个字段
+            return f"linux:{starttime}"
+        except Exception:
+            return ""
+    return ""
+
+
+def owner_identity(pid: int | None = None) -> dict:
+    """给事务日志用的持有者身份：PID + 启动时间戳（尽力而为）。"""
+    pid = os.getpid() if pid is None else int(pid)
+    return {"owner_pid": pid, "owner_instance": process_instance(pid)}
+
+
+def owner_state(j: dict, *, max_age: float = 6 * 3600) -> dict:
+    """判断事务持有者是否仍在执行，返回可审计的状态字典。
+
+    ``active=True`` 表示“原持有者还活着，不要动文件”；任何不确定的情况都偏保守，
+    因为回退正在运行的升级比多等一次启动危险得多。
+    """
+    try:
+        pid = int(j.get("owner_pid") or 0)
+    except Exception:
+        pid = 0
+    recorded = str(j.get("owner_instance") or "")
+    try:
+        updated_at = float(j.get("updated_at") or 0)
+    except Exception:
+        updated_at = 0.0
+    state = {"pid": pid, "recorded": recorded, "current": "", "alive": False,
+             "verified": "unavailable", "fresh": False, "active": False}
+
+    if pid <= 0 or pid == os.getpid():
+        return state
+    if not _pid_alive(pid):
+        return state
+
+    state["alive"] = True
+    state["fresh"] = (time.time() - updated_at) < max_age
+    current = process_instance(pid)
+    state["current"] = current
+    if recorded and current:
+        if recorded != current:
+            state["verified"] = "mismatch"     # PID 被复用：原持有者其实已经退出
+            return state
+        state["verified"] = "match"
+    elif recorded and not current:
+        state["verified"] = "unknown"          # 拿不到身份：保守保留保护
+    else:
+        state["verified"] = "unrecorded"       # 老日志没有身份字段：退回 PID 判定
+    state["active"] = state["fresh"]
+    return state
 
 
 def _pid_alive(pid: int) -> bool:
@@ -216,29 +355,37 @@ def _pid_alive(pid: int) -> bool:
 def recover_incomplete(root: str | Path) -> dict:
     """启动时调用：把被强杀留下的未完成升级恢复到旧版本。
 
-    返回 {"action": "none"} 或 {"action": "recovered"/"needs_manual"/"in_progress", ...}。
+    返回 {"action": "none"} 或 {"action": "recovered"/"completed"/"needs_manual"/"in_progress", ...}。
     永远不会抛异常：恢复失败只记录日志并把状态写成需要人工处理。
 
     重要：升级执行器替换完文件后要启动新服务，新服务的 run.py 也会走到这里。
     此时事务还在进行中（phase=swapped），绝不能把刚换好的新版本又撤回去；
-    因此日志里记了 owner_pid，只要执行器还活着就跳过，等它自己写 done。
+    因此日志里记了 owner_pid + owner_instance，只要原执行器还活着就跳过，等它自己写 done。
     """
     root = Path(root)
     try:
         j = read(root)
         phase = str(j.get("phase") or "")
-        if not j or phase in ("done", "recovered", "needs_manual"):
+        if not j or phase in ("recovered", "needs_manual"):
             return {"action": "none"}
+        if phase == "done":
+            return _reconcile_done_status(root, j)
         if phase not in UNFINISHED:
             return {"action": "none"}
 
-        owner = int(j.get("owner_pid") or 0)
-        updated_at = float(j.get("updated_at") or 0)
-        if owner and owner != os.getpid() and _pid_alive(owner):
-            fresh = (time.time() - updated_at) < 6 * 3600
-            if fresh:
-                log(root, f"升级事务仍由进程 {owner} 执行中（phase={phase}），本次不恢复")
-                return {"action": "in_progress", "owner_pid": owner, "phase": phase}
+        owner = owner_state(j)
+        if owner["active"]:
+            log(root, f"升级事务仍由进程 {owner['pid']} 执行中（phase={phase}，"
+                      f"身份={owner['verified']}），本次不恢复")
+            return {"action": "in_progress", "owner_pid": owner["pid"], "phase": phase,
+                    "owner_verified": owner["verified"]}
+        if owner["alive"] and owner["verified"] == "mismatch":
+            log(root, f"PID {owner['pid']} 已被复用（记录 {owner['recorded']} / 现在 "
+                      f"{owner['current']}），按原持有者已退出处理")
+
+        # 提交点之后只收尾，绝不回退：新版本已经通过健康检查
+        if phase == "committed":
+            return _finalize_committed(root, j)
 
         log(root, f"发现未完成升级事务：phase={phase} target={j.get('target')}")
         result = undo(root)
@@ -250,16 +397,22 @@ def recover_incomplete(root: str | Path) -> dict:
                 "请用 data/updates/apply_update.py --restore <更新前备份> 回滚，"
                 "或重新安装旧版本；程序数据（data/）未被改动。"
             )
-            write(root, phase="needs_manual", error="stash_missing",
-                  missing=result["missing"])
+            try:
+                write(root, phase="needs_manual", error="stash_missing",
+                      missing=result["missing"])
+            except JournalWriteError:
+                log(root, "标记 needs_manual 时日志写入失败")
             _write_status(root, state="error", message=message, error="stash_missing",
                           restored=False, needs_manual=True, target=target,
                           from_version=from_version)
             log(root, "自动恢复不完整，已标记 needs_manual")
             return {"action": "needs_manual", **result}
 
-        write(root, phase="recovered", current="", error="interrupted",
-              recovered_at=time.time())
+        try:
+            write(root, phase="recovered", current="", error="interrupted",
+                  recovered_at=time.time())
+        except JournalWriteError:
+            log(root, "恢复完成但日志写入失败，文件已回退")
         _write_status(
             root, state="error", restored=True, target=target, from_version=from_version,
             message=("上次升级在替换文件时被中断，已自动恢复到旧版本"
@@ -271,6 +424,60 @@ def recover_incomplete(root: str | Path) -> dict:
     except Exception as exc:  # 启动路径绝不能因为恢复逻辑起不来
         log(root, f"恢复未完成升级失败：{exc}")
         return {"action": "error", "error": str(exc)}
+
+
+def _reconcile_done_status(root: Path, j: dict) -> dict:
+    """phase=done 但 status 没写成 done（收尾成功、状态写入失败）：把状态补齐。"""
+    try:
+        status = json.loads(status_path(root).read_text(encoding="utf-8"))
+    except Exception:
+        status = {}
+    if isinstance(status, dict) and str(status.get("state") or "") == "done":
+        return {"action": "none"}
+    target = str(j.get("target") or "")
+    to_version = str(j.get("to_version") or target.lstrip("vV"))
+    _write_status(root, state="done", progress=100, restored=False, target=target,
+                  to_version=to_version, current=to_version, error="",
+                  completed_by_recovery=True,
+                  message=(f"升级到 {target or to_version} 已完成"
+                           "（此前状态文件未更新，启动时已补齐）。"))
+    log(root, "事务已完成，启动时补齐了 status=done")
+    return {"action": "status_reconciled", "target": target}
+
+
+def _finalize_committed(root: Path, j: dict) -> dict:
+    """phase=committed 的收尾：保留新版本、清掉 swap-old/prepare、把状态补成 done。
+
+    走到这里说明升级在“健康检查已通过、收尾没做完”之间被强杀。旧实现会把它当
+    未完成事务回退，导致成功升级被撤销（T13 F-01）；现在只收尾、不回退。
+    """
+    target = str(j.get("target") or "")
+    to_version = str(j.get("to_version") or target.lstrip("vV"))
+    updated = updates_dir(root)
+    _remove(updated / SWAP_DIR)
+    for path in updated.glob(PREPARE_PREFIX + "*"):
+        _remove(path)
+    try:
+        write(root, phase="done", current="", error="", completed_at=time.time(),
+              completed_by_recovery=True)
+    except JournalWriteError:
+        log(root, "收尾时事务日志写入失败，保持 committed，下次启动再收尾")
+    status = {}
+    try:
+        status = json.loads(status_path(root).read_text(encoding="utf-8"))
+    except Exception:
+        status = {}
+    already_done = str(status.get("state") or "") == "done"
+    if not already_done:
+        _write_status(
+            root, state="done", progress=100, restored=False, target=target,
+            to_version=to_version, current=to_version, error="",
+            completed_by_recovery=True,
+            message=(f"升级到 {target or to_version} 已完成（收尾阶段被中断，"
+                     "启动时已确认新版本并自动收尾，未回退旧版本）。"))
+    log(root, f"已收尾未完成事务：保留新版本 {target or to_version}，未回退")
+    return {"action": "completed", "target": target, "to_version": to_version,
+            "status_already_done": already_done}
 
 
 def cleanup_stale(root: str | Path, max_age: float = 6 * 3600) -> None:
