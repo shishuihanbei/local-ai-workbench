@@ -30,7 +30,7 @@
 
 - 恢复接口（`POST /api/danger/execute` 的 `system.restore`）只覆盖数据库与三个配置文件，成功后返回 `restart_required: true`。
 - 恢复前系统会自动生成 `pre-restore-<时间>.zip` 安全备份；失败会回滚数据库与配置。
-- 需要“连附件一起搬”的场景，请使用**整机迁移包**（含 `uploads/audio/exports`），或手动复制上述目录。
+- 需要“连附件一起搬”的场景，请使用**整机迁移包**（含 `uploads/audio/exports`；**不含** `data/media`，需要时请手动复制该目录），或手动复制上述目录。
 - 详细步骤与告警见 `docs/deployment-runbook.md` 第 7、8 节。
 
 ## 三、真实环境验收边界（C-6）
@@ -53,7 +53,7 @@
 | Windows Server | **BLOCKED** | 本机是 Windows 10 专业版（10.0.19045），非 Server SKU |
 | 真机语音 / 真实麦克风 | **BLOCKED** | 现有验收全部是 `SIMULATED_DEVICE` / `SIMULATED_MICROPHONE` |
 | 移动端软键盘 / 真机布局 | **BLOCKED** | 模拟设备通过，真机未验 |
-| MySQL / PostgreSQL | **NOT_APPLICABLE** | 产品只支持 SQLite 作为主库，无适配层；不得把 SQLite 结果写成 MySQL/PG 通过 |
+| MySQL / PostgreSQL | **NOT_APPLICABLE** | 运行时主库**只支持 SQLite**（`data/workbench.db`）。控制台「数据库中心」具备**外部库连接适配**（MySQL/MariaDB、PostgreSQL 连接测试与记录浏览）和**SQL 导出/一键复制**能力，但这些**不构成运行时主库支持**：本机无外部实例、无真实连接与迁移验收，导入导出也未做跨库兼容验证。不得把 SQLite 结果写成 MySQL/PG 通过 |
 | 多机集群 | **BLOCKED** | 只有单机模拟（discovery/TLS/分片需第二台机器） |
 | 真实外部 Provider（云 API） | **未验证** | 未配置真实密钥 |
 | 真实本地大模型（GGUF） | **未验证（本版）** | 历史 T8 的 8B 证据不适用于本版结论 |

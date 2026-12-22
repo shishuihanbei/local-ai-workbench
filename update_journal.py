@@ -366,8 +366,12 @@ def recover_incomplete(root: str | Path) -> dict:
     try:
         j = read(root)
         phase = str(j.get("phase") or "")
-        if not j or phase in ("recovered", "needs_manual"):
+        if not j or phase == "needs_manual":
             return {"action": "none"}
+        if phase == "recovered":
+            # T16 F03：回退已落盘（phase=recovered）、状态文件却没写成时，
+            # 界面会永远停在“正在替换程序文件”。这里补齐状态，不动任何文件。
+            return _reconcile_recovered_status(root, j)
         if phase == "done":
             return _reconcile_done_status(root, j)
         if phase not in UNFINISHED:
@@ -443,6 +447,32 @@ def _reconcile_done_status(root: Path, j: dict) -> dict:
                            "（此前状态文件未更新，启动时已补齐）。"))
     log(root, "事务已完成，启动时补齐了 status=done")
     return {"action": "status_reconciled", "target": target}
+
+
+def _reconcile_recovered_status(root: Path, j: dict) -> dict:
+    """phase=recovered 但状态文件没写成 error：补齐状态，文件已回退不再动。
+
+    T16 F03：日志写失败时 :func:`undo` 仍把文件挪回旧版本，随后
+    ``write(phase="recovered")`` 成功、``_write_status`` 却失败的情况会出现
+    “日志说已恢复、界面还停在正在替换”。启动钩子补齐这条状态即可。
+    """
+    try:
+        status = json.loads(status_path(root).read_text(encoding="utf-8"))
+    except Exception:
+        status = {}
+    state = str(status.get("state") or "") if isinstance(status, dict) else ""
+    if state in ("error", "done"):
+        return {"action": "none"}
+    target = str(j.get("target") or "")
+    from_version = str(j.get("from_version") or "")
+    _write_status(
+        root, state="error", restored=True, target=target, from_version=from_version,
+        error="upgrade_interrupted",
+        message=("上次升级在替换文件时被中断，已自动恢复到旧版本"
+                 f"{('（' + from_version + '）') if from_version else ''}。"
+                 "程序文件完整，数据未受影响，可以重新发起升级。"))
+    log(root, "回退已完成、状态文件缺失，启动时补齐 status=error(restored)")
+    return {"action": "status_reconciled", "restored": True, "target": target}
 
 
 def _finalize_committed(root: Path, j: dict) -> dict:

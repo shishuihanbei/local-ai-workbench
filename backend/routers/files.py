@@ -12,7 +12,7 @@ from ..errors import (
     error, FILE_CLEANED, FILE_EMPTY, FILE_EXPIRED, FILE_INVALID, FILE_NOT_FOUND,
     FILE_PROCESS_FAILED, IMAGE_NOT_FOUND, DANGER_CONFIRMATION_REQUIRED,
 )
-from ..config import EXPORT_DIR, TOOL_IMAGE_DIR, UPLOAD_DIR
+from ..config import EXPORT_DIR, TOOL_IMAGE_DIR
 from ..db import audit, fetch_all, fetch_one
 from ..security import current_user
 from .danger import reject_legacy_danger
@@ -109,7 +109,10 @@ async def download(file_id: int, user: dict = Depends(current_user)):
     row = await attachments.get(user["id"], file_id)
     if not row:
         raise error(404, "文件不存在", FILE_NOT_FOUND)
-    path = UPLOAD_DIR / str(row["stored_name"])
+    # T16 F08：与预览/删除/导出共用同一路径守卫，不再自己拼附件目录
+    path = attachments.upload_file_path(row)
+    if path is None:
+        raise error(403, "文件存储路径不合法", FILE_INVALID)
     if not path.exists():
         raise error(404, "文件已清理", FILE_CLEANED)
     return FileResponse(path, filename=row["name"], media_type=row.get("mime") or None)

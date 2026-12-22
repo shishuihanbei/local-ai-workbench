@@ -260,7 +260,10 @@ def create_backup(prefix: str = "") -> Path:
 
 
 APP_ROOT_FILES = (
-    "run.py", "requirements.txt", "README.md",
+    # T16 F01：update_journal.py 是升级事务恢复的入口（run.py 启动钩子与
+    # data/updates/apply_update.py 都 import 它）。少了它，迁移包部署的机器
+    # 在线升级被强杀后没有自动恢复能力，因此必须随迁移包/分享包一起发布。
+    "run.py", "update_journal.py", "requirements.txt", "README.md",
     "start.ps1", "start.bat", "start.sh", "stop.ps1", "stop.bat", "stop.sh",
     "restart.ps1", "restart.bat", "restart.sh",
 )

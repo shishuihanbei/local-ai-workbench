@@ -41,7 +41,7 @@ def log(path: Path, message: str) -> None:
         pass
 
 
-def write_status(path: Path, state: str, message: str, progress: int, extra: dict | None = None) -> None:
+def write_status(path: Path, state: str, message: str, progress: int, extra: dict | None = None) -> bool:
     try:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -54,8 +54,22 @@ def write_status(path: Path, state: str, message: str, progress: int, extra: dic
         tmp = path.with_name("status.json.tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, path)
+        return True
     except Exception:
-        pass
+        return False
+
+
+def safe_status(status: Path, log_path: Path, state: str, message: str, progress: int,
+                extra: dict | None = None) -> bool:
+    """写状态并把写入结果写进日志。
+
+    T16 F03：状态文件写不进去时以前是静默吞掉，用户只看到旧状态；
+    现在失败会在 apply.log 里留痕，不再“假装写成功”。
+    """
+    ok = write_status(status, state, message, progress, extra)
+    if not ok:
+        log(log_path, f"状态文件写入失败（{state}）：{message}")
+    return ok
 
 
 def read_port(root: Path) -> int:
@@ -234,6 +248,12 @@ def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start
     update_journal.recover_incomplete 负责收尾。
     """
     journal = journal_module(root)
+    if journal is None:
+        # T16 F01：缺 update_journal.py 时旧实现会静默退化成“无日志替换”，
+        # 被强杀后既没有事务现场也没有启动恢复。宁可直接拒绝升级。
+        raise RuntimeError(
+            "程序目录缺少 update_journal.py（升级事务日志模块），无法安全替换文件；"
+            "请用完整安装包 / 迁移包重新部署后再升级")
     items = [p for p in sorted(src.iterdir(), key=lambda p: p.name) if should_copy(p.name)]
     if not items:
         raise RuntimeError("更新包为空")
@@ -379,7 +399,7 @@ def main() -> int:
     extra = {"target": args.target, "to_version": args.target.lstrip("vV"), "log": str(log_path)}
 
     log(log_path, f"更新开始：{args.target}，端口 {port}")
-    write_status(status, "applying", "正在停止旧服务…", 80, extra)
+    safe_status(status, log_path, "applying", "正在停止旧服务…", 80, extra)
     try:
         if not backup.exists():
             raise RuntimeError(f"备份不存在：{backup}")
@@ -387,11 +407,11 @@ def main() -> int:
         run_script(root, "stop.ps1" if os.name == "nt" else "stop.sh", stop_args, log_path)
         if not wait_port_closed(port):
             raise RuntimeError(f"端口 {port} 仍在监听，旧服务没有完全停止")
-        write_status(status, "applying", "正在替换程序文件…", 82, extra)
+        safe_status(status, log_path, "applying", "正在替换程序文件…", 82, extra)
         apply_tree_transactional(stage, root, status, 82, 95, log_path,
                                  target=args.target, backup=backup,
                                  from_version=extra.get("from_version", ""))
-        write_status(status, "restarting", "代码已替换，正在启动新版本…", 96, extra)
+        safe_status(status, log_path, "restarting", "代码已替换，正在启动新版本…", 96, extra)
         run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
                    start_script_args(port), log_path, env_extra=start_script_env(port))
         version = wait_health(port, args.target)
@@ -403,7 +423,7 @@ def main() -> int:
         if journal:
             journal.commit(root, target=args.target, to_version=args.target.lstrip("vV"),
                            version=str(version or ""))
-        write_status(status, "done", f"已更新到 {args.target}，页面即将自动刷新", 100,
+        safe_status(status, log_path, "done", f"已更新到 {args.target}，页面即将自动刷新", 100,
                      {**extra, "error": "", "restored": False,
                       "current": args.target.lstrip("vV")})
         log(log_path, f"更新完成：{version}")
@@ -418,36 +438,116 @@ def main() -> int:
         journal_failed = type(exc).__name__ == "JournalWriteError"
         if journal_failed:
             log(log_path, "事务日志写入失败：升级中止，不会继续替换程序文件")
-        write_status(status, "error", f"更新失败：{exc}", 0,
-                     {**extra, "error": str(exc),
-                      **({"journal_write_failed": True} if journal_failed else {})})
         journal = journal_module(root)
+        j_state: dict = {}
+        if journal:
+            try:
+                j_state = journal.read(root) or {}
+            except Exception as read_exc:  # 日志损坏 / 不可读：按“状态未知”处理
+                log(log_path, f"事务日志读取失败，按未知状态处理：{read_exc}")
+                j_state = {}
+        j_phase = str(j_state.get("phase") or "")
+        j_swapped = [str(n) for n in (j_state.get("swapped") or [])]
+        j_current = str(j_state.get("current") or "")
+        # 事务日志文件是否存在：不存在 = 一次都没写成功（例如磁盘满在 preparing），
+        # 而“存在但读不出来”不能当成未动过文件（可能已经换了一半），按未知处理。
+        journal_file_exists = True
+        if journal:
+            try:
+                journal_file_exists = journal.journal_path(root).exists()
+            except Exception:
+                journal_file_exists = True
+        # 程序目录是否一个文件都没被换过：
+        # - preparing / prepared：只做了预拷贝，root 未动；
+        # - swapping 但 swapped 与 current 都为空：第一条 rename 还没发生；
+        # - 日志一次都没写成：替换根本没开始。
+        files_untouched = (j_phase in ("preparing", "prepared") and not j_swapped and not j_current) or (
+            not journal_file_exists and not j_swapped and not j_current)
+        safe_status(status, log_path, "error", f"更新失败：{exc}", 0,
+                    {**extra, "error": str(exc), "files_untouched": files_untouched,
+                     **({"journal_write_failed": True} if journal_failed else {})})
+        undone = {"restored": [], "removed": [], "missing": []}
         if journal:
             undone = journal.undo(root)
             if undone["restored"] or undone["missing"]:
                 log(log_path, f"替换阶段失败，已把文件挪回旧版本：{undone}")
-        try:
-            write_status(status, "restoring", "更新失败，正在回滚旧版本…", 5, extra)
-            # 新版本可能已经启动（例如健康检查版本不符），必须先停掉它，
-            # 否则恢复旧代码后 start.ps1 会报告“已在运行”，实际还跑着新版本。
-            stop_args = ["-KeepPid", str(os.getpid())] if os.name == "nt" else []
-            run_script(root, "stop.ps1" if os.name == "nt" else "stop.sh", stop_args, log_path)
-            if not wait_port_closed(port):
-                raise RuntimeError(f"端口 {port} 仍在监听，新服务没有完全停止")
-            restore_backup(backup, root, status, log_path, target=args.target)
-            run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
-                       start_script_args(port), log_path, env_extra=start_script_env(port))
-            old = wait_health(port, "")
-            write_status(status, "error", f"更新失败，已回滚到旧版本（{old or '启动待确认'}）：{exc}",
-                         0, {**extra, "error": str(exc), "restored": True,
-                             **({"journal_write_failed": True} if journal_failed else {})})
-            if journal:
-                journal.finish(root, target=args.target, restored=True)
-        except Exception as restore_exc:
-            log(log_path, f"回滚也失败：{restore_exc}")
-            write_status(status, "error",
-                         f"更新失败且回滚失败，请手动覆盖安装：{exc}；回滚错误：{restore_exc}",
-                         0, {**extra, "error": str(exc), "restore_error": str(restore_exc)})
+        untouched = files_untouched and not undone["missing"] and not undone["restored"]
+
+        if untouched:
+            # T16 F03：日志写不进去时，“回滚”本身也要写事务日志，只会二次失败。
+            # 既然一个文件都没换，正确做法是直接把旧版本重新拉起来，不做无效回滚。
+            log(log_path, "程序文件未被替换，跳过回滚，直接启动旧版本")
+            try:
+                safe_status(status, log_path, "restoring",
+                            "更新失败，程序文件未被替换，正在启动旧版本…", 5, extra)
+                run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
+                           start_script_args(port), log_path, env_extra=start_script_env(port))
+                old = wait_health(port, "")
+                safe_status(
+                    status, log_path, "error",
+                    (f"升级在写事务日志时失败，程序文件未被替换（程序目录仍是旧版本"
+                     f" {old or '启动待确认'}）：{exc}。"
+                     "请检查 data/updates 的磁盘空间与写权限后重试升级。"),
+                    0, {**extra, "error": str(exc), "restored": False, "files_untouched": True,
+                        "untouched": True,
+                        **({"journal_write_failed": True} if journal_failed else {})})
+                log(log_path, f"旧版本已重新启动：{old or '启动待确认'}")
+            except Exception as start_exc:
+                log(log_path, f"重新启动旧版本失败：{start_exc}")
+                safe_status(
+                    status, log_path, "error",
+                    ("升级在写事务日志时失败且旧版本没能重新启动，需要人工处理："
+                     "1) 检查 data/updates 的磁盘空间与写权限；2) 手动执行 start 脚本启动旧版本；"
+                     f"3) 详细原因见 {log_path}。升级错误：{exc}；启动错误：{start_exc}"),
+                    0, {**extra, "error": str(exc), "restore_error": str(start_exc),
+                        "files_untouched": True, "needs_manual": True,
+                        **({"journal_write_failed": True} if journal_failed else {})})
+        else:
+            try:
+                safe_status(status, log_path, "restoring", "更新失败，正在回滚旧版本…", 5, extra)
+                # 新版本可能已经启动（例如健康检查版本不符），必须先停掉它，
+                # 否则恢复旧代码后 start.ps1 会报告“已在运行”，实际还跑着新版本。
+                stop_args = ["-KeepPid", str(os.getpid())] if os.name == "nt" else []
+                run_script(root, "stop.ps1" if os.name == "nt" else "stop.sh", stop_args, log_path)
+                if not wait_port_closed(port):
+                    raise RuntimeError(f"端口 {port} 仍在监听，新服务没有完全停止")
+                restore_backup(backup, root, status, log_path, target=args.target)
+                run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
+                           start_script_args(port), log_path, env_extra=start_script_env(port))
+                old = wait_health(port, "")
+                # 只有健康检查真的回答上旧版本，才敢写“已回滚到旧版本”
+                safe_status(
+                    status, log_path, "error",
+                    (f"更新失败，已回滚到旧版本（{old}）：{exc}" if old else
+                     f"更新失败，文件已恢复为旧版本，但旧版本没有确认启动：{exc}"),
+                    0, {**extra, "error": str(exc), "restored": bool(old),
+                        "files_untouched": False,
+                        **({"journal_write_failed": True} if journal_failed else {})})
+                if journal:
+                    journal.finish(root, target=args.target, restored=True)
+            except Exception as restore_exc:
+                log(log_path, f"回滚也失败：{restore_exc}")
+                restore_journal_failed = type(restore_exc).__name__ == "JournalWriteError"
+                if restore_journal_failed:
+                    log(log_path, "回滚过程中事务日志仍写不进去：文件可能已恢复，但状态无法落盘")
+                manual_note = (
+                    "升级失败后自动回滚也没能完成，程序目录可能处于新旧混合状态，需要人工处理："
+                    "1) 修复 data/updates 的磁盘空间 / 写权限；"
+                    "2) 重新启动程序，启动钩子会按事务日志自动把旧文件挪回原位；"
+                    "3) 仍无法启动时执行 data/updates/apply_update.py --restore <更新前备份>，"
+                    "或重新安装旧版本；data/ 目录不被升级事务改动。"
+                )
+                safe_status(status, log_path, "error",
+                            f"{manual_note}升级错误：{exc}；回滚错误：{restore_exc}",
+                            0, {**extra, "error": str(exc), "restore_error": str(restore_exc),
+                                "restored": False, "files_untouched": False,
+                                "needs_manual": True,
+                                "journal_write_failed": bool(journal_failed or restore_journal_failed),
+                                "manual_steps": [
+                                    "检查 data/updates 磁盘空间与写权限",
+                                    "重启程序，等待启动钩子自动恢复",
+                                    "必要时 apply_update.py --restore <更新前备份> 或重装旧版本",
+                                ]})
         # 失败路径也必须回收暂存目录与更新包：旧实现只在成功分支清理，
         # 每次失败都会在 data/updates/ 留下 stage-*，久了会占满磁盘并干扰下次升级。
         for path, label in ((stage, "暂存目录"), (zip_path, "更新包")):

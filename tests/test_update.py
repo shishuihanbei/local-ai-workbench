@@ -552,23 +552,25 @@ def test_run_script_passes_extra_env(tmp_path, monkeypatch):
 
 
 def test_failed_update_stops_new_service_before_restoring(tmp_path, monkeypatch):
-    """T5 真实失败回滚复现：新版本已经起来但校验失败时，必须先停新服务再恢复旧代码。"""
+    """T5 真实失败回滚复现：新版本已经起来但校验失败时，必须先停新服务再恢复旧代码。
+
+    T16：这里必须让“文件真的被替换过”（stage 非空），否则 T16 F03 的未替换判定会
+    走“直接启动旧版本、不做回滚”的分支——那是另一条（更安全的）路径，由
+    tests/test_t16_journal_failure_rollback.py 覆盖。
+    """
     root = tmp_path / "root"
     (root / "data").mkdir(parents=True)
     (root / "data" / "workbench.port").write_text("9112", encoding="utf-8")
+    (root / "app.py").write_text("OLD", encoding="utf-8")
     backup = tmp_path / "backup.zip"
     backup.write_bytes(b"PK")
     stage = tmp_path / "stage"
     stage.mkdir()
+    (stage / "app.py").write_text("NEW", encoding="utf-8")
     status = tmp_path / "status.json"
     log_path = tmp_path / "apply.log"
     calls = []
 
-    def fake_copy(*a, **k):
-        calls.append("copy_failed")
-        raise RuntimeError("模拟替换后新版本启动失败")
-
-    monkeypatch.setattr(update_runner, "copy_tree", fake_copy)
     monkeypatch.setattr(update_runner, "restore_backup", lambda *a, **k: calls.append("restore"))
     monkeypatch.setattr(update_runner, "wait_port_closed", lambda port, seconds=25: True)
     monkeypatch.setattr(update_runner, "wait_health", lambda port, target, seconds=90: "0.21.11.0")
@@ -582,8 +584,9 @@ def test_failed_update_stops_new_service_before_restoring(tmp_path, monkeypatch)
     assert update_runner.main() == 1
     stop_calls = [i for i, c in enumerate(calls) if isinstance(c, tuple) and c[0] in ("stop.ps1", "stop.sh")]
     start_calls = [i for i, c in enumerate(calls) if isinstance(c, tuple) and c[0] in ("start.ps1", "start.sh")]
-    assert len(stop_calls) == 2 and len(start_calls) == 1
-    assert stop_calls[1] < calls.index("restore") < start_calls[0], calls
+    assert len(stop_calls) == 2 and len(start_calls) == 2
+    # 第一次 start 拉起新版本 → 版本校验失败 → 停新服务 → 恢复旧代码 → 再 start 旧版本
+    assert start_calls[0] < stop_calls[1] < calls.index("restore") < start_calls[1], calls
     # Windows 下重启旧版本仍必须带原端口；POSIX 由 start_script_args/env 单测覆盖
     if update_runner.os.name == "nt":
-        assert ("-Port", "9112") == calls[start_calls[0]][1][-2:]
+        assert ("-Port", "9112") == calls[start_calls[-1]][1][-2:]

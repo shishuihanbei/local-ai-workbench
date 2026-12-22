@@ -1,5 +1,23 @@
 # 更新日志
 
+## 未发布 — T16 发布条件定点修复（2026-12-22）
+
+> 本节为待发布改动：`backend/version.py` 仍是 0.21.12.0，版本号在正式发版时统一递增，本轮不冻结版本。
+> 对应 T15 最终独立复核提出的条件项 T15-F01/F02/F03 与 T13 遗留 F-08/F-09；详细边界见 [`docs/release-notes-t16.md`](docs/release-notes-t16.md)。
+
+### 修复
+
+- **F01 迁移包/分享包补 `update_journal.py`**：`backend/services/backup.py:APP_ROOT_FILES` 增加该文件，迁移包与分享包根目录都会带；实测 `_runtime_files()` 从 248 项变为 249 项。同时 `update_runner.apply_tree_transactional` 在 `journal_module()` 返回 None 时直接抛错拒绝升级，不再静默退化成“无日志替换”（那种替换被强杀后没有启动恢复）。
+- **F02 修正 MySQL / PostgreSQL 表述**：`docs/release-notes-t14.md` 原写“无适配层”与 `backend/services/database_admin.py` 的实际连接适配、SQL 导出、一键复制能力不符；改为“运行时主库只支持 SQLite，控制台具备外部库连接/导出能力但未做真实实例验收”。
+- **F03 日志持续故障下的失败与回滚语义**：`update_runner.main()` 失败分支先读事务日志判断是否已换过文件。未换过→跳过无效回滚、直接启动旧版本，状态带 `files_untouched=true`；换过→照常回滚，只有旧版本健康检查应答才写“已回滚到旧版本”（`restored` 不再无条件为 True）；回滚再次失败→`needs_manual=true` + `manual_steps`，写明根因与恢复步骤。`write_status()` 改为返回布尔值，新增 `safe_status()` 在状态写入失败时写 `apply.log`，不再静默吞掉。
+- **F-08 下载复用统一路径守卫**：`backend/routers/files.py` 的 `download` 改用 `attachments.upload_file_path(row)`（原为直接 `UPLOAD_DIR / stored_name`），非法存储名/符号链接/越界一律拒绝。
+- **F-09 附件落盘 fsync**：`attachments._atomic_write` 写入后 `flush()+fsync` 再 `os.replace`，POSIX 另 fsync 目录项；写入长度不符时清掉正式文件，避免“库里有记录、文件是空/半截”。
+
+### 测试
+
+- 新增 `tests/test_t16_packaging.py`（运行时清单含事务模块、真实迁移包解包校验、迁移包副本内导入与恢复）、`tests/test_t16_journal_failure_rollback.py`（日志写失败未换文件不回滚、回滚受阻转 needs_manual、恢复可继续且幂等、日志损坏按未知处理）、`tests/test_t16_legacy_fixes.py`（F-08 路径守卫、F-09 fsync）。
+- 回归：全量非 E2E 见本轮报告 `T16-06-regression.md`（以 T15 基线 1670 passed / 80 skipped 为比较基准）。
+
 ## 未发布 — T14 升级事务收尾与测试可信度（2026-12-22）
 
 > 本节为待发布改动：`backend/version.py` 仍是 0.21.12.0，版本号在正式发版时统一递增，本轮不冻结版本。

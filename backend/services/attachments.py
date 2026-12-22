@@ -460,14 +460,37 @@ def engine_status() -> dict[str, Any]:
 
 def _atomic_write(path: Path, raw: bytes) -> None:
     """先写 ``.part`` 再改名：上传途中进程被杀，目录里只会有半个 ``.part``，
-    不会出现“文件名已入库、内容写了一半”的正式附件。"""
+    不会出现“文件名已入库、内容写了一半”的正式附件。
+
+    T16 F09：改名之前先 ``fsync``，断电场景下不会出现“库里有一条记录、
+    磁盘上的正式文件是 0 字节 / 半截内容”。
+    """
     part = path.with_name(path.name + ".part")
     try:
-        part.write_bytes(raw)
+        with open(part, "wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(part, path)
+        if os.name != "nt":
+            # 目录项也要落盘，否则 rename 本身可能丢失（Windows 无此语义）
+            try:
+                dir_fd = os.open(str(path.parent), os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass
     except BaseException:
         try:
             part.unlink(missing_ok=True)
+        except OSError:
+            pass
+        # fsync 失败时不能留下“正式文件名 + 空内容”
+        try:
+            if path.exists() and path.stat().st_size != len(raw):
+                path.unlink(missing_ok=True)
         except OSError:
             pass
         raise

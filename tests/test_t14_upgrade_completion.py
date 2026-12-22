@@ -192,7 +192,11 @@ def test_done_phase_with_stale_status_is_reconciled(tmp_path: Path):
 
 
 def test_journal_write_failure_before_swapping_aborts_upgrade(tmp_path: Path):
-    """进入替换前写 swapping 失败：中止升级、不替换任何文件、状态标记 journal_write_failed。"""
+    """进入替换前写 swapping 失败：中止升级、不替换任何文件、状态标记 journal_write_failed。
+
+    T16 F03 起语义收紧：日志已落到 prepared、一个文件都没换，就不再做“从备份恢复”
+    （回滚同样要写事务日志，磁盘故障时会二次失败），直接重新启动旧版本。
+    """
     root, stage = _build(tmp_path)
     proc = _child("journal_fail_swapping", root, stage)
     payload = _tail_json(proc)
@@ -204,10 +208,14 @@ def test_journal_write_failure_before_swapping_aborts_upgrade(tmp_path: Path):
     assert status["state"] == "error"
     assert status.get("journal_write_failed") is True, status
     assert "事务日志写入失败" in status["message"]
+    assert status["files_untouched"] is True, status
+    assert status["untouched"] is True, status
+    assert status["restored"] is False, "一个文件都没换，不能声称“已回滚”"
+    assert "程序文件未被替换" in status["message"], status["message"]
     log = (root / "data" / "updates" / "apply.log").read_text(encoding="utf-8")
     assert "事务日志写入失败" in log
-    assert "已从备份恢复旧代码" in log
-    assert "已回滚到旧版本" in status["message"]
+    assert "程序文件未被替换，跳过回滚，直接启动旧版本" in log
+    assert "已从备份恢复旧代码" not in log, "文件没被换过就不该从备份覆盖一遍"
 
 
 def test_journal_write_failure_at_preparing_never_touches_root(tmp_path: Path):
