@@ -33,6 +33,55 @@ def test_release_ships_update_journal_for_transactional_upgrade():
     assert "COPY update_journal.py" in dockerfile, "容器里也要有，否则 run.py 启动恢复直接 skip"
 
 
+def test_build_release_accepts_absolute_outdir():
+    """T20：-OutDir 传绝对路径时不能拼成 <root>\\D:\\... 而直接崩。
+
+    发布/验收时把包产物直接写进证据目录是常规用法，脚本必须用 IsPathRooted
+    分支把绝对路径标准化，而不是无脑 Join-Path（否则 New-Item 报
+    "The given path's format is not supported"，包根本生不出来）。
+    """
+    ps = _text("scripts/build_release.ps1")
+    assert "IsPathRooted" in ps, "build_release.ps1 必须识别绝对 -OutDir"
+    assert "[System.IO.Path]::GetFullPath($OutDir)" in ps
+    assert "Join-Path $root $OutDir" not in ps.replace(
+        "$outPath = Join-Path $root $OutDir", ""), "绝对路径分支之外才能 Join-Path"
+
+
+def test_build_release_absolute_outdir_produces_package():
+    """在 Windows 上真跑一次：绝对 -OutDir 必须产出含 update_journal.py 的 zip。"""
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+    import zipfile
+
+    if sys.platform != "win32":
+        import pytest
+
+        pytest.skip("build_release.ps1 只在 Windows 上执行")
+    pwsh = shutil.which("pwsh") or shutil.which("powershell")
+    if not pwsh:
+        import pytest
+
+        pytest.skip("没有 PowerShell，跳过打包实跑")
+    out = Path(tempfile.mkdtemp(prefix="t20-outdir-"))
+    try:
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+             str(ROOT / "scripts" / "build_release.ps1"), "-OutDir", str(out)],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=600)
+        assert proc.returncode == 0, (proc.stdout or "") + (proc.stderr or "")
+        zips = list(out.glob("*.zip"))
+        assert zips, "绝对 -OutDir 下没有产出 zip"
+        with zipfile.ZipFile(zips[0]) as zf:
+            names = zf.namelist()
+        assert any(n.endswith("update_journal.py") for n in names)
+        assert any(n.endswith("backend/services/update_runner.py") for n in names)
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
 def test_installer_uninstall_cleans_shell_entry_but_keeps_user_data():
     iss = _text("deploy/windows/local-ai-workbench.iss")
     assert '{userdesktop}\\AI 工作台.wbapp' in iss
