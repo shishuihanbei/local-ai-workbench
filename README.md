@@ -1,6 +1,6 @@
 # 本地 AI 工作台
 
-> 当前版本 **0.21.12.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
+> 当前版本 **0.21.13.0** · MIT · 版本记录看 [Tags](https://github.com/shishuihanbei/local-ai-workbench/tags)，发过 Release 的版本看 [Releases](https://github.com/shishuihanbei/local-ai-workbench/releases)
 
 单进程部署：FastAPI 后端 + 用户前端 + 管理控制台 + OpenAI 兼容 API。模型在本机运行，对话记录存本机 SQLite，不经过云端。
 
@@ -132,7 +132,7 @@ Linux / macOS：
 ```powershell
 .\scripts\build_release.ps1                 # 出 dist\payload + 绿色版 zip + sha256
 .\scripts\build_release.ps1 -NoZip          # 只要 payload，给安装器用
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.21.12.0 deploy\windows\local-ai-workbench.iss
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.21.13.0 deploy\windows\local-ai-workbench.iss
 ```
 
 打包脚本只读 `backend/version.py` 里的 `VERSION`，不会自己改版本号；`dist\` 已在 `.gitignore` 里，产物不入库。

@@ -25,7 +25,13 @@ if (-not $Version) {
 }
 Write-Host "==> 版本 $Version" -ForegroundColor Cyan
 
-$outPath = Join-Path $root $OutDir
+# T20：-OutDir 传绝对路径时 Join-Path 会拼出 "D:\repo\D:\evidence" 这种非法路径，
+# New-Item 直接报 "The given path's format is not supported"。绝对路径原样使用。
+if ([System.IO.Path]::IsPathRooted($OutDir)) {
+    $outPath = [System.IO.Path]::GetFullPath($OutDir)
+} else {
+    $outPath = Join-Path $root $OutDir
+}
 $payload = Join-Path $outPath "payload"
 if (Test-Path $payload) { Remove-Item -LiteralPath $payload -Recurse -Force }
 New-Item -ItemType Directory -Path $payload -Force | Out-Null

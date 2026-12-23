@@ -30,7 +30,7 @@ python --version
 静默安装（批量/脚本）：
 
 ```powershell
-Start-Process .\LocalAIWorkbench-0.21.12.0-setup.exe -Wait -ArgumentList @(
+Start-Process .\LocalAIWorkbench-0.21.13.0-setup.exe -Wait -ArgumentList @(
   '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR=D:\LocalAI\workbench'
 )
 ```
@@ -41,7 +41,7 @@ Start-Process .\LocalAIWorkbench-0.21.12.0-setup.exe -Wait -ArgumentList @(
 
 ```powershell
 # 可选：核对 SHA256，与 .sha256 文件中的值一致
-Get-FileHash .\LocalAIWorkbench-0.21.12.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\LocalAIWorkbench-0.21.13.0-win-x64.zip -Algorithm SHA256
 ```
 
 建议不要放 `C:\Program Files`、OneDrive 同步目录或含中文的深层路径，避免权限和编码问题。普通目录可以含空格。
