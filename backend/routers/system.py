@@ -28,7 +28,8 @@ from ..db import audit, fetch_all, fetch_one
 from .. import ollama_tags
 from ..version import VERSION
 from ..security import (PERMISSION_MODULES, admin_permissions, admin_user, any_user_or_none,
-                        current_user, permission_for_path, user_from_any_token)
+                        current_user, permission_for_path, resolve_admin_role_context,
+                        user_from_any_token)
 from ..services import (autostart, backup, deploy_advice, gpu_memory, hardware, inference_devices,
                         installer, llama, netinfo, platform_deploy, platform_models,
                         platform_store, platforms, retention, shortcuts, storage, websearch)
@@ -208,6 +209,44 @@ class FileRetentionBody(BaseModel):
     days: int
 
 
+# T18 F06：/api/system/info 只对控制台管理员返回内部部署细节。
+# 普通用户保留全部键与类型（前端零改动），但路径/内网地址/组织联系人/系统提示词一律留空，
+# 避免普通账号拿到本机目录结构与内网拓扑；密钥仍走 _settings_payload 的掩码逻辑。
+_INTERNAL_CONFIG_KEYS = (
+    "models_dir", "llama_dir", "llama_bin",
+    "upstream_base", "github_proxy",
+    "system_prompt", "org_contact_name", "org_contact_email",
+)
+
+
+async def _sees_internal_info(user: dict) -> bool:
+    """是否是控制台管理员（角色已绑定且有效）；无效/未绑定角色按普通用户处理。"""
+    if str(user.get("role") or "") != "admin":
+        return False
+    try:
+        return not (await resolve_admin_role_context(user)).error
+    except Exception:
+        return False
+
+
+def _restrict_system_info(payload: dict) -> dict:
+    """把内部部署细节裁成空值；键集合与类型保持不变。"""
+    app = dict(payload.get("app") or {})
+    app["data_dir"] = ""
+    app["ips"] = []
+    payload["app"] = app
+    config = dict(payload.get("config") or {})
+    for key in _INTERNAL_CONFIG_KEYS:
+        if key in config:
+            config[key] = ""
+    payload["config"] = config
+    tunnel = dict(payload.get("tunnel") or {})
+    if "target" in tunnel:
+        tunnel["target"] = ""
+    payload["tunnel"] = tunnel
+    return payload
+
+
 def _local_ips() -> list[str]:
     ips = []
     try:
@@ -232,7 +271,7 @@ async def info(user: dict = Depends(current_user)):
     from ..services.tunnel import tunnel
     tunnel_status = tunnel.status()
     tunnel_status["frontend_url"] = _redact_url_userinfo(tunnel_status.get("frontend_url"))
-    return {
+    payload = {
         "app": {
             "version": VERSION,
             "uptime": round(time.time() - START_TS, 1),
@@ -257,6 +296,9 @@ async def info(user: dict = Depends(current_user)):
         "tunnel": tunnel_status,
         "config": _settings_payload(cfg),
     }
+    if not await _sees_internal_info(user):
+        payload = _restrict_system_info(payload)
+    return payload
 
 
 @router.get("/stats")
