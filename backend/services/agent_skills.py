@@ -434,8 +434,15 @@ def extract_zip_safely(src: Path, dst: Path) -> None:
 # ------------------------------------------------------------------ 存储
 
 def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH))
+    """同步连接只给审批这类短写用。
+
+    sqlite3 默认只等 5 秒锁，备份/大事务一占就抛 ``database is locked``（T20
+    全量里复现过，T21 用真实持锁复现）。这里和 ``db.run_write_transaction_sync``、
+    ``backup`` 保持同一口径：15 秒，等不到再失败。
+    """
+    conn = sqlite3.connect(str(DB_PATH), timeout=15)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=15000")
     return conn
 
 

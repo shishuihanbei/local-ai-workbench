@@ -223,3 +223,44 @@ def test_dangerous_permissions_are_not_granted_by_default(client, admin_token, t
     only_declared = client.post("/api/admin/agent-skills/danger-skill/approve", headers=h,
                                 json={"granted": ["system", "shell"]})
     assert only_declared.json()["granted"] == ["shell"]
+
+
+def test_approve_survives_transient_write_lock(client, admin_token, tmp_path):
+    """备份/大事务这类短时写锁不应让管理员「批准」立刻 500。
+
+    T20 全量跑出现过 database is locked：approve 走的同步 sqlite3 连接默认只等
+    5 秒，一旦别的写事务多占一会儿就抛 OperationalError。这里用真实连接持锁
+    （BEGIN IMMEDIATE）7 秒再释放，模拟可复现的写竞争，断言请求最终成功。
+    """
+    import sqlite3
+    import threading
+    import time
+
+    from backend.config import DB_PATH
+
+    h = auth(admin_token)
+    src = make_skill(tmp_path, "lock-skill")
+    res = client.post("/api/admin/agent-skills/import", headers=h, json={"path": str(src)})
+    assert res.status_code == 200, res.text
+
+    holder = sqlite3.connect(str(DB_PATH), timeout=5, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")
+
+    def _release() -> None:
+        time.sleep(7.0)
+        holder.rollback()
+
+    thread = threading.Thread(target=_release, daemon=True)
+    thread.start()
+    try:
+        started = time.monotonic()
+        approved = client.post("/api/admin/agent-skills/lock-skill/approve", headers=h, json={})
+        waited = time.monotonic() - started
+    finally:
+        thread.join(timeout=15)
+        holder.close()
+
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+    # 确实等过写锁，而不是恰好没有竞争
+    assert waited >= 1.0, waited

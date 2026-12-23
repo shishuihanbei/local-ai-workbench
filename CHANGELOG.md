@@ -1,5 +1,19 @@
 # 更新日志
 
+## 0.21.13.0 — 2026-12-23（T20/T21 交付收尾）
+
+> 版本号已冻结为 `0.21.13.0`（`backend/version.py` 为唯一来源，`agent/workbench_agent.py`、README 同步）。T20/T21 只做交付与运行验收，不改业务契约：T19 的 A-4（`GET /api/models` 暴露模型目录/绝对路径）与 B-17（工作台分享撤销与列表）保持原状，仍是待决策项。
+
+### 修复
+
+- **构建脚本对绝对 `-OutDir` 必崩**：`scripts/build_release.ps1` 的 `Join-Path $root $OutDir` 在传入 `D:\...` 这类绝对目录时会拼出非法路径。改为按 `[System.IO.Path]::IsPathRooted` 分支处理；`tests/test_t6_delivery_packaging.py` 增加静态断言与 Windows 实跑回归（打包后校验 zip 内含 `update_journal.py`、`backend/services/update_runner.py`）。
+- **管理员批准 Agent Skill 遇短时写锁直接 500**：`backend/services/agent_skills.py` 的同步连接用 sqlite3 默认 5 秒锁等待，备份/大事务一占就抛 `database is locked`（T20 全量测试复现过）。改为 `timeout=15` + `PRAGMA busy_timeout=15000`，与 `db.run_write_transaction_sync`、`backup` 同一口径；新增 `tests/test_agent_skills.py::test_approve_survives_transient_write_lock` 用真实连接持锁 7 秒复现该竞争。
+
+### 交付
+
+- 0.21.13.0 发布候选包（绿色 zip + setup.exe）重新构建并记录 SHA256、文件清单、构建环境与 `update_journal.py` 存在性，见 `D:/nasbsdp/ui03/t21-evidence/`。
+- Linux systemd 实机验收、`ProtectSystem=full` 复验与 24 小时长稳在 T20/T21 均为 BLOCKED（本机无 Linux 运行环境，且本轮工作不得离开本机），状态与所需条件见 T21 报告。
+
 ## 未发布 — T16 发布条件定点修复（2026-12-22）
 
 > 本节为待发布改动：`backend/version.py` 仍是 0.21.12.0，版本号在正式发版时统一递增，本轮不冻结版本。

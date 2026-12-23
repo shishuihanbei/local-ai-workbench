@@ -46,7 +46,7 @@ $iscc = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
 静默安装（脚本/批量部署）：
 
 ```powershell
-Start-Process .\LocalAIWorkbench-0.21.12.0-setup.exe -Wait -ArgumentList @(
+Start-Process .\LocalAIWorkbench-0.21.13.0-setup.exe -Wait -ArgumentList @(
   '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR=D:\AI\LocalAIWorkbench'
 )
 ```

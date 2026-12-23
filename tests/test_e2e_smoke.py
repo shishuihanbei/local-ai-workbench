@@ -516,7 +516,56 @@ def _open_app(browser, server):
 
 
 
-def _wait_text(page, selector: str, want: str, timeout: float = 30):
+def _diagnostics(page) -> str:
+    """发送没反应时把现场带进断言：toast 提示、按钮状态、模型与向导状态。
+
+    T20 全量里这条链路偶发失败，断言里只有 got=''，无法判断是前端守卫拦住了
+    发送还是后端没回。这里把前端自己的提示抓出来，下次失败能直接看到原因。
+    """
+    def _text(sel: str) -> str:
+        try:
+            loc = page.locator(sel)
+            if not loc.count():
+                return "<无此元素>"
+            return (loc.first.inner_text() or "").strip()[:120]
+        except Exception:
+            return "<读取失败>"
+
+    def _attr(sel: str, name: str) -> str:
+        try:
+            loc = page.locator(sel)
+            if not loc.count():
+                return "<无此元素>"
+            return str(loc.first.get_attribute(name))
+        except Exception:
+            return "<读取失败>"
+
+    return (
+        f"toast={_text('#toast')!r} "
+        f"sendBtn.disabled={_attr('#sendBtn', 'disabled')} "
+        f"sendBtn.title={_attr('#sendBtn', 'title')!r} "
+        f"modelSelect={_attr('#modelSelect', 'value')!r} "
+        f"wizardOpen={page.locator('#obWizardModal.open').count()} "
+        f"msgCount={page.locator('#messages .msg').count()} "
+        f"authVisible={page.is_visible('#authView') if page.locator('#authView').count() else 'n/a'}"
+    )
+
+
+def _send_ready(page, timeout: float = 20):
+    """等“发送按钮真的可点”再发。
+
+    前端的守卫（模型未就绪 / 附件还在解析 / 上一轮还在生成）只会弹 toast 然后
+    不发请求；只等 #modelSelect 有值不够，会在慢机器上偶发“填了字按回车没动静”。
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if page.locator("#sendBtn").count() and page.is_enabled("#sendBtn"):
+            return
+        page.wait_for_timeout(150)
+    raise AssertionError(f"发送按钮一直不可点：{_diagnostics(page)}")
+
+
+def _wait_text(page, selector: str, want: str, timeout: float = 30, diag: bool = False):
     """等到 selector 的文字里出现 want。
 
     不用 page.wait_for_function 传字符串：页面带 CSP（script-src 'self'），
@@ -532,7 +581,8 @@ def _wait_text(page, selector: str, want: str, timeout: float = 30):
         if want in got:
             return got
         page.wait_for_timeout(200)
-    raise AssertionError(f"{selector} 在 {timeout}s 内没等到 {want!r}，实际：{got[:200]!r}")
+    extra = f"；现场：{_diagnostics(page)}" if diag else ""
+    raise AssertionError(f"{selector} 在 {timeout}s 内没等到 {want!r}，实际：{got[:200]!r}{extra}")
 
 
 
@@ -585,8 +635,9 @@ def test_send_message_streams_reply(browser, e2e_server):
             page.wait_for_timeout(200)
         assert page.input_value("#modelSelect"), "模型下拉一直没选中任何模型"
         page.fill("#messageInput", "你好，做个自检")
+        _send_ready(page)
         page.press("#messageInput", "Enter")
-        text = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+        text = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30, diag=True)
         assert "你好，做个自检" in text, f"用户消息没上屏：{text[:200]}"
         assert errors == [], f"发消息过程有 console 报错：{errors}"
     finally:
@@ -616,8 +667,9 @@ def test_attachment_queue_uploads_parses_and_sends(browser, e2e_server):
 
         _disable_agent(page)
         page.fill("#messageInput", "请看附件")
+        _send_ready(page)
         page.press("#messageInput", "Enter")
-        body = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+        body = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30, diag=True)
         assert "请看附件" in body
         assert page.locator("#attachList .attach-card").count() == 0
         assert errors == [], f"附件链路有 console 报错：{errors}"
@@ -637,6 +689,7 @@ def test_stop_generation_and_send_again(browser, e2e_server):
 
         _disable_agent(page)
         page.fill("#messageInput", "慢速停止测试")
+        _send_ready(page)
         page.press("#messageInput", "Enter")
         page.wait_for_selector("#stopBtn", state="visible", timeout=15000)
         page.click("#stopBtn")
@@ -652,7 +705,7 @@ def test_stop_generation_and_send_again(browser, e2e_server):
         assert page.is_enabled("#sendBtn"), "停止后发送按钮没有恢复"
         page.click("#sendBtn")
         _wait_text(page, "#messages", "停止后再发", timeout=10)
-        body = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+        body = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30, diag=True)
         assert "停止后再发" in body
         _wait_text(page, "#currentMeta", "已完成", timeout=20)
         assert page.locator("#stopBtn").is_hidden()
@@ -680,9 +733,10 @@ def test_double_click_starts_only_one_generation(browser, e2e_server):
 
         page.on("request", on_request)
         page.fill("#messageInput", "慢速 双击只发一次")
+        _send_ready(page)
         page.evaluate("document.querySelector('#sendBtn').click();"
                       "document.querySelector('#sendBtn').click();")
-        body = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30)
+        body = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30, diag=True)
         assert "双击只发一次" in body
         _wait_text(page, "#currentMeta", "已完成", timeout=20)
         assert requests["n"] == 1, f"快速双击产生了 {requests['n']} 个流请求"
@@ -703,6 +757,7 @@ def test_duplicate_retry_only_one_request(browser, e2e_server):
 
         _disable_agent(page)
         page.fill("#messageInput", "上游失败测试")
+        _send_ready(page)
         page.press("#messageInput", "Enter")
         _wait_text(page, "#messages", "E2E 假上游故障", timeout=30)
         _wait_text(page, "#currentMeta", "可重试", timeout=20)
