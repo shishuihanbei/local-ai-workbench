@@ -202,6 +202,13 @@ async def lifespan(app: FastAPI):
     except Exception:
         log.exception("生成文档自动清理启动失败")
     try:
+        from .services import attachments
+        removed = attachments.cleanup_partial_uploads()
+        if removed:
+            log.info("已清理上传半成品文件 %s 个", removed)
+    except Exception:
+        log.exception("清理上传半成品文件失败")
+    try:
         from .services import scheduler
         await scheduler.start()
     except Exception:
@@ -411,10 +418,44 @@ async def on_http_error(request: Request, exc: StarletteHTTPException):
     )
 
 
+_ECHO_SECRET_HINTS = (
+    "password", "passwd", "secret", "token", "api_key", "apikey", "authorization",
+    "cookie", "credential", "private_key", "session",
+)
+_ECHO_MASK = "****"
+_ECHO_MAX_CHARS = 120
+
+
+def _redact_validation_item(item: dict) -> dict:
+    """422 明细只保留 type/loc/msg/url，回显值按风险裁剪（T17 F-07）。
+
+    - 结构型回显（dict/list，可能是整个 body）直接丢弃，避免连带回显同包敏感字段；
+    - 字段名命中敏感词时改为掩码；
+    - 其余标量保留但截断，便于排障。
+    """
+    loc = item.get("loc") or ()
+    names = [str(p).lower() for p in loc]
+    sensitive = any(hint in name for name in names for hint in _ECHO_SECRET_HINTS)
+    out = {k: v for k, v in item.items() if k not in ("input", "ctx")}
+    if "ctx" in item and isinstance(item["ctx"], dict):
+        out["ctx"] = {k: v for k, v in item["ctx"].items() if not isinstance(v, BaseException)}
+    if "input" in item:
+        raw = item["input"]
+        if isinstance(raw, (dict, list, tuple, set)):
+            pass  # 整体丢弃结构型回显
+        elif sensitive:
+            out["input"] = _ECHO_MASK
+        else:
+            text = raw if isinstance(raw, str) else repr(raw)
+            out["input"] = text if len(text) <= _ECHO_MAX_CHARS else text[:_ECHO_MAX_CHARS] + "…"
+    return out
+
+
 @app.exception_handler(RequestValidationError)
 async def on_validation_error(request: Request, exc: RequestValidationError):
+    errors = [_redact_validation_item(e) for e in exc.errors()]
     return JSONResponse(
-        {"detail": jsonable_encoder(exc.errors()), "code": "validation_error"},
+        {"detail": jsonable_encoder(errors), "code": "validation_error"},
         status_code=422,
     )
 

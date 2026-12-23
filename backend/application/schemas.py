@@ -8,6 +8,9 @@ class ConversationBody(BaseModel):
     title: str | None = None
     system_prompt: str | None = None
     pinned: bool | None = None
+    # 会话绑定的模型：创建时写库，PATCH 时可改。留空表示“沿用默认模型”，
+    # 与 /chat/stream 隐式建会话时写入的 model 保持同一语义。
+    model: str | None = None
 
 
 class BatchDeleteBody(BaseModel):

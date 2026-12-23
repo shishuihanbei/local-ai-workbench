@@ -31,7 +31,7 @@ case "$PYVER" in
   *) echo "[提示] Python $PYVER 可用，但图片 OCR 组件只支持 3.10–3.13。" ;;
 esac
 
-mkdir -p "$APP_DIR/data/logs" "$APP_DIR/data/uploads" "$APP_DIR/models" "$APP_DIR/llama"
+mkdir -p "$APP_DIR/data/logs" "$APP_DIR/data/uploads" "$APP_DIR/models" "$APP_DIR/llama" "$APP_DIR/platforms/llama.cpp"
 if [ ! -x "$APP_DIR/.venv/bin/python" ]; then
   echo "==> 创建虚拟环境"
   "$PY" -m venv "$APP_DIR/.venv"

@@ -43,7 +43,7 @@ if ! id "$APP_USER" >/dev/null 2>&1; then
 fi
 
 echo "==> 目录与权限"
-mkdir -p "$APP_DIR/data" "$APP_DIR/models" "$APP_DIR/llama"
+mkdir -p "$APP_DIR/data" "$APP_DIR/models" "$APP_DIR/llama" "$APP_DIR/platforms/llama.cpp"
 chown -R "$APP_USER:$APP_USER" "$APP_DIR"
 
 echo "==> 创建虚拟环境"

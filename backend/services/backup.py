@@ -104,8 +104,16 @@ def _db_snapshot(dest: Path) -> None:
 def _cleanup_dir(folder: Path, keep: int) -> None:
     if not folder.exists():
         return
-    files = sorted(folder.glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
-    for path in files[keep:]:
+    # 并发备份时多个线程会同时清理：另一个线程可能刚删掉列表里的文件，
+    # 所以取 mtime 必须容忍 FileNotFoundError，不能因为“文件已经不在了”让整次备份失败。
+    entries: list[tuple[float, Path]] = []
+    for path in folder.glob("*.zip"):
+        try:
+            entries.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    entries.sort(key=lambda item: item[0], reverse=True)
+    for _, path in entries[keep:]:
         try:
             path.unlink()
         except OSError:
@@ -168,11 +176,48 @@ def _file_index(folder: Path, skip: str = "") -> dict[str, dict[str, Any]]:
 
 
 def _pack(folder: Path, zip_path: Path) -> None:
-    """把临时目录整体压成 zip，路径保持相对位置。"""
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-        for path in sorted(folder.rglob("*")):
-            if path.is_file():
-                z.write(path, path.relative_to(folder).as_posix())
+    """把临时目录整体压成 zip，路径保持相对位置。
+
+    先写 ``.part`` 再原子改名：进程在压缩途中被杀时，备份目录里不会出现
+    一个“名字像备份、内容只有一半”的包，列表与恢复入口也就不会误认。
+    """
+    part = zip_path.with_name(zip_path.name + ".part")
+    try:
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+            for path in sorted(folder.rglob("*")):
+                if path.is_file():
+                    z.write(path, path.relative_to(folder).as_posix())
+        os.replace(part, zip_path)
+    except BaseException:
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _cleanup_stale_temp(max_age: int = 6 * 3600) -> None:
+    """清理被强杀留下的临时目录与半成品包（备份暂存、恢复解包、回滚解包、.part）。"""
+    now = time.time()
+    roots = [DATA_DIR, BACKUP_DIR]
+    for root in roots:
+        try:
+            entries = [p for p in root.glob("workbench-*") if p.is_dir()]
+        except OSError:
+            continue
+        for path in entries:
+            try:
+                if now - path.stat().st_mtime < max_age:
+                    continue
+                shutil.rmtree(path, ignore_errors=True)
+            except OSError:
+                continue
+    for part in BACKUP_DIR.glob("*.part"):
+        try:
+            if now - part.stat().st_mtime >= max_age:
+                part.unlink(missing_ok=True)
+        except OSError:
+            continue
 
 
 def _write_manifest(folder: Path, name: str, payload: dict[str, Any]) -> None:
@@ -184,11 +229,14 @@ def _package_path(kind: str, prefix: str = "") -> Path:
     folder = KIND_DIRS[kind]
     folder.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    return folder / f"{prefix or KIND_PREFIX[kind]}-{stamp}.zip"
+    suffix = secrets.token_hex(3)
+    # 同一秒内连续两次备份（双击、接口重试、并发调用）不能互相覆盖，后缀保证唯一。
+    return folder / f"{prefix or KIND_PREFIX[kind]}-{stamp}-{suffix}.zip"
 
 
 def create_backup(prefix: str = "") -> Path:
     """整库备份：数据库快照 + 密钥 + 配置。"""
+    _cleanup_stale_temp()
     zip_path = _package_path("backup", prefix)
     tmp = Path(tempfile.mkdtemp(prefix="workbench-backup-", dir=str(zip_path.parent)))
     try:
@@ -212,7 +260,10 @@ def create_backup(prefix: str = "") -> Path:
 
 
 APP_ROOT_FILES = (
-    "run.py", "requirements.txt", "README.md",
+    # T16 F01：update_journal.py 是升级事务恢复的入口（run.py 启动钩子与
+    # data/updates/apply_update.py 都 import 它）。少了它，迁移包部署的机器
+    # 在线升级被强杀后没有自动恢复能力，因此必须随迁移包/分享包一起发布。
+    "run.py", "update_journal.py", "requirements.txt", "README.md",
     "start.ps1", "start.bat", "start.sh", "stop.ps1", "stop.bat", "stop.sh",
     "restart.ps1", "restart.bat", "restart.sh",
 )
@@ -669,13 +720,25 @@ def stage_restore_upload(src: Path, filename: str = "") -> dict[str, Any]:
 
 def _cleanup_expired_stages(max_age: int = 3600) -> None:
     cutoff = time.time() - max_age
-    for meta_path in _restore_stage_dir().glob("*.json"):
+    folder = _restore_stage_dir()
+    known: set[str] = set()
+    for meta_path in folder.glob("*.json"):
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            known.add(f"{meta.get('stage_id')}.zip")
             if float(meta.get("staged_at") or 0) < cutoff:
                 meta_path.unlink(missing_ok=True)
-                _restore_stage_dir().joinpath(f"{meta.get('stage_id')}.zip").unlink(missing_ok=True)
+                folder.joinpath(f"{meta.get('stage_id')}.zip").unlink(missing_ok=True)
         except Exception:
+            continue
+    # 上传/校验途中被强杀会留下没有 meta 的半个包，永远进不了清理逻辑，这里兜底。
+    for zip_path in folder.glob("*.zip"):
+        if zip_path.name in known:
+            continue
+        try:
+            if time.time() - zip_path.stat().st_mtime >= max_age:
+                zip_path.unlink(missing_ok=True)
+        except OSError:
             continue
 
 
@@ -759,6 +822,7 @@ def _apply_restore_dir(tmp: Path, manifest: dict[str, Any]) -> dict[str, Any]:
 
 def restore_backup(zip_path: Path) -> dict[str, Any]:
     manifest = _inspect(zip_path)
+    _cleanup_stale_temp()
     tmp = Path(tempfile.mkdtemp(prefix="workbench-restore-", dir=str(DATA_DIR)))
     try:
         _extract_verified(zip_path, manifest, tmp)

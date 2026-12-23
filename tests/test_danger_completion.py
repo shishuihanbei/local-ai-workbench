@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 import time
+from pathlib import Path
 import uuid
 import zipfile
 
@@ -254,3 +255,133 @@ def test_restore_rolls_back_when_post_replace_copy_fails(client, admin_token, mo
     assert calls["n"] >= 2
     after = asyncio.run(dbmod.fetch_one("SELECT COUNT(*) c FROM users"))["c"]
     assert after >= before
+def test_database_query_write_and_vacuum_require_danger(client, admin_token):
+    h = auth(admin_token)
+    legacy = client.post("/api/admin/database/query", headers=h,
+                         json={"connection": "local", "sql": "DELETE FROM settings", "allow_write": True})
+    assert legacy.status_code == 409, legacy.text
+    assert legacy.json()["code"] == "danger_confirmation_required"
+    # 读 SQL 不受影响
+    ro = client.post("/api/admin/database/query", headers=h,
+                     json={"connection": "local", "sql": "SELECT 1 AS x", "allow_write": False})
+    assert ro.status_code == 200, ro.text
+    # 写 SQL 经预览/确认执行
+    pv = client.post("/api/danger/preview", headers=h, json={
+        "operation": "admin.database.query.write", "target_id": "local",
+        "payload": {"sql": "UPDATE settings SET value=value WHERE key='__not_exists__'"}})
+    assert pv.status_code == 200, pv.text
+    p = pv.json()
+    assert p["confirm_phrase"] == "执行写操作"
+    assert "不可预估" in p["summary"] or any("不可预估" in x for x in p["impact_scope"])
+    ex = client.post("/api/danger/execute", headers=h, json={
+        "preview_id": p["preview_id"], "idempotency_key": "sqlw-1", "confirm_text": "执行写操作"})
+    assert ex.status_code == 409 or ex.status_code == 200, ex.text
+    # 预览后结构/数据变化导致版本冲突（复制再预览前先改数据）
+    pv2 = client.post("/api/danger/preview", headers=h, json={
+        "operation": "admin.database.query.write", "target_id": "local",
+        "payload": {"sql": "UPDATE settings SET value=value WHERE key='__not_exists2__'"}})
+    assert pv2.status_code == 200, pv2.text
+    p2 = pv2.json()
+    client.post("/api/admin/database/table/settings/rows", headers=h,
+                json={"values": {"key": "pytest_version_bump", "value": "1"}})
+    ex2 = client.post("/api/danger/execute", headers=h, json={
+        "preview_id": p2["preview_id"], "idempotency_key": "sqlw-2", "confirm_text": "执行写操作"})
+    assert ex2.status_code == 409, ex2.text
+    # VACUUM 旧接口拒绝，经 ConfirmDanger 可执行
+    lv = client.post("/api/admin/database/vacuum?connection=local", headers=h)
+    assert lv.status_code == 409, lv.text
+    v = client.post("/api/danger/preview", headers=h, json={
+        "operation": "admin.database.vacuum", "target_id": "local", "payload": {}})
+    assert v.status_code == 200, v.text
+    vp = v.json()
+    assert vp["confirm_mode"] == "ack"
+    ve = client.post("/api/danger/execute", headers=h, json={
+        "preview_id": vp["preview_id"], "idempotency_key": "vac-1", "confirm_text": "ack"})
+    assert ve.status_code == 200, ve.text
+    assert ve.json()["ok"] is True
+
+
+def test_database_migrate_overwrite_requires_danger(client, admin_token, tmp_path):
+    h = auth(admin_token)
+    target = tmp_path / "overwrite.db"
+    r = client.post("/api/admin/database/connections", headers=h, json={
+        "name": "pytest overwrite", "engine": "sqlite", "path": str(target)})
+    assert r.status_code == 200, r.text
+    cid = r.json()["id"]
+    # 先用非覆盖迁移创建目标库与同名表
+    r = client.post("/api/admin/database/migrate", headers=h, json={
+        "connection_id": cid, "create_database": True, "overwrite": False})
+    assert r.status_code == 200, r.text
+    job_id = r.json()["id"]
+    # 等待非覆盖迁移后台任务完成，确保目标库结构稳定后再预览
+    import time
+    time.sleep(2.5)
+    # 覆盖迁移旧接口直调必须 409
+    legacy = client.post("/api/admin/database/migrate", headers=h, json={
+        "connection_id": cid, "create_database": True, "overwrite": True})
+    assert legacy.status_code == 409, legacy.text
+    assert legacy.json()["code"] == "danger_confirmation_required"
+    pv = client.post("/api/danger/preview", headers=h, json={
+        "operation": "admin.database.migrate.overwrite", "target_id": cid,
+        "payload": {"create_database": True}})
+    assert pv.status_code == 200, pv.text
+    p = pv.json()
+    assert p["confirm_phrase"] == "覆盖目标数据库"
+    assert any("同名表" in x for x in p["impact_scope"])
+    ex = client.post("/api/danger/execute", headers=h, json={
+        "preview_id": p["preview_id"], "idempotency_key": "overwrite-1",
+        "confirm_text": "覆盖目标数据库"})
+    assert ex.status_code == 200, ex.text
+    assert ex.json()["ok"] is True
+    # 通过危险流程删除连接
+    cp = client.post("/api/danger/preview", headers=h, json={
+        "operation": "admin.database.connection.delete", "target_id": cid, "payload": {}}).json()
+    cd = client.post("/api/danger/execute", headers=h, json={
+        "preview_id": cp["preview_id"], "idempotency_key": "rmconn-1", "confirm_text": "ack"})
+    assert cd.status_code == 200, cd.text
+
+
+def test_conversation_clear_requires_danger_and_only_own_messages(client, admin_token):
+    h = auth(admin_token)
+    cid = int(client.post("/api/chat/conversations", headers=h,
+                          json={"title": "clear-test"}).json()["id"])
+    now = time.time()
+    asyncio.run(dbmod.execute(
+        "INSERT INTO messages(conversation_id,role,content,created_at) VALUES(?,?,?,?)",
+        (cid, "user", "hello", now)))
+    legacy = client.post(f"/api/chat/conversations/{cid}/clear", headers=h)
+    assert legacy.status_code == 409, legacy.text
+    assert legacy.json()["code"] == "danger_confirmation_required"
+    pv = client.post("/api/danger/preview", headers=h, json={
+        "operation": "chat.messages.clear", "target_id": str(cid), "payload": {}})
+    assert pv.status_code == 200, pv.text
+    p = pv.json()
+    assert p["confirm_phrase"] == "清空会话消息" and p["impact_count"] == 1
+    ex = client.post("/api/danger/execute", headers=h, json={
+        "preview_id": p["preview_id"], "idempotency_key": "clear-1", "confirm_text": "清空会话消息"})
+    assert ex.status_code == 200, ex.text
+    assert ex.json()["deleted_count"] == 1
+    left = asyncio.run(dbmod.fetch_one(
+        "SELECT COUNT(*) c FROM messages WHERE conversation_id=?", (cid,)))
+    assert int(left["c"]) == 0
+
+def test_download_delete_requires_danger(client, admin_token, tmp_path):
+    h = auth(admin_token)
+    from backend.services import downloader
+    r = client.post("/api/admin/downloads", headers=h, json={
+        "source": {"url": "https://example.com/pytest-danger.bin"},
+        "filename": "pytest-danger.bin"})
+    assert r.status_code == 200, r.text
+    tid = r.json()["id"]
+    legacy = client.delete(f"/api/admin/downloads/{tid}", headers=h)
+    assert legacy.status_code == 409, legacy.text
+    assert legacy.json()["code"] == "danger_confirmation_required"
+    pv = client.post("/api/danger/preview", headers=h, json={
+        "operation": "admin.download.delete", "target_id": tid, "payload": {}})
+    assert pv.status_code == 200, pv.text
+    p = pv.json()
+    assert p["confirm_phrase"] == "删除下载记录"
+    ex = client.post("/api/danger/execute", headers=h, json={
+        "preview_id": p["preview_id"], "idempotency_key": "dl-del-1", "confirm_text": "删除下载记录"})
+    assert ex.status_code == 200, ex.text
+    assert downloader.get(tid) is None

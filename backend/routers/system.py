@@ -12,7 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import psutil
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger
 from ..errors import (
     APIError, AUTOSTART_FAILED, BACKUP_FILE_INVALID, BACKUP_NOT_FOUND, BACKUP_PACKAGE_FAILED,
     BACKUP_TOO_LARGE, CONFIG_INVALID, DANGER_CONFIRMATION_REQUIRED, FORBIDDEN, LOG_NOT_FOUND,
@@ -26,8 +26,10 @@ from starlette.concurrency import run_in_threadpool
 from ..config import BASE_DIR, DATA_DIR, LOG_DIR, load_config, model_file_path, model_row_path, save_config
 from ..db import audit, fetch_all, fetch_one
 from .. import ollama_tags
+from ..version import VERSION
 from ..security import (PERMISSION_MODULES, admin_permissions, admin_user, any_user_or_none,
-                        current_user, permission_for_path, user_from_any_token)
+                        current_user, permission_for_path, resolve_admin_role_context,
+                        user_from_any_token)
 from ..services import (autostart, backup, deploy_advice, gpu_memory, hardware, inference_devices,
                         installer, llama, netinfo, platform_deploy, platform_models,
                         platform_store, platforms, retention, shortcuts, storage, websearch)
@@ -207,6 +209,44 @@ class FileRetentionBody(BaseModel):
     days: int
 
 
+# T18 F06：/api/system/info 只对控制台管理员返回内部部署细节。
+# 普通用户保留全部键与类型（前端零改动），但路径/内网地址/组织联系人/系统提示词一律留空，
+# 避免普通账号拿到本机目录结构与内网拓扑；密钥仍走 _settings_payload 的掩码逻辑。
+_INTERNAL_CONFIG_KEYS = (
+    "models_dir", "llama_dir", "llama_bin",
+    "upstream_base", "github_proxy",
+    "system_prompt", "org_contact_name", "org_contact_email",
+)
+
+
+async def _sees_internal_info(user: dict) -> bool:
+    """是否是控制台管理员（角色已绑定且有效）；无效/未绑定角色按普通用户处理。"""
+    if str(user.get("role") or "") != "admin":
+        return False
+    try:
+        return not (await resolve_admin_role_context(user)).error
+    except Exception:
+        return False
+
+
+def _restrict_system_info(payload: dict) -> dict:
+    """把内部部署细节裁成空值；键集合与类型保持不变。"""
+    app = dict(payload.get("app") or {})
+    app["data_dir"] = ""
+    app["ips"] = []
+    payload["app"] = app
+    config = dict(payload.get("config") or {})
+    for key in _INTERNAL_CONFIG_KEYS:
+        if key in config:
+            config[key] = ""
+    payload["config"] = config
+    tunnel = dict(payload.get("tunnel") or {})
+    if "target" in tunnel:
+        tunnel["target"] = ""
+    payload["tunnel"] = tunnel
+    return payload
+
+
 def _local_ips() -> list[str]:
     ips = []
     try:
@@ -231,9 +271,9 @@ async def info(user: dict = Depends(current_user)):
     from ..services.tunnel import tunnel
     tunnel_status = tunnel.status()
     tunnel_status["frontend_url"] = _redact_url_userinfo(tunnel_status.get("frontend_url"))
-    return {
+    payload = {
         "app": {
-            "version": "0.7.88",
+            "version": VERSION,
             "uptime": round(time.time() - START_TS, 1),
             "panel_port": cfg["port"],
             "python": sys.version.split()[0],
@@ -256,6 +296,9 @@ async def info(user: dict = Depends(current_user)):
         "tunnel": tunnel_status,
         "config": _settings_payload(cfg),
     }
+    if not await _sees_internal_info(user):
+        payload = _restrict_system_info(payload)
+    return payload
 
 
 @router.get("/stats")
@@ -374,8 +417,9 @@ async def storage_status(user: dict = Depends(admin_user)):
 
 
 @router.put("/storage")
-async def storage_update(body: dict, user: dict = Depends(admin_user)):
+async def storage_update(body: dict, request: Request, user: dict = Depends(admin_user)):
     """保存自定义模型目录 / 部署平台目录；只改路径，不自动搬文件。"""
+    reject_legacy_danger("system.storage.update")
     try:
         result = await run_in_threadpool(
             storage.set_paths,
@@ -436,6 +480,7 @@ async def file_retention(user: dict = Depends(admin_user)):
 
 @router.put("/file-retention")
 async def set_file_retention(body: FileRetentionBody, user: dict = Depends(admin_user)):
+    reject_legacy_danger("system.retention.update")
     days = retention.clamp_days(body.days)
     if not retention.MIN_DAYS <= body.days <= retention.MAX_DAYS:
         raise error(400, f"保留天数需在 {retention.MIN_DAYS}–{retention.MAX_DAYS} 天之间", CONFIG_INVALID)
@@ -448,7 +493,8 @@ async def set_file_retention(body: FileRetentionBody, user: dict = Depends(admin
 
 
 @router.post("/file-retention/cleanup")
-async def cleanup_file_retention(user: dict = Depends(admin_user)):
+async def cleanup_file_retention(request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("system.retention.cleanup")
     result = await retention.cleanup_once()
     await audit(user, "files.retention.cleanup", detail=f"清理{result['removed']}个")
     return {"ok": True, "result": result, **await retention.stats()}
@@ -543,7 +589,7 @@ async def share_file(name: str, request: Request, user: dict = Depends(admin_use
 
 @router.delete("/shares/{name}")
 async def share_delete(name: str, request: Request, user: dict = Depends(admin_user)):
-    require_confirmed_session(request, "system.share.delete")
+    reject_legacy_danger("system.share.delete")
     try:
         backup.delete_share(name)
     except backup.BackupError as exc:
@@ -563,7 +609,7 @@ async def backup_file(name: str, request: Request, user: dict = Depends(admin_us
 
 @router.delete("/backups/{name}")
 async def delete_backup_file(name: str, request: Request, user: dict = Depends(admin_user)):
-    require_confirmed_session(request, "system.backup.delete")
+    reject_legacy_danger("system.backup.delete")
     try:
         backup.delete_backup(name)
     except backup.BackupError as exc:
@@ -652,8 +698,9 @@ async def post_autostart(user: dict = Depends(admin_user)):
 
 
 @router.delete("/autostart")
-async def delete_autostart(user: dict = Depends(admin_user)):
+async def delete_autostart(request: Request, user: dict = Depends(admin_user)):
     """关闭开机自启，只删注册项，不影响当前运行的服务。"""
+    reject_legacy_danger("system.autostart.disable")
     res = await run_in_threadpool(autostart.disable)
     if not res.get("ok"):
         raise error(400, res.get("message") or "关闭失败", AUTOSTART_FAILED)
@@ -692,8 +739,9 @@ async def put_shortcuts_settings(payload: dict, user: dict = Depends(admin_user)
 
 
 @router.delete("/shortcuts")
-async def delete_shortcuts(user: dict = Depends(admin_user)):
+async def delete_shortcuts(request: Request, user: dict = Depends(admin_user)):
     """删除桌面上的工作台图标（不影响服务运行）。"""
+    reject_legacy_danger("system.shortcuts.remove")
     res = await run_in_threadpool(shortcuts.remove)
     if not res.get("ok"):
         raise error(400, res.get("message") or "删除桌面图标失败", SHORTCUT_FAILED)
@@ -998,9 +1046,10 @@ async def adopt_ollama_models(user: dict = Depends(admin_user)):
 
 
 @router.post("/local-platforms/{key}/uninstall")
-async def uninstall_platform(key: str, user: dict = Depends(admin_user)):
+async def uninstall_platform(key: str, request: Request, user: dict = Depends(admin_user)):
     """卸载工作台装进 platforms/ 的程序：停进程、关端口、删程序与下载缓存，
     保留 Ollama 的 models 目录和 data/installers 里的安装包。"""
+    reject_legacy_danger("system.platform.uninstall")
     if key not in platforms.PLATFORMS:
         raise error(404, "未知平台", PLATFORM_UNKNOWN)
     result = await platform_deploy.uninstall(key)
@@ -1042,8 +1091,9 @@ async def cancel_ollama_pull(body: OllamaPullBody | None = None, user: dict = De
 
 
 @router.post("/local-platforms/ollama/cleanup")
-async def cleanup_ollama_partials(user: dict = Depends(admin_user)):
+async def cleanup_ollama_partials(request: Request, user: dict = Depends(admin_user)):
     """清理没有被任何 manifest 引用的旧下载分片，给模型盘腾空间。"""
+    reject_legacy_danger("system.platform.ollama.cleanup")
     result = platform_deploy.cleanup_orphan_partials()
     await audit(user, "system.platform.ollama.cleanup",
                 detail=f"{result.get('count', 0)} 个 / {result.get('bytes', 0)} bytes")
@@ -1130,6 +1180,13 @@ async def clear_websearch_cache(user: dict = Depends(admin_user)):
 @router.post("/local-deploy")
 async def set_local_deploy(body: LocalDeployBody, user: dict = Depends(admin_user)):
     """开启/关闭本地部署；可同时选择多个平台，不选则默认 Ollama。"""
+    if body.enabled is False:
+        reject_legacy_danger("system.local_deploy.disable")
+    return await _set_local_deploy_impl(body, user)
+
+
+async def _set_local_deploy_impl(body: LocalDeployBody, user: dict):
+    """本地部署开关的实际执行（旧路由与 ConfirmDanger execute 共用）。"""
     cfg = load_config()
     selected = platforms.normalize_selected(
         body.platforms if body.platforms is not None else cfg.get("deploy_platforms"))

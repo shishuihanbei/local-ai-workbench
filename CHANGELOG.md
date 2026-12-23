@@ -1,5 +1,81 @@
 # 更新日志
 
+## 未发布 — T16 发布条件定点修复（2026-12-22）
+
+> 本节为待发布改动：`backend/version.py` 仍是 0.21.12.0，版本号在正式发版时统一递增，本轮不冻结版本。
+> 对应 T15 最终独立复核提出的条件项 T15-F01/F02/F03 与 T13 遗留 F-08/F-09；详细边界见 [`docs/release-notes-t16.md`](docs/release-notes-t16.md)。
+
+### 修复
+
+- **F01 迁移包/分享包补 `update_journal.py`**：`backend/services/backup.py:APP_ROOT_FILES` 增加该文件，迁移包与分享包根目录都会带；实测 `_runtime_files()` 从 248 项变为 249 项。同时 `update_runner.apply_tree_transactional` 在 `journal_module()` 返回 None 时直接抛错拒绝升级，不再静默退化成“无日志替换”（那种替换被强杀后没有启动恢复）。
+- **F02 修正 MySQL / PostgreSQL 表述**：`docs/release-notes-t14.md` 原写“无适配层”与 `backend/services/database_admin.py` 的实际连接适配、SQL 导出、一键复制能力不符；改为“运行时主库只支持 SQLite，控制台具备外部库连接/导出能力但未做真实实例验收”。
+- **F03 日志持续故障下的失败与回滚语义**：`update_runner.main()` 失败分支先读事务日志判断是否已换过文件。未换过→跳过无效回滚、直接启动旧版本，状态带 `files_untouched=true`；换过→照常回滚，只有旧版本健康检查应答才写“已回滚到旧版本”（`restored` 不再无条件为 True）；回滚再次失败→`needs_manual=true` + `manual_steps`，写明根因与恢复步骤。`write_status()` 改为返回布尔值，新增 `safe_status()` 在状态写入失败时写 `apply.log`，不再静默吞掉。
+- **F-08 下载复用统一路径守卫**：`backend/routers/files.py` 的 `download` 改用 `attachments.upload_file_path(row)`（原为直接 `UPLOAD_DIR / stored_name`），非法存储名/符号链接/越界一律拒绝。
+- **F-09 附件落盘 fsync**：`attachments._atomic_write` 写入后 `flush()+fsync` 再 `os.replace`，POSIX 另 fsync 目录项；写入长度不符时清掉正式文件，避免“库里有记录、文件是空/半截”。
+
+### 测试
+
+- 新增 `tests/test_t16_packaging.py`（运行时清单含事务模块、真实迁移包解包校验、迁移包副本内导入与恢复）、`tests/test_t16_journal_failure_rollback.py`（日志写失败未换文件不回滚、回滚受阻转 needs_manual、恢复可继续且幂等、日志损坏按未知处理）、`tests/test_t16_legacy_fixes.py`（F-08 路径守卫、F-09 fsync）。
+- 回归：全量非 E2E 见本轮报告 `T16-06-regression.md`（以 T15 基线 1670 passed / 80 skipped 为比较基准）。
+
+## 未发布 — T14 升级事务收尾与测试可信度（2026-12-22）
+
+> 本节为待发布改动：`backend/version.py` 仍是 0.21.12.0，版本号在正式发版时统一递增，本轮不冻结版本。
+> 对应 T13 独立审查的六项放行条件 C-1~C-6；详细边界见 [`docs/release-notes-t14.md`](docs/release-notes-t14.md)。
+
+### 修复
+
+- **C-1 升级成功不再被回退**：事务日志新增 `committed` 提交点，位置在“新服务健康检查通过”之后、“写成功状态 / 清理旧文件”之前。提交点之后被强杀，启动恢复只做收尾（保留新版本、清理 swap-old、补齐状态），不再把成功升级当未完成事务回退。顺带补齐两类窗口：`journal=done` 但状态文件没写成 done 时自动补齐；`status=done` 但 journal 未收尾时只收尾。
+- **C-2 事务持有者身份校验**：日志记录 `owner_instance`（进程启动时间戳：Windows `GetProcessTimes`、Linux `/proc/<pid>/stat`）。恢复时同时核对 PID 与启动时间，PID 被复用时按“原持有者已退出”处理；读不到身份信息时保守保留存活保护（绝不在可能还在运行的升级上动手）。
+- **C-3 事务日志写入失败必须显式失败**：`update_journal.write` 改为 fsync + 原子替换，失败抛 `JournalWriteError`；进入文件替换前写不进去就中止升级，状态标 `journal_write_failed`，不再“日志丢了但文件继续换”。收尾写入失败保持 `committed`，下次启动只收尾不回退。
+- **C-4 异步用例真正执行**：`requirements-dev.txt` 增补 `pytest-asyncio==0.24.0`，`pytest.ini` 设 `asyncio_mode = strict`。此前 53 条带 `@pytest.mark.asyncio` 的用例因缺插件被静默跳过（CI 绿灯同样没覆盖）。补上后暴露出 `test_agent_semi.py` 一条与实现相反的旧断言（`fallback_in_context=True` 时半自主材料本就预置在 system prompt），按真实契约改正并加“不得重复注入”断言。
+- **C-5 备份恢复边界写清**：`docs/deployment-runbook.md` 第 7、8 节加显式告警——数据库备份只含数据库与配置，不含附件/音频/导出/媒体；恢复接口同样只覆盖数据库与三个配置文件。需要连业务文件迁移请用整机迁移包。
+- **C-6 环境验收边界写清**：新增 `docs/release-notes-t14.md`，逐项标注已完成 / BLOCKED / NOT_RUN / NOT_APPLICABLE / PARTIAL，明确“CI 全绿 ≠ 全平台验收”。
+
+### 测试
+
+- 新增 `tests/test_t14_upgrade_completion.py`（9 条：提交点前后强杀、done 状态补齐、日志写入失败、替换失败回滚、`write()` 抛错语义）与 `tests/test_t14_owner_identity.py`（6 条：真实存活 owner、PID 复用、老日志保守降级、已退出、身份稳定性）。
+- 原 53 条异步用例按 node id 精确执行：**53 passed / 0 failed / 0 skipped**。
+- 全量非 E2E：**1670 passed / 80 skipped / 0 failed**（skipped 只剩 E2E 门禁与真实环境限制；此前 133 skipped 中有 53 条是缺插件被静默跳过）。
+
+## 未发布 — T11 收尾（2026-12-21）
+
+> 本节为待发布改动：backend/version.py 仍是 0.21.12.0，版本号在正式发版时统一递增，本轮不冻结版本。
+
+围绕「进程被强杀/并发操作不留下半个文件、不误报成功」补的健壮性修复，接口协议不变。
+
+### 修复
+
+- **备份包原子落盘**：`_pack` 先写 `<name>.part` 再原子改名，压缩途中进程被杀不会在备份目录留下「名字像备份、内容只有一半」的 zip。
+- **强杀残留清理**：新增启动时清理过期临时目录（备份暂存、恢复解包、回滚解包）与过期 `.part`；`restore_backup` 入口同样先清理。
+- **恢复暂存包兜底清理**：`_cleanup_expired_stages` 现在也回收没有 meta 的孤立 stage zip（上传/校验途中被杀留下的），不再永久占盘。
+- **同秒备份不再互相覆盖**：备份/分享/迁移包名加随机后缀，同一秒内连续两次备份（双击、接口重试、并发调用）各生成独立文件。
+- **并发清理不再让备份失败**：`_cleanup_dir` 取 mtime 时容忍文件已被另一个线程删除（CI run 50720270841 在 Linux 3.10 上真实复现 `FileNotFoundError`），保留策略仍然只保留最近 N 份。
+- **上传原子落盘**：附件先写 `.part` 再改名，写盘途中被杀只留半成品，不会出现「库里有记录、文件只写了一半」；启动时清理超过 1 小时的半成品。
+
+### 测试
+
+- 新增 `tests/test_t11_fault_injection.py`（7 条，真实子进程 kill 时点矩阵）、`tests/test_t11_backup_concurrency.py`（5 条）、`tests/test_t11_upload_integrity.py`（3 条）；修复前 6 条失败，修复后 15 条全通过。
+
+## 未发布 — T9/T10 收尾（2026-12-21）
+
+> 本节为待发布改动：backend/version.py 仍是 0.21.12.0，版本号在正式发版时统一递增，本轮不冻结版本。
+
+围绕「程序真正落地」修的一组可观察性与数据一致性问题，接口协议不变。
+
+### 修复
+
+- **系统信息版本号单一来源**：`/api/system/info` 的 `app.version` 改为直接引用 `backend/version.py`，不再写死旧版本号，控制台的系统信息与 `/api/health` 一致。
+- **更新/回滚提示不再抢跑**：开始一轮更新或回滚时先重置 `data/updates/status.json`（干净上下文 + 本轮 `run` 令牌），CLI 只认本轮终态；手动回滚在 `done` 之后按目标版本做有限等待与比对，版本没切过来时明确提示「与目标版本不一致，请用 `--status` 复核」，不再打印成已回滚成功。
+- **坏包不再误报「已自动回滚」**：上一轮的 `restored` 字段不会被新一轮继承；坏包在停服前被拒时 CLI 报「更新失败，当前程序未改动（没有执行回滚）」。
+- **升级失败清理暂存目录**：执行器失败分支回收 `data/updates/stage-*` 与更新包，避免残留占盘并干扰下次升级。
+- **会话模型绑定可写**：`POST /api/chat/conversations` 接受并落库 `model`，`PATCH` 可改；返回体带上当前模型，API-only 用法不再建出空模型会话。
+- **流式断连及时收尾**：新增断连看门狗（2 秒轮询），客户端断开即取消本次生成，关闭上游连接、不再挂到空闲超时；每次运行都保证留下恰好一条终态日志（正常收尾或兜底 `流未走正常收尾`）。
+
+### 文档
+
+- README 的 Docker / NAS 段落改为如实描述：多架构镜像由 `main`/`v*` 工作流构建推送，功能分支未运行该工作流，容器与 arm64 未经实机验收。
+
 ## 0.21.12.0 — 2026-12-09
 
 后台导航按 IA 2.0 重排：39 个页签重新归入六组，显示名统一成一眼能懂的说法，旧名字全部留作搜索别名——页签 ID、URL、接口、权限和数据库一个没动。

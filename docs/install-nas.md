@@ -21,7 +21,7 @@
 /volume1/docker/local-ai-workbench/
 ├── data/          # 数据库、配置、上传、日志
 ├── models/        # GGUF 模型（可选）
-└── llama/         # llama.cpp 可执行文件（可选）
+└── platforms/     # 下载的部署平台，llama.cpp 在 platforms/llama.cpp（可选）
 ```
 
 `data/` 必须可写，且要纳入备份。`models/` 可以很大，不必备份。

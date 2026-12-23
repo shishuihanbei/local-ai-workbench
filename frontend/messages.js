@@ -687,8 +687,9 @@
     }).join("");
   }
 
-  function openFilePreview(fileId, name) {
+  function openFilePreview(fileId, name, base = "/api/files/generated") {
     closeFilePreview();
+    const safeBase = String(base || "/api/files/generated").replace(/[^a-zA-Z0-9_\-/]/g, "");
     const wrap = document.createElement("div");
     wrap.className = "file-preview-wrap";
     wrap.innerHTML = `
@@ -697,12 +698,12 @@
         <div class="file-preview-head">
           <span class="file-preview-title"><svg><use href="#i-file"/></svg><b>${esc(name || "文件预览")}</b></span>
           <span class="file-preview-acts">
-            <a class="btn ghost sm" href="/api/files/generated/${esc(fileId)}" download>下载</a>
+            <a class="btn ghost sm" href="${esc(safeBase)}/${esc(fileId)}" download>下载</a>
             <button type="button" class="btn ghost sm" data-close-preview aria-label="关闭">关闭</button>
           </span>
         </div>
         <div class="file-preview-body"><div class="file-preview-loading">正在打开预览…</div>
-          <iframe title="文件预览" src="/api/files/generated/${esc(fileId)}/preview?embed=1"></iframe>
+          <iframe title="文件预览" src="${esc(safeBase)}/${esc(fileId)}/preview?embed=1"></iframe>
         </div>
         <div class="file-preview-foot">看到排版不满意，直接回对话里点“重新生成”即可。</div>
       </div>`;

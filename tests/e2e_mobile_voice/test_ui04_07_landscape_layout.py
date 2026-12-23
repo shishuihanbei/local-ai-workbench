@@ -63,6 +63,7 @@ MEASURE_JS = """
       return el ? {hidden: el.hidden, height: +el.getBoundingClientRect().height.toFixed(1),
                    cards: el.querySelectorAll('.attach-card').length} : null; })(),
     chips_hidden: (() => { const el = document.querySelector('#capChips'); return el ? el.hidden : null; })(),
+    ctx_meter: box('#ctxMeter'),
     mic: vis('#micBtn'), send: vis('#sendBtn'), attach_btn: vis('#attachBtn'),
     stop: vis('#stopBtn'),
     overlap: (() => { const c = document.querySelector('#chatScroll');
@@ -313,4 +314,80 @@ def test_keyboard_compression_keeps_chat_usable(mv_browser, mv_server, mv_eviden
         evidence=[{"viewport_h": height, "composer_h": m["composer"]["height"],
                    "chat_client": m["chat_client"], "screenshot": page_shot}],
         limitations=_note_limits(["软键盘用视口压缩近似，非真实键盘 event"]),
+    )
+
+def test_landscape_ctx_meter_appearance_does_not_shrink_chat(mv_browser, mv_server, mv_evidence):
+    """T4-S2 回归：800×360 下附件解析完成、上下文条由隐藏变可见时，消息区与 Composer 不得跳动。
+
+    历史抖动：同一 attach 状态在上下文条出现前测到 161px、出现后掉到 139px（低于 150px 下限）。
+    修复后上下文条在矮横屏里脱离文档流浮在 Composer 上方，消息区高度保持不变。
+    """
+    profile = {"id": "landscape-800x360", "label": "landscape-800x360",
+               "width": 800, "height": 360, "dpr": 2.0, "is_mobile": True, "has_touch": True}
+    ctx = mobile_context(mv_browser, profile)
+    page = open_app(ctx, mv_server["base"])
+    samples = []
+    try:
+        page.wait_for_timeout(300)
+        before = _measure(page)
+        page.fill("#messageInput", LONG_TEXT)
+        page.wait_for_timeout(250)
+        payload = Path(artifacts_dir()) / "fixtures" / "landscape-attach.txt"
+        payload.parent.mkdir(parents=True, exist_ok=True)
+        payload.write_text("横屏附件面板测量。\n", encoding="utf-8")
+        page.set_input_files("#fileInput", str(payload))
+        wait_true(page, "(() => { const l = document.querySelector('#attachList');"
+                        " return !!l && !l.hidden && l.querySelectorAll('.attach-card').length > 0; })()",
+                  timeout=25, desc="附件卡片出现")
+        # 保留草稿，等上下文条的 600ms 防抖真正完成并显示，测稳态而不是抢在显示前。
+        wait_true(page, "(() => { const m = document.querySelector('#ctxMeter');"
+                        " return !!m && !m.hidden && m.getBoundingClientRect().height > 0; })()",
+                  timeout=25, desc="附件+草稿状态下上下文条出现")
+        for _ in range(4):
+            page.wait_for_timeout(160)
+            samples.append(_measure(page))
+        shot = str(screenshots_dir() / "ui0407-landscape-800x360-ctx-meter.png")
+        page.screenshot(path=shot)
+        # 清空草稿后，旧请求的迟到结果不得把上下文条重新显示出来（T4-S2 时序回归）。
+        page.evaluate("""() => { const i = document.querySelector('#messageInput');
+                                 i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); }""")
+        wait_true(page, "(() => { const m = document.querySelector('#ctxMeter');"
+                        " return !!m && m.hidden; })()", timeout=8, desc="清空草稿后上下文条隐藏")
+        page.wait_for_timeout(300)
+        after_clear = _measure(page)
+    finally:
+        close_context(ctx, "ctx-meter")
+
+    for i, m in enumerate(samples):
+        _check_invariants(m, "landscape-800x360", f"ctx_meter#{i}")
+        _assert_controls(m, "landscape-800x360", f"ctx_meter#{i}")
+        assert m["chat_client"] >= 150, f"上下文条出现后消息区只剩 {m['chat_client']}px"
+        assert abs(m["composer"]["height"] - samples[0]["composer"]["height"]) <= 0.5, (
+            f"上下文条出现后 Composer 高度跳动：{samples[0]['composer']['height']} -> {m['composer']['height']}")
+        assert abs(m["chat_client"] - samples[0]["chat_client"]) <= 1, (
+            f"上下文条出现后消息区跳动：{samples[0]['chat_client']} -> {m['chat_client']}")
+    assert samples[0]["ctx_meter"] and samples[0]["ctx_meter"]["height"] > 0, "上下文条没有显示"
+    assert samples[0]["attach"] and samples[0]["attach"]["cards"] == 1
+    assert after_clear["ctx_meter"] and after_clear["ctx_meter"]["height"] == 0, "清空草稿后上下文条仍占位"
+    assert after_clear["chat_client"] >= 150, f"清空后消息区只剩 {after_clear['chat_client']}px"
+    assert abs(after_clear["chat_client"] - samples[0]["chat_client"]) <= 1, (
+        f"清理草稿后消息区跳动：{samples[0]['chat_client']} -> {after_clear['chat_client']}")
+
+    mv_evidence.add(
+        test_id="ui0407-ctx-meter-stability-800x360",
+        device_mode=DEVICE_MODE,
+        microphone_mode="NOT_TESTED",
+        scenario="ctx_meter_appearance_stability:landscape-800x360",
+        status="PASS",
+        evidence=[{
+            "before": {"chat_client": before["chat_client"], "composer_h": before["composer"]["height"]},
+            "after_ctx_meter": {"chat_client": samples[0]["chat_client"],
+                                "composer_h": samples[0]["composer"]["height"],
+                                "ctx_meter_h": samples[0]["ctx_meter"]["height"],
+                                "stable_samples": [s["chat_client"] for s in samples],
+                                "after_clear_chat_client": after_clear["chat_client"],
+                                "after_clear_ctx_meter_h": after_clear["ctx_meter"]["height"]},
+            "screenshot": shot,
+        }],
+        limitations=_note_limits(["模拟视口，非真机"]),
     )

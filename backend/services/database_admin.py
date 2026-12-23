@@ -1233,21 +1233,29 @@ def run_query(connection_id: str, sql: str, allow_write: bool = False,
     limit = max(1, min(500, int(limit or 100)))
     started = time.perf_counter()
     record = _connection(connection_id)
-    with _open(record) as (engine, con):
-        cur = _exec(con, engine, raw, ())
-        cols, rows = _raw_result_rows(cur)
-        if allow_write:
-            _commit(con, engine)
-        truncated = len(rows) > limit
-        if truncated:
-            rows = rows[:limit]
-        return {
-            "columns": cols, "rows": rows, "affected": int(getattr(cur, "rowcount", -1) or 0),
-            "last_id": getattr(cur, "lastrowid", None),
-            "truncated": truncated, "limit": limit,
-            "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
-            "write": bool(allow_write),
-        }
+    try:
+        with _open(record) as (engine, con):
+            cur = _exec(con, engine, raw, ())
+            cols, rows = _raw_result_rows(cur)
+            if allow_write:
+                _commit(con, engine)
+            truncated = len(rows) > limit
+            if truncated:
+                rows = rows[:limit]
+            return {
+                "columns": cols, "rows": rows, "affected": int(getattr(cur, "rowcount", -1) or 0),
+                "last_id": getattr(cur, "lastrowid", None),
+                "truncated": truncated, "limit": limit,
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
+                "write": bool(allow_write),
+            }
+    except DBAdminError:
+        raise
+    except Exception as exc:
+        # 表不存在、语法错误、唯一约束冲突等都属于可预期的用户输入错误，
+        # 应返回 400 和可读原因，而不是冒泡成 500「服务器内部错误」。
+        detail = " ".join(str(exc).split()) or exc.__class__.__name__
+        raise DBAdminError(f"SQL 执行失败：{detail}") from exc
 
 
 # ------------------------------------------------------------------ 备份与导出

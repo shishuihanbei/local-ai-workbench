@@ -1203,7 +1203,7 @@ html[data-theme="dark"] .composer { background: var(--panel); }
 .side-tools .side-caps { color: color-mix(in srgb, var(--brand) 64%, var(--text)); }
 .side-tools .side-caps:hover { background: var(--brand-soft); color: var(--brand-ink); }
 .agent-picker select { max-width: 132px; }
-.top-share { display: inline-flex; align-items: center; gap: 5px; }
+.top-share, .top-clear { display: inline-flex; align-items: center; gap: 5px; }
 .notice-strip { display: flex; align-items: flex-start; gap: 10px; margin: 0 18px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
 .notice-strip-main { flex: 1; min-width: 0; font-size: 13px; line-height: 1.55; }
 .notice-strip-main b { margin-right: 8px; }
@@ -1228,7 +1228,7 @@ html[data-theme="dark"] .composer { background: var(--panel); }
   .caps-hero-copy { max-width: 100%; }
   .caps-hero { min-height: 0; padding: 17px; }
   .notice-strip { margin: 0 10px; }
-  .agent-picker span, .top-share span { display: none; }
+  .agent-picker span, .top-share span, .top-clear span { display: none; }
   .collab-modal { padding: 10px; }
   .collab-modal-card { max-height: 92vh; }
 }

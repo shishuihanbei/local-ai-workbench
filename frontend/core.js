@@ -157,6 +157,9 @@
     user: null,
     models: [],
     presets: [],
+    netState: "online",
+    netMessage: "",
+    netRetrying: false,
     localEnabled: true,
     conversations: [],
     cid: null,
@@ -267,19 +270,130 @@
     return fallback;
   }
 
+  /* 顶部服务状态条（UJ-10）：区分服务不可达、请求超时和服务 5xx；恢复后必须重新探测健康检查。 */
+  const NET_TEXT = {
+    offline: "无法连接到工作台服务，请检查网络或确认服务已启动",
+    timeout: "请求超时，服务可能正忙或网络不稳定",
+    server: "工作台服务暂时不可用，正在等待恢复",
+  };
+
+  function renderNetStatus() {
+    const bar = $("#netStatus");
+    if (!bar) return;
+    const state = S.netState || "online";
+    if (state === "online") {
+      bar.hidden = true;
+      bar.dataset.state = "online";
+      $("#netStatusText").textContent = "";
+      return;
+    }
+    bar.hidden = false;
+    bar.dataset.state = state;
+    $("#netStatusText").textContent = S.netMessage || NET_TEXT[state] || NET_TEXT.offline;
+    const btn = $("#netRetryBtn");
+    if (btn) {
+      btn.disabled = !!S.netRetrying;
+      btn.textContent = S.netRetrying ? "重试中…" : "重试";
+    }
+  }
+
+  function setNetState(state, message = "") {
+    const prev = S.netState || "online";
+    S.netState = state;
+    S.netMessage = state === "online" ? "" : (message || NET_TEXT[state] || NET_TEXT.offline);
+    renderNetStatus();
+    return prev;
+  }
+
+  function noteNetFailure(status, err) {
+    if (status >= 500) {
+      setNetState("server", `工作台服务暂时不可用（HTTP ${status}），正在等待恢复`);
+    } else if ((err && err.name === "AbortError") || /timed?\s*out|timeout|超时/i.test(String(err && err.message || ""))) {
+      setNetState("timeout");
+    } else {
+      setNetState("offline");
+    }
+  }
+
+  async function probeConnection(showToast = false) {
+    if (S.netRetrying) return false;
+    S.netRetrying = true;
+    renderNetStatus();
+    const ctl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, 4000);
+    try {
+      const res = await fetch("/api/health", { credentials: "same-origin", cache: "no-store", signal: ctl.signal });
+      if (!res.ok) {
+        noteNetFailure(res.status, null);
+        return false;
+      }
+      const was = S.netState;
+      setNetState("online");
+      if (showToast && was !== "online") toast("连接已恢复，已刷新真实状态");
+      if (was !== "online") {
+        try { if (S.user && typeof loadModels === "function") await loadModels(); } catch { /* 下次轮询再试 */ }
+        try { if (S.user && typeof loadConversations === "function") await loadConversations(); } catch { /* 忽略 */ }
+      }
+      return true;
+    } catch (e) {
+      // 自身 4 秒超时主动 abort 时，部分 Chromium 把取消的 fetch 报成 TypeError("Failed to fetch")，
+      // 不能据此误判为“离线”；显式标记超时，其余错误再按 AbortError/离线分类。
+      if (timedOut || (e && e.name === "AbortError")) setNetState("timeout", NET_TEXT.timeout);
+      else noteNetFailure(0, e);
+      return false;
+    } finally {
+      clearTimeout(timer);
+      S.netRetrying = false;
+      renderNetStatus();
+    }
+  }
+
+  window.addEventListener("offline", () => setNetState("offline"));
+  window.addEventListener("online", () => { if ((S.netState || "online") !== "online") probeConnection(false); });
+  setInterval(() => {
+    if ((S.netState || "online") === "online" || S.netRetrying) return;
+    const app = $("#appView");
+    if (!app || app.hidden) return;
+    probeConnection(false);
+  }, 5000);
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      $("#netRetryBtn")?.addEventListener("click", () => probeConnection(true));
+      renderNetStatus();
+    }, { once: true });
+  } else {
+    $("#netRetryBtn")?.addEventListener("click", () => probeConnection(true));
+    renderNetStatus();
+  }
+
   async function api(path, opts = {}) {
     const method = opts.method || "GET";
     const headers = { ...(opts.headers || {}) };
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
     const csrf = cookie("wb_csrf");
     if (csrf && method !== "GET") headers["X-CSRF-Token"] = csrf;
-    const res = await fetch(path, {
-      method,
-      headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      credentials: "same-origin",
-      signal: opts.signal,
-    });
+    let res;
+    try {
+      res = await fetch(path, {
+        method,
+        headers,
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        credentials: "same-origin",
+        signal: opts.signal,
+      });
+    } catch (err) {
+      // 仅在当前仍为在线时把业务请求失败记为离线；已处于超时/503 等更具体状态时，
+      // 后台轮询（loadModels 等）的失败不能覆盖状态条，统一交给 health 探测更新，避免状态来回跳。
+      if (opts.skipNetStatus !== true && (S.netState || "online") === "online"
+          && !(err && err.name === "AbortError" && opts.signal?.aborted)) {
+        noteNetFailure(0, err);
+      }
+      throw err;
+    }
+    if (res.status >= 500) noteNetFailure(res.status, null);
+    else if (res.ok && (S.netState || "online") !== "online") setNetState("online");
     if (res.status === 401 && !opts.noAuth) {
       showAuth();
       throw new Error("登录已失效，请重新登录");

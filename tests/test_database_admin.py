@@ -10,6 +10,19 @@ def auth(token: str) -> dict[str, str]:
     return {"Authorization": "Bearer " + token}
 
 
+def danger(client, h, operation: str, target_id: str, payload: dict | None = None):
+    pv = client.post("/api/danger/preview", headers=h, json={
+        "operation": operation, "target_id": str(target_id), "payload": payload or {}})
+    assert pv.status_code == 200, pv.text
+    p = pv.json()
+    confirm = p["confirm_phrase"] if p["confirm_mode"] == "phrase" else "ack"
+    return client.post("/api/danger/execute", headers=h, json={
+        "preview_id": p["preview_id"],
+        "idempotency_key": "db-" + p["preview_id"][:18],
+        "confirm_text": confirm,
+    })
+
+
 def _key(**pk) -> str:
     return base64.urlsafe_b64encode(json.dumps(pk, separators=(",", ":")).encode()).decode().rstrip("=")
 
@@ -59,7 +72,11 @@ def test_database_row_crud_and_search(client, admin_token):
 
     r = client.request("DELETE", f"/api/admin/database/table/settings/row?key={key}", headers=h,
                        json={"key": key})
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == "danger_confirmation_required"
+    r = danger(client, h, "admin.database.row.delete", "local::settings", {"key": key})
     assert r.status_code == 200, r.text
+    assert r.json()["affected"] == 1
 
 
 def test_database_sql_read_only_and_write_switch(client, admin_token):
@@ -74,6 +91,28 @@ def test_database_sql_read_only_and_write_switch(client, admin_token):
                     json={"connection": "local", "sql": "DELETE FROM settings"})
     assert r.status_code == 400
     assert "只读" in r.text or "写" in r.text
+
+
+def test_database_sql_errors_return_readable_400(client, admin_token):
+    """T5 真实 SQL 控制台复现：不存在表/语法错误应返回 400 可读原因，而不是 500。"""
+    h = auth(admin_token)
+    r = client.post("/api/admin/database/query", headers=h,
+                    json={"connection": "local", "sql": "SELECT * FROM t5_no_such_table_xyz;"})
+    assert r.status_code == 400, r.text
+    body = r.json()
+    assert "SQL 执行失败" in body["detail"]
+    assert "t5_no_such_table_xyz" in body["detail"]
+
+    r = client.post("/api/admin/database/query", headers=h,
+                    json={"connection": "local", "sql": "SELECT * FROM"})
+    assert r.status_code == 400, r.text
+    assert "SQL 执行失败" in r.json()["detail"]
+
+    # 写模式下语法错误同样应是可读 400，且不留下部分写入
+    r = danger(client, h, "admin.database.query.write", "local",
+               {"sql": "INSERT INTO no_such_t5_table(key, value) VALUES ('x', 'y')"})
+    assert r.status_code == 400, r.text
+    assert "SQL 执行失败" in r.json()["detail"]
 
 
 def test_database_connection_and_sqlite_migration(client, admin_token, tmp_path):
@@ -121,7 +160,9 @@ def test_database_connection_and_sqlite_migration(client, admin_token, tmp_path)
     assert r.json()["table"] == "settings"
 
     r = client.delete(f"/api/admin/database/connections/{cid}", headers=h)
-    assert r.status_code == 200
+    assert r.status_code == 409, r.text
+    r = danger(client, h, "admin.database.connection.delete", cid)
+    assert r.status_code == 200, r.text
 
 
 def test_database_parse_url_and_exports(client, admin_token):
@@ -172,25 +213,32 @@ def test_database_table_create_rename_truncate_drop(client, admin_token):
 
     r = client.post("/api/admin/database/table/pytest_notes/rename", headers=h,
                     json={"new_name": "pytest_notes_v2"})
+    assert r.status_code == 409, r.text
+    r = danger(client, h, "admin.database.table.rename", "local::pytest_notes",
+               {"new_name": "pytest_notes_v2"})
     assert r.status_code == 200, r.text
     assert r.json()["to"] == "pytest_notes_v2"
 
     r = client.post("/api/admin/database/table/pytest_notes_v2/truncate", headers=h,
                     json={"confirm": "pytest_notes_v2"})
+    assert r.status_code == 409, r.text
+    r = danger(client, h, "admin.database.table.truncate", "local::pytest_notes_v2")
     assert r.status_code == 200, r.text
     assert r.json()["affected"] >= 1
 
     r = client.request("DELETE", "/api/admin/database/table/pytest_notes_v2", headers=h,
                        json={"confirm": "pytest_notes_v2"})
+    assert r.status_code == 409, r.text
+    r = danger(client, h, "admin.database.table.drop", "local::pytest_notes_v2")
     assert r.status_code == 200, r.text
 
     r = client.get("/api/admin/database/tables", headers=h)
     assert "pytest_notes_v2" not in {t["name"] for t in r.json()["tables"]}
 
-    r = client.request("DELETE", "/api/admin/database/table/users", headers=h,
-                       json={"confirm": "users"})
-    assert r.status_code == 400
-    assert "依赖" in r.json()["detail"]
+    pv = client.post("/api/danger/preview", headers=h, json={
+        "operation": "admin.database.table.drop", "target_id": "local::users", "payload": {}})
+    assert pv.status_code == 400, pv.text
+    assert "依赖" in pv.json()["detail"]
 
 
 def test_database_health_reports_and_repairs_orphan_rows(client, admin_token):
@@ -221,6 +269,8 @@ def test_database_health_reports_and_repairs_orphan_rows(client, admin_token):
     assert "auth_identities" in fk["hint"]
 
     r = client.post("/api/admin/database/repair-foreign-keys", headers=h)
+    assert r.status_code == 409, r.text
+    r = danger(client, h, "admin.database.repair_foreign_keys", "local")
     assert r.status_code == 200, r.text
     fixed = r.json()
     assert fixed["total"] >= 1 and fixed["remaining"] == 0

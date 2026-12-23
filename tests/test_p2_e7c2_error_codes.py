@@ -72,5 +72,9 @@ def test_model_not_found_code(client, admin_token):
     assert r.json()["code"] == errors.MODEL_NOT_FOUND
 
     r = client.delete("/api/models/no-such-model", headers=auth(admin_token))
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == "danger_confirmation_required"
+    r = client.post("/api/danger/preview", headers=auth(admin_token), json={
+        "operation": "admin.model.delete", "target_id": "no-such-model", "payload": {}})
     assert r.status_code == 404, r.text
     assert r.json()["code"] == errors.MODEL_NOT_FOUND

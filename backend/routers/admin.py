@@ -23,7 +23,7 @@ from ..security import admin_user
 from ..services import (assist, branding, custom_tools, diagnose_bundle as diagnose_bundle_service,
                         image_gen, mcp_client, mcp_store, mcp_tools, moderation, presets,
                         secrets_store, skills, smart_routing, upstream)
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -718,6 +718,7 @@ def _span_digest(span: dict[str, Any]) -> str:
 
 @router.delete("/requests")
 async def clear_requests(before_days: int = Query(7, ge=0, le=365), user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.requests.clear")
     cutoff = time.time() - before_days * 86400
     await observability.clear_requests(cutoff)
     return {"ok": True, "cutoff": cutoff}
@@ -802,7 +803,7 @@ async def create_provider(body: ProviderBody, user: dict = Depends(admin_user)):
 async def update_provider(pid: int, body: ProviderPatch, request: Request,
                           user: dict = Depends(admin_user)):
     if "enabled" in body.model_dump(exclude_none=True) and not body.enabled:
-        require_confirmed_session(request, "admin.provider.disable")
+        reject_legacy_danger("admin.provider.disable")
     row = await fetch_one("SELECT * FROM providers WHERE id=?", (pid,))
     if not row:
         raise error(404, "供应商不存在", PROVIDER_NOT_FOUND)
@@ -824,7 +825,7 @@ async def update_provider(pid: int, body: ProviderPatch, request: Request,
 
 @router.delete("/providers/{pid}")
 async def delete_provider(pid: int, request: Request, user: dict = Depends(admin_user)):
-    require_confirmed_session(request, "admin.provider.delete")
+    reject_legacy_danger("admin.provider.delete")
     await execute("DELETE FROM providers WHERE id=?", (pid,))
     return {"ok": True}
 
@@ -1010,7 +1011,7 @@ async def create_route(body: RouteBody, user: dict = Depends(admin_user)):
 
 @router.delete("/routes/{rid}")
 async def delete_route(rid: int, request: Request, user: dict = Depends(admin_user)):
-    require_confirmed_session(request, "admin.route.delete")
+    reject_legacy_danger("admin.route.delete")
     await execute("DELETE FROM routes WHERE id=?", (rid,))
     return {"ok": True}
 
@@ -1202,7 +1203,8 @@ async def patch_skill(sid: int, body: SkillPatch, user: dict = Depends(admin_use
 
 
 @router.delete("/skills/{sid}")
-async def delete_skill(sid: int, user: dict = Depends(admin_user)):
+async def delete_skill(sid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.skill.delete")
     row = await fetch_one("SELECT name FROM custom_skills WHERE id=?", (sid,))
     if not row:
         raise error(404, "自定义技能不存在", SKILL_NOT_FOUND)
@@ -1261,6 +1263,7 @@ async def upload_org_logo(file: UploadFile = File(...), user: dict = Depends(adm
 
 @router.delete("/org/logo")
 async def delete_org_logo(user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.org_logo.delete")
     branding.remove_logo()
     await audit(user, "org.logo.delete", "Logo", "恢复默认图标")
     return {"ok": True}
@@ -1432,7 +1435,8 @@ async def patch_moderation_word(wid: int, body: WordPatch, user: dict = Depends(
 
 
 @router.delete("/moderation/words/{wid}")
-async def delete_moderation_word(wid: int, user: dict = Depends(admin_user)):
+async def delete_moderation_word(wid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.moderation.word.delete")
     row = await fetch_one("SELECT word FROM sensitive_words WHERE id=?", (wid,))
     if not row:
         raise error(404, "敏感词不存在", SENSITIVE_WORD_NOT_FOUND)
@@ -1443,7 +1447,8 @@ async def delete_moderation_word(wid: int, user: dict = Depends(admin_user)):
 
 
 @router.delete("/moderation/hits")
-async def clear_moderation_hits(user: dict = Depends(admin_user)):
+async def clear_moderation_hits(request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.moderation.hits.clear")
     row = await fetch_one("SELECT COUNT(*) c FROM moderation_hits") or {}
     await execute("DELETE FROM moderation_hits")
     await audit(user, "moderation.hits.clear", "", f"deleted={row.get('c', 0)}")
@@ -1602,7 +1607,8 @@ async def patch_tool(tid: int, body: ToolPatch, user: dict = Depends(admin_user)
 
 
 @router.delete("/tools/{tid}")
-async def delete_tool(tid: int, user: dict = Depends(admin_user)):
+async def delete_tool(tid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.tool.delete")
     row = await custom_tools.get_row(tid)
     if not row:
         raise error(404, "工具不存在", TOOL_NOT_FOUND)
@@ -1676,7 +1682,8 @@ async def patch_mcp(sid: int, body: McpPatch, user: dict = Depends(admin_user)):
 
 
 @router.delete("/mcp/{sid}")
-async def delete_mcp(sid: int, user: dict = Depends(admin_user)):
+async def delete_mcp(sid: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.mcp.delete")
     row = await mcp_store.get_row(sid)
     if not row:
         raise error(404, "MCP 服务器不存在", MCP_SERVER_NOT_FOUND)
@@ -1840,8 +1847,13 @@ async def get_image_config(user: dict = Depends(admin_user)):
 
 
 @router.post("/image/config")
-async def set_image_config(body: ImageConfig, user: dict = Depends(admin_user)):
+async def set_image_config(body: ImageConfig, request: Request, user: dict = Depends(admin_user)):
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    if isinstance(patch.get("services"), list):
+        existing = {str(s.get("id")) for s in image_gen.services()}
+        sent = {str(s.get("id") or "") for s in patch["services"] if isinstance(s, dict)}
+        if existing - sent:
+            reject_legacy_danger("admin.tool_service.delete")
     try:
         cfg = image_gen.save(patch)
     except ValueError as exc:

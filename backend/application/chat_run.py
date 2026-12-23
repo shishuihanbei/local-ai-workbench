@@ -144,6 +144,27 @@ def _node_headers(candidate: dict) -> dict[str, str]:
     return upstream.json_headers(candidate.get("key"))
 
 
+async def _cancel_when_client_gone(request: Request, task, interval: float = 2.0) -> None:
+    """看门狗：客户端断开就取消正在跑的流任务。
+
+    「每读一行检查一次」只在流里有数据时才跑得到；上游挂死时永远等不到下一次
+    检查，连接和这次 run 就一起悬在那里（T8 的 B-05/B-06）。这里独立轮询，
+    断开后取消生成器：`async with client.stream` 会关掉上游 socket，
+    取消也会走到 stopped 收尾，留下终态日志。
+    """
+    while True:
+        await asyncio.sleep(max(0.05, float(interval)))
+        if task is None or task.done():
+            return
+        try:
+            gone = await request.is_disconnected()
+        except Exception:
+            return
+        if gone:
+            task.cancel()
+            return
+
+
 async def _request_gone(request: Request) -> bool:
     """客户端是否已断开；探测失败按“还连着”处理，不能因此误判成用户停止。"""
     try:
@@ -1069,6 +1090,16 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
             run=str(getattr(body, "client_request_id", "") or "")[:40],
             path="agent" if use_agent else ("pool" if is_pool else "direct"))
         retryable = True
+        # 每次运行必须留下恰好一条终态日志：正常收尾在 _finalize_stream_core 里写，
+        # 客户端断开/请求取消时走不到那里，由 finally 兜底补一条（T8 的 B-06）。
+        final_logged = False
+
+        # 客户端断开时，如果上游一直不吐字节，逐行检查就永远等不到机会：
+        # 上游 socket 会挂在 CLOSE-WAIT 上直到空闲超时（T8 的 B-05），
+        # 这次 run 也没有终态日志（T8 的 B-06）。用一个独立看门狗定时看
+        # 客户端是否还在，不在就取消本生成器，走 stopped 收尾。
+        stream_task = asyncio.current_task()
+        watchdog = asyncio.create_task(_cancel_when_client_gone(request, stream_task))
 
         async def checkpoint_assistant() -> None:
             """生成中把已收到的正文写进 running 占位行，刷新后能看到部分内容。"""
@@ -1728,8 +1759,16 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
             diag.finish(status=status, stream_end=stream_end, code=error_code)
             retryable = diag.retryable
         finally:
+            watchdog.cancel()
             # 请求取消时收尾任务可能还没被调度就被 anyio 取消（刷新尤其常见）。
             # 先在当前栈里同步落一次快照，保证 running 占位行不会永久停在 running。
+            # 客户端断开时正常收尾路径可能根本走不到，app.log 里就找不到这次 run 的
+            # 终态；这里兜底补一条（与正常收尾互斥，保证每次运行恰好一条终态日志）。
+            if not final_logged:
+                log.warning("流未走正常收尾（客户端断开或请求取消）：conversation_id=%s "
+                            "message_id=%s status=%s chars=%s finish_reason=%s",
+                            cid, running_msg_id or 0, status or "-",
+                            len("".join(content_buf)), finish_reason or "-")
             if running_msg_id and (status != "ok" or not content_buf):
                 snap_full = "".join(content_buf)
                 snap_reason = "".join(reason_buf)
@@ -1758,7 +1797,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
 
             async def _finalize_stream_core() -> bytes:
                 """在独立任务里完成收尾；外层取消不会打断助手消息提交。"""
-                nonlocal msg_id
+                nonlocal msg_id, final_logged
                 full = "".join(content_buf)
                 reason = "".join(reason_buf)
                 display = full
@@ -1927,6 +1966,7 @@ async def _stream_chat_impl(body: Any, request: Request, user: dict,
                     log.exception("写请求日志失败")
                 diag.elapsed_ms = diag.elapsed_ms or elapsed_ms
                 stream_diagnostics.log_stream_end(log, diag)
+                final_logged = True
                 # 持久化失败时对外错误码补成 persist_failed：前端不再显示“可重试的服务端错误”
                 # 而能给“结果没保存”的提示；meta 侧由 persist_error 字段承担同一事实。
                 done_code = error_code or (stream_errors.PERSIST_FAILED if persist_error else "")

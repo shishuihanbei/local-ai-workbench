@@ -98,6 +98,8 @@ done
 
 echo "  [4/4] 删目录"
 fail=""
+# “首次启动只建一次桌面图标”的运行期标记不是用户数据；清掉它，以后重装才能重新生成图标
+rm -f "$ROOT/data/.desktop_shortcuts" 2>/dev/null || true
 rm_child() {
   if ! rm -rf "$1" 2>/dev/null; then fail="$fail $1"; fi
 }

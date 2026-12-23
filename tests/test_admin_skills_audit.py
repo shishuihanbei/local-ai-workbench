@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 
+from tests.conftest import run_danger
+
+
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": "Bearer " + token}
 
@@ -39,6 +42,8 @@ def test_custom_skill_lifecycle_and_audit(client, admin_token):
     assert "skill.update" in actions
 
     deleted = client.delete(f"/api/admin/skills/{sid}", headers=h)
+    assert deleted.status_code == 409, deleted.text
+    deleted = run_danger(client, h, "admin.skill.delete", sid)
     assert deleted.status_code == 200, deleted.text
     public3 = client.get("/api/chat/skills", headers=h).json()["items"]
     assert all(s["id"] != f"custom_{sid}" for s in public3)

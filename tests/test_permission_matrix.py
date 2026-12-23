@@ -175,11 +175,16 @@ def test_share_delete_user_route_requires_conv_shares_for_non_owner(
 
     share_id = _share("overview 管理员不该删掉")
     r = client.delete(f"/api/shares/{share_id}", headers=auth(overview_admin))
-    assert r.status_code == 403, r.text
+    assert r.status_code == 409
+    pv = client.post("/api/danger/preview", headers=auth(overview_admin), json={
+        "operation": "my.share.revoke", "target_id": str(share_id), "payload": {}})
+    assert pv.status_code == 403, pv.text
 
-    r = client.delete(f"/api/shares/{share_id}", headers=auth(shares_admin))
+    from tests.conftest import run_danger
+    r = run_danger(client, auth(shares_admin), "my.share.revoke", str(share_id))
     assert r.status_code == 200, r.text
 
     own_id = _share("自己的分享")
-    r = client.delete(f"/api/shares/{own_id}", headers=auth(owner_token))
+    assert client.delete(f"/api/shares/{own_id}", headers=auth(owner_token)).status_code == 409
+    r = run_danger(client, auth(owner_token), "my.share.revoke", str(own_id))
     assert r.status_code == 200, r.text

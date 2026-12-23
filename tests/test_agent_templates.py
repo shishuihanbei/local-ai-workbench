@@ -5,6 +5,13 @@ import json
 
 import pytest
 
+from tests.conftest import run_danger
+
+
+def _payload(res):
+    body = res.json()
+    return body.get("result") if isinstance(body.get("result"), dict) else body
+
 
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": "Bearer " + token}
@@ -72,7 +79,8 @@ def test_import_approve_creates_agent(client, admin_token, tmp_path):
                 if a["name"] == "投研助手"]) == 1
 
     # 删除模板连带删掉它生成的智能体
-    deleted = client.delete("/api/admin/agent-templates/research-analyst", headers=h)
+    assert client.delete("/api/admin/agent-templates/research-analyst", headers=h).status_code == 409
+    deleted = run_danger(client, h, "admin.agent_template.delete", "research-analyst")
     assert deleted.status_code == 200, deleted.text
     assert not [a for a in client.get("/api/admin/agents", headers=h).json()["items"] if a["id"] == agent_id]
     assert not (svc.templates_dir() / "research-analyst").exists()
@@ -133,9 +141,12 @@ def test_file_import_and_duplicate(client, admin_token, tmp_path):
     dup = client.post("/api/admin/agent-templates/import", headers=h, json={"source": str(p)})
     assert dup.status_code == 400
     assert dup.json()["code"] == "agent_template_exists"
-    over = client.post("/api/admin/agent-templates/import", headers=h,
-                       json={"source": str(p), "overwrite": True})
-    assert over.status_code == 200
+    assert client.post("/api/admin/agent-templates/import", headers=h,
+                      json={"source": str(p), "overwrite": True}).status_code == 409
+    over = run_danger(client, h, "admin.agent_template.import", "overwrite",
+                      {"source": str(p), "overwrite": True})
+    assert over.status_code == 200, over.text
+    assert _payload(over)["slug"] == "file-skill"
 
     missing = client.post("/api/admin/agent-templates/import", headers=h,
                           json={"source": str(tmp_path / "nope.json")})

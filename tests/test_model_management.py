@@ -7,7 +7,7 @@ from pathlib import Path
 
 from backend.config import DB_PATH, load_config, save_config
 from backend.routers import models as models_router
-from tests.conftest import auth
+from tests.conftest import auth, run_danger
 
 
 def _db():
@@ -71,6 +71,8 @@ def test_set_default_requires_complete_download_and_can_discard(client, admin_to
         assert item["download"]["cancelable"] is True
 
         r = client.post(f"/api/models/{key}/discard", headers=auth(admin_token))
+        assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+        r = run_danger(client, auth(admin_token), "admin.model.discard", key)
         assert r.status_code == 200, r.text
         assert not path.exists(), "删除副本应真的删掉文件"
         r = client.get("/api/models", headers=auth(admin_token))
@@ -105,8 +107,13 @@ def test_delete_copy_is_refused_while_local_file_exists(client, admin_token):
     path.write_bytes(b"x" * 10000)
     try:
         r = client.delete(f"/api/models/{key}", headers=auth(admin_token))
-        assert r.status_code == 409, "有本地文件时不能只删清单行"
-        r = client.delete(f"/api/models/{key}?remove_file=true", headers=auth(admin_token))
+        assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+        # 旧路由不能绕过确认；确认流程中本地文件仍在会拒绝移出
+        r = run_danger(client, auth(admin_token), "admin.model.delete", key)
+        assert r.status_code == 409
+        r = run_danger(client, auth(admin_token), "admin.model.discard", key)
+        assert r.status_code == 200, r.text
+        r = run_danger(client, auth(admin_token), "admin.model.delete", key)
         assert r.status_code == 200, r.text
         assert not path.exists()
     finally:
@@ -121,6 +128,8 @@ def test_cleanup_partials_only_removes_unfinished_files(client, admin_token):
     part.write_bytes(b"x" * 64)
     try:
         r = client.post("/api/models/cleanup-partials", headers=auth(admin_token))
+        assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+        r = run_danger(client, auth(admin_token), "models.cleanup.partials", "partials")
         assert r.status_code == 200, r.text
         assert not part.exists()
         assert not path.exists(), "清理半截不能误留/误删已下载文件"

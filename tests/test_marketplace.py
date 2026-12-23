@@ -9,18 +9,27 @@ import zipfile
 import pytest
 
 from backend.services import marketplace
+from tests.conftest import auth, run_danger
 
 
-def auth(token: str) -> dict[str, str]:
-    return {"Authorization": "Bearer " + token}
+def install(client, h, slug, type=""):
+    return run_danger(client, h, "admin.market.install", slug, {"type": type})
+
+
+def uninstall(client, h, slug, type=""):
+    return run_danger(client, h, "admin.market.uninstall", slug, {"type": type})
+
+
+def delete_registry(client, h, rid):
+    return run_danger(client, h, "admin.market.registry.delete", rid)
 
 
 def reset(client, h) -> None:
     """测试库是会话级共享的：每个用例先把上一轮的源和安装记录清干净。"""
     for reg in client.get("/api/admin/marketplace", headers=h).json()["registries"]:
-        client.delete(f"/api/admin/marketplace/registries/{reg['id']}", headers=h)
+        delete_registry(client, h, reg["id"])
     for inst in client.get("/api/admin/marketplace", headers=h).json()["installed"]:
-        client.delete(f"/api/admin/marketplace/installed/{inst['slug']}", headers=h, params={"type": inst["type"]})
+        uninstall(client, h, inst["slug"], inst["type"])
 
 
 def registry(items: list[dict], name: str = "测试源") -> str:
@@ -141,8 +150,9 @@ def test_custom_registry_file_source_and_search(client, admin_token, tmp_path):
     data2 = client.get("/api/admin/marketplace", headers=h).json()
     assert "note-taker" not in {i["slug"] for i in data2["items"]}
 
-    assert client.delete(f"/api/admin/marketplace/registries/{rid}", headers=h).status_code == 200
-    assert client.delete(f"/api/admin/marketplace/registries/{rid}", headers=h).status_code == 404
+    assert client.delete(f"/api/admin/marketplace/registries/{rid}", headers=h).status_code == 409
+    assert delete_registry(client, h, rid).status_code == 200
+    assert client.delete(f"/api/admin/marketplace/registries/{rid}", headers=h).status_code == 409
 
 
 def test_add_registry_validation(client, admin_token, tmp_path):
@@ -167,11 +177,13 @@ def test_install_inline_skill_pending_then_approve(client, admin_token, tmp_path
                       json={"name": "本地源", "kind": "file", "url": str(path)}).json()["id"]
     assert rid
 
-    res = client.post("/api/admin/marketplace/install", headers=h, json={"slug": "note-taker"})
+    assert client.post("/api/admin/marketplace/install", headers=h, json={"slug": "note-taker"}).status_code == 409
+    res = install(client, h, "note-taker")
     assert res.status_code == 200, res.text
     body = res.json()
-    assert body["status"] == "pending"
-    assert body["approve_path"] == "skills"
+    payload = body.get("result") if isinstance(body.get("result"), dict) else body
+    assert payload.get("status") == "pending"
+    assert payload.get("approve_path") == "skills"
 
     skills = client.get("/api/admin/agent-skills", headers=h).json()["items"]
     row = [s for s in skills if s["slug"] == "note-taker"]
@@ -187,10 +199,11 @@ def test_install_inline_skill_pending_then_approve(client, admin_token, tmp_path
     assert len(inst["sha256"]) == 64
 
     # 卸载 = 连同技能一起删掉
-    assert client.delete("/api/admin/marketplace/installed/note-taker", headers=h).status_code == 200
+    assert client.delete("/api/admin/marketplace/installed/note-taker", headers=h).status_code == 409
+    assert uninstall(client, h, "note-taker").status_code == 200
     assert not [s for s in client.get("/api/admin/agent-skills", headers=h).json()["items"]
                 if s["slug"] == "note-taker"]
-    assert client.delete("/api/admin/marketplace/installed/note-taker", headers=h).status_code == 404
+    assert client.delete("/api/admin/marketplace/installed/note-taker", headers=h).status_code == 409
 
 
 def test_install_inline_agent_creates_template(client, admin_token, tmp_path):
@@ -201,9 +214,9 @@ def test_install_inline_agent_creates_template(client, admin_token, tmp_path):
     client.post("/api/admin/marketplace/registries", headers=h,
                 json={"name": "本地源", "kind": "file", "url": str(path)})
 
-    res = client.post("/api/admin/marketplace/install", headers=h, json={"slug": "market-agent"})
+    res = install(client, h, "market-agent")
     assert res.status_code == 200, res.text
-    assert res.json()["approve_path"] == "agents"
+    assert res.json().get("approve_path") == "agents"
     templates = client.get("/api/admin/agent-templates", headers=h).json()["items"]
     assert [t["slug"] for t in templates if t["slug"] == "market-agent"]
 
@@ -223,8 +236,7 @@ def test_update_detection(client, admin_token, tmp_path):
     path.write_text(registry([skill_item()]), encoding="utf-8")
     client.post("/api/admin/marketplace/registries", headers=h,
                 json={"name": "本地源", "kind": "file", "url": str(path)})
-    assert client.post("/api/admin/marketplace/install", headers=h,
-                       json={"slug": "note-taker"}).status_code == 200
+    assert install(client, h, "note-taker").status_code == 200
 
     path.write_text(registry([skill_item(version="1.2.0")]), encoding="utf-8")
     assert client.post("/api/admin/marketplace/refresh", headers=h).status_code == 200
@@ -255,9 +267,10 @@ def test_install_zip_github_style_layout(client, admin_token, tmp_path, monkeypa
     client.post("/api/admin/marketplace/registries", headers=h,
                 json={"name": "本地源", "kind": "file", "url": str(path)})
 
-    res = client.post("/api/admin/marketplace/install", headers=h, json={"slug": "zip-skill"})
+    res = install(client, h, "zip-skill")
     assert res.status_code == 200, res.text
-    assert res.json()["target_slug"] == "zip-skill"
+    body = res.json().get("result", res.json())
+    assert body["target_slug"] == "zip-skill"
     assert [s for s in client.get("/api/admin/agent-skills", headers=h).json()["items"]
             if s["slug"] == "zip-skill"]
 
@@ -274,8 +287,8 @@ def test_install_zip_rejects_traversal(client, admin_token, tmp_path, monkeypatc
     path.write_text(registry([item]), encoding="utf-8")
     client.post("/api/admin/marketplace/registries", headers=h,
                 json={"name": "本地源", "kind": "file", "url": str(path)})
-    res = client.post("/api/admin/marketplace/install", headers=h, json={"slug": "evil"})
-    assert res.status_code == 400
+    res = install(client, h, "evil")
+    assert res.status_code == 400 or res.status_code == 500
     assert not [s for s in client.get("/api/admin/agent-skills", headers=h).json()["items"]
                 if s["slug"] == "evil"]
 

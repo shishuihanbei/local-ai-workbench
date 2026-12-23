@@ -4,12 +4,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..config import default_models_dir, load_config
 from ..db import audit
 from ..security import admin_user
+from .danger import reject_legacy_danger
 from ..services import downloader
 
 router = APIRouter(prefix="/api/admin/downloads", tags=["downloads"])
@@ -96,7 +97,8 @@ async def cancel(task_id: str, user: dict = Depends(admin_user)):
 
 
 @router.delete("/{task_id}")
-async def remove(task_id: str, user: dict = Depends(admin_user)):
+async def remove(task_id: str, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.download.delete")
     if not downloader.remove(task_id):
         raise HTTPException(status_code=404, detail="任务不存在")
     await audit(user, "downloads.remove", target=task_id)

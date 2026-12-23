@@ -10,7 +10,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from .danger import require_confirmed_session
+from .danger import reject_legacy_danger
 from ..errors import (
     error, AUDIO_NOT_FOUND, CONVERSATION_NOT_FOUND, FEEDBACK_TARGET_INVALID,
     MESSAGE_NOT_FOUND, MESSAGE_ROLE_INVALID, TTS_FAILED,
@@ -84,13 +84,14 @@ async def create_conversation(body: ConversationBody, user: dict = Depends(curre
     now = time.time()
     cid = await execute(
         "INSERT INTO conversations(user_id,title,model,system_prompt,created_at,updated_at) VALUES(?,?,?,?,?,?)",
-        (user["id"], (body.title or "新对话")[:120], "", body.system_prompt, now, now))
-    return {"id": cid}
+        (user["id"], (body.title or "新对话")[:120], str(body.model or "")[:120],
+         body.system_prompt, now, now))
+    return {"id": cid, "model": str(body.model or "")[:120]}
 
 
 @router.post("/chat/conversations/clear-all")
 async def clear_all_conversations(request: Request, user: dict = Depends(current_user)):
-    require_confirmed_session(request, "chat.conversations.clear_all")
+    reject_legacy_danger("chat.conversations.clear_all")
     await execute("DELETE FROM messages WHERE conversation_id IN "
                   "(SELECT id FROM conversations WHERE user_id=?)", (user["id"],))
     await execute("DELETE FROM conversations WHERE user_id=?", (user["id"],))
@@ -100,7 +101,7 @@ async def clear_all_conversations(request: Request, user: dict = Depends(current
 @router.post("/chat/conversations/batch-delete")
 async def batch_delete_conversations(body: BatchDeleteBody, request: Request, user: dict = Depends(current_user)):
     """批量删除：只删属于当前用户的会话，返回实际删除数量。"""
-    require_confirmed_session(request, "chat.conversations.batch_delete")
+    reject_legacy_danger("chat.conversations.batch_delete")
     ids = [int(x) for x in (body.ids or []) if int(x) > 0][:200]
     if not ids:
         return {"ok": True, "deleted": 0}
@@ -127,7 +128,10 @@ async def patch_conversation(cid: int, body: ConversationBody, user: dict = Depe
     if body.pinned is not None:
         await execute("UPDATE conversations SET pinned=? WHERE id=?",
                       (1 if body.pinned else 0, cid))
-    return {"ok": True, "pinned": None if body.pinned is None else bool(body.pinned)}
+    if body.model is not None:
+        await execute("UPDATE conversations SET model=? WHERE id=?", (str(body.model)[:120], cid))
+    return {"ok": True, "pinned": None if body.pinned is None else bool(body.pinned),
+            "model": None if body.model is None else str(body.model)[:120]}
 
 
 @router.delete("/chat/conversations/{cid}")
@@ -135,7 +139,7 @@ async def delete_conversation(cid: int, request: Request, user: dict = Depends(c
     row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
         raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)
-    require_confirmed_session(request, "chat.conversation.delete")
+    reject_legacy_danger("chat.conversation.delete")
     await execute("DELETE FROM conversations WHERE id=?", (cid,))
     return {"ok": True}
 
@@ -169,7 +173,7 @@ async def messages(cid: int, user: dict = Depends(current_user)):
 
 @router.post("/chat/conversations/{cid}/clear")
 async def clear_messages(cid: int, request: Request, user: dict = Depends(current_user)):
-    require_confirmed_session(request, "chat.message.truncate")
+    reject_legacy_danger("chat.messages.clear")
     row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
         raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)
@@ -181,7 +185,7 @@ async def clear_messages(cid: int, request: Request, user: dict = Depends(curren
 async def truncate_messages(cid: int, body: TruncateBody, request: Request,
                             user: dict = Depends(current_user)):
     """编辑重发：删掉这条消息以及它后面的全部内容，再由前端重新发送。"""
-    require_confirmed_session(request, "chat.message.truncate")
+    reject_legacy_danger("chat.message.truncate")
     row = await fetch_one("SELECT id FROM conversations WHERE id=? AND user_id=?", (cid, user["id"]))
     if not row:
         raise error(404, "会话不存在", CONVERSATION_NOT_FOUND)

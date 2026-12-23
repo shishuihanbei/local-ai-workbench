@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import UPLOAD_DIR
-from ..db import execute, fetch_all, fetch_one
+from ..db import execute, fetch_all, fetch_one, parse_meta
 from . import executor
 
 log = logging.getLogger(__name__)
@@ -457,6 +458,63 @@ def engine_status() -> dict[str, Any]:
     }
 
 
+def _atomic_write(path: Path, raw: bytes) -> None:
+    """先写 ``.part`` 再改名：上传途中进程被杀，目录里只会有半个 ``.part``，
+    不会出现“文件名已入库、内容写了一半”的正式附件。
+
+    T16 F09：改名之前先 ``fsync``，断电场景下不会出现“库里有一条记录、
+    磁盘上的正式文件是 0 字节 / 半截内容”。
+    """
+    part = path.with_name(path.name + ".part")
+    try:
+        with open(part, "wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(part, path)
+        if os.name != "nt":
+            # 目录项也要落盘，否则 rename 本身可能丢失（Windows 无此语义）
+            try:
+                dir_fd = os.open(str(path.parent), os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass
+    except BaseException:
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
+        # fsync 失败时不能留下“正式文件名 + 空内容”
+        try:
+            if path.exists() and path.stat().st_size != len(raw):
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def cleanup_partial_uploads(max_age: int = 3600) -> int:
+    """清理被强杀留下的上传半成品；返回删除个数。"""
+    removed = 0
+    now = time.time()
+    try:
+        entries = list(UPLOAD_DIR.glob("*.part"))
+    except OSError:
+        return 0
+    for part in entries:
+        try:
+            if now - part.stat().st_mtime < max_age:
+                continue
+            part.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 async def save(user_id: int, filename: str, mime: str, raw: bytes) -> dict[str, Any]:
     name = Path(filename or "未命名").name[:180] or "未命名"
     suffix = name.rsplit(".", 1)[-1].lower() if "." in name else "txt"
@@ -470,7 +528,7 @@ async def save(user_id: int, filename: str, mime: str, raw: bytes) -> dict[str, 
     parse_error = "" if (text or "").strip() else "未提取到正文，可检查文件是否扫描版或图片是否清晰"
     stored = f"{user_id}-{uuid.uuid4().hex}.{suffix}"
     path = UPLOAD_DIR / stored
-    path.write_bytes(raw)
+    _atomic_write(path, raw)
     row_id = await execute(
         "INSERT INTO uploads(user_id,name,stored_name,mime,size,kind,text_content,created_at,"
         "parsed_at,parse_ms,parse_error,parse_state,parse_state_at) "
@@ -511,7 +569,7 @@ async def save_queued(user_id: int, filename: str, mime: str, raw: bytes,
             return public(existing)
     stored = f"{user_id}-{uuid.uuid4().hex}.{suffix}"
     path = UPLOAD_DIR / stored
-    await asyncio.to_thread(path.write_bytes, raw)
+    await asyncio.to_thread(_atomic_write, path, raw)
     now = time.time()
     try:
         row_id = await execute(
@@ -650,14 +708,122 @@ def context_block(rows: list[dict[str, Any]], skip_images: bool = False,
     return "\n\n".join(parts)
 
 
-async def delete(user_id: int, file_id: int) -> bool:
+class AttachmentNotFound(LookupError):
+    pass
+
+
+class AttachmentInUse(RuntimeError):
+    def __init__(self, refs: list[dict[str, Any]]):
+        super().__init__("附件仍被对话引用")
+        self.refs = refs
+
+
+def upload_file_path(row: dict[str, Any]) -> Path | None:
+    """返回附件在允许目录内的安全路径；非法存储名或符号链接/越界一律拒绝。"""
+    raw = str(row.get("stored_name") or "")
+    if not raw or Path(raw).name != raw or raw in (".", ".."):
+        return None
+    base = UPLOAD_DIR.resolve()
+    path = UPLOAD_DIR / raw
+    try:
+        if path.is_symlink():
+            return None
+        parent = path.parent.resolve()
+    except OSError:
+        return None
+    if parent != base:
+        return None
+    return path
+
+
+async def message_references(user_id: int, file_id: int) -> list[dict[str, Any]]:
+    """查找用户消息中仍引用该附件的地方（只读 messages.meta，不信任客户端）。"""
+    rows = await fetch_all(
+        "SELECT m.conversation_id, c.title, m.meta FROM messages m "
+        "JOIN conversations c ON c.id=m.conversation_id "
+        "WHERE c.user_id=? AND m.meta LIKE ? ORDER BY m.id DESC",
+        (user_id, f'%"attachments"%'))
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[int, int]] = set()
+    for row in rows:
+        try:
+            meta = parse_meta(row.get("meta"))
+        except Exception:
+            continue
+        if not isinstance(meta, dict):
+            continue
+        items = meta.get("attachments")
+        if not isinstance(items, list):
+            continue
+        if any(isinstance(it, dict) and str(it.get("id")) == str(file_id) for it in items):
+            key = (int(row.get("conversation_id") or 0), 0)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"conversation_id": int(row.get("conversation_id") or 0),
+                        "title": str(row.get("title") or "未命名对话")})
+    return out
+
+
+async def _restore_record(row: dict[str, Any]) -> None:
+    cols = [k for k in row.keys() if k != "rowid"]
+    values = [row.get(k) for k in cols]
+    placeholders = ",".join("?" for _ in cols)
+    await execute(
+        f"INSERT INTO uploads ({','.join(cols)}) VALUES ({placeholders})", tuple(values))
+
+
+async def delete_owned(user_id: int, file_id: int, *, require_unreferenced: bool = True) -> dict[str, Any]:
+    """用户主动删除附件：先原子移入隔离名，再删库；任一步失败都恢复记录和文件。"""
     row = await get(user_id, file_id)
     if not row:
-        return False
-    path = UPLOAD_DIR / str(row["stored_name"])
+        raise AttachmentNotFound("附件不存在")
+    refs = await message_references(user_id, file_id)
+    if require_unreferenced and refs:
+        raise AttachmentInUse(refs)
+    path = upload_file_path(row)
+    if path is None:
+        raise OSError("附件存储路径不合法")
+    trash = UPLOAD_DIR / f".deleting-{int(file_id)}-{uuid.uuid4().hex}"
+    moved = False
+    if path.exists():
+        try:
+            path.replace(trash)
+            moved = True
+        except OSError:
+            raise
     try:
-        path.unlink(missing_ok=True)
+        await execute("DELETE FROM uploads WHERE id=? AND user_id=?", (file_id, user_id))
     except Exception:
-        pass
-    await execute("DELETE FROM uploads WHERE id=?", (file_id,))
-    return True
+        if moved:
+            try:
+                trash.replace(path)
+            except OSError as exc:
+                log.error("附件删除失败且文件回滚失败 id=%s trash=%s err=%s", file_id, trash, exc)
+        raise
+    file_removed = False
+    if moved:
+        try:
+            trash.unlink()
+            file_removed = True
+        except OSError as exc:
+            # 物理文件删不掉：把记录和文件都恢复，保持数据库与磁盘一致
+            try:
+                await _restore_record(row)
+                trash.replace(path)
+            except Exception as restore_exc:
+                log.error("附件物理删除失败且恢复失败 id=%s trash=%s err=%s restore=%s",
+                          file_id, trash, exc, restore_exc)
+                raise OSError("附件物理文件删除失败，且恢复失败，请联系管理员") from restore_exc
+            raise OSError("附件物理文件删除失败，附件记录已保留") from exc
+    return {"id": int(file_id), "name": str(row.get("name") or ""),
+            "file_removed": file_removed, "size": int(row.get("size") or 0)}
+
+
+async def delete(user_id: int, file_id: int) -> bool:
+    """兼容旧服务层签名；内部调用仍走同一套受控清理逻辑。"""
+    try:
+        await delete_owned(user_id, file_id, require_unreferenced=False)
+        return True
+    except AttachmentNotFound:
+        return False

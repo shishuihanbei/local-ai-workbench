@@ -6,6 +6,8 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from tests.conftest import run_danger
+
 
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": "Bearer " + token}
@@ -115,8 +117,12 @@ def test_cluster_node_and_pool_crud(client, admin_token):
     assert r.json()["pool"]["members"][0]["weight"] == 3
 
     r = client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = run_danger(client, headers, "cluster.pool.delete", str(pool["id"]))
     assert r.status_code == 200, r.text
     r = client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+    assert r.status_code == 409
+    r = run_danger(client, headers, "cluster.node.delete", str(node["id"]))
     assert r.status_code == 200, r.text
     r = client.get("/api/admin/cluster", headers=headers)
     assert not any(n["name"] == "测试机-A" for n in r.json()["nodes"])
@@ -184,9 +190,13 @@ def test_cluster_pool_distributes_across_replicas(client, admin_token):
             assert r.status_code == 200, r.text
         assert sorted(s[2].hits for s in servers) == [1, 1, 1]
     finally:
-        client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+        r = client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+        assert r.status_code == 409
+        assert run_danger(client, headers, "cluster.pool.delete", str(pool["id"])).status_code == 200
         for node in nodes:
-            client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+            r = client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+            assert r.status_code == 409
+            assert run_danger(client, headers, "cluster.node.delete", str(node["id"])).status_code == 200
         for server, thread, _ in servers:
             server.shutdown(); thread.join(timeout=2)
 
@@ -239,9 +249,13 @@ def test_cluster_overview_counts_available_replicas_and_resources(client, admin_
         finally:
             cluster.end(a["id"])
     finally:
-        client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+        r = client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+        assert r.status_code == 409
+        assert run_danger(client, headers, "cluster.pool.delete", str(pool["id"])).status_code == 200
         for node in (a, b, c):
-            client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+            r = client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+            assert r.status_code == 409
+            assert run_danger(client, headers, "cluster.node.delete", str(node["id"])).status_code == 200
 
 
 def test_cluster_pool_routes_to_openai_compatible_node(client, admin_token):
@@ -304,7 +318,11 @@ def test_cluster_pool_routes_to_openai_compatible_node(client, admin_token):
             await execute("DELETE FROM spans")
 
         asyncio.run(cleanup_logs())
-        client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
-        client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        r = client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+        assert r.status_code == 409
+        assert run_danger(client, headers, "cluster.pool.delete", str(pool["id"])).status_code == 200
+        r = client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        assert r.status_code == 409
+        assert run_danger(client, headers, "cluster.node.delete", str(node["id"])).status_code == 200
         server.shutdown()
         thread.join(timeout=2)

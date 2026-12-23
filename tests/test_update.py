@@ -497,3 +497,96 @@ def test_update_header_shows_new_release_after_rollback():
     assert "status.restored && !(info && (info.has_update || info.skipped))" in js, (
         "回滚后如果远端又有新版本，顶栏应继续显示“更新到”，不能被回滚文案盖住"
     )
+
+
+def test_read_port_prefers_runtime_port_file(tmp_path):
+    """T5 真实升级复现：start.ps1 -Port 9112 不回写 config.json，更新后不能漂到 9100。"""
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "config.json").write_text('{"port": 9100}', encoding="utf-8")
+    assert update_runner.read_port(tmp_path) == 9100
+    (data / "workbench.port").write_text("9112\n", encoding="utf-8")
+    assert update_runner.read_port(tmp_path) == 9112
+    (data / "workbench.port").write_text("bad", encoding="utf-8")
+    assert update_runner.read_port(tmp_path) == 9100
+
+
+def test_update_cli_port_prefers_runtime_port_file(tmp_path, monkeypatch):
+    """T6：自定义端口启动后 update.bat 的进度/健康检查/控制台地址也要跟随实际端口。"""
+    from backend.services import update_cli
+
+    monkeypatch.setattr(update_cli, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(update_cli, "load_config", lambda: {"port": 9100})
+    assert update_cli._port() == 9100
+    (tmp_path / "workbench.port").write_text("9210\n", encoding="utf-8")
+    assert update_cli._port() == 9210
+    (tmp_path / "workbench.port").write_text("bad", encoding="utf-8")
+    assert update_cli._port() == 9100
+
+
+def test_start_script_args_keep_custom_port(monkeypatch):
+    monkeypatch.setattr(update_runner.os, "name", "nt")
+    assert update_runner.start_script_args(9112) == ["-NoBrowser", "-Port", "9112"]
+    assert update_runner.start_script_env(9112) is None
+    monkeypatch.setattr(update_runner.os, "name", "posix")
+    assert update_runner.start_script_args(9112) == []
+    assert update_runner.start_script_env(9112) == {"PORT": "9112"}
+
+
+def test_run_script_passes_extra_env(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "start.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured.update(kwargs)
+        kwargs["stdout"].write(b"ok")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(update_runner.os, "name", "posix")
+    monkeypatch.setattr(update_runner.subprocess, "run", fake_run)
+    update_runner.run_script(root, "start.sh", [], tmp_path / "apply.log", env_extra={"PORT": "9112"})
+    assert captured["env"]["PORT"] == "9112"
+
+
+def test_failed_update_stops_new_service_before_restoring(tmp_path, monkeypatch):
+    """T5 真实失败回滚复现：新版本已经起来但校验失败时，必须先停新服务再恢复旧代码。
+
+    T16：这里必须让“文件真的被替换过”（stage 非空），否则 T16 F03 的未替换判定会
+    走“直接启动旧版本、不做回滚”的分支——那是另一条（更安全的）路径，由
+    tests/test_t16_journal_failure_rollback.py 覆盖。
+    """
+    root = tmp_path / "root"
+    (root / "data").mkdir(parents=True)
+    (root / "data" / "workbench.port").write_text("9112", encoding="utf-8")
+    (root / "app.py").write_text("OLD", encoding="utf-8")
+    backup = tmp_path / "backup.zip"
+    backup.write_bytes(b"PK")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    (stage / "app.py").write_text("NEW", encoding="utf-8")
+    status = tmp_path / "status.json"
+    log_path = tmp_path / "apply.log"
+    calls = []
+
+    monkeypatch.setattr(update_runner, "restore_backup", lambda *a, **k: calls.append("restore"))
+    monkeypatch.setattr(update_runner, "wait_port_closed", lambda port, seconds=25: True)
+    monkeypatch.setattr(update_runner, "wait_health", lambda port, target, seconds=90: "0.21.11.0")
+    monkeypatch.setattr(update_runner, "run_script",
+                        lambda root_, name, args, logp, env_extra=None: calls.append((name, tuple(args))))
+    monkeypatch.setattr(update_runner, "write_status", lambda *a, **k: None)
+    monkeypatch.setattr(update_runner.sys, "argv", [
+        "update_runner.py", "--root", str(root), "--stage", str(stage), "--target", "v0.21.12.0",
+        "--backup", str(backup), "--status", str(status), "--log", str(log_path),
+    ])
+    assert update_runner.main() == 1
+    stop_calls = [i for i, c in enumerate(calls) if isinstance(c, tuple) and c[0] in ("stop.ps1", "stop.sh")]
+    start_calls = [i for i, c in enumerate(calls) if isinstance(c, tuple) and c[0] in ("start.ps1", "start.sh")]
+    assert len(stop_calls) == 2 and len(start_calls) == 2
+    # 第一次 start 拉起新版本 → 版本校验失败 → 停新服务 → 恢复旧代码 → 再 start 旧版本
+    assert start_calls[0] < stop_calls[1] < calls.index("restore") < start_calls[1], calls
+    # Windows 下重启旧版本仍必须带原端口；POSIX 由 start_script_args/env 单测覆盖
+    if update_runner.os.name == "nt":
+        assert ("-Port", "9112") == calls[start_calls[-1]][1][-2:]

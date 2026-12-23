@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import os
 import re
 import signal
@@ -45,6 +46,137 @@ def _choose_port(preferred: int) -> int | None:
         if _port_bindable("127.0.0.1", port):
             return port
     return None
+
+
+# ---------------------------------------------------------------- 进程归属
+# T17 F04：llama-server 是 `Popen` 起的独立进程，父进程（uvicorn）被强杀、OOM、
+# 升级中被 kill 时它不会跟着走，会继续占着显存与端口；重启后状态里被当成
+# `external`（pid=None），“停止模型”按不动它，再加载还会在备用端口起第二份权重。
+# 处理办法（不改任何 API）：
+#   Windows：把子进程放进 KILL_ON_JOB_CLOSE 的 Job Object，父进程句柄消失时
+#            系统连带杀掉 Job 内进程；
+#   POSIX  ：子进程独立会话（start_new_session），Linux 上再设
+#            PR_SET_PDEATHSIG=SIGKILL，父进程死掉内核直接发信号。
+_JOB_HANDLES: dict[int, Any] = {}
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+_PR_SET_PDEATHSIG = 1
+
+
+class _IO_COUNTERS(ctypes.Structure):
+    _fields_ = [
+        ("ReadOperationCount", ctypes.c_ulonglong),
+        ("WriteOperationCount", ctypes.c_ulonglong),
+        ("OtherOperationCount", ctypes.c_ulonglong),
+        ("ReadTransferCount", ctypes.c_ulonglong),
+        ("WriteTransferCount", ctypes.c_ulonglong),
+        ("OtherTransferCount", ctypes.c_ulonglong),
+    ]
+
+
+class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", ctypes.c_uint32),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", ctypes.c_uint32),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", ctypes.c_uint32),
+        ("SchedulingClass", ctypes.c_uint32),
+    ]
+
+
+class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+        ("IoInfo", _IO_COUNTERS),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+def _windows_attach_kill_on_close(proc: subprocess.Popen) -> Any | None:
+    """把子进程放进“最后一个句柄关闭就杀进程”的 Job Object。
+
+    返回 Job 句柄（调用方必须持有，句柄关闭即触发清理）；失败返回 None，
+    此时行为退化为旧实现，但会在 llama.log 里留一行可诊断信息。
+    """
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+        kernel32.SetInformationJobObject.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not kernel32.SetInformationJobObject(
+                ctypes.c_void_p(job), _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                ctypes.byref(info), ctypes.sizeof(info)):
+            kernel32.CloseHandle(ctypes.c_void_p(job))
+            return None
+        handle = ctypes.c_void_p(int(getattr(proc, "_handle", 0) or 0))
+        if not handle.value or not kernel32.AssignProcessToJobObject(
+                ctypes.c_void_p(job), handle):
+            kernel32.CloseHandle(ctypes.c_void_p(job))
+            return None
+        return job
+    except Exception:
+        return None
+
+
+def _linux_pdeathsig() -> None:
+    """子进程里设置 PR_SET_PDEATHSIG：父进程一死，内核给本进程发 SIGKILL。"""
+    try:
+        import ctypes as _ct
+
+        libc = _ct.CDLL("libc.so.6", use_errno=True)
+        libc.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
+    except Exception:
+        pass
+
+
+def _spawn_llama(cmd: list[str], cwd: str, out: Any) -> subprocess.Popen:
+    """启动 llama-server，并保证父进程被强杀时它不会变成孤儿进程。"""
+    kwargs: dict[str, Any] = {
+        "cwd": cwd, "stdout": out, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL,
+    }
+    if IS_WINDOWS:
+        proc = subprocess.Popen(cmd, creationflags=CREATE_NO_WINDOW, **kwargs)
+        job = _windows_attach_kill_on_close(proc)
+        if job:
+            _JOB_HANDLES[proc.pid] = job
+        else:
+            try:
+                out.write(f"[t17] 警告：pid={proc.pid} 未能加入 Job Object，"
+                          f"父进程被强杀时该进程可能残留\n".encode())
+            except Exception:
+                pass
+        return proc
+    proc = subprocess.Popen(cmd, start_new_session=True, preexec_fn=_linux_pdeathsig, **kwargs)
+    return proc
+
+
+def _release_job(pid: int | None) -> None:
+    """关掉持有的 Job 句柄；KILL_ON_JOB_CLOSE 语义下这会顺手清掉残留子进程。"""
+    if not pid:
+        return
+    handle = _JOB_HANDLES.pop(int(pid), None)
+    if not handle:
+        return
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+    except Exception:
+        pass
 
 
 def _layer_candidates(ngl: int) -> list[int]:
@@ -253,6 +385,8 @@ class LlamaServer:
                     proc.kill()
         except Exception:
             pass
+        # T17 F04：先按进程树杀掉，再关掉 Job 句柄（句柄关闭会兜底清理残留子进程）
+        _release_job(proc.pid)
         self.proc = None
         self.model_key = ""
         self.started_at = 0.0
@@ -405,10 +539,7 @@ class LlamaServer:
         self._out.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start port={port} ngl={ngl} ===\n".encode())
         self._out.write((" ".join(cmd) + "\n").encode("utf-8", "ignore"))
         try:
-            self.proc = subprocess.Popen(
-                cmd, cwd=str(Path(exe).parent), stdout=self._out, stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
-            )
+            self.proc = _spawn_llama(cmd, str(Path(exe).parent), self._out)
         except Exception as e:
             self.error = str(e)
             return False, f"启动失败：{e}"

@@ -1,10 +1,11 @@
 """控制台自动更新接口（管理员）。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from pydantic import BaseModel
 
+from .danger import reject_legacy_danger
 from ..errors import (
     UPDATE_CHECK_FAILED, UPDATE_CONFLICT, UPDATE_NO_RELEASE, UPDATE_NO_SKIPPABLE, error,
 )
@@ -68,7 +69,8 @@ async def list_update_backups(user: dict = Depends(admin_user)):
 
 
 @router.post("/rollback")
-async def rollback_update(body: RollbackBody | None = None, user: dict = Depends(admin_user)):
+async def rollback_update(request: Request, body: RollbackBody | None = None, user: dict = Depends(admin_user)):
+    reject_legacy_danger("system.update.rollback")
     ok, msg, info = updater.start_rollback((body.backup if body else "") or "")
     if not ok:
         raise error(409, msg, UPDATE_CONFLICT)
@@ -76,7 +78,8 @@ async def rollback_update(body: RollbackBody | None = None, user: dict = Depends
 
 
 @router.post("/apply")
-async def apply_update(body: ApplyBody | None = None, user: dict = Depends(admin_user)):
+async def apply_update(request: Request, body: ApplyBody | None = None, user: dict = Depends(admin_user)):
+    reject_legacy_danger("system.update.apply")
     info = updater._LATEST
     if not info or (body and body.tag and body.tag != info.get("tag")):
         try:

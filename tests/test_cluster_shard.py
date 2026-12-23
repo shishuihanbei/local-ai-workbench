@@ -6,6 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from backend.services import cluster_preflight
+from tests.conftest import run_danger
 
 
 def auth(token: str) -> dict[str, str]:
@@ -57,7 +58,10 @@ def test_shard_matrix_lists_engine_and_nodes(client, admin_token):
         assert data["limits"]["nodes"] == 8
         assert "不会自动启动" in data["note"]
     finally:
-        client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        r = client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+        r = run_danger(client, headers, "cluster.node.delete", str(node["id"]))
+        assert r.status_code == 200, r.text
 
 
 def test_shard_preflight_rejects_bad_input(client, admin_token):
@@ -87,7 +91,10 @@ def test_shard_preflight_rejects_bad_input(client, admin_token):
         assert r.status_code == 400
         assert "1–8" in r.json()["detail"]
     finally:
-        client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        r = client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+        r = run_danger(client, headers, "cluster.node.delete", str(node["id"]))
+        assert r.status_code == 200, r.text
 
 
 def test_shard_preflight_measures_rtt_and_never_claims_start(client, admin_token):
@@ -121,7 +128,10 @@ def test_shard_preflight_measures_rtt_and_never_claims_start(client, admin_token
         assert any(p["status"] in ("bad", "warn") for p in data["pairs"])
     finally:
         for node in nodes:
-            client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+            r = client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+            assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+            r = run_danger(client, headers, "cluster.node.delete", str(node["id"]))
+            assert r.status_code == 200, r.text
         for server, thread, _ in servers:
             server.shutdown()
             thread.join(timeout=2)

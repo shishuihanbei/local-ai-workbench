@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import run_danger
+
 
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": "Bearer " + token}
@@ -77,7 +79,10 @@ def test_import_dir_pending_then_approve(client, admin_token, tmp_path):
     assert all(s["id"] != "agent_pdf-report" for s in public3)
 
     # 未批准不能直接启用
-    client.post("/api/admin/agent-skills/pdf-report/reject", headers=h, json={"note": "先不用"})
+    rej = client.post("/api/admin/agent-skills/pdf-report/reject", headers=h, json={"note": "先不用"})
+    assert rej.status_code == 409, rej.text
+    rej = run_danger(client, h, "admin.agent_skill.reject", "pdf-report", {"note": "先不用"})
+    assert rej.status_code == 200, rej.text
     blocked = client.post("/api/admin/agent-skills/pdf-report/enabled", headers=h, json={"enabled": True})
     assert blocked.status_code == 400
     assert blocked.json()["code"] == "agent_skill_status_invalid"
@@ -107,11 +112,16 @@ def test_import_zip_and_delete(client, admin_token, tmp_path):
     dup = client.post("/api/admin/agent-skills/import", headers=h, json={"path": str(zpath)})
     assert dup.status_code == 400
     assert dup.json()["code"] == "agent_skill_exists"
-    over = client.post("/api/admin/agent-skills/import", headers=h,
-                       json={"path": str(zpath), "overwrite": True})
+    legacy_over = client.post("/api/admin/agent-skills/import", headers=h,
+                              json={"path": str(zpath), "overwrite": True})
+    assert legacy_over.status_code == 409
+    over = run_danger(client, h, "admin.agent_skill.import", "import",
+                      {"path": str(zpath), "overwrite": True})
     assert over.status_code == 200, over.text
 
     deleted = client.delete("/api/admin/agent-skills/zip-skill", headers=h)
+    assert deleted.status_code == 409, deleted.text
+    deleted = run_danger(client, h, "admin.agent_skill.delete", "zip-skill")
     assert deleted.status_code == 200, deleted.text
     from backend.services import agent_skills as svc2
     assert not (svc2.skills_dir() / "zip-skill").exists()
@@ -120,7 +130,11 @@ def test_import_zip_and_delete(client, admin_token, tmp_path):
     audit = client.get("/api/admin/audit", headers=h, params={"action": "agent_skill."})
     assert audit.status_code == 200, audit.text
     actions = {row["action"] for row in audit.json()["items"]}
-    assert {"agent_skill.import", "agent_skill.approve", "agent_skill.delete"} <= actions
+    assert {"agent_skill.import", "agent_skill.approve"} <= actions
+    danger_audit = client.get("/api/admin/audit", headers=h, params={"action": "danger."})
+    assert danger_audit.status_code == 200, danger_audit.text
+    assert any("admin.agent_skill.delete" in str(r.get("detail") or "")
+               for r in danger_audit.json()["items"]), danger_audit.text
 
 
 @pytest.mark.parametrize("name", [

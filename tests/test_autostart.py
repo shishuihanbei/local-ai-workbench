@@ -55,9 +55,13 @@ def test_autostart_enable_then_disable(client, admin_token, tmp_path, monkeypatc
     again = client.get("/api/system/autostart", headers=h)
     assert again.json()["enabled"] is True
 
-    off = client.delete("/api/system/autostart", headers=h)
+    assert client.delete("/api/system/autostart", headers=h).status_code == 409
+    from tests.conftest import run_danger
+    off = run_danger(client, h, "system.autostart.disable", "autostart")
     assert off.status_code == 200, off.text
-    assert off.json()["ok"] is True and off.json()["enabled"] is False
+    # run_danger 返回 danger 执行结果包装或顶层字段，统一取 result
+    body = off.json().get("result", off.json())
+    assert body["ok"] is True and body["enabled"] is False
     assert not target.exists()
 
 

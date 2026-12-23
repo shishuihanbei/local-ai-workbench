@@ -147,9 +147,14 @@ def _cleanup(client, headers, pool: dict, nodes: list[dict]):
         await execute("DELETE FROM spans")
 
     asyncio.run(_wipe())
-    client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+    from tests.conftest import run_danger
+    r = client.delete(f"/api/admin/cluster/pools/{pool['id']}", headers=headers)
+    assert r.status_code == 409
+    assert run_danger(client, headers, "cluster.pool.delete", str(pool["id"])).status_code == 200
     for node in nodes:
-        client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        r = client.delete(f"/api/admin/cluster/nodes/{node['id']}", headers=headers)
+        assert r.status_code == 409
+        assert run_danger(client, headers, "cluster.node.delete", str(node["id"])).status_code == 200
 
 
 def test_pool_retries_when_only_role_chunk_arrived(client, admin_token):

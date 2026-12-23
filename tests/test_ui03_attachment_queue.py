@@ -77,7 +77,10 @@ def test_attachment_queue_idempotent_token_and_owner_isolation(client, admin_tok
     r = client.get(f"/api/chat/files/{first['id']}/status", headers=auth(tok_b))
     assert r.status_code == 404, r.text
     r = client.delete(f"/api/chat/files/{first['id']}", headers=auth(tok_b))
-    assert r.status_code == 404, r.text
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    pv = client.post("/api/danger/preview", headers=auth(tok_b), json={
+        "operation": "chat.file.delete", "target_id": str(first["id"]), "payload": {}})
+    assert pv.status_code == 404, pv.text
 
 
 def test_attachment_queue_failure_isolation_and_retry(client, admin_token, monkeypatch):
@@ -120,6 +123,8 @@ def test_attachment_queue_delete_pending(client, admin_token):
     tok, _ = _make_user(client, admin_token, f"ui03d{suffix}")
     row = _upload(client, tok, "待删除.txt", b"delete me", "text/plain", f"del-{suffix}")
     r = client.delete(f"/api/chat/files/{row['id']}", headers=auth(tok))
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = client.delete(f"/api/chat/files/{row['id']}/pending", headers=auth(tok))
     assert r.status_code == 200, r.text
     r = client.get(f"/api/chat/files/{row['id']}/status", headers=auth(tok))
     assert r.status_code == 404

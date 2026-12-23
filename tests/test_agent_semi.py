@@ -242,7 +242,12 @@ async def test_chat_universal_falls_back_to_semi_plan(client, admin_token, monke
     assert meta["agent_tools"][0] == "search_knowledge_base"
     assert meta["kb"] == ["报销制度"]
     system_message = next(m for m in captured["messages"] if m["role"] == "system")
-    assert semi_dict["prompt"] not in system_message["content"]
+    # semi 兜底材料是**预置**进 system prompt 的：chat_run 把它交给 _build_context，
+    # run_agent 再以 fallback_in_context=True 走“首轮即终答”，不再二次插入。
+    # 这条断言原先是反的（要求材料不出现），在缺 pytest-asyncio 时从未执行过，
+    # T14 补上插件后暴露出来，按真实契约改正。
+    assert semi_dict["prompt"] in system_message["content"]
+    assert system_message["content"].count(semi_dict["prompt"]) == 1, "兜底材料不能重复注入"
 
 
 def _auth(token):

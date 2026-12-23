@@ -3,6 +3,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api, token } from "../shared/api.js";
 import { esc, uiToast, confirmInline, $ } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 S.auditPage = 0;
 S.auditLimit = 50;
@@ -184,13 +185,25 @@ async function importAgentTemplate() {
   if (!source) { uiToast("请填模板路径，或点「填示例」后改成自己的 JSON", "bad"); return; }
   $("atImportBtn").disabled = true;
   try {
-    const item = await api("/api/admin/agent-templates/import", {
-      method: "POST",
-      body: JSON.stringify({ source, overwrite: $("atOverwrite").checked }),
-    });
+    const overwrite = $("atOverwrite").checked;
+    let item;
+    if (overwrite) {
+      const res = await confirmDanger({
+        operation: "admin.agent_template.import",
+        target_id: "overwrite",
+        payload: { source, overwrite: true },
+      });
+      if (!res.confirmed) return;
+      item = res.result || {};
+    } else {
+      item = await api("/api/admin/agent-templates/import", {
+        method: "POST",
+        body: JSON.stringify({ source, overwrite: false }),
+      });
+    }
     uiToast(`已导入模板「${item.name}」${(item.warnings || []).length ? `，${item.warnings.length} 条提醒` : ""}`);
     $("atSource").value = "";
-    await loadAgentTemplates();
+    await Promise.all([loadAgentTemplates(), loadAgentsPage()]);
   } catch (e) {
     uiToast(e.message || "模板导入失败", "bad");
   } finally {
@@ -215,10 +228,10 @@ async function approveAgentTemplate(slug) {
 }
 
 async function deleteAgentTemplate(slug) {
-  if (!(await confirmInline(`删除模板「${slug}」？它生成的智能体会一起删掉，手工建的智能体不受影响。`, "删除"))) return;
+  const res = await confirmDanger({ operation: "admin.agent_template.delete", target_id: String(slug) });
+  if (!res.confirmed) return;
+  uiToast("模板已删除");
   try {
-    await api(`/api/admin/agent-templates/${encodeURIComponent(slug)}`, { method: "DELETE" });
-    uiToast("模板已删除");
     await Promise.all([loadAgentTemplates(), loadAgentsPage()]);
   } catch (e) {
     uiToast(e.message || "删除失败", "bad");
@@ -340,8 +353,8 @@ async function saveAgent() {
 }
 
 async function deleteAgent(id) {
-  if (!(await confirmInline(`删除智能体 #${id}？已绑定的小队会同时解除。`, "删除"))) return;
-  await api(`/api/admin/agents/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.agent.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   uiToast("智能体已删除");
   await loadAgentsPage();
 }
@@ -456,8 +469,8 @@ async function toggleAnnouncement(id, enabled) {
 }
 
 async function deleteAnnouncement(id) {
-  if (!(await confirmInline("删除这条公告？删除后用户端立即消失。", "删除"))) return;
-  await api(`/api/admin/announcements/${id}`, { method: "DELETE" });
+  const res = await confirmDanger({ operation: "admin.announcement.delete", target_id: String(id) });
+  if (!res.confirmed) return;
   uiToast("公告已删除");
   await loadAnnouncementsPage();
 }
@@ -546,8 +559,8 @@ document.addEventListener("click", async (ev) => {
   if (squadOpen) { await openSquad(squadOpen.dataset.squadOpen); return; }
   const squadDel = ev.target.closest("[data-squad-del]");
   if (squadDel) {
-    if (await confirmInline("删除这个小队？成员关系和共享记录会一并删除。", "删除")) {
-      await api(`/api/admin/squads/${squadDel.dataset.squadDel}`, { method: "DELETE" });
+    const res = await confirmDanger({ operation: "admin.squad.delete", target_id: String(squadDel.dataset.squadDel) });
+    if (res.confirmed) {
       uiToast("小队已删除");
       await loadSquadsPage();
       $("squadDetail").hidden = true;
@@ -556,12 +569,22 @@ document.addEventListener("click", async (ev) => {
   }
   const memberDel = ev.target.closest("[data-squad-member-del]");
   if (memberDel) {
-    await api(`/api/admin/squads/${S.squadId}/members/${memberDel.dataset.squadMemberDel}`, { method: "DELETE" });
+    const res = await confirmDanger({
+      operation: "admin.squad.member.remove",
+      target_id: String(S.squadId),
+      payload: { user_id: Number(memberDel.dataset.squadMemberDel) },
+    });
+    if (!res.confirmed) return;
     await openSquad(S.squadId); await loadSquadsPage(); return;
   }
   const squadAgentDel = ev.target.closest("[data-squad-agent-del]");
   if (squadAgentDel) {
-    await api(`/api/admin/squads/${S.squadId}/agents/${squadAgentDel.dataset.squadAgentDel}`, { method: "DELETE" });
+    const res = await confirmDanger({
+      operation: "admin.squad.agent.remove",
+      target_id: String(S.squadId),
+      payload: { agent_id: Number(squadAgentDel.dataset.squadAgentDel) },
+    });
+    if (!res.confirmed) return;
     await openSquad(S.squadId); await loadSquadsPage(); return;
   }
   const annToggle = ev.target.closest("[data-ann-toggle]");
@@ -572,8 +595,8 @@ document.addEventListener("click", async (ev) => {
   if (ticketRow) { await openTicket(ticketRow.dataset.ticketOpen); return; }
   const shareDel = ev.target.closest("[data-share-del]");
   if (shareDel) {
-    if (await confirmInline("撤销这个分享？链接会立即失效。", "撤销")) {
-      await api(`/api/admin/shares/${shareDel.dataset.shareDel}`, { method: "DELETE" });
+    const res = await confirmDanger({ operation: "admin.share.delete", target_id: String(shareDel.dataset.shareDel) });
+    if (res.confirmed) {
       uiToast("分享已撤销");
       await loadConvSharesPage();
     }
@@ -818,7 +841,17 @@ async function startParseJob(ids, onlyEmpty) {
   $("parseProgressText").textContent = "正在创建后台解析任务…";
   $("parseBar").style.width = "0%";
   try {
-    const job = await api("/api/admin/uploads/reparse", { method: "POST", body: JSON.stringify(body) });
+    const res = await confirmDanger({
+      operation: "admin.uploads.reparse",
+      target_id: (ids && ids.length) ? ids.join(",") : (onlyEmpty ? "empty" : "batch"),
+      payload: body,
+    });
+    if (!res.confirmed) {
+      setParseBusy(false);
+      $("parseProgress").hidden = true;
+      return;
+    }
+    const job = res.result || {};
     S.parseJobId = job.id;
     await pollParseJob();
     if (S.parseJobId) {
@@ -880,7 +913,6 @@ if ($("parseRefreshBtn")) {
   $("parseEmptyBtn").addEventListener("click", async () => {
     const n = S.parseStats.empty || 0;
     if (!n) { uiToast("当前没有正文为空的附件"); return; }
-    if (!(await confirmInline(`重新解析 ${Math.min(n, 50)} 个正文为空的附件？扫描件会重新跑 OCR，可能需要几分钟。`, "开始解析"))) return;
     startParseJob([], true).catch((e) => uiToast(e.message || "解析失败", "bad"));
   });
   $("parsePreviewClose").addEventListener("click", () => { $("parsePreviewPanel").hidden = true; });

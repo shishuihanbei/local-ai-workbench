@@ -5,7 +5,7 @@ import json
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from ..errors import (
@@ -15,6 +15,7 @@ from ..config import load_config, save_config
 from ..db import audit, execute, fetch_all, fetch_one
 from ..security import admin_user
 from ..services import docgen, prompts, skills
+from .danger import reject_legacy_danger
 
 router = APIRouter(prefix="/api/admin/prompts", tags=["prompts"])
 
@@ -245,7 +246,8 @@ async def save_prompt(key: str, body: PromptBody, user: dict = Depends(admin_use
 
 
 @router.post("/{key}/reset")
-async def reset_prompt(key: str, user: dict = Depends(admin_user)):
+async def reset_prompt(key: str, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.prompt.reset")
     if key.startswith(("custom_skill.", "agent.")):
         raise error(400, "该资产没有可恢复的默认值", PROMPT_NO_DEFAULT)
     try:
@@ -268,7 +270,8 @@ async def prompt_versions(key: str, user: dict = Depends(admin_user)):
 
 
 @router.post("/{key}/restore/{version}")
-async def restore_prompt(key: str, version: int, user: dict = Depends(admin_user)):
+async def restore_prompt(key: str, version: int, request: Request, user: dict = Depends(admin_user)):
+    reject_legacy_danger("admin.prompt.restore")
     if key.startswith(("custom_skill.", "agent.")):
         raise error(400, "该资产暂不支持版本恢复", PROMPT_VERSION_UNSUPPORTED)
     try:

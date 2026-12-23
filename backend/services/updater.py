@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -127,8 +128,8 @@ def _release_info(rel: dict | None) -> dict | None:
         "body": rel.get("body") or "",
         "published_at": rel.get("published_at") or "",
         "html_url": rel.get("html_url") or "",
-        "zip_url": rel.get("zipball_url") or f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
-        "download_url": f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
+        "zip_url": rel.get("zip_url") or rel.get("zipball_url") or f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
+        "download_url": rel.get("zip_url") or rel.get("zipball_url") or f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip",
         "source": rel.get("source") or "release",
     }
 
@@ -173,6 +174,17 @@ async def _fetch_releases(force: bool = False) -> list[dict]:
     now = time.time()
     if not force and _CHECK_CACHE[1] and now - _CHECK_CACHE[0] < _CHECK_TTL:
         return list((_CHECK_CACHE[1] or {}).get("releases") or [])
+    feed_file = str(os.environ.get("WORKBENCH_UPDATE_FEED_FILE") or "").strip()
+    if feed_file:
+        # 隔离测试/离线演练注入更新源；不设置该环境变量时永远走真实 GitHub API
+        try:
+            data = json.loads(Path(feed_file).read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise UpdateError(f"更新测试源不可读：{exc}") from exc
+        if not isinstance(data, list) or not data:
+            raise UpdateError("更新测试源没有可用 Release")
+        _CHECK_CACHE = (now, {"releases": list(data)})
+        return list(data)
     merged: dict[str, dict] = {}
     errors: list[str] = []
     try:
@@ -262,6 +274,30 @@ def _write_status(**patch) -> dict:
         tmp.write_text(json.dumps(old, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, STATUS_FILE)
         return old
+
+
+def _reset_status(**fields) -> dict:
+    """开始新一轮更新/回滚前重置状态文件。
+
+    旧实现全程用字典合并写状态，于是上一轮留下的 `restored=True`、`started_at`
+    会被新一轮继承：坏包在「停服之前」就被拒时，CLI 读到旧的 restored 字段，
+    会误报「已经自动回滚到上一个版本」，而服务其实一动没动。
+    这里一次性写入干净的运行上下文，并给本轮一个 run 令牌，
+    让 CLI 只认本轮自己写下的终态。
+    """
+    UPDATES_DIR.mkdir(parents=True, exist_ok=True)
+    run = str(fields.pop("run", "") or uuid.uuid4().hex[:12])
+    now = time.time()
+    data = {"state": "idle", "message": "", "progress": 0, "error": "",
+            "restored": False, "runner_pid": 0, "run": run,
+            "started_at": now, "updated_at": now}
+    data.update(fields)
+    data["run"] = run
+    with LOCK:
+        tmp = STATUS_FILE.with_name("status.json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, STATUS_FILE)
+    return data
 
 
 def get_status() -> dict:
@@ -648,7 +684,7 @@ def _resolve_backup(name: str = "") -> Path | None:
     return p
 
 
-def start_rollback(backup_name: str = "") -> tuple[bool, str, dict]:
+def start_rollback(backup_name: str = "", run: str = "") -> tuple[bool, str, dict]:
     """一键回滚到更新前备份；保留 data/models/platforms。"""
     global _APPLYING
     runtime = runtime_support()
@@ -668,14 +704,14 @@ def start_rollback(backup_name: str = "") -> tuple[bool, str, dict]:
             return False, "已有更新/回滚正在进行，请稍候", {}
         _APPLYING = True
     info = {"backup": path.name, "version": tag}
+    _reset_status(state="restoring", progress=1, target=f"v{tag}",
+                  from_version=VERSION, to_version=tag,
+                  backup=str(path.relative_to(BASE_DIR)),
+                  message=f"准备回滚到 {tag}…", error="", restored=False, run=run)
 
     def _run() -> None:
         global _APPLYING
         try:
-            _write_status(state="restoring", progress=1, target=f"v{tag}",
-                          from_version=VERSION, to_version=tag,
-                          backup=str(path.relative_to(BASE_DIR)),
-                          message=f"准备回滚到 {tag}…", error="", restored=False)
             pid = _spawn_restore(path, f"v{tag}")
             _write_status(state="restoring", progress=5, message="回滚进程已启动，正在停止服务…",
                           runner_pid=pid)
@@ -733,7 +769,7 @@ def _do_update(tag: str) -> None:
         _APPLYING = False
 
 
-def start_update(tag: str) -> tuple[bool, str]:
+def start_update(tag: str, run: str = "") -> tuple[bool, str]:
     global _APPLYING
     runtime = runtime_support()
     if not runtime["supported"]:
@@ -747,8 +783,8 @@ def start_update(tag: str) -> tuple[bool, str]:
             return False, "更新正在进行，请稍候"
         _APPLYING = True
     _CANCEL.clear()
-    _write_status(state="downloading", progress=0, target=tag,
+    _reset_status(state="downloading", progress=0, target=tag,
                   from_version=VERSION, to_version=str(tag).lstrip("vV"),
-                  message="准备下载更新包…", error="")
+                  message="准备下载更新包…", error="", restored=False, run=run)
     threading.Thread(target=_do_update, args=(tag,), daemon=True).start()
     return True, "已开始更新，下载和安装会自动完成"

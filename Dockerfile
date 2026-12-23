@@ -29,6 +29,7 @@ RUN pip install --no-cache-dir -i "${PIP_INDEX_URL}" -r requirements.txt \
 COPY backend ./backend
 COPY frontend ./frontend
 COPY run.py ./
+COPY update_journal.py ./
 COPY docs ./docs
 
 RUN mkdir -p /data /models /platforms/llama.cpp

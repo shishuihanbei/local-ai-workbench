@@ -5,7 +5,7 @@ import asyncio
 import json
 
 from backend.services import agent, custom_tools
-from tests.conftest import auth
+from tests.conftest import auth, run_danger
 
 
 def test_migration_creates_table_with_templates(client):
@@ -76,6 +76,8 @@ def test_admin_crud_and_agent_dispatch(client, admin_token):
     r = client.patch(f"/api/admin/tools/{tid}", headers=auth(admin_token), json={"enabled": False})
     assert r.status_code == 200 and r.json()["item"]["enabled"] is False
     r = client.delete(f"/api/admin/tools/{tid}", headers=auth(admin_token))
+    assert r.status_code == 409
+    r = run_danger(client, auth(admin_token), "admin.tool.delete", tid)
     assert r.status_code == 200
     assert all(it["id"] != tid for it in client.get("/api/admin/tools", headers=auth(admin_token)).json()["items"])
 
@@ -117,10 +119,14 @@ def test_chat_truncate_removes_later_messages(client, admin_token):
     asyncio.run(execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES(?,?,?,?)",
                         (cid, "assistant", "旧回答", 2)))
     r = client.post(f"/api/chat/conversations/{cid}/truncate", headers=headers, json={"message_id": mid})
+    assert r.status_code == 409 and r.json()["code"] == "danger_confirmation_required"
+    r = run_danger(client, headers, "chat.message.truncate", f"{cid}:{mid}")
     assert r.status_code == 200, r.text
     left = client.get(f"/api/chat/conversations/{cid}/messages", headers=headers).json()["items"]
     assert [m["role"] for m in left] == []
-    client.delete(f"/api/chat/conversations/{cid}", headers=headers)
+    old = client.delete(f"/api/chat/conversations/{cid}", headers=headers)
+    assert old.status_code == 409 and old.json()["code"] == "danger_confirmation_required"
+    assert run_danger(client, headers, "chat.conversation.delete", str(cid)).status_code == 200
 
 
 def test_cache_image_saves_locally_and_serves(client, admin_token):

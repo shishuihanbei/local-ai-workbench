@@ -3,6 +3,7 @@
 /* 已迁到 ES Module：共享请求层 / DOM 工具从 shared 直接 import；其余对外符号走文件末尾的兼容桥。 */
 import { api, apiBlob } from "../shared/api.js";
 import { esc, uiToast, $ } from "../shared/dom.js";
+import { confirmDanger } from "../shared/danger.js";
 
 function clusterStatusBadge(status) {
   const m = {
@@ -500,19 +501,51 @@ async function clusterDownloadCa() {
   uiToast("CA 证书已下载，和代理脚本放同一目录");
 }
 
+function clusterCertBlob(b64) {
+  const bin = atob(String(b64 || ""));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: "application/zip" });
+}
+
 async function clusterDownloadCert(nodeId) {
-  const { blob, filename } = await apiBlob(`/api/admin/cluster/nodes/${nodeId}/certificate`, {
-    method: "POST",
-  });
-  saveBlob(blob, filename || `workbench-node-${nodeId}-cert.zip`);
+  let res;
+  try {
+    res = await confirmDanger({
+      operation: "cluster.node.certificate.issue",
+      target_id: String(nodeId),
+      toast: false,
+    });
+  } catch (e) {
+    uiToast(e.message || "签发证书失败", "bad");
+    return;
+  }
+  if (!res.confirmed) return;
+  const out = res.result || {};
+  if (!out.bundle_base64) {
+    uiToast("证书包生成失败", "bad");
+    return;
+  }
+  saveBlob(clusterCertBlob(out.bundle_base64), out.filename || `workbench-node-${nodeId}-cert.zip`);
   await loadClusterPage();
-  uiToast("证书已下载；旧证书已失效，解压覆盖后重启代理");
+  uiToast("证书已下载；旧证书已失效，解压覆盖后重启代理", "good");
 }
 
 async function clusterRevokeCert(nodeId) {
-  await api(`/api/admin/cluster/nodes/${nodeId}/certificate`, { method: "DELETE" });
+  let res;
+  try {
+    res = await confirmDanger({
+      operation: "cluster.node.certificate.revoke",
+      target_id: String(nodeId),
+      toast: false,
+    });
+  } catch (e) {
+    uiToast(e.message || "吊销证书失败", "bad");
+    return;
+  }
+  if (!res.confirmed) return;
   await loadClusterPage();
-  uiToast("证书已吊销，节点需要重新签发才能上报");
+  uiToast("证书已吊销，节点需要重新签发才能上报", "good");
 }
 
 async function clusterMakeCode() {
