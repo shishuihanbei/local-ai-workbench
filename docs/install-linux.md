@@ -63,6 +63,24 @@ sudo bash scripts/install-systemd.sh /opt/local-ai-workbench
 
 脚本会创建虚拟环境、安装依赖、写入 `/etc/systemd/system/local-ai-workbench.service` 并启动。
 
+### 4.1 沙箱加固与可写目录
+
+单元模板 `deploy/local-ai-workbench.service` 默认做了三件事：
+
+- `ProtectSystem=full`：`/usr`、`/boot`、`/etc` 只读；
+- `ReadOnlyPaths=<程序目录>`：程序目录整体只读（代码、venv、前端静态文件在运行期不可改写）；
+- `ReadWritePaths=data models llama platforms`：运行期唯一允许写的四类目录。systemd 中
+  `ReadWritePaths` 优先于 `ReadOnlyPaths`，所以这四个子目录是只读根里的例外。
+
+如果把数据目录挪到程序目录之外（例如 `WORKBENCH_DATA=/srv/wb-data`），必须同时把
+`/srv/wb-data` 加进 `ReadWritePaths`，否则写库、写日志会直接 `EROFS`。
+控制台「部署」页一键开启自启生成的单元与仓库模板保持同一套规则。
+
+> 状态说明：以上是单元模板的静态约定，由 `tests/test_t25_linux_unit_readonly.py`
+> 离线校验（占位符替换、只读根、可写例外、无私密信息）。真实主机上 `ReadOnlyPaths`
+> 是否真的返回 `EROFS`、开机自启是否真的拉起，仍需要在有 PID1 systemd 的主机上验收；
+> T25 轮次因只有容器环境（PID1 不是 systemd）这部分保持 BLOCKED。
+
 手动方式：
 
 ```bash
