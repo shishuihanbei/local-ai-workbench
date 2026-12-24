@@ -48,8 +48,12 @@ def marketplace_dir() -> Path:
 
 
 def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH))
+    # T22：新增/改/删扩展源是同步写，默认 5 秒锁超时遇到备份或大事务就抛
+    # database is locked（实测 7 秒写竞争下 400）。与 run_write_transaction_sync
+    # 的 15 秒口径对齐，超时仍然抛错，不吞异常。
+    conn = sqlite3.connect(str(DB_PATH), timeout=15)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=15000")
     return conn
 
 

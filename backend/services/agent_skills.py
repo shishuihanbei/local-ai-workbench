@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import sqlite3
@@ -25,6 +26,8 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from ..config import DATA_DIR, DB_PATH
+
+log = logging.getLogger("workbench.agent_skills")
 
 # 目录名：小写字母数字开头，允许 - 和 _，最长 64
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -446,6 +449,32 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+# 单次 15 秒等待仍不够稳：T22 全量里量到同一个库存在最长 20.7 秒的连续写锁占用
+# （备份/危险操作/其它写者叠加），一次等待跨过 15 秒就直接 500。这里在明确是锁冲突时
+# 分次重试（每次仍是 15 秒等待），总共三次；真的是长期不可用仍会抛错，不吞异常。
+LOCK_ATTEMPTS = 3
+LOCK_RETRY_SLEEP = 0.5
+
+
+def _write_with_retry(sql: str, params: tuple, *, what: str) -> int:
+    """执行一条短写，遇 ``database is locked`` 分次重试；返回受影响行数。"""
+    for attempt in range(1, LOCK_ATTEMPTS + 1):
+        try:
+            conn = _connect()
+            try:
+                cur = conn.execute(sql, params)
+                conn.commit()
+                return int(cur.rowcount or 0)
+            finally:
+                conn.close()
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() or attempt == LOCK_ATTEMPTS:
+                raise
+            log.warning("%s：写锁被占用，第 %s/%s 次重试", what, attempt, LOCK_ATTEMPTS)
+            time.sleep(LOCK_RETRY_SLEEP * attempt)
+    return 0  # pragma: no cover - 循环内必然 return 或 raise
+
+
 def _save_row(manifest: dict[str, Any], overwrite: bool) -> None:
     now = time.time()
     perms = manifest["permissions"]
@@ -554,16 +583,12 @@ def approve(slug: str, granted: Iterable[str] | None = None) -> None:
         raise KeyError(slug)
     allowed = set(item["permissions"])
     picks = [p for p in (granted or []) if p in allowed]
-    conn = _connect()
-    try:
-        conn.execute(
-            "UPDATE agent_skills SET status='approved',enabled=1,granted_json=?,"
-            "checked_at=?,updated_at=? WHERE slug=?",
-            (json.dumps(picks, ensure_ascii=False), time.time(), time.time(), slug),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    _write_with_retry(
+        "UPDATE agent_skills SET status='approved',enabled=1,granted_json=?,"
+        "checked_at=?,updated_at=? WHERE slug=?",
+        (json.dumps(picks, ensure_ascii=False), time.time(), time.time(), slug),
+        what=f"批准技能 {slug}",
+    )
     reload_cache()
 
 
@@ -584,17 +609,13 @@ def _set(slug: str, **fields: Any) -> None:
     if not fields:
         return
     sets = ",".join(f"{k}=?" for k in fields)
-    conn = _connect()
-    try:
-        cur = conn.execute(
-            f"UPDATE agent_skills SET {sets},updated_at=? WHERE slug=?",
-            (*fields.values(), time.time(), slug),
-        )
-        conn.commit()
-        if cur.rowcount == 0:
-            raise KeyError(slug)
-    finally:
-        conn.close()
+    affected = _write_with_retry(
+        f"UPDATE agent_skills SET {sets},updated_at=? WHERE slug=?",
+        (*fields.values(), time.time(), slug),
+        what=f"更新技能 {slug}",
+    )
+    if affected == 0:
+        raise KeyError(slug)
     reload_cache()
 
 

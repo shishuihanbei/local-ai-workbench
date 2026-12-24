@@ -431,7 +431,10 @@ def main() -> int:
             journal.finish(root, target=args.target, restored=False,
                            to_version=args.target.lstrip("vV"))
         shutil.rmtree(stage, ignore_errors=True)
-        zip_path.unlink(missing_ok=True)
+        # T22：--zip 是可选参数，不带时 zip_path 为 None。原实现无条件 unlink，
+        # 会在“提交点已落盘、更新其实成功”之后抛 AttributeError，进而误判升级失败并回滚。
+        if zip_path is not None:
+            zip_path.unlink(missing_ok=True)
         return 0
     except Exception as exc:
         log(log_path, f"更新失败：{exc}")
