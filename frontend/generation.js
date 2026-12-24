@@ -164,7 +164,16 @@
       return toast("有附件上传或解析失败，请重试或移除后再发送");
     }
     if (!S.user) return showAuth();
-    if (!S.models.length) return toast("当前账号没有可用模型，请联系管理员分配");
+    /* 清单为空先别判死：可能只是 /api/models 瞬时失败（后台模型正在启动、网关抖动）。
+       同步复核一次，仍然为空才拒绝，并给出与状态机一致的原因（T26 R6）。 */
+    if (!S.models.length) {
+      const recovered = typeof ensureModelsFresh === "function" ? await ensureModelsFresh(2500) : false;
+      if (!recovered) {
+        return toast(typeof modelUnavailableReason === "function"
+          ? modelUnavailableReason()
+          : "当前账号没有可用模型，请联系管理员分配");
+      }
+    }
     const replay = (opts.replay && typeof opts.replay === "object") ? opts.replay : null;
     if (replay && replay.conversationId != null
         && Number(replay.conversationId) !== Number(S.cid || 0)) {

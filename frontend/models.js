@@ -25,22 +25,143 @@
     return hw.llama_installed === true || m.loaded === true;
   }
 
-  async function loadModels() {
+  /* ------------------------------------------------------------------ 模型清单状态机
+     背景（T26-01）：/api/models 一次瞬时失败（平台探测超时、供应商刚启动、网关抖动）以前会
+     把 S.models 直接清成 []，renderModelHint 据此把 modelBlocked 置 true，发送按钮就一直
+     disabled 到下一次 30 秒轮询；若那段时间正在生成或页面隐藏，轮询被跳过，就成了“永久锁死”。
+     现在做三件事：
+       1. 失败时保留上一次成功的清单与用户选择，清空只发生在“服务端确实回了空目录”；
+       2. 显式状态机 + 次数有上限的指数退避重试（带抖动），不是无限重拉；
+       3. 每个请求带序号，旧响应返回时若已有更新的请求生效，直接丢弃，避免旧失败覆盖新成功。 */
+  const MODEL_RETRY_DELAYS = [600, 1200, 2400, 4800, 9600];
+  const MODEL_STATUS_TEXT = {
+    idle: "",
+    loading: "正在加载模型清单…",
+    refreshing: "正在刷新模型清单…",
+    ready: "",
+    empty: "暂无可用模型",
+    temporarily_unavailable: "模型清单暂时不可用",
+    retrying: "模型清单暂时不可用，正在自动重试…",
+    error: "模型清单加载失败",
+  };
+
+  function catalogState() {
+    if (!S.modelState) {
+      S.modelState = { status: "idle", attempts: 0, timer: 0, seq: 0, lastOkAt: 0, lastError: "", nextRetryInMs: 0 };
+    }
+    return S.modelState;
+  }
+
+  function modelStatus() { return catalogState().status; }
+
+  function setModelStatus(status, patch) {
+    const st = catalogState();
+    st.status = status;
+    if (patch) Object.assign(st, patch);
+    return st;
+  }
+
+  function cancelModelRetry() {
+    const st = catalogState();
+    if (st.timer) { clearTimeout(st.timer); st.timer = 0; }
+    st.nextRetryInMs = 0;
+  }
+
+  function modelRetryPending() { return !!catalogState().timer; }
+
+  /* 退避 + 抖动：多个客户端不会在同一毫秒一起回来；次数有上限，不会无限重试。 */
+  function scheduleModelRetry() {
+    const st = catalogState();
+    const attempt = st.attempts || 0;
+    if (attempt >= MODEL_RETRY_DELAYS.length) { st.timer = 0; return false; }
+    const base = MODEL_RETRY_DELAYS[attempt];
+    const delay = Math.round(base * (0.8 + Math.random() * 0.4));
+    cancelModelRetry();
+    st.attempts = attempt + 1;
+    st.nextRetryInMs = delay;
+    st.timer = setTimeout(() => {
+      st.timer = 0;
+      loadModels({ fromRetry: true }).catch(() => {});
+    }, delay);
+    return true;
+  }
+
+  /* 用户手动重试：清零计数、取消排队中的定时器，立即再拉一次。 */
+  function retryModels() {
+    cancelModelRetry();
+    const st = catalogState();
+    st.attempts = 0;
+    return loadModels({ manual: true }).catch(() => {});
+  }
+
+  /* 发送前的一次快速复核：清单为空时不要直接判死，先重取一次（有上限的等待）。 */
+  async function ensureModelsFresh(timeoutMs = 2500) {
+    if ((S.models || []).length) return true;
+    const wait = loadModels({ manual: true }).catch(() => {});
+    await Promise.race([wait, new Promise((r) => setTimeout(r, timeoutMs))]);
+    return (S.models || []).length > 0;
+  }
+
+  function modelUnavailableReason() {
+    const status = modelStatus();
+    if (status === "error") return "模型清单加载失败，请检查服务后点「重新检查」";
+    if (status === "temporarily_unavailable" || status === "retrying") {
+      return "模型清单暂时不可用，正在自动重试，请稍后再试";
+    }
+    if (status === "loading" || status === "refreshing") return "模型清单还在加载，请稍后再试";
+    return "当前账号没有可用模型，请联系管理员分配";
+  }
+
+  async function loadModels(opts) {
+    const o = opts || {};
+    const st = catalogState();
+    /* 任何主动刷新（首次加载、轮询、切 Provider、网络恢复、手动重试）都作废排队中的重试；
+       手动重试另外把退避计数清零，避免“点一次就耗尽重试次数”。 */
+    if (!o.fromRetry) cancelModelRetry();
+    if (o.manual) st.attempts = 0;
+    const seq = ++st.seq;
+    const had = (S.models || []).length;
+    if (!o.quiet) setModelStatus(had ? "refreshing" : "loading", { seq });
+    if (!had && !o.quiet) renderModelHint(null);
+
+    let payload = null;
+    let failure = null;
     try {
-      const d = await api("/api/models");
-      S.localEnabled = d.local_enabled !== false;
+      payload = await api("/api/models");
+    } catch (e) {
+      failure = e;
+    }
+    if (seq !== st.seq) return !!(S.models || []).length;   /* 过期响应：更新的请求已经生效 */
+
+    if (payload) {
+      S.localEnabled = payload.local_enabled !== false;
       const usable = (m) => m.available !== false && m.downloaded !== false
         && ["text", "code", "vision"].includes(m.category || "text");
-      S.models = (d.items || []).filter((m) => usable(m) && modelSelectable(m, d));
+      S.models = (payload.items || []).filter((m) => usable(m) && modelSelectable(m, payload));
       /* 供应商/算力池被停用后，模型还在目录里但标了 available=false：
          留住它们，才能告诉用户“你选的那个为什么用不了”，而不是让它凭空消失。 */
-      S.modelsUnavailable = (d.items || []).filter((m) => m.available === false
+      S.modelsUnavailable = (payload.items || []).filter((m) => m.available === false
         && m.downloaded !== false
         && ["text", "code", "vision"].includes(m.category || "text"));
-      S.serverModel = S.localEnabled ? ((d.server && d.server.model) || "") : "";
-    } catch {
-      S.models = [];
-      S.modelsUnavailable = [];
+      S.serverModel = S.localEnabled ? ((payload.server && payload.server.model) || "") : "";
+      if (S.models.length) {
+        setModelStatus("ready", { seq, attempts: 0, lastOkAt: Date.now(), lastError: "", nextRetryInMs: 0 });
+        cancelModelRetry();
+      } else {
+        /* 空清单也不等于“永久没有模型”：供应商/本地模型可能还在启动，再用同样的退避问几次，
+           期间保留手动重试入口，而不是把发送按钮锁到下一次轮询。 */
+        setModelStatus("empty", { seq });
+        scheduleModelRetry();
+      }
+    } else {
+      /* 失败：保留上一次成功的清单和用户选择 —— 清空正是旧版本“一次抖动就锁死发送”的根源。 */
+      const authFailed = !!(failure && (failure.status === 401 || failure.status === 403));
+      setModelStatus(had ? "temporarily_unavailable" : "error", {
+        seq,
+        lastError: (failure && (failure.message || failure.status)) || "模型清单请求失败",
+      });
+      /* 没登录/没权限时重试没有意义，别拿 401 去撞 5 次；其余瞬时故障才走退避重试。 */
+      if (!authFailed) scheduleModelRetry();
     }
     try {
       const p = await api("/api/chat/presets");
@@ -61,6 +182,7 @@
       } catch (e) { /* 忽略 */ }
     renderModelOptions();
     updateWelcome();
+    return !!(S.models || []).length;
   }
 
   /* 选择器最上面的一项：用户显式选「自动」才会按任务换模型 */
@@ -71,20 +193,40 @@
     return ((S.modelsUnavailable || []).find((m) => m.key === key)) || null;
   }
 
-  /* 只在“选中的模型被停用”时提示一句；不弹横幅、也不悄悄改选别的模型。 */
+  /* 只在“选中的模型被停用”或“清单暂时取不到”时提示一句；不弹横幅、也不悄悄改选别的模型。
+     清单为空时不再是死文案：按状态机给出“加载中 / 正在重试 / 加载失败 / 确实没有”，
+     并始终带一个手动「重新检查」入口，避免一次瞬时失败让发送按钮永久变灰。 */
   function renderModelHint(off) {
     const el = $("#modelHint");
-    const blocked = !!off || !(S.models || []).length;
+    const list = S.models || [];
+    const blocked = !!off || !list.length;
     S.modelBlocked = blocked;
     const composer = $("#composer");
     composer?.classList.toggle("model-unavailable", blocked);
     if (typeof syncSendState === "function") syncSendState();
     if (!el) return;
     if (!off) {
-      if (!(S.models || []).length) {
+      if (!list.length) {
+        const status = modelStatus();
+        let text = MODEL_STATUS_TEXT[status] || MODEL_STATUS_TEXT.empty;
+        if (status !== "loading" && status !== "refreshing" && modelRetryPending()) {
+          text += "，正在自动重试…";
+        } else if (status === "error") {
+          text += " · 发送已暂时锁定";
+        }
         el.hidden = false;
-        el.textContent = "暂无可用模型 · 请联系管理员分配模型，或启动本地模型后重试";
-        el.title = "当前账号没有可用模型，请联系管理员分配或启动本地模型。";
+        el.textContent = "";
+        const label = document.createElement("span");
+        label.textContent = text;
+        el.appendChild(label);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "model-hint-retry";
+        btn.dataset.act = "retry-models";
+        btn.textContent = (status === "loading" || status === "refreshing") ? "立即重试" : "重新检查";
+        btn.addEventListener("click", () => { retryModels(); });
+        el.appendChild(btn);
+        el.title = modelUnavailableReason();
         return;
       }
       el.hidden = true;
@@ -93,6 +235,7 @@
       return;
     }
     el.hidden = false;
+    el.textContent = "";
     const reason = off.unavailable_reason || "供应商或算力池已停用";
     el.textContent = `不可用：${reason.replace(/^.*?」/, "").trim() || reason}`;
     el.title = `${off.label || off.key}（不可用）：${reason}。到控制台启用后即可继续用这个模型。`;
@@ -508,4 +651,18 @@
     }
     note.hidden = false;
     note.innerHTML = emptyModelHint();
+  }
+
+  /* 给自动化测试与现场排障用的只读快照（不含任何用户数据）：
+     浏览器控制台里 __wbModelState() 就能看到清单状态机和剩余重试。 */
+  if (typeof window !== "undefined") {
+    window.__wbModelState = () => {
+      const st = catalogState();
+      return {
+        status: st.status, attempts: st.attempts, retrying: !!st.timer,
+        nextRetryInMs: st.nextRetryInMs || 0, seq: st.seq,
+        models: (S.models || []).length, blocked: !!S.modelBlocked,
+        lastError: st.lastError || "",
+      };
+    };
   }

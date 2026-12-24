@@ -4105,3 +4105,180 @@ def test_t4_s2_group_f2_pages_portal_data_real_browser(browser, e2e_server):
         _s2_write_evidence("t4-s2-39-group-f2", evidence, page)
     finally:
         ctx.close()
+
+
+# ---------------------------------------------------------------------------
+# T26 / R6：模型清单瞬时为空（/api/models 抖动）后的自动恢复
+# 原始故障见 D:\nasbsdp\ui03\t24-evidence：_send_ready 里 sendBtn.title = 当前模型不可用，
+# 消息根本没发出去，且要等 30 秒轮询或手动刷新才可能恢复。以下四条按故障形态分别复现。
+# ---------------------------------------------------------------------------
+
+def test_t26_transient_models_failure_auto_recovers_and_sends(browser, e2e_server):
+    """一次瞬时失败（503）后不刷新页面、不点按钮，状态机自己把清单拉回来并允许发送。"""
+    base = e2e_server["base"]
+    ctx, page, errors = _new_page(browser)
+    try:
+        sess, csrf = _api_login(base)
+        ctx.add_cookies([
+            {"name": "wb_session", "value": sess, "url": base + "/"},
+            {"name": "wb_csrf", "value": csrf or "", "url": base + "/"},
+        ])
+        calls = {"n": 0}
+
+        def handler(route):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                route.fulfill(status=503, content_type="application/json",
+                              body=json.dumps({"detail": "模型清单暂时不可用"}))
+            else:
+                route.continue_()
+
+        page.route("**/api/models", handler)
+        page.goto(base + "/", wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=25000)
+        page.wait_for_selector("#modelHint", state="visible", timeout=15000)
+        first_hint = page.inner_text("#modelHint")
+        assert "模型清单" in first_hint, f"失败后提示不对：{first_hint!r}"
+        page.fill("#messageInput", "T26 瞬时失败恢复")
+        assert page.is_disabled("#sendBtn"), "清单还没回来时不应该能发"
+
+        # 关键：不做任何人工操作，等自动重试（600ms 起、带抖动）把清单拉回来
+        deadline = time.time() + 20
+        state = {}
+        while time.time() < deadline:
+            state = page.evaluate("() => (window.__wbModelState ? window.__wbModelState() : {})")
+            if state.get("models", 0) >= 1:
+                break
+            page.wait_for_timeout(120)
+        assert state.get("models", 0) >= 1, f"自动重试没有恢复清单：{state} | {_diagnostics(page)}"
+        assert state.get("status") == "ready", state
+        assert calls["n"] >= 2, f"只请求了 {calls['n']} 次，自动重试没发生"
+        while time.time() < deadline and not page.is_enabled("#sendBtn"):
+            page.wait_for_timeout(120)
+        assert page.is_enabled("#sendBtn"), f"恢复后发送按钮仍不可点：{_diagnostics(page)}"
+        assert page.is_hidden("#modelHint"), page.inner_text("#modelHint")
+
+        page.press("#messageInput", "Enter")
+        text = _wait_text(page, "#messages", "".join(REPLY_CHUNKS), timeout=30, diag=True)
+        assert "T26 瞬时失败恢复" in text
+        real_errors = [e for e in errors if "Failed to load resource" not in e]
+        assert real_errors == [], f"恢复过程有 console 报错：{real_errors}"
+    finally:
+        ctx.close()
+
+
+def test_t26_models_outage_retry_is_bounded_and_manual_retry_recovers(browser, e2e_server):
+    """持续失败：自动重试有上限会停手（不是无限重拉），提示与手动重试入口仍在，点一下就能恢复。"""
+    base = e2e_server["base"]
+    ctx, page, errors = _new_page(browser)
+    try:
+        sess, csrf = _api_login(base)
+        ctx.add_cookies([
+            {"name": "wb_session", "value": sess, "url": base + "/"},
+            {"name": "wb_csrf", "value": csrf or "", "url": base + "/"},
+        ])
+        page.route("**/api/models", lambda route: route.fulfill(
+            status=502, content_type="application/json", body=json.dumps({"detail": "网关故障"})))
+        page.goto(base + "/", wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=25000)
+        page.wait_for_selector("#modelHint", state="visible", timeout=15000)
+        page.fill("#messageInput", "持续失败测试")
+        assert page.is_disabled("#sendBtn")
+
+        deadline = time.time() + 45
+        state = {}
+        while time.time() < deadline:
+            state = page.evaluate("() => (window.__wbModelState ? window.__wbModelState() : {})")
+            if state.get("attempts", 0) >= 5 and not state.get("retrying"):
+                break
+            page.wait_for_timeout(400)
+        assert state.get("attempts") == 5, f"自动重试次数没有停在 5 次：{state}"
+        assert state.get("retrying") is False, f"次数耗尽后仍在无限重试：{state}"
+        assert state.get("blocked") is True
+        hint = page.inner_text("#modelHint")
+        assert "加载失败" in hint, hint
+        assert page.locator("#modelHint [data-act='retry-models']").count() == 1, "缺少手动重试入口"
+
+        # 服务恢复 → 点一次「重新检查」就该回来，不需要刷新页面
+        page.unroute("**/api/models")
+        page.click("#modelHint [data-act='retry-models']")
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            state = page.evaluate("() => (window.__wbModelState ? window.__wbModelState() : {})")
+            if state.get("models", 0) >= 1:
+                break
+            page.wait_for_timeout(150)
+        assert state.get("models", 0) >= 1, f"手动重试没恢复：{state} | {_diagnostics(page)}"
+        assert page.is_hidden("#modelHint")
+        assert page.is_enabled("#sendBtn"), "手动重试恢复后发送按钮应可用"
+        real_errors = [e for e in errors if "Failed to load resource" not in e]
+        assert real_errors == [], f"持续失败→手动恢复过程有 console 报错：{real_errors}"
+    finally:
+        ctx.close()
+
+
+def test_t26_empty_catalog_is_not_permanent_and_manual_retry_recovers(browser, e2e_server, ):
+    """服务端返回空目录：必须挡住发送（真的没有模型），但保留手动重试；目录回来后点一下即恢复。"""
+    base = e2e_server["base"]
+    ctx, page, errors = _new_page(browser)
+    try:
+        sess, csrf = _api_login(base)
+        ctx.add_cookies([
+            {"name": "wb_session", "value": sess, "url": base + "/"},
+            {"name": "wb_csrf", "value": csrf or "", "url": base + "/"},
+        ])
+        page.route("**/api/models", lambda route: route.fulfill(
+            status=200, content_type="application/json",
+            body=json.dumps({"items": [], "local_enabled": True, "server": {"model": ""}})))
+        page.goto(base + "/", wait_until="domcontentloaded")
+        page.wait_for_selector("#appView", state="visible", timeout=25000)
+        _wait_text(page, "#modelHint", "暂无可用模型", timeout=15)
+        page.fill("#messageInput", "空目录测试")
+        assert page.is_disabled("#sendBtn"), "确实没有模型时必须挡住发送"
+        assert page.locator("#modelHint [data-act='retry-models']").count() == 1
+
+        page.unroute("**/api/models")
+        page.click("#modelHint [data-act='retry-models']")
+        page.wait_for_selector("#modelSelect option[value='e2e-model']", state="attached", timeout=20000)
+        page.wait_for_selector("#modelHint", state="hidden", timeout=15000)
+        deadline = time.time() + 15
+        while time.time() < deadline and not page.is_enabled("#sendBtn"):
+            page.wait_for_timeout(150)
+        assert page.is_enabled("#sendBtn"), f"空目录恢复后发送按钮没有恢复：{_diagnostics(page)}"
+        assert errors == [], f"空目录→恢复过程有 console 报错：{errors}"
+    finally:
+        ctx.close()
+
+
+def test_t26_stale_models_response_does_not_override_newer_state(browser, e2e_server):
+    """并发：慢的旧请求（回空）晚于新的成功请求返回，必须被序号丢弃，不能把清单重新清空。"""
+    ctx, page, errors = _open_app(browser, e2e_server)
+    try:
+        page.wait_for_selector("#modelSelect option[value='e2e-model']", state="attached", timeout=25000)
+        result = page.evaluate("""async () => {
+            const real = api;
+            let n = 0;
+            const full = {items: [{key: 'e2e-model', label: 'E2E', available: true, downloaded: true,
+                                   loaded: true, category: 'text', engine: 'llama.cpp', owned_by: 'platform'}],
+                          local_enabled: true, server: {model: ''}, hardware: {llama_installed: true}};
+            api = (path, opts) => {
+              if (path !== '/api/models') return real(path, opts);
+              n += 1;
+              if (n === 1) {
+                return new Promise((res) => setTimeout(() => res({items: [], local_enabled: true}), 400));
+              }
+              return Promise.resolve(full);
+            };
+            const slow = loadModels();                 // 旧请求：晚 400ms 回空
+            await new Promise((r) => setTimeout(r, 50));
+            const fast = loadModels();                 // 新请求：立刻回全
+            await Promise.all([slow, fast]);
+            api = real;
+            return {state: window.__wbModelState(), models: S.models.length, blocked: !!S.modelBlocked};
+        }""")
+        assert result["models"] == 1, f"旧响应把清单清空了：{result}"
+        assert result["state"]["status"] == "ready", result
+        assert result["blocked"] is False, result
+        assert errors == [], f"并发覆盖测试有 console 报错：{errors}"
+    finally:
+        ctx.close()

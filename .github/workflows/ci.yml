@@ -54,6 +54,10 @@ jobs:
               exit 1
             fi
           done
+      - name: Front-end state machine unit tests
+        # T26：模型清单的加载/重试/并发状态机跑在浏览器里，语法检查挡不住行为回归；
+        # 这一层用 node:vm 载入原样 models.js 做确定性断言，E2E 只兜真浏览器时序。
+        run: node tests/js/t26_model_recovery.test.mjs
 
   e2e:
     # 真浏览器点一遍：登录、发消息、开设置、控制台改品牌、看分享页。

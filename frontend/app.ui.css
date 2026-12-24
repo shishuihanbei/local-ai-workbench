@@ -1260,6 +1260,22 @@ html[data-theme="dark"] .mention-chip { background: color-mix(in srgb, var(--bra
   background: currentColor;
 }
 .model-hint[hidden] { display: none !important; }
+/* 清单取不到时的手动重试入口：文案区不再是一句死话，用户自己也能立刻再问一次 */
+.model-hint-retry {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.model-hint-retry:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.model-hint-retry:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 
 .cap-btn { height: 34px; padding: 0 10px; gap: 6px; }
 .cap-btn[aria-expanded="true"], .cap-btn.active {
