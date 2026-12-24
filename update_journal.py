@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -42,6 +43,16 @@ SWAP_DIR = "swap-old"
 
 # 这些阶段表示“事务还没收尾”，启动时必须处理（committed 只收尾，不回退）
 UNFINISHED = {"preparing", "prepared", "swapping", "swapped", "committed"}
+
+# 事务方向。升级与回滚共用同一套“预拷贝 → 逐个 rename 换位”的文件事务，
+# 但崩溃后的正确语义正好相反：
+# - 升级被打断：文件要回退到**旧版本**（restored=True）；
+# - 回滚被打断：文件要**撤销这次回滚**，保留回滚前的版本（绝不能说“已恢复/已回滚”）。
+# T23-03 的 ``restore-kill`` 复现：回滚途中被 taskkill /F /T，启动恢复把文件撤回
+# 回滚前状态（正确），但状态文案照抄升级路径，写成“已自动恢复到旧版本”，
+# 与磁盘上的真实版本相反（T24-02 修复）。
+OP_UPGRADE = "upgrade"
+OP_ROLLBACK = "rollback"
 
 
 class JournalWriteError(RuntimeError):
@@ -141,6 +152,108 @@ def _remove(path: Path) -> None:
             path.unlink()
     except Exception:
         pass
+
+
+def operation_of(journal: dict) -> str:
+    """事务方向；老日志没有该字段，按升级处理（保持历史行为）。"""
+    return OP_ROLLBACK if str((journal or {}).get("operation") or "") == OP_ROLLBACK else OP_UPGRADE
+
+
+def version_on_disk(root: str | Path) -> str:
+    """安装目录里真正落着的源码版本：``VERSION.txt`` 优先，其次 ``backend/version.py``。
+
+    状态文案里的版本号必须来自磁盘现场，不能来自事务日志里“想升级到的版本”，
+    否则回滚被打断时会写出与磁盘相反的版本号（T23 ``restore-kill``）。
+    """
+    root = Path(root)
+    try:
+        text = (root / "VERSION.txt").read_text(encoding="utf-8").strip()
+    except Exception:
+        text = ""
+    if text:
+        return text
+    try:
+        source = (root / "backend" / "version.py").read_text(encoding="utf-8")
+    except Exception:
+        return ""
+    m = re.search(r"""VERSION\s*=\s*["']([^"']+)["']""", source)
+    return m.group(1) if m else ""
+
+
+def _version_suffix(version: str) -> str:
+    return f"（{version}）" if version else ""
+
+
+def interrupted_status(root: str | Path, j: dict) -> dict:
+    """启动恢复把文件挪回一致状态后要写的状态载荷（升级/回滚语义分开）。
+
+    - 升级被打断 → 文件已回退旧版本：``restored=True``、``upgrade_state=interrupted_restored``；
+    - 回滚被打断 → 文件已撤销这次回滚、仍是回滚前的版本：``restored=False``、
+      ``rollback_state=interrupted``，文案明确“回滚没有完成”，不得出现“已恢复/已回滚”。
+    """
+    root = Path(root)
+    op = operation_of(j)
+    target = str(j.get("target") or "")
+    to_version = str(j.get("to_version") or target.lstrip("vV"))
+    from_version = str(j.get("from_version") or "")
+    on_disk = version_on_disk(root)
+    if op == OP_ROLLBACK:
+        reason = str(j.get("rollback_reason") or "manual")
+        if reason == "upgrade_failed":
+            lead = "上次更新失败后的自动回滚在替换程序文件时被中断，已自动撤销这次回滚："
+            tail = (f"程序仍是更新失败时的版本{_version_suffix(on_disk)}，"
+                    "如果该版本无法正常启动，请用更新前备份回滚或重装旧版本；"
+                    "data/ 数据未受影响。")
+        else:
+            lead = "上次回滚在替换程序文件时被中断，已自动撤销这次回滚："
+            tail = (f"程序仍为回滚前的版本{_version_suffix(on_disk)}，这次回滚没有完成。"
+                    "程序文件完整，数据未受影响，可以重新发起回滚。")
+        return {"state": "error", "restored": False, "operation": OP_ROLLBACK,
+                "rollback_state": "interrupted", "rollback_reason": reason,
+                "target": target, "to_version": to_version, "from_version": from_version,
+                "current": on_disk, "error_code": "rollback_interrupted",
+                "error": lead, "message": lead + tail}
+    return {"state": "error", "restored": True, "operation": OP_UPGRADE,
+            "upgrade_state": "interrupted_restored",
+            "target": target, "to_version": to_version, "from_version": from_version,
+            "current": on_disk, "error_code": "upgrade_interrupted",
+            "error": "上次升级在替换程序文件时被中断，已自动恢复到旧版本。",
+            "message": ("上次升级在替换文件时被中断，已自动恢复到旧版本"
+                        f"{_version_suffix(on_disk or from_version)}。"
+                        "程序文件完整，数据未受影响，可以重新发起升级。")}
+
+
+def manual_status(root: str | Path, j: dict, missing: list) -> dict:
+    """自动恢复只完成一部分（有旧文件无法挪回）时要写的状态载荷。"""
+    root = Path(root)
+    op = operation_of(j)
+    target = str(j.get("target") or "")
+    to_version = str(j.get("to_version") or target.lstrip("vV"))
+    from_version = str(j.get("from_version") or "")
+    on_disk = version_on_disk(root)
+    lost = "、".join(str(n) for n in (missing or [])) or "部分文件"
+    if op == OP_ROLLBACK:
+        message = (f"上次回滚在替换程序文件时被中断，且以下文件无法自动撤销回滚：{lost}。"
+                   "请用 data/updates/apply_update.py --restore <更新前备份> 重新回滚，"
+                   "或重新安装旧版本；程序数据（data/）未被改动。")
+        return {"state": "error", "restored": False, "needs_manual": True,
+                "operation": OP_ROLLBACK, "rollback_state": "needs_manual",
+                "rollback_reason": str(j.get("rollback_reason") or "manual"),
+                "target": target, "to_version": to_version, "from_version": from_version,
+                "current": on_disk, "error_code": "rollback_stash_missing",
+                "error": "上次回滚被中断，部分文件无法自动撤销，需要人工处理",
+                "message": message}
+    message = (
+        "上次升级被中断，且部分旧文件无法自动恢复。"
+        "请用 data/updates/apply_update.py --restore <更新前备份> 回滚，"
+        "或重新安装旧版本；程序数据（data/）未被改动。"
+    )
+    return {"state": "error", "restored": False, "needs_manual": True,
+            "operation": OP_UPGRADE, "upgrade_state": "needs_manual",
+            "target": target, "to_version": to_version, "from_version": from_version,
+            "current": on_disk, "error_code": "upgrade_stash_missing",
+            "error": "上次升级被中断，部分旧文件无法自动恢复，需要人工处理",
+            "message": message}
 
 
 def undo(root: str | Path) -> dict:
@@ -413,40 +526,30 @@ def recover_incomplete(root: str | Path) -> dict:
         if phase == "committed":
             return _finalize_committed(root, j)
 
-        log(root, f"发现未完成升级事务：phase={phase} target={j.get('target')}")
+        op = operation_of(j)
+        log(root, f"发现未完成{('回滚' if op == OP_ROLLBACK else '升级')}事务："
+                  f"phase={phase} target={j.get('target')}")
         result = undo(root)
-        target = str(j.get("target") or "")
-        from_version = str(j.get("from_version") or "")
         if result["missing"]:
-            message = (
-                "上次升级被中断，且部分旧文件无法自动恢复。"
-                "请用 data/updates/apply_update.py --restore <更新前备份> 回滚，"
-                "或重新安装旧版本；程序数据（data/）未被改动。"
-            )
             try:
                 write(root, phase="needs_manual", error="stash_missing",
                       missing=result["missing"])
             except JournalWriteError:
                 log(root, "标记 needs_manual 时日志写入失败")
-            _write_status(root, state="error", message=message, error="stash_missing",
-                          restored=False, needs_manual=True, target=target,
-                          from_version=from_version)
+            _write_status(root, **manual_status(root, j, result["missing"]))
             log(root, "自动恢复不完整，已标记 needs_manual")
-            return {"action": "needs_manual", **result}
+            return {"action": "needs_manual", "operation": op, **result}
 
         try:
             write(root, phase="recovered", current="", error="interrupted",
                   recovered_at=time.time())
         except JournalWriteError:
             log(root, "恢复完成但日志写入失败，文件已回退")
-        _write_status(
-            root, state="error", restored=True, target=target, from_version=from_version,
-            message=("上次升级在替换文件时被中断，已自动恢复到旧版本"
-                     f"{('（' + from_version + '）') if from_version else ''}。"
-                     "程序文件完整，数据未受影响，可以重新发起升级。"),
-            error="upgrade_interrupted")
-        log(root, f"自动恢复完成：{result['restored']}")
-        return {"action": "recovered", **result}
+        _write_status(root, **interrupted_status(root, j))
+        log(root, f"自动恢复完成（{op}）：{result['restored']}")
+        # 回滚被打断时文件被“撤销回滚”，用独立 action 名，避免调用方按升级语义解读
+        action = "rollback_undone" if op == OP_ROLLBACK else "recovered"
+        return {"action": action, "operation": op, **result}
     except Exception as exc:  # 启动路径绝不能因为恢复逻辑起不来
         log(root, f"恢复未完成升级失败：{exc}")
         return {"action": "error", "error": str(exc)}
@@ -460,15 +563,29 @@ def _reconcile_done_status(root: Path, j: dict) -> dict:
         status = {}
     if isinstance(status, dict) and str(status.get("state") or "") == "done":
         return {"action": "none"}
+    op = operation_of(j)
     target = str(j.get("target") or "")
     to_version = str(j.get("to_version") or target.lstrip("vV"))
-    _write_status(root, state="done", progress=100, restored=False, target=target,
-                  to_version=to_version, current=to_version, error="",
-                  completed_by_recovery=True,
+    if op == OP_ROLLBACK:
+        # 回滚成功：磁盘上是备份版本，restored=True，界面显示“已回滚到 …”
+        _write_status(root, state="done", progress=100, restored=True,
+                      operation=OP_ROLLBACK, rollback_state="succeeded",
+                      rollback_reason=str(j.get("rollback_reason") or "manual"),
+                      target=target, to_version=to_version,
+                      current=version_on_disk(root) or to_version, error="",
+                      error_code="", completed_by_recovery=True,
+                      message=(f"回滚到 {target or to_version} 已完成"
+                               "（此前状态文件未更新，启动时已补齐）。"))
+        log(root, "回滚事务已完成，启动时补齐了 status=done(restored)")
+        return {"action": "status_reconciled", "operation": op, "restored": True,
+                "target": target}
+    _write_status(root, state="done", progress=100, restored=False, operation=OP_UPGRADE,
+                  target=target, to_version=to_version, current=to_version, error="",
+                  error_code="", completed_by_recovery=True,
                   message=(f"升级到 {target or to_version} 已完成"
                            "（此前状态文件未更新，启动时已补齐）。"))
     log(root, "事务已完成，启动时补齐了 status=done")
-    return {"action": "status_reconciled", "target": target}
+    return {"action": "status_reconciled", "operation": op, "target": target}
 
 
 def _reconcile_recovered_status(root: Path, j: dict) -> dict:
@@ -477,6 +594,7 @@ def _reconcile_recovered_status(root: Path, j: dict) -> dict:
     T16 F03：日志写失败时 :func:`undo` 仍把文件挪回旧版本，随后
     ``write(phase="recovered")`` 成功、``_write_status`` 却失败的情况会出现
     “日志说已恢复、界面还停在正在替换”。启动钩子补齐这条状态即可。
+    T24-02：补齐时同样按事务方向写文案，回滚被打断不得写成“已恢复到旧版本”。
     """
     try:
         status = json.loads(status_path(root).read_text(encoding="utf-8"))
@@ -485,24 +603,24 @@ def _reconcile_recovered_status(root: Path, j: dict) -> dict:
     state = str(status.get("state") or "") if isinstance(status, dict) else ""
     if state in ("error", "done"):
         return {"action": "none"}
-    target = str(j.get("target") or "")
-    from_version = str(j.get("from_version") or "")
-    _write_status(
-        root, state="error", restored=True, target=target, from_version=from_version,
-        error="upgrade_interrupted",
-        message=("上次升级在替换文件时被中断，已自动恢复到旧版本"
-                 f"{('（' + from_version + '）') if from_version else ''}。"
-                 "程序文件完整，数据未受影响，可以重新发起升级。"))
-    log(root, "回退已完成、状态文件缺失，启动时补齐 status=error(restored)")
-    return {"action": "status_reconciled", "restored": True, "target": target}
+    payload = interrupted_status(root, j)
+    op = operation_of(j)
+    _write_status(root, **payload)
+    log(root, f"文件已回到一致状态、状态文件缺失，启动时补齐 status=error"
+              f"（{op}, rollback_state={payload.get('rollback_state', '')}）")
+    return {"action": "status_reconciled", "operation": op,
+            "restored": payload.get("restored"), "target": str(j.get("target") or "")}
 
 
 def _finalize_committed(root: Path, j: dict) -> dict:
-    """phase=committed 的收尾：保留新版本、清掉 swap-old/prepare、把状态补成 done。
+    """phase=committed 的收尾：保留已完成的方向、清掉 swap-old/prepare、把状态补成 done。
 
-    走到这里说明升级在“健康检查已通过、收尾没做完”之间被强杀。旧实现会把它当
+    走到这里说明事务在“健康检查已通过、收尾没做完”之间被强杀。旧实现会把它当
     未完成事务回退，导致成功升级被撤销（T13 F-01）；现在只收尾、不回退。
+    T24-02：回滚也有提交点（``rollback_main`` 在健康检查通过后写 committed），
+    这里按事务方向补写状态：升级 → restored=False；回滚 → restored=True。
     """
+    op = operation_of(j)
     target = str(j.get("target") or "")
     to_version = str(j.get("to_version") or target.lstrip("vV"))
     updated = updates_dir(root)
@@ -520,16 +638,30 @@ def _finalize_committed(root: Path, j: dict) -> dict:
     except Exception:
         status = {}
     already_done = str(status.get("state") or "") == "done"
+    on_disk = version_on_disk(root) or to_version
+    if op == OP_ROLLBACK:
+        if not already_done:
+            _write_status(
+                root, state="done", progress=100, restored=True,
+                operation=OP_ROLLBACK, rollback_state="succeeded",
+                rollback_reason=str(j.get("rollback_reason") or "manual"),
+                target=target, to_version=to_version, current=on_disk, error="",
+                error_code="", completed_by_recovery=True,
+                message=(f"回滚到 {target or to_version} 已完成（收尾阶段被中断，"
+                         "启动时已确认回滚结果并自动收尾，未撤销回滚）。"))
+        log(root, f"已收尾未完成回滚事务：保留回滚结果 {on_disk}，未撤销")
+        return {"action": "completed", "operation": op, "restored": True, "target": target,
+                "to_version": to_version, "status_already_done": already_done}
     if not already_done:
         _write_status(
-            root, state="done", progress=100, restored=False, target=target,
-            to_version=to_version, current=to_version, error="",
-            completed_by_recovery=True,
+            root, state="done", progress=100, restored=False, operation=OP_UPGRADE,
+            target=target, to_version=to_version, current=on_disk, error="",
+            error_code="", completed_by_recovery=True,
             message=(f"升级到 {target or to_version} 已完成（收尾阶段被中断，"
                      "启动时已确认新版本并自动收尾，未回退旧版本）。"))
     log(root, f"已收尾未完成事务：保留新版本 {target or to_version}，未回退")
-    return {"action": "completed", "target": target, "to_version": to_version,
-            "status_already_done": already_done}
+    return {"action": "completed", "operation": op, "target": target,
+            "to_version": to_version, "status_already_done": already_done}
 
 
 def cleanup_stale(root: str | Path, max_age: float = 6 * 3600) -> None:

@@ -195,7 +195,10 @@ function renderStatus(status) {
       }
     }
   } else if (status.state === "error") {
-    setBadge("更新失败", "bad");
+    // T24-02：回滚相关失败要按回滚语义显示，不能一律写成“更新失败/回滚到旧版本”。
+    if (status.rollback_state === "interrupted") setBadge("回滚未完成", "warn");
+    else if (status.rollback_state === "failed" || status.rollback_state === "needs_manual") setBadge("回滚失败", "bad");
+    else setBadge("更新失败", "bad");
   } else if (status.state === "cancelled") {
     setBadge("已取消", "warn");
   } else if (busy) {

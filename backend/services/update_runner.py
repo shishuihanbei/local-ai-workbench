@@ -238,7 +238,9 @@ def copy_tree(src: Path, root: Path, status: Path, progress_start: int, progress
 def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start: int,
                              progress_end: int, log_path: Path, *, target: str = "",
                              backup: Path | None = None,
-                             from_version: str = "") -> list[str]:
+                             from_version: str = "",
+                             operation: str = "upgrade",
+                             rollback_reason: str = "") -> list[str]:
     """事务化替换程序文件：先完整预拷贝，再逐个 rename 换位。
 
     与旧的“删一个、拷一个”相比，被杀时不会出现“旧文件已删、新文件只写了一半”：
@@ -246,6 +248,10 @@ def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start
     - 交换阶段每一步都是 rename（原子），旧版本先进 swap-old，失败/被杀可原样挪回。
     事务日志写在 data/updates/update-transaction.json，由启动时的
     update_journal.recover_incomplete 负责收尾。
+
+    T24-02：``operation`` 记录这次文件事务是升级还是回滚。两者共用同一套替换机制，
+    但被强杀后的正确语义相反（升级回退旧版本 / 回滚撤销回滚），
+    启动恢复必须靠这个字段说对话。
     """
     journal = journal_module(root)
     if journal is None:
@@ -268,6 +274,8 @@ def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start
                       to_version=target.lstrip("vV"),
                       backup=str(backup or ""), prepare_dir=str(prepare),
                       items=names, swapped=[], current="", started_at=time.time(),
+                      operation=str(operation or "upgrade"),
+                      rollback_reason=(str(rollback_reason or "") if operation == "rollback" else ""),
                       **journal.owner_identity(),
                       created=[n for n in names if not (root / n).exists()])
 
@@ -316,7 +324,8 @@ def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start
 
 
 def restore_backup(backup: Path, root: Path, status: Path, log_path: Path,
-                   *, target: str = "", from_version: str = "") -> None:
+                   *, target: str = "", from_version: str = "",
+                   operation: str = "rollback", rollback_reason: str = "manual") -> None:
     if not backup.exists():
         raise RuntimeError("没有找到更新前备份，无法自动回滚")
     restore_root = root / "data" / "updates" / f"restore-{int(time.time())}"
@@ -327,7 +336,8 @@ def restore_backup(backup: Path, root: Path, status: Path, log_path: Path,
         z.extractall(restore_root)
     # 回滚同样走事务替换：回滚途中被杀也能靠启动恢复把文件挪回一致状态
     apply_tree_transactional(restore_root, root, status, 5, 55, log_path,
-                             target=target, backup=backup, from_version=from_version)
+                             target=target, backup=backup, from_version=from_version,
+                             operation=operation, rollback_reason=rollback_reason)
     shutil.rmtree(restore_root, ignore_errors=True)
     log(log_path, "已从备份恢复旧代码")
 
@@ -335,7 +345,9 @@ def restore_backup(backup: Path, root: Path, status: Path, log_path: Path,
 def rollback_main(root: Path, backup: Path, target: str, status: Path, log_path: Path, port: int) -> int:
     """用更新前备份回滚代码，保留 data / models / platforms。"""
     extra = {"target": target, "to_version": target.lstrip("vV"), "log": str(log_path),
-             "backup": str(backup), "restored": False}
+             "backup": str(backup), "restored": False, "operation": "rollback",
+             "rollback_state": "running", "rollback_reason": "manual",
+             "error_code": ""}
     log(log_path, f"回滚开始：{target} ← {backup}")
     write_status(status, "restoring", "正在停止服务，准备回滚…", 5, extra)
     try:
@@ -346,25 +358,54 @@ def rollback_main(root: Path, backup: Path, target: str, status: Path, log_path:
         if not wait_port_closed(port):
             raise RuntimeError(f"端口 {port} 仍在监听，旧服务没有完全停止")
         write_status(status, "restoring", "正在从备份恢复程序文件…", 20, extra)
-        restore_backup(backup, root, status, log_path, target=target)
+        restore_backup(backup, root, status, log_path, target=target,
+                       operation="rollback", rollback_reason="manual")
         write_status(status, "restarting", "代码已恢复，正在启动备份版本…", 96, extra)
         run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
                    start_script_args(port), log_path, env_extra=start_script_env(port))
         version = wait_health(port, "")
-        write_status(status, "done", f"已回滚到 {target}（服务版本 {version or '启动待确认'}），页面即将刷新",
-                     100, {**extra, "error": "", "restored": True, "current": version})
-        log(log_path, f"回滚完成：{version}")
+        if version and target and version.lstrip("vV") != target.lstrip("vV"):
+            raise RuntimeError(f"回滚后服务没有按要求启动，健康检查版本：{version}")
+        # T24-02：回滚也必须先落“提交点”，再写成功状态。
+        # 否则在“回滚已成功、journal.finish 还没写”之间被强杀时，下次启动会把
+        # 已经完成的回滚当成未完成事务撤销掉（文件回到回滚前），而状态却说已回滚。
+        # 提交点落盘后，启动恢复只会收尾、保留回滚结果。
         journal = journal_module(root)
         if journal:
-            journal.finish(root, target=target, restored=True)
+            journal.commit(root, target=target, to_version=target.lstrip("vV"),
+                           version=str(version or ""), operation="rollback",
+                           rollback_state="succeeded")
+        write_status(status, "done", f"已回滚到 {target}（服务版本 {version or '启动待确认'}），页面即将刷新",
+                     100, {**extra, "error": "", "error_code": "", "restored": True,
+                           "rollback_state": "succeeded", "current": version})
+        log(log_path, f"回滚完成：{version}")
+        if journal:
+            journal.finish(root, target=target, restored=True,
+                           operation="rollback", rollback_state="succeeded")
         return 0
     except Exception as exc:
         log(log_path, f"回滚失败：{exc}")
         journal = journal_module(root)
+        undone = {"restored": [], "removed": [], "missing": []}
         if journal:
             undone = journal.undo(root)
             log(log_path, f"回滚途中失败，已把文件挪回替换前状态：{undone}")
-        write_status(status, "error", f"回滚失败：{exc}", 0, {**extra, "error": str(exc)})
+        on_disk = ""
+        if journal:
+            try:
+                on_disk = journal.version_on_disk(root)
+            except Exception:
+                on_disk = ""
+        if undone.get("missing"):
+            note = ("部分文件无法自动撤销回滚，请用 data/updates/apply_update.py --restore "
+                    "<更新前备份> 重新回滚或重装旧版本；data/ 数据未被改动。")
+        else:
+            note = (f"已撤销这次回滚，程序仍为回滚前的版本"
+                    f"{('（' + on_disk + '）') if on_disk else ''}。")
+        write_status(status, "error", f"回滚失败：{exc}。{note}", 0,
+                     {**extra, "error": str(exc), "error_code": "rollback_failed",
+                      "restored": False, "rollback_state": "failed",
+                      "current": on_disk})
         try:
             run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
                        start_script_args(port), log_path, env_extra=start_script_env(port))
@@ -514,7 +555,8 @@ def main() -> int:
                 run_script(root, "stop.ps1" if os.name == "nt" else "stop.sh", stop_args, log_path)
                 if not wait_port_closed(port):
                     raise RuntimeError(f"端口 {port} 仍在监听，新服务没有完全停止")
-                restore_backup(backup, root, status, log_path, target=args.target)
+                restore_backup(backup, root, status, log_path, target=args.target,
+                               operation="rollback", rollback_reason="upgrade_failed")
                 run_script(root, "start.ps1" if os.name == "nt" else "start.sh",
                            start_script_args(port), log_path, env_extra=start_script_env(port))
                 old = wait_health(port, "")
