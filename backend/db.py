@@ -872,7 +872,12 @@ async def _shared_connection() -> aiosqlite.Connection:
         _shared.row_factory = aiosqlite.Row
         await _shared.execute("PRAGMA journal_mode=WAL")
         await _shared.execute("PRAGMA synchronous=NORMAL")
-        await _shared.execute("PRAGMA busy_timeout=5000")
+        # T23-01/T23-02：探针与并发回归证明 500 来自共享连接这条路径——
+        # 审批/市场等接口在业务写之后还要 ``audit()``，一次 ``execute`` 只等 5 秒；
+        # 写锁被多笔短事务首尾相接占住时 5 秒必然到期，接口直接 500。
+        # 这里和其它写路径（run_write_transaction_sync / backup / agent_skills /
+        # agent_templates / marketplace）统一成 15 秒，不是新加更长超时。
+        await _shared.execute("PRAGMA busy_timeout=15000")
         await _shared.execute("PRAGMA foreign_keys=ON")
     return _shared
 

@@ -416,23 +416,46 @@ def cancel_update() -> tuple[bool, str]:
 
 
 def _backup_code() -> Path:
-    """把即将被覆盖的程序代码压成一个 zip，失败时能回滚。"""
+    """把即将被覆盖的程序代码压成一个 zip，失败时能回滚。
+
+    T23-03 强杀复验（``t23_kill_harness.py backup-kill``）证明旧实现直接写最终文件名：
+    备份到一半被 ``taskkill /F /T`` 杀掉，``data/updates/backups`` 里就会留下一个
+    截断的 ``workbench-<ver>-<stamp>.zip``，``list_backups()`` 按文件名把它当成可回滚的
+    备份列出来，而它其实打不开——「升级失败能回滚」这条最后的安全网因此失效。
+    现在先写 ``.zip.part``，写完全部条目再 ``os.replace`` 原子改名；异常或被杀时
+    最终文件名不会出现（被杀时 .part 由下一次备份清理）。
+    """
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    # 上一次中断留下的 .part 永远不是有效备份，先清掉再开始
+    for stale in BACKUP_DIR.glob("workbench-*.zip.part"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
     stamp = time.strftime("%Y%m%d-%H%M%S")
     path = BACKUP_DIR / f"workbench-{VERSION}-{stamp}.zip"
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        for entry in sorted(BASE_DIR.iterdir(), key=lambda p: p.name):
-            if entry.name in PROTECTED or entry.name.endswith(PROTECTED_SUFFIX):
-                continue
-            if not (entry.is_dir() or entry.is_file()):
-                continue
-            if entry.is_dir():
-                for sub in entry.rglob("*"):
-                    if sub.is_dir() or sub.name.startswith("."):
-                        continue
-                    z.write(sub, sub.relative_to(BASE_DIR).as_posix())
-            else:
-                z.write(entry, entry.name)
+    partial = path.with_name(path.name + ".part")
+    try:
+        with zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            for entry in sorted(BASE_DIR.iterdir(), key=lambda p: p.name):
+                if entry.name in PROTECTED or entry.name.endswith(PROTECTED_SUFFIX):
+                    continue
+                if not (entry.is_dir() or entry.is_file()):
+                    continue
+                if entry.is_dir():
+                    for sub in entry.rglob("*"):
+                        if sub.is_dir() or sub.name.startswith("."):
+                            continue
+                        z.write(sub, sub.relative_to(BASE_DIR).as_posix())
+                else:
+                    z.write(entry, entry.name)
+        os.replace(partial, path)
+    except BaseException:
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return path
 
 

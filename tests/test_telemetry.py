@@ -103,10 +103,15 @@ def test_interval_adapts_to_activity():
 def test_rollup_persists_and_reloads(tmp_path, monkeypatch):
     db = tmp_path / "wb.db"
     monkeypatch.setattr(T, "_db_path", lambda: str(db))
+    monkeypatch.setattr(T, "_rollup_ready", False)
+    monkeypatch.setattr(T, "_prune_at", 0.0)
     base = int(time.time()) // 60 * 60
     T._push(_sample(base + 1))
     T._push(_sample(base + 2))
     T._push(_sample(base + 70))      # 跨过 1 分钟桶，触发落库
+    # T23-01：落库从事件循环线程搬到工作线程，_push 只入队（见
+    # test_t23_telemetry_loop_offload.py），这里显式跑一次真正的写盘。
+    T._persist_pending()
     conn = sqlite3.connect(db)
     rows = conn.execute("SELECT level,payload FROM telemetry_rollup").fetchall()
     conn.close()

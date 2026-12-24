@@ -71,12 +71,33 @@ def log(root: str | Path, message: str) -> None:
         pass
 
 
-def read(root: str | Path) -> dict:
+def _load_json(path: Path) -> dict | None:
     try:
-        data = json.loads(journal_path(root).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        data = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
-        return {}
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def read(root: str | Path) -> dict:
+    """读事务日志；正式文件缺失时回退到 ``.tmp`` 快照。
+
+    T23-03 强杀复验复现（``t23_kill_harness.py swap-kill``，5 次里 2 次命中）：
+    Windows 上 ``os.replace`` 的目标在切换瞬间会短暂不存在，若进程恰好在这个
+    空窗里被 ``taskkill /F /T`` 杀掉，正式日志会消失、只剩最后一次完整落盘的
+    ``update-transaction.json.tmp``。旧实现只读正式文件，于是 ``recover_incomplete``
+    判定“没有事务”，留下半新半旧的文件和 ``prepare-*`` 残留。
+    ``.tmp`` 是 fsync 过的完整快照（写它在 replace 之前），用它恢复是安全的上界。
+    """
+    path = journal_path(root)
+    data = _load_json(path)
+    if data is not None:
+        return data
+    fallback = _load_json(path.with_name(JOURNAL_NAME + ".tmp"))
+    if fallback:
+        log(root, "正式事务日志缺失，改用 .tmp 快照恢复事务现场")
+        return fallback
+    return {}
 
 
 def write(root: str | Path, **fields) -> dict:
@@ -107,6 +128,7 @@ def write(root: str | Path, **fields) -> dict:
 def clear(root: str | Path) -> None:
     try:
         journal_path(root).unlink(missing_ok=True)
+        journal_path(root).with_name(JOURNAL_NAME + ".tmp").unlink(missing_ok=True)
     except Exception:
         pass
 

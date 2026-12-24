@@ -75,25 +75,45 @@ INSERT_SQL = (
 
 
 async def _flush_batch(batch: list[dict]) -> None:
+    """把一批事件写进 requests / spans。
+
+    T23-01 事务配对探针（``trace-full-r2-fixed.jsonl``）记录到一笔
+    ``requests`` 写入事务持锁 **54392.6ms**、8 条语句、期间没有第二个写者：
+    旧实现把整批（最多 200 条事件）放在同一个写事务里，第一条 INSERT 就拿到了
+    写锁，直到批次末尾才 ``commit``；只要中间有任何等待（事件循环被占、队列里
+    还有 span 要写），写锁就一直不释放，别的写者只能干等，等过 5/15 秒就是 500。
+    现在改成「每个事件一个短事务」：写完该请求和它的 span 立刻提交，持锁范围
+    从「整批」缩到「单条事件」。单条失败只跳过该条并记录，不拖累同批其它数据。
+    """
     db = await connect()
+    written = 0
     try:
         for e in batch:
-            cur = await db.execute(INSERT_SQL, _request_row(e))
-            rid = cur.lastrowid
-            tx = e.get("request", {}).get("trace_id", "")
-            spans = e.get("spans") or []
-            for s in spans:
-                await db.execute(
-                    "INSERT INTO spans(request_id,trace_id,kind,name,start_ms,dur_ms,attrs_json,created_at) "
-                    "VALUES(?,?,?,?,?,?,?,?)",
-                    (rid, tx, s.get("kind", "llm"), s.get("name", ""),
-                     int(s.get("start_ms") or 0), int(s.get("dur_ms") or 0),
-                     json.dumps(s.get("attrs") or {}, ensure_ascii=False), time.time()))
-        await db.commit()
-    except Exception:
-        log.exception("批量写入失败，丢弃 %s 条", len(batch))
+            try:
+                cur = await db.execute(INSERT_SQL, _request_row(e))
+                rid = cur.lastrowid
+                tx = e.get("request", {}).get("trace_id", "")
+                spans = e.get("spans") or []
+                for s in spans:
+                    await db.execute(
+                        "INSERT INTO spans(request_id,trace_id,kind,name,start_ms,dur_ms,attrs_json,created_at) "
+                        "VALUES(?,?,?,?,?,?,?,?)",
+                        (rid, tx, s.get("kind", "llm"), s.get("name", ""),
+                         int(s.get("start_ms") or 0), int(s.get("dur_ms") or 0),
+                         json.dumps(s.get("attrs") or {}, ensure_ascii=False), time.time()))
+                await db.commit()
+                written += 1
+            except Exception:
+                try:
+                    await db.rollback()
+                except Exception:  # noqa: BLE001 - 回滚失败不覆盖原始错误
+                    pass
+                log.exception("单条日志写入失败，已跳过（trace=%s）",
+                              e.get("request", {}).get("trace_id", ""))
     finally:
         await db.close()
+    if written != len(batch):
+        log.warning("批量写入部分失败：成功 %s/%s 条", written, len(batch))
 
 
 async def worker() -> None:
