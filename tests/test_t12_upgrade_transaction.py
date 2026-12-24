@@ -155,6 +155,29 @@ def test_successful_upgrade_replaces_everything_and_cleans_up(tmp_path: Path):
     assert status["current"] == "9.9.9"
 
 
+def test_upgrade_succeeds_without_optional_zip_argument(tmp_path: Path):
+    """T22：--zip 是可选参数。不带它时更新器必须照常成功。
+
+    原实现在提交点已经落盘之后还无条件 zip_path.unlink()，没有 --zip 就抛
+    AttributeError，把一次已经成功的升级误判成失败并触发回滚。
+    """
+    root, stage = _build(tmp_path)
+    ok = _child("success_nozip", root, stage)
+    assert ok.returncode == 0, ok.stderr
+    assert _tail_json(ok)["rc"] == 0, ok.stdout
+
+    for name, body in NEW_FILES.items():
+        assert _read(root, name) == body, name
+    assert _read(root, "data/marker.txt") == "KEEP"
+    status = json.loads((root / "data" / "updates" / "status.json")
+                        .read_text(encoding="utf-8"))
+    assert status["state"] == "done", status
+    assert status.get("restored") is not True, "已经提交成功的升级不能被标成已回滚"
+    journal = json.loads((root / "data" / "updates" / "update-transaction.json")
+                         .read_text(encoding="utf-8"))
+    assert journal["phase"] == "done", journal
+
+
 def test_missing_stash_marks_needs_manual_instead_of_claiming_success(tmp_path: Path):
     """swap-old 里的旧文件丢了：必须标记需要人工处理，而不是假装恢复成功。"""
     root, stage = _build(tmp_path)

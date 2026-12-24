@@ -90,9 +90,11 @@ def _run(mode: str, root: Path, stage: Path) -> None:
 
     sys.argv = ["update_runner", "--root", str(root), "--stage", str(stage),
                 "--target", "9.9.9", "--backup", str(backup),
-                "--zip", str(root / "data" / "updates" / "fake-package.zip"),
                 "--status", str(root / "data" / "updates" / "status.json"),
                 "--log", str(root / "data" / "updates" / "apply.log")]
+    if mode != "success_nozip":
+        # T22：不带 --zip 时更新器必须照常成功（--zip 是可选参数）
+        sys.argv[5:5] = ["--zip", str(root / "data" / "updates" / "fake-package.zip")]
     rc = runner.main()
     print(json.dumps({"rc": rc}))
 

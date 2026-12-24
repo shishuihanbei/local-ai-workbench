@@ -260,7 +260,10 @@ def check_environment(manifest: dict[str, Any],
 # ------------------------------------------------------------------ 存储
 
 def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH))
+    # T22：批准/拒绝/导入模板是同步写，默认 5 秒锁超时在写竞争下会 500
+    # database is locked（实测 7 秒写竞争可复现）。统一到 15 秒，超时仍抛错。
+    conn = sqlite3.connect(str(DB_PATH), timeout=15)
+    conn.execute("PRAGMA busy_timeout=15000")
     conn.row_factory = sqlite3.Row
     return conn
 

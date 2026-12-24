@@ -16,6 +16,13 @@
 #define MyAppURL "https://github.com/shishuihanbei/local-ai-workbench"
 #define MyAppExeName "start.bat"
 
+; T22：payload 目录支持覆盖。默认仍是仓库 dist\payload（标准构建口径）；
+; 用 build_release.ps1 -OutDir 把 payload 打到别处时，必须同时传 /DPayloadDir=<该目录>，
+; 否则编译出来的 setup.exe 会静默打进 dist\payload 里的旧内容，和绿色 zip 不一致。
+#ifndef PayloadDir
+  #define PayloadDir "..\..\dist\payload"
+#endif
+
 [Setup]
 AppId={{8E7A1C62-4D2B-4F1E-9E33-5B1F0C7A9D41}
 AppName={#MyAppName}
@@ -53,7 +60,7 @@ Name: "autostart"; Description: "开机自动启动工作台"; GroupDescription:
 
 [Files]
 ; payload 由 scripts\build_release.ps1 生成
-Source: "..\..\dist\payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
@@ -88,6 +95,13 @@ Type: filesandordirs; Name: "{app}\__pycache__"
 Type: files; Name: "{userdesktop}\AI 工作台.wbapp"
 Type: files; Name: "{userdesktop}\AI 工作台.url"
 Type: files; Name: "{app}\data\.desktop_shortcuts"
+; T22 实测：上面只清了首次启动建的自定义入口，安装器自己在 [Icons] 建的 .lnk 只靠卸载记录回收；
+; 一旦覆盖安装留下旧卸载记录（例如用户手工删过安装目录），卸载器就不认识这条图标，
+; 卸载后桌面会留下指向已删 start.bat 的失效快捷方式。这里显式声明本程序创建的三条图标，
+; 只删自己的固定名字，不加通配符，不碰用户自定义快捷方式
+Type: files; Name: "{userdesktop}\{#MyAppName}.lnk"
+Type: files; Name: "{group}\{#MyAppName}.lnk"
+Type: files; Name: "{group}\卸载 {#MyAppName}.lnk"
 
 [Code]
 function InitializeSetup(): Boolean;
