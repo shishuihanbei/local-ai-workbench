@@ -204,15 +204,18 @@ def interrupted_status(root: str | Path, j: dict) -> dict:
             tail = (f"程序仍是更新失败时的版本{_version_suffix(on_disk)}，"
                     "如果该版本无法正常启动，请用更新前备份回滚或重装旧版本；"
                     "data/ 数据未受影响。")
+            # 控制台只显示 error 这一行，必须是完整句子（不能留冒号）。
+            err = "上次更新失败后的自动回滚被中断，这次回滚没有完成。"
         else:
             lead = "上次回滚在替换程序文件时被中断，已自动撤销这次回滚："
             tail = (f"程序仍为回滚前的版本{_version_suffix(on_disk)}，这次回滚没有完成。"
                     "程序文件完整，数据未受影响，可以重新发起回滚。")
+            err = "上次回滚在替换程序文件时被中断，这次回滚没有完成。"
         return {"state": "error", "restored": False, "operation": OP_ROLLBACK,
                 "rollback_state": "interrupted", "rollback_reason": reason,
                 "target": target, "to_version": to_version, "from_version": from_version,
                 "current": on_disk, "error_code": "rollback_interrupted",
-                "error": lead, "message": lead + tail}
+                "error": err, "message": lead + tail}
     return {"state": "error", "restored": True, "operation": OP_UPGRADE,
             "upgrade_state": "interrupted_restored",
             "target": target, "to_version": to_version, "from_version": from_version,

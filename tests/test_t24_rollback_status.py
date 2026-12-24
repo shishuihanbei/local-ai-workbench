@@ -89,6 +89,9 @@ def test_interrupted_rollback_undoes_and_says_not_completed(tmp_path):
     assert "已回滚到" not in status["message"]
     # error 字段给人看，不再把内部错误码直接怼到界面上
     assert status["error_code"] not in status["error"]
+    # 控制台只显示 error 这一行：必须是完整句子，不能是半句加冒号
+    assert not status["error"].endswith(("：", ":"))
+    assert "没有完成" in status["error"]
 
     journal = json.loads((updates / "update-transaction.json").read_text(encoding="utf-8"))
     assert journal["phase"] == "recovered"
