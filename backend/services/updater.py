@@ -308,6 +308,8 @@ def get_status() -> dict:
     data.setdefault("state", "idle")
     data.setdefault("message", "尚未检查更新")
     data.setdefault("progress", 0)
+    data.setdefault("operation", "upgrade")
+    data.setdefault("rollback_state", "")
     data["current"] = VERSION
 
     # 更新进程被杀、机器断电或服务被手动重启后，status.json 可能停在 applying。
@@ -332,8 +334,18 @@ def get_status() -> dict:
         if (pid and not alive and age > 30) or (not pid and age > 120):
             data["state"] = "error"
             data["progress"] = 0
-            data["message"] = "上次更新进程已中断，当前版本没有被替换，可以直接重试"
-            data["error"] = "更新进程已退出，未完成替换"
+            if str(data.get("operation") or "") == "rollback":
+                # T24-02：执行器是回滚进程时不能说“更新进程已中断/当前版本没有被替换”。
+                # 回滚被杀后由启动钩子按事务日志撤销回滚，这里只是还没有恢复现场的兜底口径。
+                data["rollback_state"] = "interrupted"
+                data["message"] = ("上次回滚进程已中断，回滚没有完成；当前版本仍然有效，"
+                                   "可以直接重试回滚")
+                data["error"] = "回滚进程已退出，回滚未完成"
+                data["error_code"] = "rollback_interrupted"
+            else:
+                data["message"] = "上次更新进程已中断，当前版本没有被替换，可以直接重试"
+                data["error"] = "更新进程已退出，未完成替换"
+                data["error_code"] = "upgrade_interrupted"
             data["updated_at"] = time.time()
             try:
                 tmp = STATUS_FILE.with_name("status.json.tmp")
@@ -730,7 +742,8 @@ def start_rollback(backup_name: str = "", run: str = "") -> tuple[bool, str, dic
     _reset_status(state="restoring", progress=1, target=f"v{tag}",
                   from_version=VERSION, to_version=tag,
                   backup=str(path.relative_to(BASE_DIR)),
-                  message=f"准备回滚到 {tag}…", error="", restored=False, run=run)
+                  message=f"准备回滚到 {tag}…", error="", error_code="", restored=False,
+                  operation="rollback", rollback_state="running", run=run)
 
     def _run() -> None:
         global _APPLYING
@@ -808,6 +821,7 @@ def start_update(tag: str, run: str = "") -> tuple[bool, str]:
     _CANCEL.clear()
     _reset_status(state="downloading", progress=0, target=tag,
                   from_version=VERSION, to_version=str(tag).lstrip("vV"),
-                  message="准备下载更新包…", error="", restored=False, run=run)
+                  message="准备下载更新包…", error="", error_code="", restored=False,
+                  operation="upgrade", rollback_state="", run=run)
     threading.Thread(target=_do_update, args=(tag,), daemon=True).start()
     return True, "已开始更新，下载和安装会自动完成"
