@@ -21,6 +21,11 @@ KillSignal=SIGINT
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
+# ProtectSystem=full 只把 /usr /boot /etc 挂成只读，/opt 下的程序目录本身仍可写；
+# 这里显式把程序目录设为只读（代码、venv、前端静态文件不被运行期改写），
+# 再用 ReadWritePaths 打开运行期真正需要写的子目录——systemd 中
+# ReadWritePaths 优先于 ReadOnlyPaths，子目录例外会正确覆盖。
+ReadOnlyPaths=__APP_DIR__
 ReadWritePaths=-__APP_DIR__/data -__APP_DIR__/models -__APP_DIR__/llama -__APP_DIR__/platforms
 
 [Install]

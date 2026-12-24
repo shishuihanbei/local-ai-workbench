@@ -119,6 +119,7 @@ def _linux_unit(root: Path, port: int, as_root: bool) -> str:
         "NoNewPrivileges=true\n"
         "PrivateTmp=true\n"
         "ProtectSystem=full\n"
+        f"ReadOnlyPaths={root}\n"
         f"ReadWritePaths=-{DATA_DIR} -{root / 'models'} -{root / 'llama'} -{root / 'platforms'}\n\n"
         "[Install]\n"
         "WantedBy=multi-user.target\n"
