@@ -483,6 +483,40 @@ def _install_zip_payload(item: dict[str, Any], staging: Path) -> tuple[str, str]
     raise ValueError("包里既没有 SKILL.md 也没有 template.json，不是可安装的扩展")
 
 
+def _record_install(item: dict[str, Any], target_slug: str, sha: str, ref: str) -> dict[str, Any]:
+    """落地安装记录（同步 sqlite3 写）。
+
+    T27：这段原来是直接在 install() 协程里跑的同步写，锁冲突时最长阻塞事件循环 15 秒，
+    会把同一循环里没 commit 的写事务一起钉住（自锁）。现在只在线程里执行。
+    """
+    wired = agent_skills.get(target_slug) if item["type"] == "skill" else agent_templates.get(target_slug)
+    now = time.time()
+    conn = _connect()
+    try:
+        conn.execute(
+            "INSERT INTO market_installs(registry,slug,type,name,version,target_slug,ref,sha256,"
+            "source,installed_at,status) VALUES(?,?,?,?,?,?,?,?,?,?,'pending') "
+            "ON CONFLICT(slug,type) DO UPDATE SET registry=excluded.registry,"
+            "name=excluded.name,version=excluded.version,target_slug=excluded.target_slug,"
+            "ref=excluded.ref,sha256=excluded.sha256,source=excluded.source,"
+            "installed_at=excluded.installed_at,status='pending'",
+            (item.get("_registry") or "featured", item["slug"], item["type"], item["name"],
+             item["version"], target_slug, ref, sha,
+             json.dumps(item.get("source") or {}, ensure_ascii=False), now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "slug": item["slug"],
+        "type": item["type"],
+        "target_slug": target_slug,
+        "sha256": sha,
+        "status": (wired or {}).get("status", "pending"),
+        "warnings": (wired or {}).get("warnings", []),
+    }
+
+
 async def install(item: dict[str, Any]) -> dict[str, Any]:
     """安装 = 下载/解包/校验 + 交给导入器，结果一律 pending，等审批。"""
     staging = marketplace_dir() / f".staging-{uuid.uuid4().hex[:12]}"
@@ -496,32 +530,7 @@ async def install(item: dict[str, Any]) -> dict[str, Any]:
         else:
             target_slug, sha = await asyncio.to_thread(_install_zip_payload, item, staging)
             ref = item["source"].get("ref") or ""
-        wired = agent_skills.get(target_slug) if item["type"] == "skill" else agent_templates.get(target_slug)
-        now = time.time()
-        conn = _connect()
-        try:
-            conn.execute(
-                "INSERT INTO market_installs(registry,slug,type,name,version,target_slug,ref,sha256,"
-                "source,installed_at,status) VALUES(?,?,?,?,?,?,?,?,?,?,'pending') "
-                "ON CONFLICT(slug,type) DO UPDATE SET registry=excluded.registry,"
-                "name=excluded.name,version=excluded.version,target_slug=excluded.target_slug,"
-                "ref=excluded.ref,sha256=excluded.sha256,source=excluded.source,"
-                "installed_at=excluded.installed_at,status='pending'",
-                (item.get("_registry") or "featured", item["slug"], item["type"], item["name"],
-                 item["version"], target_slug, ref, sha,
-                 json.dumps(item.get("source") or {}, ensure_ascii=False), now),
-            )
-            conn.commit()
-        finally:
-            conn.close()
-        return {
-            "slug": item["slug"],
-            "type": item["type"],
-            "target_slug": target_slug,
-            "sha256": sha,
-            "status": (wired or {}).get("status", "pending"),
-            "warnings": (wired or {}).get("warnings", []),
-        }
+        return await asyncio.to_thread(_record_install, item, target_slug, sha, ref)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 

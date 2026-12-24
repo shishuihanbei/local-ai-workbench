@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -16,9 +17,17 @@ from ..errors import (AGENT_SKILL_EXISTS, AGENT_SKILL_IMPORT_FAILED, AGENT_SKILL
                       error)
 from ..security import admin_user
 from ..services import agent_skills, skills
+from ..services.executor import run_blocking
 from .danger import reject_legacy_danger
 
 router = APIRouter(prefix="/api/admin/agent-skills", tags=["agent-skills"])
+
+# T27：这些服务函数用的是**同步** sqlite3 连接，锁被占用时会等 15 秒 × 3 次。
+# 以前直接在 ``async def`` 路由里调用，等于把整个事件循环按住；同一循环里
+# 还没 commit 的写事务（logbus / 共享连接）因此永远走不到 commit，写锁不会释放，
+# 审批等满三次 15 秒后 500（T22/T25 全量偶发 database is locked 的真实机制）。
+# 修法与 ``application/chat_run.py`` 的既有约定一致：只把等待搬到线程池，
+# 事务语义、超时、重试次数都不变。
 
 
 class ImportBody(BaseModel):
@@ -52,11 +61,17 @@ def _fail(exc: Exception) -> Exception:
     return error(400, f"导入失败：{text}", AGENT_SKILL_IMPORT_FAILED)
 
 
-@router.get("")
-async def list_agent_skills(user: dict = Depends(admin_user)) -> dict[str, Any]:
+def _listed_items() -> list[dict[str, Any]]:
+    """在线程池里一次做完清单 + 缺文件检查（两者都会碰磁盘/数据库）。"""
     items = agent_skills.list_all()
     for item in items:
         item["missing"] = agent_skills.missing_files(item)
+    return items
+
+
+@router.get("")
+async def list_agent_skills(user: dict = Depends(admin_user)) -> dict[str, Any]:
+    items = await run_blocking(_listed_items)
     return {
         "items": items,
         "permissions": [{"key": k, "label": v} for k, v in agent_skills.PERMISSIONS.items()],
@@ -71,10 +86,10 @@ async def list_agent_skills(user: dict = Depends(admin_user)) -> dict[str, Any]:
 
 @router.get("/{slug}")
 async def get_agent_skill(slug: str, user: dict = Depends(admin_user)) -> dict[str, Any]:
-    item = agent_skills.get(slug)
+    item = await run_blocking(agent_skills.get, slug)
     if not item:
         raise error(404, "Agent Skill 不存在", AGENT_SKILL_NOT_FOUND)
-    item["missing"] = agent_skills.missing_files(item)
+    item["missing"] = await run_blocking(agent_skills.missing_files, item)
     return item
 
 
@@ -87,12 +102,12 @@ async def import_agent_skill(body: ImportBody, user: dict = Depends(admin_user))
     if not path:
         raise error(400, "请填写 Agent Skill 目录或压缩包路径", AGENT_SKILL_PATH_REQUIRED)
     try:
-        item = agent_skills.import_path(path, overwrite=body.overwrite)
+        item = await run_blocking(agent_skills.import_path, path, body.overwrite)
     except Exception as exc:  # noqa: BLE001 - 统一翻译成带错误码的响应
         raise _fail(exc) from exc
     await audit(user, "agent_skill.import", item["name"], f"slug={item['slug']} from={path[:200]}")
-    skills.reload_agent_skills()
-    item["missing"] = agent_skills.missing_files(item)
+    await run_blocking(skills.reload_agent_skills)
+    item["missing"] = await run_blocking(agent_skills.missing_files, item)
     return item
 
 
@@ -100,13 +115,13 @@ async def import_agent_skill(body: ImportBody, user: dict = Depends(admin_user))
 async def approve_agent_skill(slug: str, body: ApproveBody,
                               user: dict = Depends(admin_user)) -> dict[str, Any]:
     try:
-        agent_skills.approve(slug, body.granted)
+        await run_blocking(agent_skills.approve, slug, body.granted)
     except KeyError as exc:
         raise error(404, "Agent Skill 不存在", AGENT_SKILL_NOT_FOUND) from exc
-    item = agent_skills.get(slug) or {}
+    item = await run_blocking(agent_skills.get, slug) or {}
     await audit(user, "agent_skill.approve", item.get("name", slug),
                 f"granted={body.granted}")
-    skills.reload_agent_skills()
+    await run_blocking(skills.reload_agent_skills)
     return item
 
 
@@ -115,12 +130,12 @@ async def reject_agent_skill(slug: str, body: RejectBody, request: Request,
                              user: dict = Depends(admin_user)) -> dict[str, Any]:
     reject_legacy_danger("admin.agent_skill.reject")
     try:
-        agent_skills.reject(slug, body.note)
+        await run_blocking(agent_skills.reject, slug, body.note)
     except KeyError as exc:
         raise error(404, "Agent Skill 不存在", AGENT_SKILL_NOT_FOUND) from exc
-    item = agent_skills.get(slug) or {}
+    item = await run_blocking(agent_skills.get, slug) or {}
     await audit(user, "agent_skill.reject", item.get("name", slug), body.note[:200])
-    skills.reload_agent_skills()
+    await run_blocking(skills.reload_agent_skills)
     return item
 
 
@@ -128,15 +143,15 @@ async def reject_agent_skill(slug: str, body: RejectBody, request: Request,
 async def toggle_agent_skill(slug: str, body: ToggleBody,
                              user: dict = Depends(admin_user)) -> dict[str, Any]:
     try:
-        agent_skills.set_enabled(slug, body.enabled)
+        await run_blocking(agent_skills.set_enabled, slug, body.enabled)
     except KeyError as exc:
         raise error(404, "Agent Skill 不存在", AGENT_SKILL_NOT_FOUND) from exc
     except ValueError as exc:
         raise error(400, str(exc), AGENT_SKILL_STATUS_INVALID) from exc
-    item = agent_skills.get(slug) or {}
+    item = await run_blocking(agent_skills.get, slug) or {}
     await audit(user, "agent_skill.toggle", item.get("name", slug),
                 "enabled" if body.enabled else "disabled")
-    skills.reload_agent_skills()
+    await run_blocking(skills.reload_agent_skills)
     return item
 
 
@@ -144,10 +159,10 @@ async def toggle_agent_skill(slug: str, body: ToggleBody,
 async def delete_agent_skill(slug: str, request: Request,
                              user: dict = Depends(admin_user)) -> dict[str, Any]:
     reject_legacy_danger("admin.agent_skill.delete")
-    item = agent_skills.get(slug)
+    item = await run_blocking(agent_skills.get, slug)
     if not item:
         raise error(404, "Agent Skill 不存在", AGENT_SKILL_NOT_FOUND)
-    agent_skills.delete(slug)
+    await run_blocking(agent_skills.delete, slug)
     await audit(user, "agent_skill.delete", item["name"], f"slug={slug} path={item['path']}")
-    skills.reload_agent_skills()
+    await run_blocking(skills.reload_agent_skills)
     return {"deleted": slug}

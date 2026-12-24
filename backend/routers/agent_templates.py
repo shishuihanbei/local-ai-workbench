@@ -16,8 +16,13 @@ from ..errors import (AGENT_TEMPLATE_CONFLICT, AGENT_TEMPLATE_EXISTS, AGENT_TEMP
                       AGENT_TEMPLATE_NOT_FOUND, AGENT_TEMPLATE_PATH_REQUIRED, error)
 from ..security import admin_user
 from ..services import agent_templates, mcp_store
+from ..services.executor import run_blocking
 
 router = APIRouter(prefix="/api/admin/agent-templates", tags=["agent-templates"])
+
+# T27：模板服务的同步 sqlite3 写（approve/reject/import/delete，锁冲突时每次等 15 秒）
+# 不能跑在事件循环上——否则同一循环里未 commit 的写事务会被一起卡住，写锁永远不释放。
+# 统一搬进专用阻塞线程池，事务语义与超时不变。
 
 
 class ImportBody(BaseModel):
@@ -46,7 +51,7 @@ def _fail(exc: Exception) -> Exception:
 @router.get("")
 async def list_templates(user: dict = Depends(admin_user)) -> dict[str, Any]:
     return {
-        "items": agent_templates.list_all(),
+        "items": await run_blocking(agent_templates.list_all),
         "schema": agent_templates.SCHEMA,
         "fields": sorted(agent_templates.TOP_KEYS),
         "limits": {
@@ -80,7 +85,7 @@ async def list_templates(user: dict = Depends(admin_user)) -> dict[str, Any]:
 
 @router.get("/{slug}")
 async def get_template(slug: str, user: dict = Depends(admin_user)) -> dict[str, Any]:
-    item = agent_templates.get(slug)
+    item = await run_blocking(agent_templates.get, slug)
     if not item:
         raise error(404, "Agent 模板不存在", AGENT_TEMPLATE_NOT_FOUND)
     return item
@@ -98,7 +103,8 @@ async def import_template(body: ImportBody, request: Request, user: dict = Depen
             mcp_names = {row.get("name") for row in await mcp_store.list_rows()}
         except Exception:
             mcp_names = None
-        item = agent_templates.import_source(source, overwrite=body.overwrite, mcp_names=mcp_names)
+        item = await run_blocking(agent_templates.import_source, source,
+                                  body.overwrite, mcp_names)
     except Exception as exc:  # noqa: BLE001
         raise _fail(exc) from exc
     await audit(user, "agent_template.import", item.get("name", ""),
@@ -109,7 +115,7 @@ async def import_template(body: ImportBody, request: Request, user: dict = Depen
 @router.post("/{slug}/approve")
 async def approve_template(slug: str, user: dict = Depends(admin_user)) -> dict[str, Any]:
     try:
-        item = agent_templates.approve(slug)
+        item = await run_blocking(agent_templates.approve, slug)
     except KeyError as exc:
         raise error(404, "Agent 模板不存在", AGENT_TEMPLATE_NOT_FOUND) from exc
     except ValueError as exc:
@@ -123,7 +129,7 @@ async def approve_template(slug: str, user: dict = Depends(admin_user)) -> dict[
 async def reject_template(slug: str, body: RejectBody,
                           user: dict = Depends(admin_user)) -> dict[str, Any]:
     try:
-        item = agent_templates.reject(slug, body.note)
+        item = await run_blocking(agent_templates.reject, slug, body.note)
     except KeyError as exc:
         raise error(404, "Agent 模板不存在", AGENT_TEMPLATE_NOT_FOUND) from exc
     await audit(user, "agent_template.reject", item.get("name", slug), body.note[:200])
@@ -133,10 +139,10 @@ async def reject_template(slug: str, body: RejectBody,
 @router.delete("/{slug}")
 async def delete_template(slug: str, request: Request, user: dict = Depends(admin_user)) -> dict[str, Any]:
     reject_legacy_danger("admin.agent_template.delete")
-    item = agent_templates.get(slug)
+    item = await run_blocking(agent_templates.get, slug)
     if not item:
         raise error(404, "Agent 模板不存在", AGENT_TEMPLATE_NOT_FOUND)
-    agent_templates.delete(slug)
+    await run_blocking(agent_templates.delete, slug)
     await audit(user, "agent_template.delete", item["name"],
                 f"slug={slug} agent_id={item.get('agent_id')}")
     return {"deleted": slug}
