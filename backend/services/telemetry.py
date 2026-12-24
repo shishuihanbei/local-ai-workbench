@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sys
 import time
@@ -25,6 +26,11 @@ from typing import Any
 import psutil
 
 from ..config import load_config
+
+log = logging.getLogger(__name__)
+_TELEMETRY_WRITE_TIMEOUT = 3.0
+_rollup_ready = False    # telemetry_rollup 表是否已在本进程建好
+_prune_at = 0.0          # 上次做 8 天保留期清理的时间
 
 OK, UNSUPPORTED, DENIED, STALE, UNAVAILABLE = "ok", "unsupported", "permission_denied", "stale", "unavailable"
 
@@ -439,7 +445,15 @@ def _push(sample: dict[str, Any]) -> None:
                 "data": {k: [round(v[0] / v[1], 2), v[2], v[3]] for k, v in finished["sums"].items() if v[1]},
             })
             _state["pending"][name] = None
-            _persist_bucket(name, finished)
+            # T23-01：这里以前直接调 ``_persist_bucket``，而它内部是
+            # ``sqlite3.connect(timeout=3)`` + 写事务——写锁被别人占着时，
+            # 这段同步等待会把**整个事件循环**卡住最多 3 秒（两个层级就是 6 秒）。
+            # 事件循环一被卡住，logbus 里已经拿到写锁、还没 commit 的那笔短事务
+            # 也提交不了，于是"短事务"被人为拉成 3–3.5 秒持锁，别的写者继续排队。
+            # 探针证据：trace-full-r3.jsonl 里 core.py:run 的 3484.9ms 持锁窗口
+            # 正好被 persist_bucket(3331.7ms) 标记覆盖。
+            # 现在只把"该落库的桶"入队，真正的磁盘写入由 _loop 用 to_thread 做。
+            _state.setdefault("pending_persist", []).append((name, finished))
             pending = None
         if pending is None:
             pending = {"bucket": bucket, "sums": {}}
@@ -458,30 +472,102 @@ def _push(sample: dict[str, Any]) -> None:
                 slot[3] = max(slot[3], float(value))
 
 
+def _persist_pending() -> int:
+    """把 ``_push`` 攒下的待落库桶真正写盘；必须在工作线程里跑。"""
+    items = _state.get("pending_persist") or []
+    _state["pending_persist"] = []
+    for name, finished in items:
+        try:
+            _persist_bucket(name, finished)
+        except Exception:  # noqa: BLE001 - 落库失败不得影响采样主循环
+            log.warning("遥测落库异常已跳过：level=%s", name)
+    return len(items)
+
+
 def _persist_bucket(name: str, finished: dict[str, Any]) -> None:
-    """桶结束时整体落库：5s 桶只在内存，1m / 5m 才写盘。"""
+    """桶结束时整体落库：5s 桶只在内存，1m / 5m 才写盘。
+
+    T23-01：探针证据显示旧实现在写锁被占时会先拿到连接、中途失败，异常被
+    ``except Exception: pass`` 吞掉，连接带着未提交事务被关闭（隐式回滚）。
+    现在失败路径显式 ``rollback`` 并记录一条不含业务内容的告警，避免
+    「写锁占用期间静默丢数据且不留下任何痕迹」。写入失败仍不影响主流程。
+    """
     if name == "5s" or not finished.get("sums"):
         return
     db_path = _db_path()
     if not db_path:
         return
+    import sqlite3
+
+    global _rollup_ready, _prune_at
+    conn = None
     try:
-        import sqlite3
         row = {k: [round(v[0] / v[1], 2), v[2], v[3]] for k, v in finished["sums"].items() if v[1]}
-        conn = sqlite3.connect(db_path, timeout=3)
-        try:
+        conn = sqlite3.connect(db_path, timeout=_TELEMETRY_WRITE_TIMEOUT)
+        # T23-01：写锁比较的是"事务从第一条写语句到 commit 的时间"。
+        # 旧实现把建表、upsert、8 天清理放进同一个事务，事务里语句越多、
+        # 越容易被调度打断，持锁就越长（trace-full-r4 里这笔事务持锁 3319ms）。
+        # 建表每个进程只做一次，清理每小时最多一次，各自单独提交；
+        # 每桶真正的业务写只剩一条 upsert。
+        if not _rollup_ready:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS telemetry_rollup ("
                 " level TEXT NOT NULL, bucket INTEGER NOT NULL, payload TEXT NOT NULL,"
                 " PRIMARY KEY (level, bucket))")
-            conn.execute("INSERT OR REPLACE INTO telemetry_rollup(level,bucket,payload) VALUES(?,?,?)",
-                         (name, int(finished["bucket"]), json.dumps(row, ensure_ascii=False)))
-            conn.execute("DELETE FROM telemetry_rollup WHERE bucket < ?", (int(time.time()) - 8 * 86400,))
             conn.commit()
-        finally:
-            conn.close()
-    except Exception:
-        pass
+            _rollup_ready = True
+        conn.execute("INSERT OR REPLACE INTO telemetry_rollup(level,bucket,payload) VALUES(?,?,?)",
+                     (name, int(finished["bucket"]), json.dumps(row, ensure_ascii=False)))
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001 - 遥测落库失败不得影响主流程
+        _rollback_quiet(conn)
+        if "no such table" in str(exc).lower():
+            # 库被换过（换数据目录 / 数据库被重建）：下一拍重新建表
+            _rollup_ready = False
+        log.warning(
+            "遥测落库失败已回滚：bucket=%s level=%s error=%s",
+            finished.get("bucket"), name, type(exc).__name__,
+        )
+        return
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001 - 关闭失败只影响本次落库
+                pass
+
+    if time.time() - _prune_at >= 3600:
+        _prune_at = time.time()
+        _prune_rollup(db_path, sqlite3)
+
+
+def _prune_rollup(db_path: str, sqlite3_mod: Any) -> None:
+    """8 天保留期清理：单独一笔短事务，失败只记一条告警。"""
+    conn = None
+    try:
+        conn = sqlite3_mod.connect(db_path, timeout=_TELEMETRY_WRITE_TIMEOUT)
+        conn.execute("DELETE FROM telemetry_rollup WHERE bucket < ?",
+                     (int(time.time()) - 8 * 86400,))
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001 - 清理失败不影响落库
+        _rollback_quiet(conn)
+        log.warning("遥测保留期清理失败：error=%s", type(exc).__name__)
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _rollback_quiet(conn: Any) -> None:
+    """失败路径上的回滚；回滚本身失败只记录类型，不覆盖原始失败。"""
+    if conn is None:
+        return
+    try:
+        conn.rollback()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("遥测落库回滚失败：error=%s", type(exc).__name__)
 
 
 def _db_path() -> str:
@@ -540,6 +626,8 @@ async def _loop() -> None:
             _state["ticks"] = _state.get("ticks", 0) + 1
             sample = _sample_once()
             _push(sample)
+            if _state.get("pending_persist"):
+                await asyncio.to_thread(_persist_pending)
             if _state["visible_until"] > time.time():
                 await _refresh_dxgi()
                 await _refresh_cpu_temp()
@@ -558,6 +646,7 @@ def _flush_all() -> None:
     for name, pending in list(_state["pending"].items()):
         if pending and pending.get("sums"):
             _persist_bucket(name, pending)
+    _persist_pending()
 
 
 async def start() -> None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
 import shutil
 import sqlite3
@@ -471,7 +472,9 @@ def _write_with_retry(sql: str, params: tuple, *, what: str) -> int:
             if "locked" not in str(exc).lower() or attempt == LOCK_ATTEMPTS:
                 raise
             log.warning("%s：写锁被占用，第 %s/%s 次重试", what, attempt, LOCK_ATTEMPTS)
-            time.sleep(LOCK_RETRY_SLEEP * attempt)
+            # T23-02：全量并发下多线程/多连接的重试间隔完全相同会继续抢同一把锁，
+            # 加一点随机抖动打散，避免同步重试把等待窗口越叠越长。
+            time.sleep(LOCK_RETRY_SLEEP * attempt + random.uniform(0.05, 0.35))
     return 0  # pragma: no cover - 循环内必然 return 或 raise
 
 
