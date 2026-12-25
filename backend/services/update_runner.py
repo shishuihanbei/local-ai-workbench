@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -193,6 +194,42 @@ def should_copy(name: str) -> bool:
     return name not in PROTECTED and not name.endswith(PROTECTED_SUFFIX)
 
 
+def entry_digest(path: Path) -> str:
+    """单个顶层条目的稳定摘要：文件取 SHA-256，目录取“相对路径 + 大小 + 内容哈希”树摘要。
+
+    T28：升级时把“由更新包新增的顶层条目”的摘要写进事务日志（``upgrade_digests``），
+    回滚时才能在不靠文件名、不靠时间戳的前提下判断它是否仍是更新包原样文件；
+    用户改过的文件摘要会变，回滚必须保留而不是删除。
+    """
+    p = Path(path)
+    h = hashlib.sha256()
+    if p.is_symlink():
+        h.update(b"symlink\0" + os.readlink(p).encode("utf-8", "replace"))
+        return h.hexdigest()
+    if p.is_dir():
+        h.update(b"dir\0")
+        for item in sorted(p.rglob("*"), key=lambda q: q.as_posix()):
+            rel = item.relative_to(p).as_posix()
+            h.update(rel.encode("utf-8", "replace") + b"\0")
+            if item.is_symlink():
+                h.update(b"symlink\0" + os.readlink(item).encode("utf-8", "replace"))
+                continue
+            if item.is_dir():
+                h.update(b"dir\0")
+                continue
+            file_hash = hashlib.sha256()
+            with item.open("rb") as f:
+                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                    file_hash.update(chunk)
+            h.update(int(item.stat().st_size).to_bytes(8, "big") + file_hash.digest())
+        return h.hexdigest()
+    h.update(b"file\0")
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def journal_module(root: Path):
     """拿到根目录下的 update_journal（只依赖标准库）。
 
@@ -235,6 +272,73 @@ def copy_tree(src: Path, root: Path, status: Path, progress_start: int, progress
         write_status(status, "applying", f"正在替换程序文件（{idx}/{total}）…", pct)
 
 
+def _prune_upgrade_created(journal, root: Path, stash_root: Path, prev: dict,
+                           restore_names: list[str], swapped: list[str],
+                           log_path: Path) -> tuple[list[str], list[dict]]:
+    """回滚收尾：把“上次升级新增、且升级后未被改动”的顶层条目移出程序目录。
+
+    T28 R1：升级时日志记录 ``upgrade_created`` + ``upgrade_digests``（更新包原样文件摘要）。
+    回滚只处理同时满足以下三条的条目：
+      1. 上次升级记录为“更新包新增”（升级前该路径不存在，不可能是用户文件被覆盖）；
+      2. 不在这次回滚的备份清单里（旧版本没有它）；
+      3. 当前仍存在，且摘要与升级时记录一致（用户没有改过）。
+    被用户改过的、没有摘要证据（T28 之前的老日志）、或已被删除的，一律保留/跳过，
+    并写进 ``pruned_kept`` 供诊断，绝不按文件名或时间戳猜归属。
+
+    移动方式与主交换一致：先写 ``current=name`` 再 rename 到 swap-old，最后把这些名字
+    追加进 ``swapped``；回滚被强杀时 ``update_journal.undo()`` 会把它们原样挪回，
+    不会出现“回滚撤销了但新版本文件已经没了”的半截状态。
+    """
+    if not journal:
+        return [], []
+    provenance = [str(n) for n in (prev.get("upgrade_created") or [])]
+    if not provenance:
+        # 兼容 T28 之前的日志：只有 created、没有摘要。仍然不做删除（没有“未被改动”的证据），
+        # 但要如实报告“这些条目归属待确认”，否则用户无法知道回滚后为什么还留着它们。
+        legacy = (str(prev.get("operation") or "upgrade") != "rollback"
+                  and str(prev.get("phase") or "") in ("done", "committed"))
+        if legacy:
+            provenance = [str(n) for n in (prev.get("created") or [])]
+    digests = prev.get("upgrade_digests") or {}
+    digests = digests if isinstance(digests, dict) else {}
+    restored = {str(n) for n in restore_names}
+    pruned: list[str] = []
+    kept: list[dict] = []
+    for name in provenance:
+        if not name or name in restored:
+            continue
+        dest = root / name
+        if not dest.exists():
+            continue
+        want = str(digests.get(name) or "")
+        if not want:
+            kept.append({"name": name, "reason": "unknown_provenance"})
+            log(log_path, f"回滚保留 {name}：升级日志没有它的摘要，无法证明未被改动")
+            continue
+        try:
+            got = entry_digest(dest)
+        except Exception as exc:
+            kept.append({"name": name, "reason": "digest_failed"})
+            log(log_path, f"回滚保留 {name}：计算摘要失败（{exc}）")
+            continue
+        if got != want:
+            kept.append({"name": name, "reason": "modified"})
+            log(log_path, f"回滚保留 {name}：内容与升级时不一致（可能是用户修改）")
+            continue
+        keep = stash_root / name
+        if keep.exists() or keep.is_symlink():
+            _remove(keep)
+        journal.write(root, phase="swapping", current=name)
+        _replace(dest, keep)
+        swapped.append(name)
+        pruned.append(name)
+        journal.write(root, swapped=swapped, current="", pruned=pruned, pruned_kept=kept)
+        log(log_path, f"回滚移除本次升级新增的程序条目：{name}")
+    if kept:
+        journal.write(root, pruned_kept=kept)
+    return pruned, kept
+
+
 def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start: int,
                              progress_end: int, log_path: Path, *, target: str = "",
                              backup: Path | None = None,
@@ -252,6 +356,9 @@ def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start
     T24-02：``operation`` 记录这次文件事务是升级还是回滚。两者共用同一套替换机制，
     但被强杀后的正确语义相反（升级回退旧版本 / 回滚撤销回滚），
     启动恢复必须靠这个字段说对话。
+
+    T28：升级完成交换后把“更新包新增条目”的摘要写进 ``upgrade_digests``；
+    回滚在恢复完旧文件后按证据清理这些新增条目（见 :func:`_prune_upgrade_created`）。
     """
     journal = journal_module(root)
     if journal is None:
@@ -267,6 +374,11 @@ def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start
     updates = root / "data" / "updates"
     prepare = updates / f"prepare-{int(time.time())}"
     stash_root = updates / "swap-old"
+    # T28：回滚开始前先读上次升级留下的“新增条目 + 摘要”证据；写 preparing 之前读，
+    # 因为 write() 会用这次回滚的 created 覆盖 created 字段。
+    prev_journal = journal.read(root) if journal else {}
+    # 升级前不存在的顶层条目 = 这次由更新包新增的条目，必须在交换前采集
+    created_before = [n for n in names if not (root / n).exists()]
 
     if journal:
         journal.cleanup_stale(root)
@@ -274,10 +386,13 @@ def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start
                       to_version=target.lstrip("vV"),
                       backup=str(backup or ""), prepare_dir=str(prepare),
                       items=names, swapped=[], current="", started_at=time.time(),
+                      pruned=[], pruned_kept=[],
                       operation=str(operation or "upgrade"),
                       rollback_reason=(str(rollback_reason or "") if operation == "rollback" else ""),
                       **journal.owner_identity(),
-                      created=[n for n in names if not (root / n).exists()])
+                      created=created_before,
+                      **({"upgrade_created": [], "upgrade_digests": {}}
+                         if operation == "upgrade" else {}))
 
     # 1) 预拷贝：新版本先完整落到旁边的目录，root 不动
     if prepare.exists():
@@ -317,7 +432,24 @@ def apply_tree_transactional(src: Path, root: Path, status: Path, progress_start
         write_status(status, "applying", f"正在替换程序文件（{idx}/{total}）…", pct)
 
     if journal:
-        journal.write(root, phase="swapped")
+        if operation == "upgrade":
+            created = created_before
+            created_digests: dict[str, str] = {}
+            for name in created:
+                target_path = root / name
+                if not target_path.exists():
+                    continue
+                try:
+                    created_digests[name] = entry_digest(target_path)
+                except Exception as exc:  # 摘要算不出来只影响回滚清理，不阻断升级
+                    log(log_path, f"记录更新包新增条目 {name} 的摘要失败：{exc}")
+            journal.write(root, phase="swapped", upgrade_created=created,
+                          upgrade_digests=created_digests, upgrade_created_at=time.time())
+        else:
+            journal.write(root, phase="swapped")
+            # 旧文件都换回来之后，才清理“上次升级新增且未被改动”的程序条目
+            _prune_upgrade_created(journal, root, stash_root, prev_journal, names, swapped,
+                                   log_path)
     shutil.rmtree(prepare, ignore_errors=True)
     log(log_path, "程序文件替换完成（事务阶段 swapped）")
     return swapped
@@ -371,17 +503,31 @@ def rollback_main(root: Path, backup: Path, target: str, status: Path, log_path:
         # 已经完成的回滚当成未完成事务撤销掉（文件回到回滚前），而状态却说已回滚。
         # 提交点落盘后，启动恢复只会收尾、保留回滚结果。
         journal = journal_module(root)
+        pruned: list[str] = []
+        kept: list[dict] = []
+        if journal:
+            try:
+                after = journal.read(root)
+                pruned = [str(n) for n in (after.get("pruned") or [])]
+                kept = list(after.get("pruned_kept") or [])
+            except Exception as exc:
+                log(log_path, f"读取回滚清理结果失败：{exc}")
         if journal:
             journal.commit(root, target=target, to_version=target.lstrip("vV"),
                            version=str(version or ""), operation="rollback",
                            rollback_state="succeeded")
         write_status(status, "done", f"已回滚到 {target}（服务版本 {version or '启动待确认'}），页面即将刷新",
                      100, {**extra, "error": "", "error_code": "", "restored": True,
-                           "rollback_state": "succeeded", "current": version})
+                           "rollback_state": "succeeded", "current": version,
+                           "rollback_pruned": pruned, "rollback_kept": kept})
+        if pruned or kept:
+            log(log_path, f"回滚清理：移除本次升级新增 {pruned}，保留 {kept}")
         log(log_path, f"回滚完成：{version}")
         if journal:
+            # 回滚完成：磁盘上已是旧版本，上一次升级的新增条目证据随之失效
             journal.finish(root, target=target, restored=True,
-                           operation="rollback", rollback_state="succeeded")
+                           operation="rollback", rollback_state="succeeded",
+                           upgrade_created=[], upgrade_digests={})
         return 0
     except Exception as exc:
         log(log_path, f"回滚失败：{exc}")
