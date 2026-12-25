@@ -272,6 +272,9 @@ def undo(root: str | Path) -> dict:
     removed: list[str] = []
     missing: list[str] = []
     created = {str(n) for n in (j.get("created") or [])}
+    # T28：回滚时被“按归属证据移出”的升级新增条目，撤销回滚必须原样挪回；
+    # 若这期间用户又在同名路径上放了东西，宁可转人工也不覆盖用户文件。
+    pruned = {str(n) for n in (j.get("pruned") or [])}
 
     order: list[str] = []
     current = str(j.get("current") or "")
@@ -296,6 +299,12 @@ def undo(root: str | Path) -> dict:
                 missing.append(name)
             continue
         try:
+            if name in pruned and dest.exists():
+                # 撤销回滚时同名路径上已经有了别的东西（用户新建/外部进程写入）：
+                # 保留现场，不覆盖、不删除，转人工确认（missing 会触发 needs_manual）。
+                log(root, f"撤销回滚时 {name} 已被重新占用，保留现场不覆盖，转人工确认")
+                missing.append(name)
+                continue
             if dest.exists():
                 _remove(dest)
             os.replace(keep, dest)
@@ -632,7 +641,9 @@ def _finalize_committed(root: Path, j: dict) -> dict:
         _remove(path)
     try:
         write(root, phase="done", current="", error="", completed_at=time.time(),
-              completed_by_recovery=True)
+              completed_by_recovery=True,
+              **({"upgrade_created": [], "upgrade_digests": {}}
+                 if op == OP_ROLLBACK else {}))
     except JournalWriteError:
         log(root, "收尾时事务日志写入失败，保持 committed，下次启动再收尾")
     status = {}
